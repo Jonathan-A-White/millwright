@@ -562,3 +562,89 @@ func TestADispatchRePathsNoStoryAnotherHostClaimedSinceItWasListed(t *testing.T)
 		t.Errorf("the report names a re-path: %+v", report.Repathed)
 	}
 }
+
+// aNoKeyFactory is the re-path factory with desktop no longer retired, this host
+// holding a grist test key, and the desktop's note saying it passed mw-gq6.1
+// for want of one (mw-gq6.1776). The desktop has room: it is not full.
+func aNoKeyFactory(t *testing.T, extra ...string) (application.Dispatch, *apptest.FakeTracker) {
+	t.Helper()
+	dispatch, tracker := aRePathFactory(t)
+	dispatch.Retired = nil
+	dispatch.Memory = tracker
+	dispatch.HasGristTestKey = func() bool { return true }
+	pinnedTo(tracker, "mw-gq6.1", "desktop", append([]string{"files", "grinds/examples/x.json"}, extra...)...)
+	note := application.FormatHostPassed([]application.HostPassed{{Story: "mw-gq6.1", Since: repathNow.Add(-time.Hour), Gate: "no-grist-key", Why: "desktop has no grist test key"}})
+	if err := tracker.SetNote(context.Background(), application.HostPassedKey("desktop"), note); err != nil {
+		t.Fatal(err)
+	}
+	return dispatch, tracker
+}
+
+// mw-gq6.1776 AC 1: a pin on a host that noted it has no grist test key, for a
+// story that needs one, goes to host=auto when this host holds the key.
+func TestADispatchRePathsAStoryPinnedToAHostWithNoGristTestKeyItNeeds(t *testing.T) {
+	dispatch, tracker := aNoKeyFactory(t)
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != domain.HostAuto {
+		t.Errorf("host = %q, want auto", got)
+	}
+	comments := rePathedComments(tracker, "mw-gq6.1")
+	if len(comments) != 1 || !strings.Contains(comments[0], "desktop") || !strings.Contains(comments[0], "grist test key") {
+		t.Errorf("want one RE-PATHED: comment naming desktop and the grist test key, got %q", comments)
+	}
+}
+
+// AC 2: a pin that says why it must stay stays.
+func TestADispatchKeepsAPinWithAWhyOnAHostWithNoGristTestKey(t *testing.T) {
+	dispatch, tracker := aNoKeyFactory(t, domain.HostWhyField, "the desktop's disk")
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != "desktop" {
+		t.Errorf("host = %q, want desktop kept by its why", got)
+	}
+	if c := rePathedComments(tracker, "mw-gq6.1"); len(c) != 0 {
+		t.Errorf("a pin that stays is not commented on: %q", c)
+	}
+}
+
+// AC 3: when this host has no key either, nothing is gained by moving it.
+func TestADispatchKeepsAPinOnAHostWithNoGristTestKeyWhenThisHostHasNoneEither(t *testing.T) {
+	dispatch, tracker := aNoKeyFactory(t)
+	dispatch.HasGristTestKey = func() bool { return false }
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != "desktop" {
+		t.Errorf("host = %q, want desktop: this host cannot take it either", got)
+	}
+}
+
+// AC 4: a dry run moves nothing.
+func TestADryRunRePathsNoStoryForWantOfAGristTestKey(t *testing.T) {
+	dispatch, tracker := aNoKeyFactory(t)
+	dispatch.DryRun = true
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != "desktop" {
+		t.Errorf("host = %q, a dry run writes nothing", got)
+	}
+}
+
+// A story that does not need the key, or whose host noted no pass for it, stays.
+func TestADispatchKeepsAPinWhoseHostNotedNoGristKeyPassForIt(t *testing.T) {
+	dispatch, tracker := aNoKeyFactory(t)
+	pinnedTo(tracker, "mw-gq6.2", "desktop", "files", "application/x.go")
+	pinnedTo(tracker, "mw-gq6.3", "desktop", "files", "grinds/examples/y.json")
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"mw-gq6.2", "mw-gq6.3"} {
+		if got := storyHost(t, tracker, id); got != "desktop" {
+			t.Errorf("%s: host = %q, want desktop: the desktop noted no key pass for it", id, got)
+		}
+	}
+}
