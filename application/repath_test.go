@@ -648,3 +648,70 @@ func TestADispatchKeepsAPinWhoseHostNotedNoGristKeyPassForIt(t *testing.T) {
 		}
 	}
 }
+
+// aNoRigFactory is the re-path factory with desktop no longer retired and the
+// desktop's note saying it passed mw-gq6.1 because the rig is not checked out
+// there (mw-gq6.1777). This host has the rig; the desktop has room.
+func aNoRigFactory(t *testing.T, extra ...string) (application.Dispatch, *apptest.FakeTracker) {
+	t.Helper()
+	dispatch, tracker := aRePathFactory(t)
+	dispatch.Retired = nil
+	dispatch.Memory = tracker
+	pinnedTo(tracker, "mw-gq6.1", "desktop", extra...)
+	note := application.FormatHostPassed([]application.HostPassed{{Story: "mw-gq6.1", Since: repathNow.Add(-time.Hour), Gate: "rig-not-checked-out", Why: "the rig is not checked out on desktop"}})
+	if err := tracker.SetNote(context.Background(), application.HostPassedKey("desktop"), note); err != nil {
+		t.Fatal(err)
+	}
+	return dispatch, tracker
+}
+
+// mw-gq6.1777 AC 1: a pin on a host that noted the rig is not checked out there
+// goes to host=auto when this host has the rig.
+func TestADispatchRePathsAStoryPinnedToAHostThatLacksTheRig(t *testing.T) {
+	dispatch, tracker := aNoRigFactory(t)
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != domain.HostAuto {
+		t.Errorf("host = %q, want auto", got)
+	}
+	comments := rePathedComments(tracker, "mw-gq6.1")
+	if len(comments) != 1 || !strings.Contains(comments[0], "desktop") || !strings.Contains(comments[0], "not checked out") {
+		t.Errorf("want one RE-PATHED: comment naming desktop and the rig not checked out, got %q", comments)
+	}
+}
+
+// A pin that says why it must stay stays.
+func TestADispatchKeepsAPinWithAWhyOnAHostThatLacksTheRig(t *testing.T) {
+	dispatch, tracker := aNoRigFactory(t, domain.HostWhyField, "the desktop's disk")
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != "desktop" {
+		t.Errorf("host = %q, want desktop kept by its why", got)
+	}
+}
+
+// When this host does not have the rig either, nothing is gained by moving it.
+func TestADispatchKeepsAPinOnAHostThatLacksTheRigWhenThisHostLacksItToo(t *testing.T) {
+	dispatch, tracker := aNoRigFactory(t)
+	dispatch.Rigs = map[string]string{}
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != "desktop" {
+		t.Errorf("host = %q, want desktop: this host cannot take it either", got)
+	}
+}
+
+// A dry run moves nothing.
+func TestADryRunRePathsNoStoryForWantOfTheRig(t *testing.T) {
+	dispatch, tracker := aNoRigFactory(t)
+	dispatch.DryRun = true
+	if _, err := dispatch.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyHost(t, tracker, "mw-gq6.1"); got != "desktop" {
+		t.Errorf("host = %q, a dry run writes nothing", got)
+	}
+}

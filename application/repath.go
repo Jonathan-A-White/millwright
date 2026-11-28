@@ -126,7 +126,8 @@ func (p places) anyToJudge() bool { return len(p.retired) > 0 || p.known }
 // longer holds, a host that has had no room for over d.RepathNoRoom while this
 // host has room and passes the gates a story passes here, or a host that noted
 // it passed the story for want of a grist test key it needs while this host
-// holds one (mw-gq6.1776). A pin that must
+// holds one (mw-gq6.1776), or one that noted the rig is not checked out there while
+// this host has it (mw-gq6.1777). A pin that must
 // stay (PinWhy) is never moved, nor a held story, nor a claimed one. A move is
 // a metadata write and a RE-PATHED: comment on the story, never a new bead.
 //
@@ -149,7 +150,8 @@ func (d Dispatch) repath(ctx context.Context, noRoom string, network *NetworkRea
 	}
 	full := d.hostsWithNoRoom(ctx, report)
 	noKey := d.hostsWithNoGristKey(ctx, report)
-	if !where.anyToJudge() && len(full) == 0 && len(noKey) == 0 {
+	noRig := d.hostsWithNoRig(ctx, report)
+	if !where.anyToJudge() && len(full) == 0 && len(noKey) == 0 && len(noRig) == 0 {
 		return
 	}
 	work, err := lister.WorkInHand(ctx)
@@ -174,6 +176,9 @@ func (d Dispatch) repath(ctx context.Context, noRoom string, network *NetworkRea
 		why := where.unusable(host)
 		if why == "" {
 			why = d.noGristKeyWhy(host, detail, path, noKey, noRoom, network, report)
+		}
+		if why == "" {
+			why = d.noRigWhy(host, detail, path, noRig, noRoom, network, report)
 		}
 		if why == "" {
 			n, isFull := full[host]

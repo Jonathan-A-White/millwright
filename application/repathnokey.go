@@ -19,13 +19,23 @@ const noGristKeyGate = "no-grist-key"
 // notes by prefix, and only a tick whose own host holds the key, reads any: a
 // move to host=auto is for a host that can take the story.
 func (d Dispatch) hostsWithNoGristKey(ctx context.Context, report *DispatchReport) map[string]map[string]bool {
+	if d.HasGristTestKey != nil && !d.HasGristTestKey() {
+		return nil
+	}
+	return d.hostsThatPassedAt(ctx, noGristKeyGate, "which hosts have no grist test key", report)
+}
+
+// hostsThatPassedAt reads every host's passed note (HostPassedKey) for the
+// stories it passed at gate: host to the set of story ids. what names the
+// question for the note a read that fails leaves.
+func (d Dispatch) hostsThatPassedAt(ctx context.Context, gate, what string, report *DispatchReport) map[string]map[string]bool {
 	notes, ok := d.Memory.(DamperNotes)
-	if !ok || (d.HasGristTestKey != nil && !d.HasGristTestKey()) {
+	if !ok {
 		return nil
 	}
 	kept, err := notes.NotesWithPrefix(ctx, "host.")
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("which hosts have no grist test key could not be read, so no story was re-pathed for it: %v", err))
+		report.Notes = append(report.Notes, fmt.Sprintf("%s could not be read, so no story was re-pathed for it: %v", what, err))
 		return nil
 	}
 	book := readBoxBook(ctx, d.CloudBook, d.CloudPlan)
@@ -39,7 +49,7 @@ func (d Dispatch) hostsWithNoGristKey(ctx context.Context, report *DispatchRepor
 			continue
 		}
 		for _, p := range ParseHostPassed(value) {
-			if p.Gate != noGristKeyGate {
+			if p.Gate != gate {
 				continue
 			}
 			if none == nil {
