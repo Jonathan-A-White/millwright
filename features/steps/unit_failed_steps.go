@@ -53,6 +53,7 @@ func InitializeUnitFailedScenario(ctx *godog.ScenarioContext) {
 	ctx.Then(`^the mail body does not say "([^"]*)"$`, c.bodyDoesNotSay)
 	ctx.Then(`^one failure of "([^"]*)" is recorded$`, func(unit string) error { return c.recorded(unit, true) })
 	ctx.Then(`^no failure of "([^"]*)" is recorded$`, func(unit string) error { return c.recorded(unit, false) })
+	ctx.Then(`^the failure of "([^"]*)" is recorded as mailed$`, c.recordedAsMailed)
 	ctx.Then(`^the recorded journal of "([^"]*)" says "([^"]*)"$`, c.recordedJournalSays)
 }
 
@@ -154,6 +155,17 @@ func (c *unitFailedContext) recorded(unit string, want bool) error {
 	}
 	if ok != want {
 		return fmt.Errorf("a failure of %s recorded = %v, want %v", unit, ok, want)
+	}
+	return nil
+}
+
+func (c *unitFailedContext) recordedAsMailed(unit string) error {
+	failure, ok, err := c.failures.Load(context.Background(), unit)
+	if err != nil {
+		return err
+	}
+	if !ok || failure.MailedAt.IsZero() {
+		return fmt.Errorf("the failure of %s is recorded as mailed = %v, want it kept with the mail's time", unit, ok && !failure.MailedAt.IsZero())
 	}
 	return nil
 }

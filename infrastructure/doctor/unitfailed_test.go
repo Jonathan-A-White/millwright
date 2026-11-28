@@ -110,3 +110,49 @@ func TestUnitFailureFilesKeepOneFailurePerUnit(t *testing.T) {
 		t.Error("the failure is still kept after Clear")
 	}
 }
+
+func TestUnitFailureFilesReadAFileWrittenBeforeTheMailedMarkAsNotMailed(t *testing.T) {
+	dir := t.TempDir()
+	old := "2026-11-28T21:04:48Z\nJun 01 mw-usage-read: failed\nsecond line"
+	if err := os.WriteFile(filepath.Join(dir, "mw-usage-read.service"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := doctor.UnitFailureFiles{Dir: dir}.Load(context.Background(), "mw-usage-read.service")
+	if err != nil || !ok {
+		t.Fatalf("got %+v, %v, %v", got, ok, err)
+	}
+	if !got.MailedAt.IsZero() {
+		t.Errorf("an old file reads as mailed at %v", got.MailedAt)
+	}
+	if got.Journal != "Jun 01 mw-usage-read: failed\nsecond line" {
+		t.Errorf("the journal is %q", got.Journal)
+	}
+}
+
+func TestUnitFailureFilesMailedMarkRoundTrips(t *testing.T) {
+	files := doctor.UnitFailureFiles{Dir: t.TempDir()}
+	ctx := context.Background()
+	failure := application.UnitFailure{
+		At:       time.Date(2026, 11, 28, 21, 4, 48, 0, time.UTC),
+		MailedAt: time.Date(2026, 11, 28, 21, 34, 28, 0, time.UTC),
+		Journal:  "a\nb",
+	}
+	if err := files.Save(ctx, "mw-usage-read.service", failure); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := files.Load(ctx, "mw-usage-read.service")
+	if err != nil || !ok {
+		t.Fatalf("got %+v, %v, %v", got, ok, err)
+	}
+	if !got.At.Equal(failure.At) || !got.MailedAt.Equal(failure.MailedAt) || got.Journal != "a\nb" {
+		t.Errorf("got %+v, want %+v", got, failure)
+	}
+	// An unmailed failure stays unmailed through a save and a load.
+	failure.MailedAt = time.Time{}
+	if err := files.Save(ctx, "mw-usage-read.service", failure); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := files.Load(ctx, "mw-usage-read.service"); !got.MailedAt.IsZero() {
+		t.Errorf("an unmailed failure loads as mailed at %v", got.MailedAt)
+	}
+}

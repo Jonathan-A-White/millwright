@@ -92,8 +92,9 @@ func orDefault(program, fallback string) string {
 }
 
 // UnitFailureFiles keeps each unit's first failure in a file of its own in Dir
-// named for the unit: the failure's time on the first line, the journal's
-// lines after it.
+// named for the unit: the failure's time on the first line, followed, once the
+// Mayor was mailed of it, by a space and the time of that mail; the journal's
+// lines after it. A file with no second time reads as not mailed.
 type UnitFailureFiles struct{ Dir string }
 
 // Load implements application.UnitFailures. A file that cannot be read as a
@@ -107,11 +108,21 @@ func (f UnitFailureFiles) Load(_ context.Context, unit string) (application.Unit
 		return application.UnitFailure{}, false, err
 	}
 	first, journal, _ := strings.Cut(string(data), "\n")
-	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(first))
+	times := strings.Fields(first)
+	if len(times) == 0 {
+		times = []string{""}
+	}
+	at, err := time.Parse(time.RFC3339Nano, times[0])
 	if err != nil {
 		return application.UnitFailure{}, false, fmt.Errorf("%s does not start with a time: %w", f.path(unit), err)
 	}
-	return application.UnitFailure{At: at, Journal: journal}, true, nil
+	var mailed time.Time
+	if len(times) > 1 {
+		if mailed, err = time.Parse(time.RFC3339Nano, times[1]); err != nil {
+			return application.UnitFailure{}, false, fmt.Errorf("%s has a mailed mark that is not a time: %w", f.path(unit), err)
+		}
+	}
+	return application.UnitFailure{At: at, MailedAt: mailed, Journal: journal}, true, nil
 }
 
 // Save implements application.UnitFailures.
@@ -119,7 +130,11 @@ func (f UnitFailureFiles) Save(_ context.Context, unit string, failure applicati
 	if err := os.MkdirAll(f.Dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(f.path(unit), []byte(failure.At.UTC().Format(time.RFC3339Nano)+"\n"+failure.Journal), 0o644)
+	head := failure.At.UTC().Format(time.RFC3339Nano)
+	if !failure.MailedAt.IsZero() {
+		head += " " + failure.MailedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return os.WriteFile(f.path(unit), []byte(head+"\n"+failure.Journal), 0o644)
 }
 
 // Clear implements application.UnitFailures.

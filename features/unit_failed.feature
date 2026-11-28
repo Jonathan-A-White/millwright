@@ -4,7 +4,8 @@ Feature: mw doctor unit-failed
   is clean on its next run, so the Mayor is told of the second failure in a row, not
   the first: the first is recorded, with the end of the unit's journal; a second with no
   clean run between them is mailed to the Mayor naming both, with the count and the
-  command that prints the unit's log, not the log; a clean run in between starts the count again. A unit no timer runs (a oneshot
+  command that prints the unit's log, not the log; a clean run in between starts the count again. After that mail a unit that goes on
+  failing with no clean run is not mailed again for 24 hours, and then once a day. A unit no timer runs (a oneshot
   started by hand) is mailed at its first failure.
 
   Scenario: A timer unit failing once is recorded and no mail is sent
@@ -24,7 +25,15 @@ Feature: mw doctor unit-failed
     And the mail body says "journalctl --user -u mw-dispatch.service -n 40 --no-pager"
     And the mail body does not say "first run: bd sync exited 1"
     And the mail body does not say "second run: bd sync exited 1"
-    And no failure of "mw-dispatch.service" is recorded
+    And the failure of "mw-dispatch.service" is recorded as mailed
+
+  Scenario: A timer unit that goes on failing is mailed once, not on every second failure
+    Given the unit "mw-dispatch.service" is run by a timer
+    And the unit "mw-dispatch.service" failed with the journal "first run: bd sync exited 1"
+    And the unit "mw-dispatch.service" failed with the journal "second run: bd sync exited 1"
+    When the unit "mw-dispatch.service" fails with the journal "third run: bd sync exited 1"
+    And the unit "mw-dispatch.service" fails with the journal "fourth run: bd sync exited 1"
+    Then one mail was sent to the Mayor
 
   Scenario: Fail, pass, fail sends no mail
     Given the unit "mw-dispatch.service" is run by a timer

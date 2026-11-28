@@ -15,9 +15,20 @@ const UnitFailedSeat = "doctor"
 // UnitFailure is the first of what may become two failures in a row of one unit:
 // when its mail was asked for, and the last lines of the unit's journal then.
 type UnitFailure struct {
-	At      time.Time
+	At time.Time
+
+	// MailedAt is when the Mayor was last mailed of this run of failures; zero
+	// when none was. A failure kept with it is a fault that lasts: no further
+	// failure mails until UnitFailedReminder has passed since, or a clean run
+	// has come between.
+	MailedAt time.Time
+
 	Journal string
 }
+
+// UnitFailedReminder is how long after its last mail a unit that still fails
+// with no clean run between is mailed again.
+const UnitFailedReminder = 24 * time.Hour
 
 // UnitSystem is what UnitFailed asks the init system about a unit. The adapter
 // is systemctl and journalctl (infrastructure/doctor/unitfailed.go); a fake
@@ -53,7 +64,9 @@ type UnitFailures interface {
 // once and is clean on its next run, so the first failure is only kept; a
 // second, with no clean run between, is mailed to the Mayor with the unit, the
 // count and the command that prints its journal (not the journal), and a clean
-// run in between starts the count again. A unit no
+// run in between starts the count again. After that mail the failure is kept
+// marked as mailed: a unit that goes on failing with no clean run is not mailed
+// again until UnitFailedReminder has passed since the last mail. A unit no
 // timer runs is mailed at once, as every failure was before.
 type UnitFailed struct {
 	Units    UnitSystem
@@ -115,14 +128,7 @@ func (u UnitFailed) Run(ctx context.Context, unit string) (UnitFailedOutcome, er
 			clean = false
 		}
 		if !clean {
-			// The mail names the unit, the count and the command that prints
-			// the log, and does not carry the log: it was most of the mail's size.
-			body := fmt.Sprintf("%s failed 2 times in a row on %s: at %s and at %s.\nThe log: %s",
-				unit, u.Host, first.At.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), JournalCommand(unit))
-			// A fault that lasts is mailed on every second failure, not on
-			// every one: the pair is spent by this mail.
-			u.forget(ctx, unit)
-			return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed twice in a row: %s on %s", unit, u.Host), body)
+			return u.stillFailing(ctx, unit, first, at)
 		}
 	}
 
@@ -132,6 +138,36 @@ func (u UnitFailed) Run(ctx context.Context, unit string) (UnitFailedOutcome, er
 	}
 	u.say("%s failed once; recorded, no mail until it fails again without a clean run between\n", unit)
 	return UnitFailureKept, nil
+}
+
+// stillFailing handles a failure that follows a kept one with no clean run
+// between. Not yet mailed: this is the second, and the Mayor is told. Mailed
+// already: the fault lasts, and the Mayor is told again only when
+// UnitFailedReminder has passed since the last mail; the first failure's time
+// stays, so a clean run since it is still what ends the run of failures.
+func (u UnitFailed) stillFailing(ctx context.Context, unit string, first UnitFailure, at time.Time) (UnitFailedOutcome, error) {
+	if !first.MailedAt.IsZero() && at.Sub(first.MailedAt) < UnitFailedReminder {
+		u.say("%s failed again; the Mayor was mailed at %s, no mail until %s or a clean run\n",
+			unit, first.MailedAt.UTC().Format(time.RFC3339), first.MailedAt.Add(UnitFailedReminder).UTC().Format(time.RFC3339))
+		return UnitFailureKept, nil
+	}
+	// The mail names the unit, the count and the command that prints the log,
+	// and does not carry the log: it was most of the mail's size.
+	subject := fmt.Sprintf("unit failed twice in a row: %s on %s", unit, u.Host)
+	body := fmt.Sprintf("%s failed 2 times in a row on %s: at %s and at %s.\nThe log: %s",
+		unit, u.Host, first.At.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), JournalCommand(unit))
+	if !first.MailedAt.IsZero() {
+		subject = fmt.Sprintf("unit still failing: %s on %s", unit, u.Host)
+		body = fmt.Sprintf("%s has failed with no clean run since %s on %s; the last mail of it was at %s, this one at %s.\nThe log: %s",
+			unit, first.At.UTC().Format(time.RFC3339), u.Host, first.MailedAt.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), JournalCommand(unit))
+	}
+	// A fault that lasts is mailed once, then once a day: the failure is kept,
+	// marked as mailed, in place of forgotten.
+	first.MailedAt = at
+	if err := u.Failures.Save(ctx, unit, first); err != nil {
+		u.say("%s: cannot keep the mark that the Mayor was mailed (%v)\n", unit, err)
+	}
+	return UnitFailureMailed, u.mail(ctx, unit, subject, body)
 }
 
 // UnitFailedLogLines is how many lines of a unit's journal the command of
