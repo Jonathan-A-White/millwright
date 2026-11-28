@@ -25,6 +25,16 @@ func IdleSpellKey(host string) string { return "host." + host + ".idle_spell" }
 
 const idleSpellTold = " told"
 
+// IdleMailedKey is the note a host's dispatch keeps of the last idle-host mail:
+// its time, RFC 3339, a space, and the counts it told. It outlives the spell, so
+// a spell cut by one pass with no room and begun again with the same counts is
+// not mailed again until IdleHostReminder has passed (mw-gq6.1779).
+func IdleMailedKey(host string) string { return "host." + host + ".idle_mailed" }
+
+// IdleHostReminder is how long after an idle-host mail the same counts are told
+// again, for a new spell.
+const IdleHostReminder = 24 * time.Hour
+
 // waitingOnHimGates are the gates that pass a ready story over until the
 // Mayor or the Governor does something: no session of this host can start it.
 var waitingOnHimGates = []string{"hitl", "needs-files-key", "handed-back", "attempts-exhausted", "no-sweep", "tester-no-landed-story"}
@@ -41,6 +51,12 @@ type idleCounts struct {
 	// thawable are the held stories past their reason: StuckReport.PastReasonCount,
 	// the number mw stuck prints as 'past their reason'.
 	thawable int
+}
+
+// state is the counts without the time idle: what two mails must differ in to
+// be two news.
+func (c idleCounts) state() string {
+	return fmt.Sprintf("%d|%s|%d|%d", c.files, strings.Join(c.holders, ";"), c.onHim, c.thawable)
 }
 
 func (c idleCounts) none() bool { return c.files+c.onHim+c.thawable == 0 }
@@ -108,7 +124,7 @@ func (c idleCounts) line(host string, idle time.Duration) string {
 }
 
 // tellIdleHost mails the Mayor one line of counts when this host has had room for
-// IdleHostAfter and nothing to start, once for the spell. Room is the room the
+// IdleHostAfter and nothing to start, once for the spell, and not again for the same counts within IdleHostReminder (a spell cut by one pass with no room is a new spell). Room is the room the
 // pass read (noRoom is empty, and the cap leaves a free place): the same words
 // the no-room and cap gates use. A pass that started a story or failed to, one
 // that finds a harness hold or a give-way, or one with no room ends the spell. A
@@ -151,6 +167,12 @@ func (d Dispatch) tellIdleHost(ctx context.Context, held filesHeldPass, noRoom s
 	if counts.none() {
 		return
 	}
+	if d.toldAlready(ctx, counts, report) {
+		if err := d.Memory.SetNote(ctx, key, since.UTC().Format(time.RFC3339)+idleSpellTold); err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("this host's idle spell could not be marked as told: %v", err))
+		}
+		return
+	}
 	idle := d.now().Sub(since)
 	if _, err := d.Mailbox.Send(ctx, NewMessage{
 		From:    SeatIdentity(MwSeat, d.Host),
@@ -164,4 +186,28 @@ func (d Dispatch) tellIdleHost(ctx context.Context, held filesHeldPass, noRoom s
 	if err := d.Memory.SetNote(ctx, key, since.UTC().Format(time.RFC3339)+idleSpellTold); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the idle-host mail was sent, but that could not be remembered: %v", err))
 	}
+	if err := d.Memory.SetNote(ctx, IdleMailedKey(d.Host), d.now().UTC().Format(time.RFC3339)+" "+counts.state()); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the idle-host mail was sent, but its counts could not be remembered: %v", err))
+	}
+}
+
+// toldAlready is whether the last idle-host mail told these counts less than
+// IdleHostReminder ago: an earlier spell's mail, which a spell cut by one pass
+// with no room has outlived. A note that cannot be read or understood tells
+// nothing, and the mail is sent.
+func (d Dispatch) toldAlready(ctx context.Context, counts idleCounts, report *DispatchReport) bool {
+	kept, err := d.Memory.Note(ctx, IdleMailedKey(d.Host))
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the last idle-host mail could not be read: %v", err))
+		return false
+	}
+	stamp, state, ok := strings.Cut(kept, " ")
+	if !ok || state != counts.state() {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		return false
+	}
+	return d.now().Sub(at) < IdleHostReminder
 }

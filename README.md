@@ -1192,7 +1192,7 @@ him (`hitl`, `needs-files-key`, `handed-back`, `attempts-exhausted`, `no-sweep`,
 reason: the number `mw stuck` prints as "past their reason", whose newest
 `HELD:` comment names only closed beads). It is sent once for an idle spell, kept in the note
 `host.<host>.idle_spell`; the spell ends when a story starts or the host has no
-room. `thawable = false` in a `[stuck]` table of the config file turns the mail off
+room; the same counts are not mailed again within a day (`host.<host>.idle_mailed`), so a spell cut by one pass with no room is not told twice. `thawable = false` in a `[stuck]` table of the config file turns the mail off
 (it is on when the key is missing). See `application/idlehostmail.go`.
 See the files scenarios of `features/dispatch.feature`.
 

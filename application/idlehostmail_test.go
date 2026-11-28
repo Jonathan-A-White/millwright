@@ -147,6 +147,42 @@ func TestDispatchIdleHostMailCountsRoomTheWayDispatchDoes(t *testing.T) {
 	}
 }
 
+func TestDispatchIdleHostMailIsNotRepeatedForASpellCutByOneNoRoomPass(t *testing.T) {
+	dispatch, _, mailbox, tick := anIdleHost(t, true)
+	busy := &apptest.FakeHostLoad{Reading: application.LoadReading{Load: 40, Cores: 4}}
+	calm := &apptest.FakeHostLoad{Reading: application.LoadReading{Load: 0.1, Cores: 4}}
+	dispatch.Room = application.RoomLimits{LoadPerCore: 2}
+	dispatch.Load = calm
+
+	tick(1 * time.Minute)
+	tick(16 * time.Minute)
+	if inbox := mayorMail(t, mailbox); len(inbox) != 1 {
+		t.Fatalf("the first spell mailed the Mayor %d times, want once: %+v", len(inbox), inbox)
+	}
+
+	// One pass with no room ends the spell; room again begins another with
+	// the same counts. Told already, the Mayor is not mailed again for it.
+	dispatch.Load = busy
+	tick(20 * time.Minute)
+	dispatch.Load = calm
+	tick(21 * time.Minute)
+	tick(40 * time.Minute)
+	tick(60 * time.Minute)
+	if inbox := mayorMail(t, mailbox); len(inbox) != 1 {
+		t.Fatalf("a spell cut by one no-room pass, begun again with the same counts, mailed the Mayor %d times in all, want once: %+v", len(inbox), inbox)
+	}
+
+	// A day after the mail the same state is told again.
+	dispatch.Load = busy
+	tick(25 * time.Hour)
+	dispatch.Load = calm
+	tick(25*time.Hour + 1*time.Minute)
+	tick(25*time.Hour + 17*time.Minute)
+	if inbox := mayorMail(t, mailbox); len(inbox) != 2 {
+		t.Fatalf("a day on, the same state mailed the Mayor %d times in all, want 2: %+v", len(inbox), inbox)
+	}
+}
+
 func TestDispatchIdleHostMailSaysNothingForAHostWithNothingToCount(t *testing.T) {
 	_, tracker, mailbox, tick := anIdleHost(t, true)
 	mustDo(t, tracker.SetLabels("mw-gq6.3"))
