@@ -71,7 +71,7 @@ func TestParseAfterReadsIdsAndNone(t *testing.T) {
 func TestPathSetAndFileHelpNameTheVerifyAfterLandingLine(t *testing.T) {
 	for _, args := range [][]string{{"path", "set", "--help"}, {"file", "--help"}} {
 		help := helpOf(t, args...)
-		for _, want := range []string{"from his use", "VERIFY AFTER", "LANDING"} {
+		for _, want := range []string{"from his use", "VERIFY AFTER", "LANDING", "vitest run", ".steps.tsx"} {
 			if !strings.Contains(help, want) {
 				t.Errorf("mw %s: expected the help to say %q, got:\n%s", strings.Join(args, " "), want, help)
 			}

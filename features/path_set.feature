@@ -344,3 +344,21 @@ Feature: Setting and showing a story's path
     When the path of "S" is set from "A" after "nope"
     Then setting the path is refused, saying: nope
     And nothing was written
+
+  # mw-gq6.1775: vitest's include matches test files, never a .feature file, so
+  # `vitest run` on one runs 0 tests. The set warns, naming the steps file, and
+  # still writes the keys.
+
+  Scenario: A criterion that runs vitest on a .feature file warns, naming the steps file
+    Given the path-set story "B" has the acceptance "1. it builds. 2. `npx vitest run features/reader.feature` passes"
+    When the path of "B" is set from "A"
+    Then setting the path succeeds
+    And the story "B" has the path key "host" as "laptop"
+    And the path-set warned, saying: features/steps/reader.steps.tsx
+    And the path-set warned, saying: criterion 2
+
+  Scenario: A criterion that runs vitest on a steps file or a test file draws no warning
+    Given the path-set story "B" has the acceptance "1. `npx vitest run features/steps/reader.steps.tsx` passes. 2. `npx vitest run tests/unit/x.test.ts` passes"
+    When the path of "B" is set from "A"
+    Then setting the path succeeds
+    And the path-set did not warn

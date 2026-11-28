@@ -78,6 +78,7 @@ func InitializePathSetScenario(ctx *godog.ScenarioContext) {
 	ctx.Given(`^the path-set story "([^"]*)" is open with no metadata$`, c.aStoryIsOpenWithNoMetadata)
 	ctx.Given(`^the path-set story "([^"]*)" is in progress$`, c.aStoryIsInProgress)
 	ctx.Given(`^the path-set story "([^"]*)" is closed$`, c.aStoryIsClosed)
+	ctx.Given(`^the path-set story "([^"]*)" has the acceptance "([^"]*)"$`, c.aStoryHasTheAcceptance)
 	ctx.Given(`^the path-set config names the rig "([^"]*)" as installing dependencies$`, c.theConfigNamesTheRigAsHeavy)
 	ctx.Then(`^the path-set warned, saying: (.+)$`, c.theSetWarnedSaying)
 	ctx.Then(`^the path-set did not warn$`, c.theSetDidNotWarn)
@@ -130,6 +131,10 @@ func (c *pathSetContext) aStoryIsOpenWithTheMetadata(id string, table *godog.Tab
 		fields[row.Cells[0].Value] = row.Cells[1].Value
 	}
 	return c.tracker.SetStoryMetadata(context.Background(), id, fields)
+}
+
+func (c *pathSetContext) aStoryHasTheAcceptance(id, acceptance string) error {
+	return c.tracker.SetAcceptance(id, acceptance)
 }
 
 func (c *pathSetContext) aStoryIsInProgress(id string) error {

@@ -63,6 +63,8 @@ func newPathSetCmd() *cobra.Command {
 			"An acceptance criterion that says it is the landing check 'from his use' or 'not the Builder's' gets a WARN on\n" +
 			"stderr: a Builder is held to every line of the acceptance and cannot run it; put it on a VERIFY AFTER\n" +
 			"LANDING line of the description (mw-gq6.1567). Nothing is refused.\n\n" +
+			"An acceptance criterion that runs 'vitest run' on a .feature file gets a WARN on stderr naming the steps file\n" +
+			"(features/steps/<x>.steps.tsx) to run instead: vitest runs 0 tests on a .feature file (mw-gq6.1775). Nothing is refused.\n\n" +
 			"An acceptance criterion that names a live URL of a served rig, or says it is judged after the fix lands, gets a\n" +
 			"WARN on stderr, and on --after a release (on a release_on_path rig) is refused for it: the story stays held with one\n" +
 			"'held:' line naming the criterion, since no Builder can meet it before landing. Move it to a 'Verify strings:' line\n" +

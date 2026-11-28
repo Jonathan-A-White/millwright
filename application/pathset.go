@@ -634,9 +634,11 @@ var (
 // lands, after landing or once it is live: a Builder cannot run that before
 // landing, and it is the Mayor's after-landing check (Verify strings, mw verify).
 // A criterion that names a test or a fixture is not warned of. A warning only.
-// notRunnableWarning adds to it what landingCheckWarning says (mw-gq6.1567).
+// notRunnableWarning adds to it what landingCheckWarning says (mw-gq6.1567) and
+// what vitestFeatureWarning says (mw-gq6.1775).
 func (s PathSet) notRunnableWarning(ctx context.Context, id, rig, acceptance string) string {
-	lines := []string{s.liveURLWarning(ctx, id, rig, acceptance), landingCheckWarning(id, acceptance)}
+	lines := []string{s.liveURLWarning(ctx, id, rig, acceptance), landingCheckWarning(id, acceptance), vitestFeatureWarning(id, acceptance)}
+	lines = slices.DeleteFunc(lines, func(l string) bool { return l == "" })
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 

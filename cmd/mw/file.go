@@ -69,6 +69,8 @@ func newFileCmd() *cobra.Command {
 			"A story whose acceptance has a criterion that says it is the landing check 'from his use' or 'not the Builder's'\n" +
 			"is warned of on stderr, as mw path set warns: a Builder is held to every acceptance line, so that check\n" +
 			"belongs on a VERIFY AFTER LANDING line of the description (mw-gq6.1567). Never a refusal.\n\n" +
+			"A criterion that runs 'vitest run' on a .feature file is warned of too, naming the steps file\n" +
+			"(features/steps/<x>.steps.tsx) to run instead, since vitest runs 0 tests on a .feature file (mw-gq6.1775).\n\n" +
 			"--check runs every one of these checks and files nothing: it prints every refusal across\n" +
 			"every story of the plan at once, exits non-zero if there is any, and otherwise prints\n" +
 			"the priority each story would be filed at (P0 to P4) and 'ok: <n> stories would be filed'.\n" +
