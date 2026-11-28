@@ -51,6 +51,10 @@ func goTestRunCriteria(acceptance string) []noTestsCriterion {
 		}
 		listing := slices.Clone(words)
 		listing[run] = "-list"
+		// -run splits its pattern at a slash, the first part for the test and the
+		// rest for its subtests; -list does not, and lists none for a pattern with
+		// one, so a test is listed by the part before it.
+		listing[run+1], _, _ = strings.Cut(words[run+1], "/")
 		criterion := noTestsCriterion{command: strings.Join(words, " "), list: strings.Join(listing, " "), pattern: words[run+1]}
 		if !slices.Contains(found, criterion) {
 			found = append(found, criterion)

@@ -112,3 +112,14 @@ func TestCheckNamesEachAcceptanceWhoseGoTestPatternMatchesNoTestAtCloseOutNoTest
 		}
 	}
 }
+
+func TestCheckListsATestByTheFirstPartOfAPatternWithASlashAtCloseOutNoTestsToRun(t *testing.T) {
+	report, out, parts := aCheckOfAcceptance(t, "1. go test ./features -run TestFeatures/idle_host passes", "TestFeatures")
+
+	if len(report.Refusals) != 0 {
+		t.Fatalf("expected no refusal, got %+v\n%s", report.Refusals, out)
+	}
+	if len(parts.ran) != 1 || parts.ran[0] != "go test ./features -list TestFeatures" {
+		t.Errorf("expected the test listed by its own name, got %v", parts.ran)
+	}
+}
