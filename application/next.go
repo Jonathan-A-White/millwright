@@ -2209,6 +2209,13 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 		return found
 	}
 
+	// What the story's own acceptance would run: a go test -run pattern that
+	// picks no test passes with '[no tests to run]' and proves nothing, so it is
+	// refused while the branch is still the session's to amend (mw-gq6.1780).
+	if refusal, refused := n.noTestsToRunRefusal(ctx, c, report); refused && refuse(refusal.Reason, refusal.Why, refusal.Said) {
+		return found
+	}
+
 	// A batch landing trusts mw check's own run at this very commit, and does
 	// not run the rig's tests, or the changed specs after them, a second time:
 	// the batch's gate runs them again on the merged result (plans/0117, Q2).
