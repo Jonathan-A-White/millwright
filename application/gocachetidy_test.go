@@ -44,3 +44,39 @@ func TestGoCacheSizeCheckIsOkAtThirtyGB(t *testing.T) {
 		t.Errorf("30 GB is not over 30 GB: %v %q", verdict, why)
 	}
 }
+
+// mw-gq6.1783: an episode whose cap was spent on cures that freed nothing must
+// still cure when an entry has aged past GoCacheTidyAge.
+func TestGoCacheSizeCheckCuresWhatHasAgedAfterAnEpisodeSpentOnCuresThatFreedNothing(t *testing.T) {
+	now := time.Date(2026, 11, 30, 1, 47, 0, 0, time.UTC)
+	disk := &fakeGoCache{entries: []GoCacheEntry{
+		{Path: "ab/old-a", Size: 1_000_000_000, Used: now.Add(-48 * time.Hour)},
+		{Path: "cd/new-a", Size: 30_000_000_000, Used: now.Add(-time.Hour)},
+	}}
+	check := &GoCacheSizeCheck{Host: "cloud2", Dir: "/c", Disk: disk, Now: func() time.Time { return now }}
+	state := &tmpTestState{ep: DoctorEpisode{
+		FirstFaulty: now.Add(-5 * time.Hour),
+		Cures:       3,
+		LastCure:    now.Add(-2 * time.Hour),
+	}}
+	d := Doctor{Checks: DoctorChecks{check}, State: state, Log: &tmpTestLog{}, Now: func() time.Time { return now }}
+	report, _ := d.Run(context.Background(), "", false) // a check left faulty is an error, not a failure here
+	if len(disk.removed) != 1 || disk.removed[0] != "ab/old-a" {
+		t.Fatalf("the doctor removed %v, want the aged entry (report %+v)", disk.removed, report)
+	}
+}
+
+// With nothing older than GoCacheTidyAge, an episode with its cures spent stays damped.
+func TestGoCacheSizeCheckKeepsTheCapWhenNothingHasAged(t *testing.T) {
+	now := time.Date(2026, 11, 30, 1, 47, 0, 0, time.UTC)
+	disk := &fakeGoCache{entries: []GoCacheEntry{
+		{Path: "cd/new-a", Size: 31_000_000_000, Used: now.Add(-time.Hour)},
+	}}
+	check := &GoCacheSizeCheck{Host: "cloud2", Dir: "/c", Disk: disk, Now: func() time.Time { return now }}
+	state := &tmpTestState{ep: DoctorEpisode{FirstFaulty: now.Add(-5 * time.Hour), Cures: 3, LastCure: now.Add(-2 * time.Hour)}}
+	d := Doctor{Checks: DoctorChecks{check}, State: state, Log: &tmpTestLog{}, Now: func() time.Time { return now }}
+	_, _ = d.Run(context.Background(), "", false)
+	if len(disk.removed) != 0 {
+		t.Errorf("removed %v, want none", disk.removed)
+	}
+}

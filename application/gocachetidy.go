@@ -123,6 +123,7 @@ type GoCacheSizeCheck struct {
 
 	cured      int
 	curedBytes int64
+	freeable   int64 // what the last Probe found the tidy would free now
 }
 
 var _ DoctorCheck = (*GoCacheSizeCheck)(nil)
@@ -146,10 +147,19 @@ func (c *GoCacheSizeCheck) Probe(ctx context.Context) (Verdict, string) {
 	if err != nil {
 		return DoctorCannotTell, err.Error()
 	}
-	var total int64
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	cutoff := now().Add(-GoCacheTidyAge)
+	var total, freeable int64
 	for _, e := range entries {
 		total += e.Size
+		if e.Used.Before(cutoff) {
+			freeable += e.Size
+		}
 	}
+	c.freeable = freeable
 	if total > c.warn() {
 		return DoctorFaulty, fmt.Sprintf("%s: the Go build cache %s is %.1f GB, over %.0f GB; the cure deletes what has not been used for %s (mw host tidy go-cache)",
 			c.Host, c.Dir, float64(total)/1e9, float64(c.warn())/1e9, GoCacheTidyAge)
@@ -164,8 +174,16 @@ func (c *GoCacheSizeCheck) Cure(ctx context.Context) error {
 	return err
 }
 
-// Damper implements DoctorCheck: an hour between cures, three to an episode.
-func (c *GoCacheSizeCheck) Damper() (time.Duration, int) { return time.Hour, 3 }
+// Damper implements DoctorCheck: an hour between cures, three to an episode;
+// but none, an hour apart and uncapped, while the tidy would free something now,
+// so cures an earlier episode spent on freeing nothing do not stop one that
+// frees what has since aged (mw-gq6.1783).
+func (c *GoCacheSizeCheck) Damper() (time.Duration, int) {
+	if c.freeable > 0 {
+		return time.Hour, 0
+	}
+	return time.Hour, 3
+}
 
 // CureEndedEpisode implements DoctorCureEndsEpisode: a cure that freed files
 // ended the fault; Builders regrow the cache, and that is a new fault.
