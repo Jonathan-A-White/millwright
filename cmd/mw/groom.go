@@ -35,8 +35,8 @@ func newGroomCmd() *cobra.Command {
 			"  - auto-found beads (found-at-close, a Tester's, [taste]) held 21 days or more: ice candidates, never\n" +
 			"    one labelled his-report or his-priority, nor one a feature waits on\n" +
 			"  - paced lists (plans/*/release-order*.txt) of the rig with nothing open or running\n" +
-			"  - fold groups of 3 or more, as mw fold, with found-at-close beads grouped by the directory of their\n" +
-			"    files key (dir:<directory>) and [taste] ones by screen\n\n" +
+			"  - fold groups of 3 or more, as mw fold groups them (class, screen or dir:<directory>), with\n" +
+			"    found-at-close and [taste] beads counted as bugs too\n\n" +
 			"--json prints the same as eight keys: features, fix_budget, epics, held_no_reason, blocked_features,\n" +
 			"ice_candidates, paced_lists, fold_groups. It runs no model and writes nothing.",
 		Args: cobra.ExactArgs(1),

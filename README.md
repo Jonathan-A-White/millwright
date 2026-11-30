@@ -449,7 +449,8 @@ carries the first three per host. It only reads.
 
 `mw fold <rig> [--min N]` lists the rig's open and held bugs for the Mayor's weekly fold pass: grouped under
 their `class:<slug>` label (`mw tester file --class`), else under the screen their title names (the words before
-the first `:` after the app name, as in `Lampas Review:`), the largest group first, only groups of `--min`
+the first `:` after the app name, as in `Lampas Review:`) or the directory of their `files` key (`dir:<directory>`),
+whichever group is larger, the largest group first, only groups of `--min`
 (default 3) or more, each bug with its id and title. A bug a session is working is shown and marked `in progress:
 do not fold`; iced bugs and a story that is itself a fold (its title says `<screen> fold:` after the app) are left out. It runs no model and writes nothing. The fold rule: a folded bug's check
 is copied into the fold's acceptance criteria and the bug is closed as superseded by the fold (mw-gq6.588).
@@ -462,8 +463,8 @@ only unfinished children are demos; every held bead with live beads behind it an
 the open features whose root blocker is a bug, with the bug; auto-found beads (found-at-close, a Tester's, `[taste]`)
 held 21 days or more, the ice candidates, never one labelled `his-report` or `his-priority` or one a feature waits on;
 the paced lists (`plans/*/release-order*.txt`) of the rig with nothing open or running; and the fold groups of 3 or
-more, as `mw fold` makes them but with found-at-close beads grouped by the directory of their `files` key
-(`dir:<directory>`) and `[taste]` ones by screen. `--json` prints the same as eight keys (`features`, `fix_budget`,
+more, as `mw fold` makes them (one grouping: class, screen or `dir:<directory>`), but counting found-at-close beads and
+`[taste]` ones as bugs too. `--json` prints the same as eight keys (`features`, `fix_budget`,
 `epics`, `held_no_reason`, `blocked_features`, `ice_candidates`, `paced_lists`, `fold_groups`). It runs no model and
 writes nothing; `mw fold` keeps its groups as they were (mw-6ww.119.10.7).
 

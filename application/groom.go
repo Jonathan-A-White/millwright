@@ -515,23 +515,6 @@ func foldsWhenWide(d StoryDetail) bool {
 	return hasLabel(d.Labels, LabelFoundAtClose) || StoryKind(d) == KindTaste
 }
 
-// groomFoldKey is the key the groom groups a bug by: its class:<slug> label, else
-// for a found-at-close bead the directory of its files key, else the screen its
-// title names, else empty.
-func groomFoldKey(d StoryDetail, rig string) string {
-	for _, label := range d.Labels {
-		if strings.HasPrefix(label, ClassLabelPrefix) && strings.TrimSpace(strings.TrimPrefix(label, ClassLabelPrefix)) != "" {
-			return label
-		}
-	}
-	if hasLabel(d.Labels, LabelFoundAtClose) {
-		if dir := filesDir(d.Merged().Files); dir != "" {
-			return groomDirPrefix + dir
-		}
-	}
-	return foldKey(d, rig)
-}
-
 const groomDirPrefix = "dir:"
 
 // filesDir is the directory of the first path or glob of a files key: 'application'

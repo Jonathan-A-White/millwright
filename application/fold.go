@@ -19,7 +19,7 @@ const FoldRule = "Fold rule: a folded bug's check is copied into the fold's acce
 
 // Fold is `mw fold <rig>`: a rig's open and held bugs grouped by the error class
 // they carry (the class:<slug> label) or, with none, by the screen their title
-// names, the groups of Min or more first. A bug that already waits on a fold
+// names or the directory of their files key, the groups of Min or more first. A bug that already waits on a fold
 // story is folded and left out. It runs no model and writes nothing;
 // it is the list the Mayor's weekly fold pass starts from (mw-gq6.588).
 type Fold struct {
@@ -40,7 +40,7 @@ type FoldBug struct {
 
 // FoldGroup is the bugs that share one key.
 type FoldGroup struct {
-	// Key is class:<slug> or screen:<name>.
+	// Key is class:<slug>, screen:<name> or dir:<directory>.
 	Key  string    `json:"key"`
 	Bugs []FoldBug `json:"bugs"`
 }
@@ -74,9 +74,15 @@ func (f Fold) Run(ctx context.Context) (FoldReport, error) {
 	return report, nil
 }
 
-// foldGroups is the bugs of rig among stories grouped by foldKey (wide: by
-// groomFoldKey, with found-at-close beads and [taste] ones counted as bugs),
-// the groups of minSize or more, largest first, and how many bugs it counted.
+// foldCandidate is a bug and the keys it could be grouped by, best first.
+type foldCandidate struct {
+	bug  FoldBug
+	keys []string
+}
+
+// foldGroups is the one grouping of mw fold and mw groom's FOLD list: the bugs
+// of rig among stories grouped by class, screen or files directory (see
+// foldKeys; wide counts found-at-close beads and [taste] ones as bugs too), the groups of minSize or more, largest first, and how many bugs it counted.
 // A bug that already waits on a fold story is folded and left out.
 func foldGroups(stories []StoryDetail, rig string, minSize int, wide bool) (int, []FoldGroup) {
 	bugs := 0
@@ -87,8 +93,7 @@ func foldGroups(stories []StoryDetail, rig string, minSize int, wide bool) (int,
 			openFolds[d.Story.ID] = true
 		}
 	}
-	byKey := map[string]*FoldGroup{}
-	var order []string
+	var kept []foldCandidate
 	for _, d := range stories {
 		status := strings.ToLower(strings.TrimSpace(d.Status))
 		if d.IsEpic || IsTesterStory(d) || d.Iced() || d.Merged().Rig != rig || (status != StatusOpen && status != StatusInProgress && status != StatusHeld) {
@@ -101,9 +106,26 @@ func foldGroups(stories []StoryDetail, rig string, minSize int, wide bool) (int,
 			continue
 		}
 		bugs++
-		key := foldKey(d, rig)
-		if wide {
-			key = groomFoldKey(d, rig)
+		kept = append(kept, foldCandidate{bug: FoldBug{ID: d.Story.ID, Title: d.Story.Title, InProgress: status == StatusInProgress}, keys: foldKeys(d, rig)})
+	}
+	// A bug's class:<slug> label is its group. With none it goes to the larger of
+	// the screen group and the directory group it could join (the screen on a tie).
+	size := map[string]int{}
+	for _, c := range kept {
+		if len(c.keys) > 1 {
+			for _, k := range c.keys {
+				size[strings.ToLower(k)]++
+			}
+		}
+	}
+	byKey := map[string]*FoldGroup{}
+	var order []string
+	for _, c := range kept {
+		key := ""
+		for _, k := range c.keys {
+			if key == "" || size[strings.ToLower(k)] > size[strings.ToLower(key)] {
+				key = k
+			}
 		}
 		if key == "" {
 			continue
@@ -113,7 +135,7 @@ func foldGroups(stories []StoryDetail, rig string, minSize int, wide bool) (int,
 			byKey[slot] = &FoldGroup{Key: key}
 			order = append(order, slot)
 		}
-		byKey[slot].Bugs = append(byKey[slot].Bugs, FoldBug{ID: d.Story.ID, Title: d.Story.Title, InProgress: status == StatusInProgress})
+		byKey[slot].Bugs = append(byKey[slot].Bugs, c.bug)
 	}
 	for _, slot := range order {
 		if group := byKey[slot]; len(group.Bugs) >= minSize {
@@ -176,18 +198,23 @@ func isFoldTitle(title, rig string) bool {
 	return screen == "fold" || strings.HasSuffix(screen, " fold")
 }
 
-// foldKey is the key a bug is grouped by: its class:<slug> label, else the
-// screen its title names, else empty.
-func foldKey(d StoryDetail, rig string) string {
+// foldKeys are the keys a bug can be grouped by: its class:<slug> label alone
+// when it has one, else the screen its title names (screen:<name>) and the
+// directory of its files key (dir:<directory>), whichever it has.
+func foldKeys(d StoryDetail, rig string) []string {
 	for _, label := range d.Labels {
 		if strings.HasPrefix(label, ClassLabelPrefix) && strings.TrimSpace(strings.TrimPrefix(label, ClassLabelPrefix)) != "" {
-			return label
+			return []string{label}
 		}
 	}
+	var keys []string
 	if screen := titleScreen(d.Story.Title, rig); screen != "" {
-		return foldScreenPrefix + screen
+		keys = append(keys, foldScreenPrefix+screen)
 	}
-	return ""
+	if dir := filesDir(d.Merged().Files); dir != "" {
+		keys = append(keys, groomDirPrefix+dir)
+	}
+	return keys
 }
 
 // titleScreen is the screen a bug's title names: the words before the first
