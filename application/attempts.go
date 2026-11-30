@@ -103,7 +103,11 @@ func (d Dispatch) maxAttempts() int {
 // the story used up its attempts, that mark cleared, because it is being tried
 // again. A cause mw cause named for this attempt or a later one belongs to an
 // earlier session numbered the same, before the count was lowered or reset by
-// hand, so it is cleared too: a new attempt has no cause yet (mw-gq6.450).
+// hand, so it is cleared too: a new attempt has no cause yet (mw-gq6.450). The
+// story's own cause, when the close-out inferred it from the kind of the last
+// refusal (InferredCausePrefix), is the earlier attempt's alone and is cleared
+// as well, or a later refusal of a kind left for a hand mw cause would read as
+// named (mw-gq6.1787); one a hand named stays.
 func attemptFields(detail StoryDetail, attempt int, at time.Time) map[string]string {
 	fields := map[string]string{AttemptsField: strconv.Itoa(attempt)}
 	if !at.IsZero() {
@@ -111,6 +115,9 @@ func attemptFields(detail StoryDetail, attempt int, at time.Time) map[string]str
 	}
 	if detail.Exhausted {
 		fields[AttemptsExhaustedField] = ""
+	}
+	if detail.Cause != "" && strings.HasPrefix(detail.CauseWhy, InferredCausePrefix) {
+		fields[CauseField], fields[CauseWhyField] = "", ""
 	}
 	kept, stale := map[int]string{}, false
 	for named, class := range detail.AttemptCauses {
