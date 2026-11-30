@@ -22,7 +22,7 @@ var BoostTableNames = []string{"tests", "changed_specs", "named_tests"}
 const BoostPartsPrefix = "test_parts."
 
 // BoostTablesHeader opens the vault's hosts/boost-config.toml.
-const BoostTablesHeader = `# The [tests], [changed_specs], [named_tests], [test_parts.<rig>] and [session] tables a Boost copies (contrib/boost-bootstrap.sh step 9).
+const BoostTablesHeader = `# The [tests], [changed_specs], [named_tests], [test_parts.<rig>], [session] tables and the millwright after-landing line a Boost copies (contrib/boost-bootstrap.sh step 9).
 # Written by mw config export-boost from the home's ~/.config/mw/config.toml: change a line
 # there and run it again, never here. mw doctor's boost-config check says when they differ.
 `
@@ -41,7 +41,19 @@ type BoostTables struct {
 	Parts          map[string][]BoostPart
 	SessionDeny    []string
 	HasSessionDeny bool
+	// AfterLandingMillwright is the home's [after_landing] millwright line, whole
+	// ("" when it has none): the one rig whose line every Boost runs, and the
+	// line after-landing-agrees compares across hosts (mw-gq6.1790). No other
+	// rig's line is copied: a deploy names the home's own hosts and keys.
+	AfterLandingMillwright string
 }
+
+// AfterLandingTable and AfterLandingMillwrightKey name the table and key of
+// the line a Boost copies.
+const (
+	AfterLandingTable         = "after_landing"
+	AfterLandingMillwrightKey = "millwright"
+)
 
 // BoostTablesOf reads BoostTableNames, the [test_parts.<rig>] tables and
 // [session] deny out of a config file, and nothing else of it. A line whose value is not a string is
@@ -79,6 +91,13 @@ func BoostTablesOf(c *ConfigTOML) (BoostTables, error) {
 		}
 		tables.SessionDeny, tables.HasSessionDeny = rules, true
 	}
+	if literal, ok := c.Lookup(AfterLandingTable, AfterLandingMillwrightKey); ok {
+		command, ok := TOMLString(literal)
+		if !ok {
+			return BoostTables{}, fmt.Errorf("[%s] %s = %s is not a string", AfterLandingTable, AfterLandingMillwrightKey, literal)
+		}
+		tables.AfterLandingMillwright = command
+	}
 	return tables, nil
 }
 
@@ -89,7 +108,8 @@ func BoostTablesOf(c *ConfigTOML) (BoostTables, error) {
 // [test_parts.<rig>] table in rig order, its lines in the order they were read,
 // which the bootstrap's parts_table copies whole; then [session] with its deny
 // rules on one line, when the home has them, which the bootstrap's session_table
-// copies whole.
+// copies whole; then [after_landing] with the home's millwright line, when it has one,
+// which the bootstrap's after_landing_line copies.
 func (b BoostTables) Text() string {
 	var text strings.Builder
 	text.WriteString(BoostTablesHeader)
@@ -110,6 +130,9 @@ func (b BoostTables) Text() string {
 	}
 	if b.HasSessionDeny {
 		fmt.Fprintf(&text, "\n[%s]\n%s = %s\n", SessionTable, SessionDenyKey, SessionDenyLiteral(b.SessionDeny))
+	}
+	if b.AfterLandingMillwright != "" {
+		fmt.Fprintf(&text, "\n[%s]\n%s = %s\n", AfterLandingTable, AfterLandingMillwrightKey, tomlBasicString(b.AfterLandingMillwright))
 	}
 	return text.String()
 }
@@ -179,6 +202,15 @@ func BoostTablesDrift(home, vault BoostTables) []string {
 		drift = append(drift, session+": not on the home")
 	case home.HasSessionDeny && !slices.Equal(home.SessionDeny, vault.SessionDeny):
 		drift = append(drift, session+": differs")
+	}
+	afterLanding := fmt.Sprintf("[%s] %s", AfterLandingTable, AfterLandingMillwrightKey)
+	switch {
+	case home.AfterLandingMillwright != "" && vault.AfterLandingMillwright == "":
+		drift = append(drift, afterLanding+": missing")
+	case home.AfterLandingMillwright == "" && vault.AfterLandingMillwright != "":
+		drift = append(drift, afterLanding+": not on the home")
+	case home.AfterLandingMillwright != vault.AfterLandingMillwright:
+		drift = append(drift, afterLanding+": differs")
 	}
 	return drift
 }

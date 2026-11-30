@@ -129,8 +129,13 @@ millwright = "make build"
 			}
 		}
 	}
-	if line := read("after_landing", "millwright"); line != "" {
-		t.Errorf("the export carries [after_landing]: %q", line)
+	// The home's millwright [after_landing] line, and no other rig's, is carried
+	// (mw-gq6.1790); the bootstrap's table_line reads it back as written.
+	if line := read("after_landing", "millwright"); line != `millwright = "make build"` {
+		t.Errorf("the export carries [after_landing] millwright as %q, want the home's line", line)
+	}
+	if line := read("after_landing", "lampas"); line != "" {
+		t.Errorf("the export carries another rig's [after_landing] line: %q", line)
 	}
 
 	// The [test_parts.<rig>] tables of the rigs a Boost clones come out of the

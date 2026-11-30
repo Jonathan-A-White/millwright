@@ -34,8 +34,10 @@
 #                 rig with its own tests and not with `make test`. In an existing one only the host line is
 #                 ever edited, set to BOOST_HOST (a snapshot carries the box it was made from's), a
 #                 [test_parts.<rig>] table it lacks altogether is added at its end, and an [after_landing]
-#                 millwright = "make build" it lacks is added; what else it lacks is said. A config
-#                 made here has that line too, so a landing of a millwright story rebuilds the box's mw.
+#                 millwright line it lacks is added; what else it lacks is said. A config made here has
+#                 that line too, the home's own (the vault file's [after_landing] millwright, written by
+#                 mw config export-boost; make build when it has none), so a landing of a millwright story
+#                 rebuilds the box's mw and after-landing-agrees finds every host's line level (mw-gq6.1790).
 #  10  browsers   Playwright chromium and its system deps (root), at the version each cloned rig that depends
 #                 on @playwright/test has locked
 #  11  beads      ~/.config/mw/beads.env (mode 600): bd's BEADS_DOLT_* pointing at the home's beads server
@@ -775,7 +777,7 @@ s_rigs() {
 # (mw-gq6.453). The factory keeps those tables in the vault, in hosts/boost-config.toml
 # (a [tests], a [changed_specs] and a [named_tests] table of one-line `rig = "command"` entries, and a
 # [test_parts.<rig>] table of one-line `"part" = "command"` entries for a rig whose gate
-# is run in parts, written from the home's config.toml by `mw config export-boost`,
+# is run in parts, and the home's one [after_landing] millwright line, written from the home's config.toml by `mw config export-boost`,
 # mw-gq6.456, mw-gq6.592), and this step copies the lines and tables of the rigs it cloned. The
 # file's [session] table (deny = [...], the permission rules every story session is refused,
 # mw-t5shinh.22) is copied whole into a config that is written, when the file has one; a Boost
@@ -862,24 +864,31 @@ config_lines() { # the lines a config for this Boost holds, one per line: [rigs]
 	config_table named_tests
 	config_parts
 	config_session
-	printf '\n[after_landing]\nmillwright = "%s"\n' "$MW_AFTER_LANDING"
+	printf '\n[after_landing]\n%s\n' "$(after_landing_line)"
 }
 # A landing of a millwright story, and mw's own self-update, run this in the rig: it keeps the
-# box's mw level with main (mw runs the same command by default on a host whose [rigs] has the
-# rig and whose [after_landing] has no millwright key; written out so the config says it).
-MW_AFTER_LANDING="make build"
+# box's mw level with main. after_landing_line is the home's `millwright = "..."` line as the
+# vault's hosts/boost-config.toml carries it, so every box runs what the home runs and
+# mw doctor's after-landing-agrees finds the lines level (mw-gq6.1790); with none there it is
+# make build, which mw runs by default on a host whose [rigs] has the rig and whose
+# [after_landing] has no millwright key.
+after_landing_line() {
+	local line
+	line=$(table_line after_landing millwright)
+	if [ -n "$line" ]; then printf '%s\n' "$line"; else printf '%s\n' 'millwright = "make build"'; fi
+}
 # has_after_landing <file>: true when the config's [after_landing] table has a millwright key.
 has_after_landing() {
 	awk '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[after_landing\][[:space:]]*$/); next } on && /^[[:space:]]*millwright[[:space:]]*=/ { found = 1 } END { exit !found }' "$1"
 }
-# with_after_landing <file>: the config with millwright = "make build" in its [after_landing]
+# with_after_landing <file>: the config with the millwright line of after_landing_line in its [after_landing]
 # table, put first in it when there is one (every other line as it was), else a new table at its end.
 with_after_landing() {
 	if grep -Eq '^[[:space:]]*\[after_landing\][[:space:]]*$' "$1"; then
-		awk -v line="millwright = \"$MW_AFTER_LANDING\"" '{ print } !done && /^[[:space:]]*\[after_landing\][[:space:]]*$/ { print line; done = 1 }' "$1"
+		AL_LINE=$(after_landing_line) awk 'BEGIN { line = ENVIRON["AL_LINE"] } { print } !done && /^[[:space:]]*\[after_landing\][[:space:]]*$/ { print line; done = 1 }' "$1"
 	else
 		printf '%s\n' "$(cat "$1")"
-		printf '\n[after_landing]\nmillwright = "%s"\n' "$MW_AFTER_LANDING"
+		printf '\n[after_landing]\n%s\n' "$(after_landing_line)"
 	fi
 }
 # config_host <file>: the host the config names, before its first table; empty if none.
@@ -938,7 +947,7 @@ $missing_parts"
 		if ! has_table "$MW_DIR/config.toml" named_tests && [ -n "$(config_table named_tests)" ] && act "append the [named_tests] table to $MW_DIR/config.toml, copied from $TABLES_FILE; no line in it is edited"; then
 			put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(with_named_tests "$MW_DIR/config.toml")"
 		fi
-		if ! has_after_landing "$MW_DIR/config.toml" && act "set millwright = \"$MW_AFTER_LANDING\" in the [after_landing] table of $MW_DIR/config.toml, so a landing of a millwright story rebuilds this box's mw; no line in it is edited"; then
+		if ! has_after_landing "$MW_DIR/config.toml" && act "set $(after_landing_line) in the [after_landing] table of $MW_DIR/config.toml, so a landing of a millwright story rebuilds this box's mw; no line in it is edited"; then
 			put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(with_after_landing "$MW_DIR/config.toml")"
 		fi
 		while IFS= read -r line; do
@@ -947,7 +956,7 @@ $missing_parts"
 		done <<EOF
 $want
 EOF
-	elif act "write $MW_DIR/config.toml (host $BOOST_HOST, cap $BOOST_CAP, beads_sync auto, $(echo "$want" | grep -c ' = "' || true) settings, [tests], [changed_specs] and [named_tests] lines, [test_parts.<rig>] tables and the [session] deny table from $TABLES_FILE, [after_landing] millwright = \"$MW_AFTER_LANDING\")"; then
+	elif act "write $MW_DIR/config.toml (host $BOOST_HOST, cap $BOOST_CAP, beads_sync auto, $(echo "$want" | grep -c ' = "' || true) settings, [tests], [changed_specs] and [named_tests] lines, [test_parts.<rig>] tables and the [session] deny table from $TABLES_FILE, [after_landing] $(after_landing_line))"; then
 		ensure_mw_dir
 		put 644 "$MW_DIR/config.toml" "$want"
 	fi

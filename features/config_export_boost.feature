@@ -4,8 +4,8 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
   vault's hosts/boost-config.toml (mw-gq6.453). That file was
   kept in step with the home's ~/.config/mw/config.toml by hand, and a line added on the
   home and not in the file made the next Boost gate that rig with make test. `mw config
-  export-boost`, run on the home, rewrites the file from the home's two tables, and
-  nothing else of the config, and commits that one file in the vault.
+  export-boost`, run on the home, rewrites the file from the home's tables and its
+  millwright [after_landing] line (mw-gq6.1790), and nothing else of the config, and commits that one file in the vault.
 
   Background:
     Given the home's config file for the export holding:
@@ -42,7 +42,7 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
       deny = ["Bash(mw config set *)", "Bash(scp *)", "Read(~/.ssh/**)"]
       """
 
-  Scenario: on the home it writes only [tests], [changed_specs], [named_tests], [test_parts.<rig>] and [session], and commits that file alone
+  Scenario: on the home it writes only [tests], [changed_specs], [named_tests], [test_parts.<rig>], [session] and the millwright [after_landing] line, and commits that file alone
     Given the export runs on the home
     When mw config export-boost runs
     Then mw config export-boost succeeded
@@ -66,6 +66,9 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
 
       [session]
       deny = ["Bash(mw config set *)", "Bash(scp *)", "Read(~/.ssh/**)"]
+
+      [after_landing]
+      millwright = "make build"
       """
     And the export committed "hosts/boost-config.toml" and nothing else
     And mw config export-boost printed "[tests] argus: missing"
@@ -73,6 +76,7 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
     And mw config export-boost printed "[named_tests] millwright: missing"
     And mw config export-boost printed "[test_parts.lampas]: missing"
     And mw config export-boost printed "[session] deny: missing"
+    And mw config export-boost printed "[after_landing] millwright: missing"
 
   Scenario: it names each line it brings level: missing, different and gone from the home
     Given the export runs on the home
@@ -138,6 +142,9 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
 
       [session]
       deny = ["Bash(mw config set *)", "Bash(scp *)", "Read(~/.ssh/**)"]
+
+      [after_landing]
+      millwright = "make build"
       """
 
   Scenario: a session deny list the home no longer has is named and left out of the file

@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/domain"
+	mwconfig "github.com/Jonathan-A-White/millwright/infrastructure/config"
+	"github.com/Jonathan-A-White/millwright/infrastructure/doctor"
 )
 
 const namedTestsVault = `# header
@@ -62,8 +69,8 @@ func TestBootstrapGivesABoostTheNamedTestsLines(t *testing.T) {
 	}
 
 	// config_lines is what a new config is written from.
-	lines := bootstrapRun(t, []string{"rig_list", "table_line", "config_table", "parts_table", "config_parts", "session_table", "config_session", "config_lines"},
-		"config_lines", append(env, "BOOST_VAULT=/v", "BOOST_HOST=cloud1", "BOOST_CAP=2", "BOOST_BEADS_HOST=x", "BOOST_RIGS_DIR=/r", "MW_AFTER_LANDING=make build")...)
+	lines := bootstrapRun(t, []string{"rig_list", "table_line", "config_table", "parts_table", "config_parts", "session_table", "config_session", "after_landing_line", "config_lines"},
+		"config_lines", append(env, "BOOST_VAULT=/v", "BOOST_HOST=cloud1", "BOOST_CAP=2", "BOOST_BEADS_HOST=x", "BOOST_RIGS_DIR=/r")...)
 	if !strings.Contains(lines, want) {
 		t.Errorf("config_lines lacks the [named_tests] table:\n%s", lines)
 	}
@@ -323,6 +330,124 @@ func TestEveryTestThatRunsTheWholeBootstrapScriptGoesThroughBootstrapScriptCmd(t
 			if strings.Contains(line, needle) && !strings.Contains(line, "append([]string{script}") {
 				t.Errorf("%s runs the bootstrap script itself: %s; use bootstrapScriptCmd", f, strings.TrimSpace(line))
 			}
+		}
+	}
+}
+
+// homeGuardedLine is the millwright [after_landing] line of the home: make build,
+// then the scorer's install where its unit is present, a no-op where it is not.
+const homeGuardedLine = `make build && { [ ! -f "$HOME/.config/systemd/user/mw-scorer.service" ] || sh contrib/scorer/install.sh; }`
+
+// afterLandingFunctions are what config_lines and s_config's after-landing step read.
+var afterLandingFunctions = []string{"rig_list", "table_line", "config_table", "parts_table", "config_parts", "session_table", "config_session", "after_landing_line", "config_lines", "has_after_landing", "with_after_landing"}
+
+// exportedHome writes the vault file mw config export-boost writes from a home
+// whose millwright [after_landing] line is line (none when line is empty), by
+// the command itself, and returns the file's path.
+func exportedHome(t *testing.T, line string) string {
+	t.Helper()
+	tables, err := domain.BoostTablesOf(mustParseTOML(t, "[tests]\nmillwright = \"make test\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables.AfterLandingMillwright = line
+	path := filepath.Join(t.TempDir(), "boost-config.toml")
+	if err := os.WriteFile(path, []byte(tables.Text()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func mustParseTOML(t *testing.T, text string) *domain.ConfigTOML {
+	t.Helper()
+	file, err := domain.ParseConfigTOML(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// boostAfterLanding is the millwright [after_landing] line of a config.toml a
+// new Boost named host is given, read the way mw reads it.
+func boostAfterLanding(t *testing.T, vaultFile, host string) string {
+	t.Helper()
+	config := bootstrapRun(t, afterLandingFunctions, "config_lines",
+		"TABLES_FILE="+vaultFile, "RIG_NAMES=", "RIG=/rig", "BOOST_VAULT=/v", "BOOST_HOST="+host, "BOOST_CAP=2", "BOOST_BEADS_HOST=x", "BOOST_RIGS_DIR=/r")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "mw"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "mw", "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := mwconfig.AfterLanding()
+	if err != nil {
+		t.Fatalf("a new Boost's config does not read: %v\n%s", err, config)
+	}
+	return lines["millwright"]
+}
+
+// TestBootstrapGivesANewBoostTheHomesMillwrightAfterLandingLine: the config a new
+// Boost is written holds the line the home's export carries, whole, and not a
+// hard-coded make build, which made every new box differ from the home and raise
+// after-landing-agrees on every host (mw-gq6.1790).
+func TestBootstrapGivesANewBoostTheHomesMillwrightAfterLandingLine(t *testing.T) {
+	if got := boostAfterLanding(t, exportedHome(t, homeGuardedLine), "cloud1"); got != homeGuardedLine {
+		t.Errorf("a new Boost's [after_landing] millwright = %q, want the home's %q", got, homeGuardedLine)
+	}
+	// A home that names none leaves the default, which is what a host with no key runs.
+	if got := boostAfterLanding(t, exportedHome(t, ""), "cloud1"); got != "make build" {
+		t.Errorf("with no line on the home a new Boost's line = %q, want make build", got)
+	}
+}
+
+// TestBootstrapAddsTheHomesMillwrightAfterLandingLineToAnExistingConfigWithNone:
+// an existing config with no millwright key gets the home's line, every other
+// line as it was, and one that has a key is left alone.
+func TestBootstrapAddsTheHomesMillwrightAfterLandingLineToAnExistingConfigWithNone(t *testing.T) {
+	vault := exportedHome(t, homeGuardedLine)
+	existing := filepath.Join(t.TempDir(), "config.toml")
+	old := "host = \"cloud1\"\n\n[after_landing]\nlampas = \"mine\"\n"
+	if err := os.WriteFile(existing, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := bootstrapRun(t, afterLandingFunctions, "with_after_landing "+existing, "TABLES_FILE="+vault, "RIG_NAMES=", "RIG=/rig")
+	parsed, err := domain.ParseConfigTOML(got)
+	if err != nil {
+		t.Fatalf("the config does not parse: %v\n%s", err, got)
+	}
+	literal, _ := parsed.Lookup("after_landing", "millwright")
+	if line, _ := domain.TOMLString(literal); line != homeGuardedLine {
+		t.Errorf("the added line = %q, want the home's %q\n%s", line, homeGuardedLine, got)
+	}
+	if !strings.Contains(got, "lampas = \"mine\"\n") || !strings.HasPrefix(got, "host = \"cloud1\"\n") {
+		t.Errorf("a line of the existing config was changed:\n%s", got)
+	}
+}
+
+// TestAfterLandingAgreesPassesForTwoBoostsAndTheHomeMadeByTheBootstrap: two boxes
+// bootstrapped from the home's export and the home itself leave the same
+// fingerprint of the millwright line, so the check reads ok on each (mw-gq6.1790).
+func TestAfterLandingAgreesPassesForTwoBoostsAndTheHomeMadeByTheBootstrap(t *testing.T) {
+	vault := exportedHome(t, homeGuardedLine)
+	lines := map[string]map[string]string{
+		"laptop": {"millwright": homeGuardedLine},
+		"cloud1": {"millwright": boostAfterLanding(t, vault, "cloud1")},
+		"cloud2": {"millwright": boostAfterLanding(t, vault, "cloud2")},
+	}
+	for _, host := range []string{"laptop", "cloud1", "cloud2"} {
+		notes := apptest.NewFakeDoctorNotes()
+		for other, own := range lines {
+			if other != host {
+				_ = notes.SetNote(context.Background(), application.AfterLandingKey(other), application.AfterLandingFingerprints(own))
+			}
+		}
+		check := doctor.NewAfterLandingAgrees(host, notes)
+		check.Own = func() (map[string]string, error) { return lines[host], nil }
+		check.Hosts = func(context.Context) ([]string, error) { return []string{"laptop", "cloud1", "cloud2"}, nil }
+		if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorOK {
+			t.Errorf("after-landing-agrees on %s = %s (%s), want ok", host, verdict, reason)
 		}
 	}
 }
