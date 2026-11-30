@@ -14,10 +14,11 @@ func newFoldCmd() *cobra.Command {
 	var min int
 	cmd := &cobra.Command{
 		Use:   "fold <rig> [--min N]",
-		Short: "List a rig's open and held bugs grouped by error class and by screen, the groups of 3 or more first",
+		Short: "List a rig's open and held bugs grouped by error class, screen and directory, the groups of 3 or more first",
 		Long: "fold lists the rig's open and held bugs in groups, the largest first: a bug carrying a class:<slug> label\n" +
-			"(mw tester file --class) goes under that class; any other goes under the screen its title names, the\n" +
-			"words before the first ':' after the app name ('Lampas Review:'). Each group shows its key, and its\n" +
+			"(mw tester file --class) goes under that class; any other goes under the screen its title names (the\n" +
+			"words before the first ':' after the app name, 'Lampas Review:') or the directory of its files key\n" +
+			"(dir:<directory>), whichever group is larger. mw groom's FOLD list is the same grouping. Each group shows its key, and its\n" +
 			"bugs' ids and titles. A bug a session is working is shown, marked 'in progress: do not fold'. Iced bugs\n" +
 			"are left out. --min N (default 3) is the smallest group listed.\n\n" +
 			application.FoldRule + "\n\n" +
