@@ -98,7 +98,7 @@ func RefusalCauses() map[Reason]RefusalCause {
 	return copied
 }
 
-// inferRefusalCause names the close-out's attempt after the kind of its refusal
+// inferRefusalCause names the story's cause after the kind of its refusal
 // (mw cause), when the kind is its own cause (refusalCauses) and nothing has
 // named the attempt yet, and returns the sentence that says so, or "". The stop
 // that follows stands either way; a write that fails is said in the sentence.
@@ -108,20 +108,18 @@ func (n Next) inferRefusalCause(ctx context.Context, c *closeOut, report *NextRe
 	if !kind.Inferred || c.detail.AttemptCauses[c.attempt()] != "" {
 		return ""
 	}
-	causes := map[int]string{}
-	for at, named := range c.detail.AttemptCauses {
-		causes[at] = named
-	}
-	causes[c.attempt()] = class
+	// Not AttemptCausesField: an attempt named process there is not counted
+	// toward max_attempts (OwnAttempts), and a story that keeps leaving its
+	// steps open or running out of turns must still use its attempts up. A
+	// hand mw cause names the attempt, and then it is not the story's own.
 	fields := map[string]string{
-		CauseField:         class,
-		CauseWhyField:      InferredCausePrefix + string(reason),
-		AttemptCausesField: attemptCausesText(causes),
+		CauseField:    class,
+		CauseWhyField: InferredCausePrefix + string(reason),
 	}
 	if err := writeRetrying(ctx, n, report, "the cause of "+c.id, func() error { return n.Tracker.SetStoryMetadata(ctx, c.id, fields) }); err != nil {
-		return fmt.Sprintf("Attempt %d could not be named %s from the refusal kind (mw cause): %v.", c.attempt(), class, err)
+		return fmt.Sprintf("The cause of attempt %d could not be named %s from the refusal kind (mw cause): %v.", c.attempt(), class, err)
 	}
-	return fmt.Sprintf("Attempt %d is named %s from the refusal kind (%s): a hand mw cause replaces it.", c.attempt(), class, reason)
+	return fmt.Sprintf("The cause of attempt %d is named %s from the refusal kind (%s), and the attempt still counts toward its story's attempts: a hand mw cause replaces it.", c.attempt(), class, reason)
 }
 
 // joinSaid is two sentences for the said text of a stop, either of them empty.

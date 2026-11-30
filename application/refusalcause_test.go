@@ -112,8 +112,8 @@ func TestRefusalCauseInferredForNoCommits(t *testing.T) {
 		t.Fatalf("expected a refusal for no-commits, got %v and reason %q", err, report.Reason)
 	}
 	detail := causeOf(t, tracker, "mw-x.1")
-	if detail.Cause != "process" || detail.CauseWhy != "inferred from the refusal kind: no-commits" || detail.AttemptCauses[1] != "process" {
-		t.Errorf("expected process, inferred from the refusal kind: no-commits, named for attempt 1, got %+v", detail)
+	if detail.Cause != "process" || detail.CauseWhy != "inferred from the refusal kind: no-commits" {
+		t.Errorf("expected process, inferred from the refusal kind: no-commits, got %+v", detail)
 	}
 }
 
@@ -123,8 +123,14 @@ func TestRefusalCauseInferredForOpenSteps(t *testing.T) {
 		t.Fatalf("expected a refusal for open-steps, got %q", report.Reason)
 	}
 	detail := causeOf(t, tracker, "mw-gq6.9")
-	if detail.Cause != "process" || detail.CauseWhy != "inferred from the refusal kind: open-steps" || detail.AttemptCauses[1] != "process" {
-		t.Errorf("expected process, inferred from the refusal kind: open-steps, named for attempt 1, got %+v", detail)
+	if detail.Cause != "process" || detail.CauseWhy != "inferred from the refusal kind: open-steps" {
+		t.Errorf("expected process, inferred from the refusal kind: open-steps, got %+v", detail)
+	}
+	// The attempt is not named process in attempt_causes, which would stop it
+	// counting toward max_attempts: a story that keeps leaving steps open must
+	// still use its attempts up.
+	if own, _ := application.OwnAttempts(detail); own != 1 {
+		t.Errorf("expected the attempt still counted against the story, %d counted", own)
 	}
 }
 
