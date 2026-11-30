@@ -225,7 +225,8 @@ type BoostHeld struct{ Key, Here, Vault string }
 // vault's hold with different values, in table and then rig order, then each
 // rig's [test_parts.<rig>] table when both hold it and its parts or their order
 // differ (mw-gq6.704), then "session.deny" when both hold the key and the rules
-// or their order differ (mw-t5shinh.61). A line only one of them holds is left
+// or their order differ (mw-t5shinh.61), then "after_landing.millwright" when both
+// hold it and the lines differ (mw-gq6.1791). A line only one of them holds is left
 // out: sync appends what a Boost lacks (mw-gq6.593), and a Boost may hold a line
 // the vault does not.
 func BoostTablesHeldDifferently(here, vault BoostTables) []BoostHeld {
@@ -249,6 +250,12 @@ func BoostTablesHeldDifferently(here, vault BoostTables) []BoostHeld {
 			Key:   SessionTable + "." + SessionDenyKey,
 			Here:  SessionDenyLiteral(here.SessionDeny),
 			Vault: SessionDenyLiteral(vault.SessionDeny),
+		})
+	}
+	if here.AfterLandingMillwright != "" && vault.AfterLandingMillwright != "" && here.AfterLandingMillwright != vault.AfterLandingMillwright {
+		held = append(held, BoostHeld{
+			Key:  AfterLandingTable + "." + AfterLandingMillwrightKey,
+			Here: here.AfterLandingMillwright, Vault: vault.AfterLandingMillwright,
 		})
 	}
 	return held
@@ -280,9 +287,12 @@ func sortedKeys[V any](m map[string]V) []string {
 // check, which finds it level). A line or table the config has is never edited
 // or removed: one that differs from the vault's is only named, as
 // "[tests] rig: differs", "[test_parts.rig]: differs" or "[session] deny:
-// differs". out is the config's text with the additions, every other byte as it
-// was; appended names each addition, as "[tests] rig", "[named_tests] rig", "[test_parts.rig]" or
-// "[session] deny".
+// differs". The vault's millwright [after_landing] line is appended too when the
+// config holds none (mw-gq6.1791), and named "[after_landing] millwright:
+// differs" when it holds another. out is the config's text with the additions,
+// every other byte as it was; appended names each addition, as "[tests] rig",
+// "[named_tests] rig", "[test_parts.rig]", "[session] deny" or "[after_landing]
+// millwright".
 func LevelBoostConfig(config string, vault BoostTables) (out string, appended, differing []string, err error) {
 	file, err := ParseConfigTOML(config)
 	if err != nil {
@@ -356,6 +366,20 @@ func LevelBoostConfig(config string, vault BoostTables) (out string, appended, d
 			appended = append(appended, session)
 		case !slices.Equal(have.SessionDeny, vault.SessionDeny):
 			differing = append(differing, session+": differs")
+		}
+	}
+	if vault.AfterLandingMillwright != "" {
+		afterLanding := fmt.Sprintf("[%s] %s", AfterLandingTable, AfterLandingMillwrightKey)
+		switch {
+		case have.AfterLandingMillwright == "":
+			current, perr := ParseConfigTOML(out)
+			if perr != nil {
+				return config, nil, nil, perr
+			}
+			out = current.Set(AfterLandingTable, AfterLandingMillwrightKey, tomlBasicString(vault.AfterLandingMillwright))
+			appended = append(appended, afterLanding)
+		case have.AfterLandingMillwright != vault.AfterLandingMillwright:
+			differing = append(differing, afterLanding+": differs")
 		}
 	}
 	return out, appended, differing, nil

@@ -145,7 +145,7 @@ func (b *BoostConfig) probe(ctx context.Context) (application.Verdict, string) {
 }
 
 // probeBoost is the probe on a host that is not home (mw-gq6.704): faulty when a
-// [tests], [changed_specs], [named_tests] or [test_parts.<rig>] line this host holds differs
+// [tests], [changed_specs], [named_tests], [after_landing] millwright or [test_parts.<rig>] line this host holds differs
 // from the vault's, naming each with both values and the fix. A line this host
 // lacks is not faulty (mw sync appends it, mw-gq6.593), nor is a vault with no
 // file yet: the home's check says that.
@@ -179,6 +179,11 @@ func (b *BoostConfig) probeBoost() (application.Verdict, string) {
 			held = append(held, fmt.Sprintf("%s: here %s, vault %s (fix: mw config set %s '%s')", h.Key, h.Here, h.Vault, h.Key, h.Vault))
 			continue
 		}
+		if h.Key == domain.AfterLandingTable+"."+domain.AfterLandingMillwrightKey {
+			// A command with $HOME and quotes in it: the shell gets it single-quoted, whole.
+			held = append(held, fmt.Sprintf("%s: here %q, vault %q (fix: mw config set %s %s)", h.Key, h.Here, h.Vault, h.Key, singleQuoted(h.Vault)))
+			continue
+		}
 		held = append(held, fmt.Sprintf("%s: here %q, vault %q (fix: mw config set %s %q)", h.Key, h.Here, h.Vault, h.Key, h.Vault))
 	}
 	if len(held) == 0 {
@@ -186,6 +191,11 @@ func (b *BoostConfig) probeBoost() (application.Verdict, string) {
 	}
 	return application.DoctorFaulty, fmt.Sprintf("this host holds a line differently from the vault's %s, so a story gated here is gated differently: %s",
 		application.BoostConfigFile, strings.Join(held, "; "))
+}
+
+// singleQuoted is text as one shell word that expands nothing.
+func singleQuoted(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 // readBoostTables is the tables of file a Boost copies.
@@ -209,7 +219,7 @@ func readBoostTables(file application.ConfigFile) (domain.BoostTables, error) {
 // `mw config export-boost` runs, which rewrites hosts/boost-config.toml and
 // commits that one path. A write or commit that fails is the error, saying why.
 // On a Boost it is what the finding says: for each [tests], [changed_specs],
-// [named_tests] or [session] deny line held differently, `mw config set <key>
+// [named_tests], [session] deny or [after_landing] millwright line held differently, `mw config set <key>
 // '<vault line>'` (ConfigSet, with a backup of the config; mw-gq6.1274). A
 // [test_parts.<rig>] table cannot be set that way and stays a person's, named in
 // the error. With no Vault on the home, or nothing to set, there is no cure, and

@@ -309,3 +309,32 @@ func TestBoostConfigOnABoostWithNothingFaultyHasNoCure(t *testing.T) {
 		t.Fatalf("expected no cure with nothing to cure, got %v", err)
 	}
 }
+
+// A box made before the home's guarded millwright [after_landing] line was
+// carried holds `make build`: the check names it with a fix the shell reads
+// whole ($HOME is not expanded), and the cure sets it (mw-gq6.1791).
+func TestBoostConfigOnABoostNamesAndCuresAnOldAfterLandingLine(t *testing.T) {
+	guarded := `make build && { [ ! -f "$HOME/.config/systemd/user/mw-scorer.service" ] || sh contrib/scorer/install.sh; }`
+	vaultText := "[after_landing]\nmillwright = '" + guarded + "'\n"
+	check := boostConfigOnABoost(t, "[after_landing]\nmillwright = \"make build\"\n", vaultText)
+	check.Vault = &apptest.FakeVaultFiles{}
+	verdict, reason := check.Probe(context.Background())
+	if verdict != application.DoctorFaulty {
+		t.Fatalf("expected faulty, got %s (%s)", verdict, reason)
+	}
+	for _, want := range []string{"after_landing.millwright", `here "make build"`, "mw config set after_landing.millwright '" + guarded + "'"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("reason lacks %q: %s", want, reason)
+		}
+	}
+	if err := check.Cure(context.Background()); err != nil {
+		t.Fatalf("expected the cure to set the line, got %v", err)
+	}
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("expected ok after the cure, got %s (%s)", verdict, reason)
+	}
+	// A Boost with no line is left to sync.
+	if verdict, reason := boostConfigOnABoost(t, "[tests]\n", vaultText).Probe(context.Background()); verdict != application.DoctorOK {
+		t.Errorf("a Boost without the line should be ok, got %s (%s)", verdict, reason)
+	}
+}

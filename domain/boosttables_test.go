@@ -493,3 +493,55 @@ func TestLevelBoostConfigAppendsANamedTestsLineTheConfigLacks(t *testing.T) {
 		t.Errorf("the line was not appended: %+v (%v)\n%s", got.Lines, err, out)
 	}
 }
+
+// A box already made holds the old hard-coded `make build` line, or none: the
+// vault's millwright [after_landing] line is named when the box holds another,
+// and appended when it holds none, so after-landing-agrees reads level on it
+// (mw-gq6.1791).
+func TestBoostTablesHeldDifferentlyNamesAfterLanding(t *testing.T) {
+	guarded := `make build && { [ ! -f "$HOME/.config/systemd/user/mw-scorer.service" ] || sh contrib/scorer/install.sh; }`
+	vault := BoostTables{AfterLandingMillwright: guarded}
+	here := BoostTables{AfterLandingMillwright: "make build"}
+	want := []BoostHeld{{Key: "after_landing.millwright", Here: "make build", Vault: guarded}}
+	if got := BoostTablesHeldDifferently(here, vault); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// Level, a box with no line and a vault with none are left out: sync appends
+	// what a box lacks, and a box may hold a line the vault does not.
+	for name, c := range map[string]struct{ here, vault BoostTables }{
+		"level":       {vault, vault},
+		"boost lacks": {BoostTables{}, vault},
+		"vault lacks": {here, BoostTables{}},
+	} {
+		if got := BoostTablesHeldDifferently(c.here, c.vault); len(got) != 0 {
+			t.Errorf("%s: expected nothing held differently, got %+v", name, got)
+		}
+	}
+
+	config := "host = \"cloud1\"\n\n[rigs]\nmillwright = \"/m\"\n"
+	out, appended, differing, err := LevelBoostConfig(config, vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(appended, []string{"[after_landing] millwright"}) || len(differing) != 0 {
+		t.Errorf("appended = %v, differing = %v", appended, differing)
+	}
+	back, err := BoostTablesOf(mustParse(t, out))
+	if err != nil || back.AfterLandingMillwright != guarded {
+		t.Errorf("the line was not appended: %q (%v)\n%s", back.AfterLandingMillwright, err, out)
+	}
+	if !strings.HasPrefix(out, config) {
+		t.Errorf("a byte of the config changed:\n%s", out)
+	}
+	again, appended, _, err := LevelBoostConfig(out, vault)
+	if err != nil || again != out || len(appended) != 0 {
+		t.Errorf("a second run changed %q (appended %v, err %v)", again, appended, err)
+	}
+
+	// A line the config holds is never edited, only named.
+	old := config + "\n[after_landing]\nmillwright = \"make build\"\n"
+	out, appended, differing, err = LevelBoostConfig(old, vault)
+	if err != nil || out != old || len(appended) != 0 || !reflect.DeepEqual(differing, []string{"[after_landing] millwright: differs"}) {
+		t.Errorf("a differing line: out %q, appended %v, differing %v, err %v", out, appended, differing, err)
+	}
+}
