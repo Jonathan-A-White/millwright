@@ -124,3 +124,60 @@ func TestTmpSizeCheckKeepsCuringWhenTheTidyCanBringItUnder(t *testing.T) {
 		t.Errorf("cap %d, want 3", cap)
 	}
 }
+
+type tmpTestState struct{ ep DoctorEpisode }
+
+func (s *tmpTestState) Load(context.Context, string) (DoctorEpisode, error) { return s.ep, nil }
+func (s *tmpTestState) Save(_ context.Context, _ string, e DoctorEpisode) error {
+	s.ep = e
+	return nil
+}
+func (s *tmpTestState) Reset(context.Context, string) error { s.ep = DoctorEpisode{}; return nil }
+
+type tmpTestLog struct{ lines []string }
+
+func (l *tmpTestLog) Append(_ context.Context, line string) error {
+	l.lines = append(l.lines, line)
+	return nil
+}
+func (l *tmpTestLog) Read(context.Context) ([]string, error) { return l.lines, nil }
+
+// mw-gq6.1782: an episode whose cap was spent on cures that freed nothing must
+// still cure when entries have aged, though the tidy cannot bring /tmp under.
+func TestTmpSizeCheckCuresWhatHasAgedAfterAnEpisodeSpentOnCuresThatFreedNothing(t *testing.T) {
+	now := time.Date(2026, 11, 30, 1, 47, 0, 0, time.UTC)
+	disk := &fakeTmpDisk{
+		used: 62_000_000_000,
+		entries: []TmpEntry{
+			{Path: "/tmp/go-build1", Size: 10_600_000_000, Used: now.Add(-48 * time.Hour)},
+		},
+		uncovered: []TmpEntry{{Path: "/tmp/boxtest", Size: 7_600_000_000}},
+	}
+	check := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: disk, Now: func() time.Time { return now }}
+	state := &tmpTestState{ep: DoctorEpisode{
+		FirstFaulty: now.Add(-5 * time.Hour),
+		Cures:       3,
+		LastCure:    now.Add(-2 * time.Hour),
+	}}
+	d := Doctor{Checks: DoctorChecks{check}, State: state, Log: &tmpTestLog{}, Now: func() time.Time { return now }}
+	report, _ := d.Run(context.Background(), "", false) // a check left faulty is an error, not a failure here
+	if len(disk.removed) != 1 || disk.removed[0] != "/tmp/go-build1" {
+		t.Fatalf("the doctor removed %v, want the aged entry (report %+v)", disk.removed, report)
+	}
+}
+
+// With nothing to free, a cure that cannot bring it under stays spent.
+func TestTmpSizeCheckKeepsTheCapOfOneWhenNothingHasAged(t *testing.T) {
+	now := time.Date(2026, 11, 30, 1, 47, 0, 0, time.UTC)
+	disk := &fakeTmpDisk{
+		used:    62_000_000_000,
+		entries: []TmpEntry{{Path: "/tmp/go-build1", Size: 1000, Used: now.Add(-time.Hour)}},
+	}
+	check := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: disk, Now: func() time.Time { return now }}
+	state := &tmpTestState{ep: DoctorEpisode{FirstFaulty: now.Add(-5 * time.Hour), Cures: 1, LastCure: now.Add(-2 * time.Hour)}}
+	d := Doctor{Checks: DoctorChecks{check}, State: state, Log: &tmpTestLog{}, Now: func() time.Time { return now }}
+	_, _ = d.Run(context.Background(), "", false)
+	if len(disk.removed) != 0 {
+		t.Errorf("removed %v, want none", disk.removed)
+	}
+}

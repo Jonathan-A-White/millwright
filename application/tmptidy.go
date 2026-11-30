@@ -130,7 +130,8 @@ type TmpSizeCheck struct {
 
 	cured      int
 	curedBytes int64
-	cannot     bool // the last Probe found the tidy cannot bring it under Warn
+	cannot     bool  // the last Probe found the tidy cannot bring it under Warn
+	freeable   int64 // what the last Probe found the tidy would free now, when cannot
 }
 
 var _ DoctorCheck = (*TmpSizeCheck)(nil)
@@ -154,10 +155,11 @@ func (c *TmpSizeCheck) Probe(ctx context.Context) (Verdict, string) {
 	if err != nil {
 		return DoctorCannotTell, err.Error()
 	}
-	c.cannot = false
+	c.cannot, c.freeable = false, 0
 	if total > c.warn() {
-		if why, cannot := c.cannotCure(ctx, total); cannot {
+		if why, freeable, cannot := c.cannotCure(ctx, total); cannot {
 			c.cannot = true
+			c.freeable = freeable
 			return DoctorFaulty, why
 		}
 		return DoctorFaulty, fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure deletes what has not been touched for %s of Node's and Playwright's caches, of Go test directories and of the factory's own test leftovers (mw host tidy tmp)",
@@ -169,10 +171,10 @@ func (c *TmpSizeCheck) Probe(ctx context.Context) (Verdict, string) {
 // cannotCure reports, when the tidy would not bring total under Warn, the line
 // that says so and names the three biggest top-level entries it does not cover
 // (mw-gq6.1781). What it cannot read, it leaves to the ordinary line.
-func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, bool) {
+func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, int64, bool) {
 	entries, err := c.Disk.Entries(ctx, c.Dir)
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	now := time.Now
 	if c.Now != nil {
@@ -186,7 +188,7 @@ func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, boo
 		}
 	}
 	if total-freeable <= c.warn() {
-		return "", false
+		return "", 0, false
 	}
 	line := fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure (mw host tidy tmp) cannot bring it under, as it frees %.1f GB",
 		c.Host, c.Dir, float64(total)/1e9, float64(c.warn())/1e9, float64(freeable)/1e9)
@@ -201,7 +203,7 @@ func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, boo
 		}
 		line += "; the biggest it does not cover: " + strings.Join(named, ", ")
 	}
-	return line, true
+	return line, freeable, true
 }
 
 // Cure implements DoctorCheck: the tidy.
@@ -211,11 +213,16 @@ func (c *TmpSizeCheck) Cure(ctx context.Context) error {
 	return err
 }
 
-// Damper implements DoctorCheck: an hour between cures, three to an episode;
-// one when the tidy cannot bring /tmp under, so a cure that frees nothing is not
-// repeated (mw-gq6.1781).
+// Damper implements DoctorCheck: an hour between cures, three to an episode.
+// When the tidy cannot bring /tmp under: one, so a cure that frees nothing is not
+// repeated (mw-gq6.1781); but none, an hour apart and uncapped, while the tidy
+// would free something now, so cures an earlier episode spent on freeing nothing
+// do not stop one that frees what has since aged (mw-gq6.1782).
 func (c *TmpSizeCheck) Damper() (time.Duration, int) {
 	if c.cannot {
+		if c.freeable > 0 {
+			return time.Hour, 0
+		}
 		return time.Hour, 1
 	}
 	return time.Hour, 3
