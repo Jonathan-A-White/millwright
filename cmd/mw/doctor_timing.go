@@ -71,6 +71,6 @@ func withDoctorTiming(survey application.DamperSurvey, gateway *beads.Gateway, o
 	}
 	timed := timedTracker{Gateway: gateway, out: out}
 	survey.Tracker, survey.Notes, survey.Graph, survey.Proposals = timed, timed, timed, timed
-	survey.Stuck = application.StuckSurvey{Graph: timed, Comments: timed, Claims: timed, GiveWay: application.GiveWayReader{Notes: timed, Stale: giveWayStaleSetting()}}
+	survey.Stuck = application.StuckSurvey{Graph: timed, Comments: timed, Descriptions: timed, Claims: timed, GiveWay: application.GiveWayReader{Notes: timed, Stale: giveWayStaleSetting()}}
 	return survey
 }

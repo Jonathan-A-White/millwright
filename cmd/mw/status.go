@@ -383,7 +383,7 @@ func damperSurvey(tracker *beads.Gateway, dir, host string) (application.DamperS
 	return application.DamperSurvey{
 		Tracker: tracker, Notes: tracker, Graph: tracker,
 		Cloud: cloudBook, CloudPlan: cloudPlan,
-		Stuck:        application.StuckSurvey{Graph: tracker, Comments: tracker, Claims: tracker, GiveWay: application.GiveWayReader{Notes: tracker, Stale: giveWayStaleSetting()}},
+		Stuck:        application.StuckSurvey{Graph: tracker, Comments: tracker, Descriptions: tracker, Claims: tracker, GiveWay: application.GiveWayReader{Notes: tracker, Stale: giveWayStaleSetting()}},
 		GiveWayStale: giveWayStaleSetting(),
 		Limits: application.DamperLimits{
 			ReadyP1: limits.ReadyP1, P1UntouchedDays: limits.P1UntouchedDays, DemoWaitingDays: limits.DemoWaitingDays,

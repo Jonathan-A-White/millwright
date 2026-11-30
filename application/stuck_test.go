@@ -43,7 +43,7 @@ func (f *stuckFixture) bead(id, status string, labels []string, needs ...string)
 func (f *stuckFixture) find(t *testing.T) application.StuckReport {
 	t.Helper()
 	report, err := application.StuckSurvey{
-		Graph: f.graph, Comments: f.tracker, Claims: f.tracker, Now: func() time.Time { return stuckNow },
+		Graph: f.graph, Comments: f.tracker, Claims: f.tracker, Descriptions: f.tracker, Now: func() time.Time { return stuckNow },
 	}.Find(context.Background())
 	if err != nil {
 		t.Fatalf("mw stuck: %v", err)
@@ -390,5 +390,62 @@ func TestForgottenHoldsAreStoriesHeldOnlyByADefaultWithEveryWaitClosed(t *testin
 	want := []string{"mw-s.default", "mw-s.filed", "mw-s.silent"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("forgotten holds = %v, want %v", got, want)
+	}
+}
+
+// writtenHoldFixture holds the held stories the Mayor 1091's sweep found false
+// alarms in the forgotten-holds line (mw-gq6.1789), each with the closed bead
+// mw-s.done as its wait, worded as the real ones are, and the two that must still
+// be listed.
+func writtenHoldFixture(t *testing.T) *stuckFixture {
+	t.Helper()
+	f := newStuckFixture()
+	f.bead("mw-s.done", "closed", nil)
+	say := func(id, text string) {
+		mustDo(t, f.tracker.CommentOnStory(context.Background(), id, text))
+	}
+	describe := func(id, text string) {
+		mustDo(t, f.tracker.SetDescription(id, text))
+	}
+	titled := func(id, title string, needs ...string) {
+		f.graph.Add(id, title, "deferred", "task", nil, blocks(needs...)...)
+		f.tracker.AddStory("mw-s", domain.Story{ID: id, Title: title})
+	}
+	titled("mw-s.grill", "Grilling (parked): which colour", "mw-s.done")
+	titled("mw-s.demo", "DEMO the new screen", "mw-s.done")
+	titled("mw-s.demolow", "Demo of the new screen", "mw-s.done")
+	titled("mw-s.hands", "Hands: sign in to the box", "mw-s.done")
+	titled("mw-s.taste", "a taste", "mw-s.done")
+	say("mw-s.taste", "Held by Mayor 918: a taste for the colour. His call.")
+	titled("mw-s.monday", "a question", "mw-s.done")
+	say("mw-s.monday", "HELD for his word. QUESTION for Monday: which colour?")
+	titled("mw-s.longer", "a longer comment", "mw-s.done")
+	say("mw-s.longer", "Checked the code again; nothing moved.\nHELD by the Mayor 902 until the box is back.")
+	titled("mw-s.desc", "reason in the description", "mw-s.done")
+	describe("mw-s.desc", "Something.\nHELD by the Mayor (427): waits for the box.")
+	titled("mw-s.mayorhold", "mayor hold in the description", "mw-s.done")
+	describe("mw-s.mayorhold", "MAYOR HOLD: do not release.")
+	titled("mw-s.triage", "push triage", "mw-s.done")
+	say("mw-s.triage", "HELD: PUSH TRIAGE of the push list, filed held for the Mayor to release")
+	titled("mw-s.bare", "bare", "mw-s.done")
+	describe("mw-s.bare", "A plain description of the work.")
+	return f
+}
+
+func TestForgottenHoldsSkipWrittenReasonsAndNameTheDefaultsAmongThem(t *testing.T) {
+	got := writtenHoldFixture(t).find(t).ForgottenHolds
+	want := []string{"mw-s.bare", "mw-s.triage"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("forgotten holds = %v, want %v", got, want)
+	}
+}
+
+func TestAHoldWrittenInTheDescriptionIsNotAHeldRootWithNoReason(t *testing.T) {
+	f := newStuckFixture()
+	f.bead("mw-s.1", "deferred", nil)
+	f.bead("mw-s.2", "open", nil, "mw-s.1")
+	mustDo(t, f.tracker.SetDescription("mw-s.1", "HELD by the Mayor (427): waits for the box."))
+	if got := rootIDs(f.find(t)); len(got) != 0 {
+		t.Errorf("roots = %v, want none: the reason is in the description", got)
 	}
 }

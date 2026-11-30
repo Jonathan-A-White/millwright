@@ -377,7 +377,7 @@ func (w groomWorld) epics(graph []domain.GraphBead) (GroomEpics, error) {
 // this rig.
 func (w groomWorld) heldNoReason(ctx context.Context, source GroomSource, graph []domain.GraphBead) ([]GroomHeld, error) {
 	held := []GroomHeld{}
-	stuck, err := StuckSurvey{Graph: groomGraph(graph), Comments: source}.Find(ctx)
+	stuck, err := StuckSurvey{Graph: groomGraph(graph), Comments: source, Descriptions: groomDescriptions(w.stories)}.Find(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("grooming %s: the held beads: %w", w.rig, err)
 	}
@@ -389,6 +389,21 @@ func (w groomWorld) heldNoReason(ctx context.Context, source GroomSource, graph 
 		held = append(held, GroomHeld{ID: root.ID, Title: d.Story.Title, Behind: len(root.Behind)})
 	}
 	return held, nil
+}
+
+// groomDescriptions are the stories the groom already read, offered to the stuck
+// survey as the descriptions of its held beads, so a reason written there counts
+// and the survey reads no more (mw-gq6.1789).
+type groomDescriptions map[string]StoryDetail
+
+func (g groomDescriptions) ShowBeads(_ context.Context, ids []string) ([]StoryDetail, error) {
+	var found []StoryDetail
+	for _, id := range ids {
+		if d, ok := g[id]; ok {
+			found = append(found, d)
+		}
+	}
+	return found, nil
 }
 
 // groomGraph is the graph the groom already read, offered as a BeadGraph so the

@@ -167,6 +167,12 @@ type StuckComments interface {
 	StoriesComments(ctx context.Context, ids []string) (map[string][]Comment, error)
 }
 
+// StuckDescriptions reads the beads a hold's reason may be written in: the
+// tracker's ShowBeads, narrowed.
+type StuckDescriptions interface {
+	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
+}
+
 // StuckFinder finds the stuck roots: StuckSurvey.
 type StuckFinder interface {
 	Find(ctx context.Context) (StuckReport, error)
@@ -201,7 +207,10 @@ type StuckFinder interface {
 type StuckSurvey struct {
 	Graph    BeadGraph
 	Comments StuckComments
-	Claims   StuckClaims
+	// Descriptions reads the descriptions of the held beads, where a hold's reason
+	// may be written (mw-gq6.1789); nil reads none.
+	Descriptions StuckDescriptions
+	Claims       StuckClaims
 	// GiveWay reads the hosts' give-way notes: a claim held on a host whose note
 	// stands is frozen, not a claim with no session (mw-2891blf.3).
 	GiveWay GiveWayReader
@@ -256,14 +265,21 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 		if err != nil {
 			return StuckReport{}, fmt.Errorf("reading the comments of the held beads: %w", err)
 		}
+		described, err := s.describe(ctx, unlabelled)
+		if err != nil {
+			return StuckReport{}, err
+		}
 		for _, root := range maybe {
-			if !holdsAReason(said[root.ID]) {
+			if !holdReasonWritten(said[root.ID], described[root.ID]) {
 				roots = append(roots, root)
 			}
 		}
 		pastReason = pastReasonHolds(byID, unlabelled, said, now)
 		for _, id := range waitsClosed {
-			if defaultHold(said[id], now) {
+			if parkedByKind(byID[id].Title) {
+				continue
+			}
+			if defaultHold(said[id], described[id], now) {
 				forgotten = append(forgotten, id)
 			}
 		}
@@ -285,6 +301,23 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 	}
 	sort.Slice(roots, func(a, b int) bool { return roots[a].ID < roots[b].ID })
 	return StuckReport{Roots: roots, PastReason: pastReason, ForgottenHolds: forgotten}, nil
+}
+
+// describe is the description of each of ids, as the survey's Descriptions reads
+// them; none when it has no reader.
+func (s StuckSurvey) describe(ctx context.Context, ids []string) (map[string]string, error) {
+	described := map[string]string{}
+	if s.Descriptions == nil || len(ids) == 0 {
+		return described, nil
+	}
+	found, err := s.Descriptions.ShowBeads(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading the descriptions of the held beads: %w", err)
+	}
+	for _, d := range found {
+		described[d.Story.ID] = d.Description
+	}
+	return described, nil
 }
 
 // staleClaimWhy is the reason a stale claim is a root. A story queued for its
@@ -346,11 +379,14 @@ func waitsAllClosed(byID map[string]domain.GraphBead, b domain.GraphBead) bool {
 // reason of their own.
 var defaultHoldPhrases = []string{"for the mayor to release", "filed held"}
 
-// defaultHold is whether a held story's reason is only a default: no hold
-// comment at all, or the newest (the one reader of it, newestHoldComment) says a
-// default phrase and nothing that still stands: no bead, no date ahead, no
-// word of the Governor's.
-func defaultHold(comments []Comment, now time.Time) bool {
+// defaultHold is whether a held story's reason is only a default: no reason
+// written anywhere (holdReasonWritten: its comments or its description), or the
+// newest hold comment (newestHoldComment) says a default phrase and nothing that
+// still stands: no bead, no date ahead, no word of the Governor's.
+func defaultHold(comments []Comment, description string, now time.Time) bool {
+	if holdWordsWritten(comments, description) {
+		return false
+	}
 	reason := newestHoldComment(comments)
 	if reason == "" {
 		return true
@@ -360,6 +396,53 @@ func defaultHold(comments []Comment, now time.Time) bool {
 	}
 	reason = strings.ToLower(reason)
 	return slices.ContainsFunc(defaultHoldPhrases, func(p string) bool { return strings.Contains(reason, p) })
+}
+
+// parkedByKind is whether a held story's title says it is parked for another
+// reason than a forgotten hold: a grilling, a demo or a hands bead, which wait for
+// him or for his hands by their kind (mw-gq6.1789).
+func parkedByKind(title string) bool {
+	t := strings.ToLower(strings.TrimSpace(title))
+	return strings.HasPrefix(t, "grilling") || strings.HasPrefix(t, "demo") || strings.HasPrefix(t, "hands:")
+}
+
+// keptHoldWords are the words of a hold that is kept on purpose, wherever they are
+// written: 'HELD by', 'Held for', 'MAYOR HOLD', 'his call', 'his word', the
+// Governor, a question for him.
+var keptHoldWords = regexp.MustCompile(`(?i)\bheld (?:by|for)\b|\bmayor hold\b|\bhis (?:call|word)\b|\bgovernor\b|\bquestion for\b`)
+
+// holdReasonWritten is whether a hold has a written reason: a comment IsHoldComment
+// accepts, or keptHoldWords in the description or the comments from the newest hold
+// comment on (all of them when none is one). It is the one reader of whether a
+// reason is written, for mw stuck's held roots, mw groom's held_no_reason (which
+// runs that survey) and the forgotten holds (mw-gq6.1789).
+func holdReasonWritten(comments []Comment, description string) bool {
+	return holdsAReason(comments) || holdWordsWritten(comments, description)
+}
+
+// holdWordsWritten is whether keptHoldWords stand in the description or in the
+// comments from the newest hold comment on, apart from 'held for the Mayor to
+// release' written after 'filed', which is the default hold's own wording.
+func holdWordsWritten(comments []Comment, description string) bool {
+	texts := []string{description}
+	from := 0
+	for n := len(comments) - 1; n >= 0; n-- {
+		if IsHoldComment(comments[n].Text) {
+			from = n
+			break
+		}
+	}
+	for _, c := range comments[from:] {
+		texts = append(texts, c.Text)
+	}
+	for _, text := range texts {
+		for _, at := range keptHoldWords.FindAllStringIndex(text, -1) {
+			if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(text[:at[0]])), "filed") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // beadRef is a bead id written in a comment.
