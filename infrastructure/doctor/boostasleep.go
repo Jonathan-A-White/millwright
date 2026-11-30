@@ -34,6 +34,11 @@ const boostAsleepAdvice = "no cure: the check only reports; look at the Boost's 
 // reads it; the desktop sat silent 49 hours, 2026-10-05 to 10-07, and nobody
 // was told (mw-6ww.93).
 //
+// A Boost whose give-way note stands (mw giveway on, renewed within twice
+// giveway_stale) is giving way to the person at its screen: its Builders are
+// stopped by design and write no heartbeat, so it is ok, saying since when
+// (mw-gq6.1793).
+//
 // It runs only on the home host and looks only at the Boost, the other of
 // desktop and laptop: the VPS runs no bd and is silent by design. A host that
 // is not home is ok, n/a. A Boost with no recorded last sync, or one that is
@@ -63,6 +68,10 @@ type BoostAsleep struct {
 	// cannot make sense of: the check then cannot tell, and the other checks
 	// still run.
 	LimitErr error
+	// GiveWayStale is giveway_stale: a Boost's give-way note is believed while it
+	// was written within twice this (application.GiveWayReader). Zero reads
+	// application.DefaultGiveWayStale.
+	GiveWayStale time.Duration
 	// Retired are the hosts the Governor retired (retired_hosts): a retired
 	// Boost is gone, not asleep, and the check is ok, n/a (mw-6ww.163.1).
 	Retired []string
@@ -130,6 +139,10 @@ func (b *BoostAsleep) Probe(ctx context.Context) (application.Verdict, string) {
 	silent := b.now().Sub(at)
 	reason := fmt.Sprintf("%s silent %s (threshold %s)", boost, application.Clock(silent), thresholdFor(limit))
 	if silent > limit {
+		if since, gives := b.givesWaySince(ctx, boost); gives {
+			return application.DoctorOK, fmt.Sprintf("%s synced %s ago, but is giving way to the person at its screen since %s (threshold %s)",
+				boost, application.Clock(silent), since.UTC().Format("2006-01-02 15:04Z"), thresholdFor(limit))
+		}
 		// A Boost syncs on its dispatch ticks, so its sync age alone is not a sign
 		// it is asleep: it is called so only when nothing else of it is newer than
 		// the threshold either (mw-gq6.523).
@@ -145,6 +158,15 @@ func (b *BoostAsleep) Probe(ctx context.Context) (application.Verdict, string) {
 		return application.DoctorFaulty, reason
 	}
 	return application.DoctorOK, reason
+}
+
+// givesWaySince says when the Boost began giving way to the person at its
+// screen, when its give-way note stands and is believed (mw-gq6.1793). A Boost
+// that gives way has stopped its Builders by design, so it writes no heartbeat
+// and its sync goes quiet: that is not sleep, and asks for no hands.
+func (b *BoostAsleep) givesWaySince(ctx context.Context, boost string) (time.Time, bool) {
+	read := application.GiveWayReader{Notes: b.Notes, Stale: b.GiveWayStale}.Of(ctx, boost, b.now())
+	return read.Note.Since, read.Stands
 }
 
 // newestSign is the newest sign of life of the Boost besides its sync note
