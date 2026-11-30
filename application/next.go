@@ -3365,8 +3365,8 @@ func (n Next) stop(ctx context.Context, c *closeOut, report *NextReport, reason 
 	why = report.mainNotCheckedWhy(reason, why)
 	report.Why, report.Reason = why, reason
 	n.recordBenchmark(ctx, c, report, false)
-	giveBack := false
-	handedBack := n.handedBackOnStop(ctx, c, report, reason)
+	giveBack, handedBack := false, n.handedBackOnStop(ctx, c, report, reason)
+	said = joinSaid(said, n.inferRefusalCause(ctx, c, report, reason))
 	if reason == ReasonWorkflowScope || reason == ReasonGateWait {
 		// Before the story is commented on and its claim given back: the
 		// attempt is tooling's and the story goes where the scope is held.
