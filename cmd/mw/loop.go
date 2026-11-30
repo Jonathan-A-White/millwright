@@ -18,7 +18,7 @@ func newLoopCmd() *cobra.Command {
 		Short: "The weekly improvement loop's reads",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(newLoopBriefCmd(), newLoopRankCmd(), newLoopDoneCmd())
+	cmd.AddCommand(newLoopBriefCmd(), newLoopRankCmd(), newLoopDismissCmd(), newLoopDoneCmd())
 	return cmd
 }
 
@@ -36,7 +36,8 @@ func newLoopBriefCmd() *cobra.Command {
 			"the classes seen twice or more in it, each with its rigs and shared-component verdict;\n" +
 			"--no-errors leaves the list out and keeps the count); VERDICTS (each FACTORY CHANGES entry whose 14th day falls\n" +
 			"in the window, then what mw invest due lists); IDEAS (the improvements ledger's ideas with no\n" +
-			"bead filed, each with its Expect line); SHARE (the investment line of mw report).\n" +
+			"bead filed and none decided, each with its Expect line, then one line saying how many were\n" +
+			"dropped as filed or decided: mw loop dismiss records one); SHARE (the investment line of mw report).\n" +
 			"No number is computed here that mw report does not compute. It spends no fuel, starts no agent\n" +
 			"and writes nothing. ERRORS is the one part the brief shortens: the others are bounded (CAUSES by\n" +
 			"the rigs, VERDICTS by the 14-day window, IDEAS and SHARE are what the sitting acts on).\n" +
@@ -109,7 +110,8 @@ func newLoopRankCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rank [--top N] [--json]",
 		Short: "The improvements ledger's unfiled ideas, ordered by his criteria",
-		Long: "rank prints the ideas of plans/improvements/ledger.jsonl that have no bead filed, a line each: its\n" +
+		Long: "rank prints the ideas of plans/improvements/ledger.jsonl that have no bead filed and none decided\n" +
+			"(mw loop dismiss), a line each: its\n" +
 			"rank, title, the four axes as arrows (quality, his_time, fuel, speed; ↑ up, → level, ↓ down), C\n" +
 			"when it compounds, its size and its Expect line. The order is quality up first, then his time,\n" +
 			"fuel and speed (each down last), then a compounding change before one that does not, then the\n" +
@@ -134,6 +136,40 @@ func newLoopRankCmd() *cobra.Command {
 	}
 	cmd.Flags().IntVar(&top, "top", 0, "print only the first N ideas")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the ideas as a JSON list")
+	return cmd
+}
+
+// newLoopDismissCmd builds `mw loop dismiss`: record ideas as filed or decided.
+func newLoopDismissCmd() *cobra.Command {
+	var bead, why string
+	cmd := &cobra.Command{
+		Use:   "dismiss <n|words>... (--bead <id> | --why \"<reason>\")",
+		Short: "Record improvement ideas as filed under a bead or decided, so the brief and rank drop them",
+		Long: "dismiss records ideas of plans/improvements/ledger.jsonl as dealt with, so mw loop brief and mw loop\n" +
+			"rank no longer list them. Name each idea by its number in mw loop rank, several at once\n" +
+			"(mw loop dismiss 3 5 9 --bead mw-x), or by words of its title (they must fit one open idea).\n" +
+			"--bead <id> records the idea as filed under that bead; --why \"<reason>\" records it as decided,\n" +
+			"with the reason. Give one of the two. The idea's line stays in the ledger, never deleted, with the\n" +
+			"bead or reason and the day (UTC) added; no other line changes. A later night's idea with the same\n" +
+			"title (the same words after lower-casing and trimming; no fuzzier match) is dropped too. Every idea is\n" +
+			"placed before anything is written, so one that fits none refuses them all. The change is committed\n" +
+			"and pushed in the vault.",
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := config.Vault()
+			if err != nil {
+				return err
+			}
+			here, err := config.Host()
+			if err != nil {
+				return err
+			}
+			return application.LoopDismiss{Vault: mwVault(dir, here), Warn: cmd.ErrOrStderr(), Out: cmd.OutOrStdout()}.
+				Run(cmd.Context(), args, bead, why)
+		},
+	}
+	cmd.Flags().StringVar(&bead, "bead", "", "the bead the idea was filed under")
+	cmd.Flags().StringVar(&why, "why", "", "why the idea was decided against or already done")
 	return cmd
 }
 

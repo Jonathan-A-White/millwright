@@ -21,11 +21,14 @@ const (
 
 // ImprovementIdea is one line of the improvements ledger as the brief reads it:
 // what the idea is, the Expect line naming the number it should move, and the
-// bead filed for it, empty while none is.
+// bead filed for it, empty while none is. Decided is the reason mw loop dismiss
+// recorded for dropping it, and Dismissed the day it did, with a Bead or a Decided.
 type ImprovementIdea struct {
-	Title  string `json:"title"`
-	Expect string `json:"expect,omitempty"`
-	Bead   string `json:"bead,omitempty"`
+	Title     string `json:"title"`
+	Expect    string `json:"expect,omitempty"`
+	Bead      string `json:"bead,omitempty"`
+	Decided   string `json:"decided,omitempty"`
+	Dismissed string `json:"dismissed,omitempty"`
 }
 
 // ImprovementBook is the improvements ledger: Improvements reads every idea in
@@ -102,10 +105,13 @@ type InvestmentDue struct {
 	Measure  string `json:"measure"`
 }
 
-// LoopIdeas are the improvements ledger's ideas with no bead filed for them.
+// LoopIdeas are the improvements ledger's ideas with no bead filed for them and
+// none decided against; Dropped counts the ideas left out as filed or decided
+// (openIdeas says which).
 type LoopIdeas struct {
 	Ledger  bool              `json:"ledger"`
 	Unfiled []ImprovementIdea `json:"unfiled"`
+	Dropped int               `json:"dropped"`
 }
 
 // LoopShare is the investment share as mw report tells it, and the bound the
@@ -215,11 +221,15 @@ func ReadLoopBrief(in LoopInputs) LoopBrief {
 	brief.Verdicts.dueText = strings.TrimRight(dueText.String(), "\n")
 
 	brief.Ideas = LoopIdeas{Ledger: in.HaveIdeas, Unfiled: []ImprovementIdea{}}
-	for _, idea := range in.Ideas {
-		if strings.TrimSpace(idea.Bead) == "" {
-			brief.Ideas.Unfiled = append(brief.Ideas.Unfiled, idea)
-		}
+	facts := make([]ideaFacts, len(in.Ideas))
+	for n, idea := range in.Ideas {
+		facts[n] = ideaFacts{Title: idea.Title, Bead: idea.Bead, Decided: idea.Decided, Dismissed: idea.Dismissed}
 	}
+	open, dropped := openIdeas(facts)
+	for _, n := range open {
+		brief.Ideas.Unfiled = append(brief.Ideas.Unfiled, in.Ideas[n])
+	}
+	brief.Ideas.Dropped = dropped
 
 	brief.Share = LoopShare{Share: r.InvestShare, Lines: r.InvestShare.lines(), Features: r.featureShares()}
 	if brief.Share.Lines == nil {
@@ -307,7 +317,7 @@ func (b LoopBrief) String() string {
 	}
 	out.WriteString(b.Verdicts.dueText + "\n")
 
-	out.WriteString("\nIDEAS (the sleep pass's, no bead filed)\n")
+	out.WriteString("\nIDEAS (the sleep pass's, none filed or decided)\n")
 	switch {
 	case !b.Ideas.Ledger:
 		out.WriteString("  " + LoopNoIdeas + "\n")
@@ -320,6 +330,9 @@ func (b LoopBrief) String() string {
 			line += " — " + idea.Expect
 		}
 		fmt.Fprintf(&out, "  %s\n", strings.Join(strings.Fields(line), " "))
+	}
+	if b.Ideas.Ledger {
+		fmt.Fprintf(&out, "  %d ideas dropped as filed or decided (mw loop dismiss records one)\n", b.Ideas.Dropped)
 	}
 
 	out.WriteString("\nSHARE\n")

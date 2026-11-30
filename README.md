@@ -983,6 +983,15 @@ listed last as `unscored` with the field named. The sleep pass writes each idea 
 `recommendations.json`. `--top N` prints the first N; `--json` prints a list.
 
 ```sh
+bin/mw loop dismiss <n|words>... (--bead <id> | --why "<reason>")
+```
+Records ideas of the ledger as filed under a bead or decided, so `mw loop brief` and `mw loop rank` drop them. `<n>` is
+the idea's number in `mw loop rank`; several may be given at once (`mw loop dismiss 3 5 9 --bead mw-x`), or words of
+one open idea's title. The line stays in the ledger with its `bead` or `decided` reason and the `dismissed` day, never
+deleted. A later night's idea with the same title (lower-cased and trimmed, no fuzzier match) is dropped too, and
+`mw loop brief` says under IDEAS how many were dropped as filed or decided.
+
+```sh
 bin/mw loop done [--day YYYY-MM-DD]
 ```
 Records that the weekly loop sitting was held: the day (today, UTC, by default) is kept in the note

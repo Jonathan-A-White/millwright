@@ -43,8 +43,12 @@ type SleepLedgerEntry struct {
 	// Title through Why are the idea as mw loop rank reads it (looprank.go):
 	// the Governor's criteria as fields. Bead is the story filed for the idea,
 	// empty while none is.
-	Title     string `json:"title,omitempty"`
-	Bead      string `json:"bead,omitempty"`
+	Title string `json:"title,omitempty"`
+	Bead  string `json:"bead,omitempty"`
+	// Decided is why the idea was dropped without a bead, and Dismissed the
+	// day (YYYY-MM-DD) mw loop dismiss recorded it, with a Bead or a Decided.
+	Decided   string `json:"decided,omitempty"`
+	Dismissed string `json:"dismissed,omitempty"`
 	Expect    string `json:"expect,omitempty"`
 	Quality   string `json:"quality,omitempty"`
 	HisTime   string `json:"his_time,omitempty"`
@@ -117,6 +121,9 @@ func (e SleepLedgerEntry) String() string {
 	}
 	if e.Landed != "" {
 		line += "  landed " + e.Landed
+	}
+	if e.Dismissed != "" {
+		line += "  dismissed " + e.Dismissed
 	}
 	if e.MeasuredAt != "" {
 		line += "  measured " + e.MeasuredAt

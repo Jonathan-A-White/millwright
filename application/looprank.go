@@ -128,16 +128,20 @@ func rankIdea(e SleepLedgerEntry) RankedIdea {
 	return r
 }
 
-// RankIdeas orders the ideas with no bead filed: quality, then his time, fuel
+// RankIdeas orders the ideas still open (openIdeas: no bead, none decided, no
+// title of one filed or decided): quality, then his time, fuel
 // and speed (up first, down last), a compounding change before one that does
 // not, the smallest size first, then the ledger's own order. An idea missing a
 // field is listed after every scored one, in the ledger's order, never dropped.
 func RankIdeas(entries []SleepLedgerEntry) []RankedIdea {
 	var ranked []RankedIdea
-	for _, e := range entries {
-		if strings.TrimSpace(e.Bead) == "" {
-			ranked = append(ranked, rankIdea(e))
-		}
+	facts := make([]ideaFacts, len(entries))
+	for n, e := range entries {
+		facts[n] = ideaFacts{Title: e.Title, Bead: e.Bead, Decided: e.Decided, Dismissed: e.Dismissed}
+	}
+	open, _ := openIdeas(facts)
+	for _, n := range open {
+		ranked = append(ranked, rankIdea(entries[n]))
 	}
 	sort.SliceStable(ranked, func(i, j int) bool {
 		a, b := ranked[i], ranked[j]
