@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -17,8 +20,9 @@ const TmpTidyAge = 24 * time.Hour
 const DefaultTmpWarnBytes int64 = 20_000_000_000
 
 // TmpEntry is one thing the tmp tidy may delete: a file of Node's compile cache
-// or Playwright's transform cache, or the whole directory a Go test left (the
-// entry's Used is the newest touch of anything inside it).
+// or Playwright's transform cache, or the whole directory (or loose file) a Go
+// test or the factory's own tests left (the entry's Used is the newest touch of
+// anything inside it).
 type TmpEntry struct {
 	Path string
 	Size int64
@@ -28,10 +32,14 @@ type TmpEntry struct {
 // TmpDisk is the part of the disk the tmp tidy works through.
 type TmpDisk interface {
 	// Entries lists what under dir the tidy may delete, owned by the user running
-	// it: the files of node-compile-cache and playwright-transform-cache-*, and
-	// each directory named Test*, and nothing else. A dir that does not exist has
-	// none and is no error.
+	// it: the files of node-compile-cache and playwright-transform-cache-*, each
+	// directory named Test*, and each top-level directory or file named go-build*,
+	// mw-*, tester-mw-* or sermon-index-pg-*, and nothing else. A dir that does
+	// not exist has none and is no error.
 	Entries(ctx context.Context, dir string) ([]TmpEntry, error)
+	// Uncovered lists the top-level entries of dir the user owns that Entries
+	// never lists (a person's or a seat's), each with its size.
+	Uncovered(ctx context.Context, dir string) ([]TmpEntry, error)
 	// Used totals the bytes of the files under dir that the user owns.
 	Used(ctx context.Context, dir string) (int64, error)
 	// Remove deletes one entry Entries listed, with what is inside it.
@@ -122,6 +130,7 @@ type TmpSizeCheck struct {
 
 	cured      int
 	curedBytes int64
+	cannot     bool // the last Probe found the tidy cannot bring it under Warn
 }
 
 var _ DoctorCheck = (*TmpSizeCheck)(nil)
@@ -145,11 +154,54 @@ func (c *TmpSizeCheck) Probe(ctx context.Context) (Verdict, string) {
 	if err != nil {
 		return DoctorCannotTell, err.Error()
 	}
+	c.cannot = false
 	if total > c.warn() {
-		return DoctorFaulty, fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure deletes what has not been touched for %s of Node's and Playwright's caches and of Go test directories (mw host tidy tmp)",
+		if why, cannot := c.cannotCure(ctx, total); cannot {
+			c.cannot = true
+			return DoctorFaulty, why
+		}
+		return DoctorFaulty, fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure deletes what has not been touched for %s of Node's and Playwright's caches, of Go test directories and of the factory's own test leftovers (mw host tidy tmp)",
 			c.Host, c.Dir, float64(total)/1e9, float64(c.warn())/1e9, TmpTidyAge)
 	}
 	return DoctorOK, ""
+}
+
+// cannotCure reports, when the tidy would not bring total under Warn, the line
+// that says so and names the three biggest top-level entries it does not cover
+// (mw-gq6.1781). What it cannot read, it leaves to the ordinary line.
+func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, bool) {
+	entries, err := c.Disk.Entries(ctx, c.Dir)
+	if err != nil {
+		return "", false
+	}
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	cutoff := now().Add(-TmpTidyAge)
+	var freeable int64
+	for _, e := range entries {
+		if e.Used.Before(cutoff) {
+			freeable += e.Size
+		}
+	}
+	if total-freeable <= c.warn() {
+		return "", false
+	}
+	line := fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure (mw host tidy tmp) cannot bring it under, as it frees %.1f GB",
+		c.Host, c.Dir, float64(total)/1e9, float64(c.warn())/1e9, float64(freeable)/1e9)
+	if rest, err := c.Disk.Uncovered(ctx, c.Dir); err == nil && len(rest) > 0 {
+		sort.SliceStable(rest, func(i, j int) bool { return rest[i].Size > rest[j].Size })
+		if len(rest) > 3 {
+			rest = rest[:3]
+		}
+		var named []string
+		for _, e := range rest {
+			named = append(named, fmt.Sprintf("%s %.1f GB", filepath.Base(e.Path), float64(e.Size)/1e9))
+		}
+		line += "; the biggest it does not cover: " + strings.Join(named, ", ")
+	}
+	return line, true
 }
 
 // Cure implements DoctorCheck: the tidy.
@@ -159,8 +211,15 @@ func (c *TmpSizeCheck) Cure(ctx context.Context) error {
 	return err
 }
 
-// Damper implements DoctorCheck: an hour between cures, three to an episode.
-func (c *TmpSizeCheck) Damper() (time.Duration, int) { return time.Hour, 3 }
+// Damper implements DoctorCheck: an hour between cures, three to an episode;
+// one when the tidy cannot bring /tmp under, so a cure that frees nothing is not
+// repeated (mw-gq6.1781).
+func (c *TmpSizeCheck) Damper() (time.Duration, int) {
+	if c.cannot {
+		return time.Hour, 1
+	}
+	return time.Hour, 3
+}
 
 // CureEndedEpisode implements DoctorCureEndsEpisode: a cure that freed entries
 // ended the fault; the tools regrow it, and that is a new fault.

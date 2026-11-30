@@ -23,6 +23,25 @@ const (
 	testDirPrefix   = "Test"
 )
 
+// The factory's own test leftovers, directly under the temp directory: a dir or
+// a loose file whose name starts with one of these (mw-gq6.1781).
+var leftoverPrefixes = []string{"go-build", "mw-", "tester-mw-", "sermon-index-pg-"}
+
+func isLeftover(name string) bool {
+	for _, p := range leftoverPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// covered says whether the tidy lists something of this name at the top level.
+func covered(name string) bool {
+	return name == nodeCache || strings.HasPrefix(name, playwrightCache) ||
+		strings.HasPrefix(name, testDirPrefix) || isLeftover(name)
+}
+
 // Disk is the real disk. Uid is the user whose files it reads and deletes; zero
 // reads the user running it (root's own, 0, is therefore never a default).
 type Disk struct {
@@ -42,8 +61,8 @@ func owned(info fs.FileInfo, uid int) bool {
 }
 
 // Entries implements application.TmpDisk. Only the temp directory's own top
-// level is listed, then the one cache or test directory under it that matches;
-// a symbolic link is never followed.
+// level is listed, then the one cache, test or leftover entry under it that
+// matches; a symbolic link is never followed.
 func (d Disk) Entries(ctx context.Context, dir string) ([]application.TmpEntry, error) {
 	top, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -60,13 +79,20 @@ func (d Disk) Entries(ctx context.Context, dir string) ([]application.TmpEntry, 
 		}
 		name := e.Name()
 		cache := name == nodeCache || strings.HasPrefix(name, playwrightCache)
-		test := strings.HasPrefix(name, testDirPrefix)
-		if !e.IsDir() || !(cache || test) {
+		test := strings.HasPrefix(name, testDirPrefix) || isLeftover(name)
+		if !(cache || test) {
 			continue
 		}
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() || !owned(info, uid) {
+		if err != nil || !owned(info, uid) {
+			continue
+		}
+		if isLeftover(name) && info.Mode().IsRegular() {
+			out = append(out, application.TmpEntry{Path: path, Size: info.Size(), Used: info.ModTime()})
+			continue
+		}
+		if !info.IsDir() {
 			continue
 		}
 		if test {
@@ -129,6 +155,44 @@ func tree(ctx context.Context, path string, uid int) (int64, time.Time, error) {
 	return size, newest, err
 }
 
+// Uncovered implements application.TmpDisk: the top-level directories and files
+// of dir the user owns that the tidy never lists, with their sizes.
+func (d Disk) Uncovered(ctx context.Context, dir string) ([]application.TmpEntry, error) {
+	top, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	uid := d.uid()
+	var out []application.TmpEntry
+	for _, e := range top {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if covered(e.Name()) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		info, err := os.Lstat(path)
+		if err != nil || !owned(info, uid) {
+			continue
+		}
+		switch {
+		case info.Mode().IsRegular():
+			out = append(out, application.TmpEntry{Path: path, Size: info.Size(), Used: info.ModTime()})
+		case info.IsDir():
+			size, newest, err := tree(ctx, path, uid)
+			if err != nil {
+				return out, err
+			}
+			out = append(out, application.TmpEntry{Path: path, Size: size, Used: newest})
+		}
+	}
+	return out, nil
+}
+
 // Used implements application.TmpDisk: the bytes of regular files under dir
 // that the user owns, links not followed, what cannot be read skipped.
 func (d Disk) Used(ctx context.Context, dir string) (int64, error) {
@@ -156,8 +220,8 @@ func (d Disk) Used(ctx context.Context, dir string) (int64, error) {
 }
 
 // Remove implements application.TmpDisk; what is already gone is removed. A
-// directory goes with what is in it, but only one named Test*: the tidy never
-// lists another, and this is the belt for the braces.
+// directory goes with what is in it, but only one named Test* or a factory
+// leftover's: the tidy never lists another, and this is the belt for the braces.
 func (Disk) Remove(path string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -167,7 +231,8 @@ func (Disk) Remove(path string) error {
 		return err
 	}
 	if info.IsDir() {
-		if !strings.HasPrefix(filepath.Base(path), testDirPrefix) {
+		base := filepath.Base(path)
+		if !strings.HasPrefix(base, testDirPrefix) && !isLeftover(base) {
 			return fmt.Errorf("%s is a directory that is not a Go test's", path)
 		}
 		return os.RemoveAll(path)
