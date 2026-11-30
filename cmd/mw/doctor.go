@@ -305,6 +305,7 @@ func newDoctorCmd() *cobra.Command {
 			boostAsleep := doctor.NewBoostAsleep(mwVault(vault, host), host, mwGateway(vault, host))
 			boostAsleep.Work = mwGateway(vault, host)
 			boostAsleep.Retired = retired
+			boostAsleep.GiveWayStale = giveWayStaleSetting()
 			boostAsleep.Signs = mwVault(vault, host)
 			if hours, hoursErr := config.HostSilentHours(); hoursErr != nil {
 				boostAsleep.LimitErr = hoursErr

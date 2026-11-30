@@ -240,3 +240,54 @@ func TestTheBoostAsleepProbeSkipsARetiredBoostHoweverLongItHasBeenSilent(t *test
 		t.Fatalf("expected ok, saying the desktop is retired, got %s (%s)", verdict, reason)
 	}
 }
+
+// mw-gq6.1793: a Boost giving way to the person at its screen has stopped its
+// Builders by design, so it writes no heartbeat; it is not asleep, and nobody
+// is sent to its desk.
+func baGivingWay(t *testing.T, syncAgo, since, renewedAgo time.Duration) (*doctor.BoostAsleep, *apptest.FakeDoctorNotes) {
+	t.Helper()
+	check, notes := baCheck(t, baStamp(syncAgo), "")
+	note := application.GiveWayNote{Since: baNow.Add(-since), By: "windows-unlock", Seen: baNow.Add(-renewedAgo)}
+	if err := notes.SetNote(context.Background(), application.GiveWayKey("desktop"), note.String()); err != nil {
+		t.Fatal(err)
+	}
+	return check, notes
+}
+
+func TestTheBoostAsleepProbeIsOkAndSaysSoWhenTheBoostGivesWayToItsScreen(t *testing.T) {
+	check, _ := baGivingWay(t, 138*time.Minute, 138*time.Minute, 4*time.Minute)
+
+	verdict, reason := check.Probe(context.Background())
+	if verdict != application.DoctorOK {
+		t.Fatalf("expected ok for a Boost giving way, got %s (%s)", verdict, reason)
+	}
+	since := baNow.Add(-138 * time.Minute).UTC().Format("2006-01-02 15:04Z")
+	if want := "giving way to the person at its screen since " + since; !strings.Contains(reason, want) {
+		t.Fatalf("expected the reason to say %q, got %q", want, reason)
+	}
+	for _, hands := range []string{"asleep", "wsl --shutdown", "silent"} {
+		if strings.Contains(reason, hands) {
+			t.Fatalf("a Boost giving way asks for no hands, but the reason says %q: %q", hands, reason)
+		}
+	}
+}
+
+func TestTheBoostAsleepProbeIsFaultyWhenTheGiveWayNoteIsNotRenewed(t *testing.T) {
+	// Written by a Boost that then went off: nothing renews it, so it is no
+	// excuse for the silence.
+	check, _ := baGivingWay(t, 5*time.Hour, 5*time.Hour, 3*time.Hour)
+
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorFaulty {
+		t.Fatalf("expected faulty for a give-way note nobody renews, got %s (%s)", verdict, reason)
+	}
+}
+
+func TestTheBoostAsleepProbeIsFaultyWhenAnotherHostGivesWayAndTheBoostIsSilent(t *testing.T) {
+	check, notes := baCheck(t, baStamp(5*time.Hour), "")
+	note := application.GiveWayNote{Since: baNow.Add(-time.Hour), By: "windows-unlock", Seen: baNow.Add(-time.Minute)}
+	_ = notes.SetNote(context.Background(), application.GiveWayKey("laptop"), note.String())
+
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorFaulty {
+		t.Fatalf("expected faulty: the laptop's give-way is not the desktop's, got %s (%s)", verdict, reason)
+	}
+}
