@@ -696,6 +696,10 @@ Feature: mw doctor
 
       [after_landing]
       millwright = "make build"
+      lampas = "npm run deploy"
+
+      [heavy_net]
+      postern = true
       """
     And the vault's hosts/boost-config.toml for boost-config holding:
       """
@@ -704,6 +708,9 @@ Feature: mw doctor
       argus = 'npm test'
 
       [changed_specs]
+
+      [after_landing]
+      millwright = "make build"
       """
     When mw doctor's boost-config check runs on the home
     Then mw doctor leaves with the status 0
