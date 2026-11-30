@@ -438,3 +438,22 @@ func TestDampersCountEachBeadOnceWhateverItsProposals(t *testing.T) {
 		t.Errorf("DAMPERS = %q", got)
 	}
 }
+
+func TestForgottenHoldsRingOneAgeingLineNamingFiveAndTheRest(t *testing.T) {
+	facts := aCleanDamperFixture()
+	facts.Stuck = application.StuckReport{ForgottenHolds: []string{"mw-f.1", "mw-f.2", "mw-f.3", "mw-f.4", "mw-f.5", "mw-f.6", "mw-f.7"}}
+	var b strings.Builder
+	application.ReadDampers(facts, application.DamperLimits{}).Write(&b)
+	got := strings.Join(strings.Fields(b.String()), " ")
+	want := "ageing · 7 held with all waits closed and only a default hold: mw-f.1 mw-f.2 mw-f.3 mw-f.4 mw-f.5 +2"
+	if !strings.Contains(got, want) {
+		t.Errorf("DAMPERS = %q, want it to hold %q", got, want)
+	}
+
+	facts.Stuck = application.StuckReport{}
+	b.Reset()
+	application.ReadDampers(facts, application.DamperLimits{}).Write(&b)
+	if strings.Contains(b.String(), "default hold") {
+		t.Errorf("a default-hold line with none forgotten:\n%s", b.String())
+	}
+}

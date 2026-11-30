@@ -353,3 +353,42 @@ func TestAClaimNotQueuedForABatchStillReadsClaimedNoSession(t *testing.T) {
 		t.Fatalf("roots = %+v, want mw-s.1 claimed with no session for over 6 hours", report.Roots)
 	}
 }
+
+// forgottenFixture holds one story of each kind a forgotten-hold survey must
+// tell apart, every one with the closed bead mw-s.done as its wait unless it
+// says otherwise.
+func forgottenFixture(t *testing.T) *stuckFixture {
+	t.Helper()
+	f := newStuckFixture()
+	f.bead("mw-s.done", "closed", nil)
+	f.bead("mw-s.open", "open", nil)
+	say := func(id, text string) {
+		mustDo(t, f.tracker.CommentOnStory(context.Background(), id, text))
+	}
+	f.bead("mw-s.default", "deferred", nil, "mw-s.done")
+	say("mw-s.default", "HELD: for the Mayor to release (push triage)")
+	f.bead("mw-s.filed", "deferred", nil, "mw-s.done")
+	say("mw-s.filed", "HELD: filed held")
+	f.bead("mw-s.silent", "deferred", nil, "mw-s.done")
+	f.bead("mw-s.person", "deferred", nil, "mw-s.done")
+	say("mw-s.person", "HELD: waits for Jonathan's pick of the colour")
+	f.bead("mw-s.dated", "deferred", nil, "mw-s.done")
+	say("mw-s.dated", "HELD: for the Mayor to release after 2026-12-25")
+	f.bead("mw-s.bead", "deferred", nil, "mw-s.done")
+	say("mw-s.bead", "HELD: for the Mayor to release once mw-s.open lands")
+	f.bead("mw-s.waiting", "deferred", nil, "mw-s.open")
+	say("mw-s.waiting", "HELD: for the Mayor to release")
+	f.bead("mw-s.nowait", "deferred", nil)
+	say("mw-s.nowait", "HELD: for the Mayor to release")
+	f.bead("mw-s.iced", "deferred", []string{"icebox"}, "mw-s.done")
+	f.bead("mw-s.grilling", "deferred", []string{"grilling"}, "mw-s.done")
+	return f
+}
+
+func TestForgottenHoldsAreStoriesHeldOnlyByADefaultWithEveryWaitClosed(t *testing.T) {
+	got := forgottenFixture(t).find(t).ForgottenHolds
+	want := []string{"mw-s.default", "mw-s.filed", "mw-s.silent"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("forgotten holds = %v, want %v", got, want)
+	}
+}

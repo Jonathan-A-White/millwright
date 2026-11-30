@@ -67,6 +67,10 @@ type StuckReport struct {
 	// PastReason are the held stories whose written reason names only beads that
 	// have closed, grouped by epic: held with nothing left to wait for.
 	PastReason []StuckEpicHolds
+	// ForgottenHolds are the held stories whose every wait has closed and whose
+	// only reason is a default (HELD: 'for the Mayor to release', 'filed held',
+	// or none written), in id order: a hold nobody is keeping on purpose.
+	ForgottenHolds []string
 }
 
 // StuckPastReason is a held story whose written reason (the newest comment
@@ -187,6 +191,10 @@ type StuckFinder interface {
 // closed. A story whose reason names one still open, or names no bead, is not;
 // nor is one whose hold also waits for a date still ahead or the Governor's word.
 //
+// It also lists the forgotten holds (StuckReport.ForgottenHolds): held stories
+// with at least one blocker, all closed, whose newest hold comment is a default
+// ('for the Mayor to release', 'filed held') or who have none.
+//
 // A root is listed only when some live bead (open or in progress, not an epic)
 // waits behind it over 'blocks' links, through live beads only. It reads and
 // writes nothing.
@@ -220,7 +228,7 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 
 	var roots []StuckRoot
 	var maybe []StuckRoot // held with no label that gives a reason: comments decide
-	var unlabelled []string
+	var unlabelled, waitsClosed []string
 	for _, b := range beads {
 		if b.Type == "epic" || strings.Contains(b.ID, "-mol-") || !strings.EqualFold(b.Status, StatusHeld) {
 			continue
@@ -233,12 +241,16 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 		case hasHoldLabel(b.Labels) || waitsOnUnfinished(byID, b):
 		default:
 			unlabelled = append(unlabelled, b.ID)
+			if waitsAllClosed(byID, b) {
+				waitsClosed = append(waitsClosed, b.ID)
+			}
 			if live := behind(b.ID); len(live) > 0 {
 				maybe = append(maybe, StuckRoot{ID: b.ID, Why: stuckNoReason, Behind: live})
 			}
 		}
 	}
 	var pastReason []StuckEpicHolds
+	var forgotten []string
 	if len(unlabelled) > 0 {
 		said, err := s.Comments.StoriesComments(ctx, unlabelled)
 		if err != nil {
@@ -250,6 +262,12 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 			}
 		}
 		pastReason = pastReasonHolds(byID, unlabelled, said, now)
+		for _, id := range waitsClosed {
+			if defaultHold(said[id], now) {
+				forgotten = append(forgotten, id)
+			}
+		}
+		sort.Strings(forgotten)
 	}
 	if s.Claims != nil {
 		stale, err := s.Claims.StaleClaims(ctx, now.Add(-StuckClaimAge))
@@ -266,7 +284,7 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 		}
 	}
 	sort.Slice(roots, func(a, b int) bool { return roots[a].ID < roots[b].ID })
-	return StuckReport{Roots: roots, PastReason: pastReason}, nil
+	return StuckReport{Roots: roots, PastReason: pastReason, ForgottenHolds: forgotten}, nil
 }
 
 // staleClaimWhy is the reason a stale claim is a root. A story queued for its
@@ -305,6 +323,43 @@ func waitsOnUnfinished(byID map[string]domain.GraphBead, b domain.GraphBead) boo
 		}
 	}
 	return false
+}
+
+// waitsAllClosed is whether a bead has at least one blocks dependency in the
+// graph and every one of them is closed.
+func waitsAllClosed(byID map[string]domain.GraphBead, b domain.GraphBead) bool {
+	known := 0
+	for _, blocker := range blockedOn(b) {
+		other, ok := byID[blocker]
+		if !ok {
+			continue
+		}
+		if !strings.EqualFold(other.Status, StatusClosed) {
+			return false
+		}
+		known++
+	}
+	return known > 0
+}
+
+// defaultHoldPhrases are the words a hold is filed with when nobody wrote a
+// reason of their own.
+var defaultHoldPhrases = []string{"for the mayor to release", "filed held"}
+
+// defaultHold is whether a held story's reason is only a default: no hold
+// comment at all, or the newest (the one reader of it, newestHoldComment) says a
+// default phrase and nothing that still stands: no bead, no date ahead, no
+// word of the Governor's.
+func defaultHold(comments []Comment, now time.Time) bool {
+	reason := newestHoldComment(comments)
+	if reason == "" {
+		return true
+	}
+	if holdStillStands(comments, now) || beadRef.MatchString(reason) {
+		return false
+	}
+	reason = strings.ToLower(reason)
+	return slices.ContainsFunc(defaultHoldPhrases, func(p string) bool { return strings.Contains(reason, p) })
 }
 
 // beadRef is a bead id written in a comment.

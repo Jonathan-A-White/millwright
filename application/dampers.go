@@ -523,6 +523,9 @@ func ReadDampers(facts DamperFacts, limits DamperLimits) DampersReport {
 	if len(bare) > 0 {
 		add(DamperAgeing, fmt.Sprintf("%d grillings open over %d days with no card", len(bare), limits.GrillingDays), bare)
 	}
+	if forgotten := facts.Stuck.ForgottenHolds; len(forgotten) > 0 {
+		add(DamperAgeing, fmt.Sprintf("%d held with all waits closed and only a default hold", len(forgotten)), forgotten)
+	}
 	for _, rig := range rigs {
 		add(DamperWIP, fmt.Sprintf("%d Tester stories running on %s (limit %d)", len(testers[rig]), rig, limits.TestersPerRig), testers[rig])
 	}
