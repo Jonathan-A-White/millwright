@@ -61,6 +61,20 @@ run = "make docs # not a comment"
 	}
 }
 
+// mw-gq6.1792: an entry whose run holds {1} lists globs only, each with a `*`.
+func TestARigsFileTakesAGlobEntryWhoseRunHoldsTheMatch(t *testing.T) {
+	dir := aVault(t)
+	writeRigFile(t, dir, "lampas", "[[regenerated_files]]\npaths = [\"docs/lxx-align/*.txt\", \"data/lxx/align/*.expect.json\"]\nrun = \"npm run lxx:align-expect -- --book {1}\"\n")
+	got, err := vault.New(dir).EpicRequirements(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	want := []domain.RegeneratedFiles{{Paths: []string{"docs/lxx-align/*.txt", "data/lxx/align/*.expect.json"}, Run: "npm run lxx:align-expect -- --book {1}"}}
+	if !reflect.DeepEqual(got.RegeneratedFiles, want) {
+		t.Errorf("RegeneratedFiles = %+v, want %+v", got.RegeneratedFiles, want)
+	}
+}
+
 func TestARigsFileRefusesAGeneratedFilesEntryThatIsNoEntry(t *testing.T) {
 	for name, file := range map[string]string{
 		"no run":              "[[regenerated_files]]\npaths = [\"a.txt\"]\n",
@@ -68,6 +82,7 @@ func TestARigsFileRefusesAGeneratedFilesEntryThatIsNoEntry(t *testing.T) {
 		"empty paths":         "[[regenerated_files]]\npaths = []\nrun = \"make\"\n",
 		"a path outside":      "[[regenerated_files]]\npaths = [\"../a.txt\"]\nrun = \"make\"\n",
 		"an absolute path":    "[[regenerated_files]]\npaths = [\"/etc/passwd\"]\nrun = \"make\"\n",
+		"{1} with no glob":    "[[regenerated_files]]\npaths = [\"docs/a.txt\", \"docs/*.md\"]\nrun = \"make {1}\"\n",
 		"a bad glob":          "[[regenerated_files]]\npaths = [\"docs/[.md\"]\nrun = \"make\"\n",
 		"an unquoted run":     "[[regenerated_files]]\npaths = [\"a.txt\"]\nrun = make\n",
 		"another key in it":   "[[regenerated_files]]\npaths = [\"a.txt\"]\nrun = \"make\"\nguest = \"Luke\"\n",

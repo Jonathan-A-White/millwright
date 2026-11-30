@@ -174,7 +174,8 @@ func balanced(s string) bool {
 }
 
 // checkRegenerated refuses an entry of regenerated_files that names no file, no
-// command, a file outside the rig or a glob that is none.
+// command, a file outside the rig, a glob that is none, or a {1} in the run
+// when a path has no `*` for it to take (mw-gq6.1792).
 func checkRegenerated(entries []domain.RegeneratedFiles) error {
 	for n, entry := range entries {
 		if len(entry.Paths) == 0 || strings.TrimSpace(entry.Run) == "" {
@@ -186,6 +187,9 @@ func checkRegenerated(entries []domain.RegeneratedFiles) error {
 			}
 			if _, err := path.Match(name, ""); err != nil {
 				return fmt.Errorf("the paths of %s: %q is not a path or glob (%v)", RegeneratedFilesKey, name, err)
+			}
+			if strings.Contains(entry.Run, domain.Placeholder) && !strings.Contains(name, "*") {
+				return fmt.Errorf("entry %d of %s: the run holds %s, the match of a `*`, but the path %q has none", n+1, RegeneratedFilesKey, domain.Placeholder, name)
 			}
 		}
 	}

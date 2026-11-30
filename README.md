@@ -6976,10 +6976,25 @@ paths = ["docs/lxx-align/gen.txt"]            # paths inside the rig, or path.Ma
 run   = "npm run lxx:align-expect -- --book gen"   # a shell command, run in the landing worktree
 ```
 
-(or on one line, `regenerated_files = [{ paths = ["a.txt"], run = "make a" }]`). When the
+(or on one line, `regenerated_files = [{ paths = ["a.txt"], run = "make a" }]`).
+
+One entry may serve every file a glob lists. A `run` that holds `{1}` takes there what the
+first `*` of the path that listed the conflicted file matched (a shell-safe word, quoted when
+it needs it), so a new book needs no block of its own:
+
+```toml
+[[regenerated_files]]
+paths = ["docs/lxx-align/*.txt", "data/lxx/align/*.expect.json"]
+run   = "npm run lxx:align-expect -- --book {1}"
+```
+
+A merge that conflicts in `docs/lxx-align/1sa.txt` runs `npm run lxx:align-expect -- --book 1sa`;
+conflicts in two books run it once for each, and the two files of one book run it once. Every
+`paths` of an entry whose `run` holds `{1}` must have a `*`, or the rig's file is refused. An
+entry with no `{1}` runs as before. When the
 merge of `mw next` or of `mw land` conflicts *only* in files that some entry's `paths` match,
 alone or together with `union_merge_files`, `mw` takes the target branch's side of each such
-file, runs each matching entry's `run` once in the landing worktree (the merged tree), stages
+file, runs each matching entry's `run` once (once for each `{1}` it takes) in the landing worktree (the merged tree), stages
 what it rewrote, and commits the merge. A file both keys list is regenerated. The gate then
 runs on the merged result as for any merge commit; the batch's notes and the Landed mail say
 `regenerated <path> by <run>`. A `run` that exits non-zero, runs over ten minutes, or leaves a

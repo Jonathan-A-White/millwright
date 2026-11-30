@@ -339,3 +339,37 @@ func TestWhatABatchSaysOfARefusalAfterTheGeneratorIsNotLeftOut(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.1792: an entry's run takes the match of the glob that listed a file as
+// {1}, so a new book needs no block of its own; two conflicting books run the
+// command once each, and a book's two files run it once.
+func TestAGlobEntryRunsItsCommandOncePerMatchWithTheMatchInIt(t *testing.T) {
+	here := twoStoriesRegenerating(t, "docs/lxx-align/1sa.txt", "data/lxx/align/1sa.expect.json", "docs/lxx-align/rut.txt")
+	generator := &aGenerator{}
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{
+		Paths: []string{"docs/lxx-align/*.txt", "data/lxx/align/*.expect.json"},
+		Run:   "npm run lxx:align-expect -- --book {1}",
+	}}}
+
+	landed, left, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithRegenerator(generator.run)), rules)
+	if err != nil {
+		t.Fatalf("expected the merge settled by the generator, got %v", err)
+	}
+	want := []string{"npm run lxx:align-expect -- --book 1sa", "npm run lxx:align-expect -- --book rut"}
+	if fmt.Sprint(generator.ran) != fmt.Sprint(want) {
+		t.Errorf("the generator ran %q, want %q", generator.ran, want)
+	}
+	said := strings.Join(application.RegenerationLines(landed.Regenerated), "\n")
+	for _, line := range []string{
+		"regenerated docs/lxx-align/1sa.txt by npm run lxx:align-expect -- --book 1sa",
+		"regenerated data/lxx/align/1sa.expect.json by npm run lxx:align-expect -- --book 1sa",
+		"regenerated docs/lxx-align/rut.txt by npm run lxx:align-expect -- --book rut",
+	} {
+		if !strings.Contains(said, line) {
+			t.Errorf("expected the line %q in %q", line, said)
+		}
+	}
+	if strings.TrimSpace(left) != "" {
+		t.Errorf("expected nothing left uncommitted, got %q", left)
+	}
+}

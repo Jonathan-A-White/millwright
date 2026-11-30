@@ -88,27 +88,35 @@ func (w *Worktrees) regenerate(ctx context.Context, dir string, entries []domain
 	var done []application.Regeneration
 	ran := map[string]bool{}
 	for _, entry := range entries {
-		var mine []string
+		// Each file is written again by the entry's run for it: the same command
+		// for every file when the run holds no {1}, else the file's own, and a
+		// command is run once however many files name it.
+		var order []string
+		mine := map[string][]string{}
 		for _, file := range generated {
-			if len(regeneratedBy([]domain.RegeneratedFiles{entry}, file)) > 0 {
-				mine = append(mine, file)
+			if len(regeneratedBy([]domain.RegeneratedFiles{entry}, file)) == 0 {
+				continue
 			}
-		}
-		if len(mine) == 0 {
-			continue
-		}
-		if !ran[entry.Run] {
-			ran[entry.Run] = true
-			limited, cancel := context.WithTimeout(ctx, RegenerateLimit)
-			said, err := run(limited, dir, entry.Run)
-			cancel()
-			if err != nil {
-				return nil, refused(stopped, "CONFLICT (regenerated): %s by `%s` failed: %v; its last lines: %s",
-					strings.Join(mine, ", "), entry.Run, err, lastLines(said))
+			command := entry.RunFor(file)
+			if _, seen := mine[command]; !seen {
+				order = append(order, command)
 			}
+			mine[command] = append(mine[command], file)
 		}
-		for _, file := range mine {
-			done = append(done, application.Regeneration{Path: file, Run: entry.Run})
+		for _, command := range order {
+			if !ran[command] {
+				ran[command] = true
+				limited, cancel := context.WithTimeout(ctx, RegenerateLimit)
+				said, err := run(limited, dir, command)
+				cancel()
+				if err != nil {
+					return nil, refused(stopped, "CONFLICT (regenerated): %s by `%s` failed: %v; its last lines: %s",
+						strings.Join(mine[command], ", "), command, err, lastLines(said))
+				}
+			}
+			for _, file := range mine[command] {
+				done = append(done, application.Regeneration{Path: file, Run: command})
+			}
 		}
 	}
 	// What the commands rewrote: the tracked files they changed and the files
