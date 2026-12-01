@@ -156,6 +156,11 @@ func (h *HTTP) Messages(ctx context.Context, since int64) ([]application.Postern
 // whose next is the index head. The record's seq when it is there, else the
 // head. One request: nothing is paged.
 func (h *HTTP) RecordSeq(ctx context.Context, txid string) (int64, error) {
+	if txid == "" {
+		// The backend reads ?txid= with no value as no filter and answers
+		// every record of the index: the head is Head's to ask.
+		return 0, fmt.Errorf("reading a record's place in the postern index needs a txid; the head is Head's")
+	}
 	var body struct {
 		Records []apiRecord `json:"records"`
 		Next    int64       `json:"next"`
@@ -169,6 +174,17 @@ func (h *HTTP) RecordSeq(ctx context.Context, txid string) (int64, error) {
 		}
 	}
 	return body.Next, nil
+}
+
+// headProbeTxid is a name no record holds, asked of GET /api/messages?txid= so
+// the backend answers no records and its next, the index head, in one bounded
+// request. An empty txid= would be read as no filter: the whole index.
+const headProbeTxid = "direct:head"
+
+// Head implements application.Postern: the index head, read as the next of
+// GET /api/messages?txid=direct:head, which answers no record.
+func (h *HTTP) Head(ctx context.Context) (int64, error) {
+	return h.RecordSeq(ctx, headProbeTxid)
 }
 
 // Utxos is one of bsv.Coins: GET /api/utxos/{address}.

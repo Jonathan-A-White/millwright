@@ -21,6 +21,7 @@ func (directOnlyBackend) Messages(context.Context, int64) ([]application.Postern
 	return nil, nil
 }
 func (directOnlyBackend) RecordSeq(context.Context, string) (int64, error) { return 0, nil }
+func (directOnlyBackend) Head(context.Context) (int64, error)              { return 0, nil }
 func (directOnlyBackend) Deliver(context.Context, []byte) (string, error)  { return "", nil }
 func (directOnlyBackend) Blob(context.Context, string) ([]byte, error)     { return nil, nil }
 func (directOnlyBackend) UploadBlob(context.Context, []byte) (string, int64, error) {

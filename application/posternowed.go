@@ -278,7 +278,7 @@ func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, 
 	if err != nil {
 		return nil, nil, err
 	}
-	head, err := p.RecordSeq(ctx, "")
+	head, err := p.Head(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

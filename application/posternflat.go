@@ -60,7 +60,7 @@ func (s PosternSend) unansweredFactoryPost(ctx context.Context) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	head, err := s.Postern.RecordSeq(ctx, "")
+	head, err := s.Postern.Head(ctx)
 	if err != nil {
 		return "", err
 	}

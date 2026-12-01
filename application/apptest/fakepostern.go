@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -168,7 +169,7 @@ func (f *FakePostern) Streams() int {
 	return len(f.streams)
 }
 
-// Reads is how many times Messages or RecordSeq was called, failed or not:
+// Reads is how many times Messages, RecordSeq or Head was called, failed or not:
 // each is one GET /api/messages at the real backend.
 func (f *FakePostern) Reads() int {
 	f.mu.Lock()
@@ -203,6 +204,11 @@ func (f *FakePostern) RecordSeq(_ context.Context, txid string) (int64, error) {
 	if f.Err != nil {
 		return 0, f.Err
 	}
+	if txid == "" {
+		// The real backend reads GET /api/messages?txid= as no filter and
+		// answers the whole index: the head is Head's to ask.
+		return 0, errors.New("fake postern: RecordSeq with an empty txid asks the backend for the whole index; read the head with Head")
+	}
 	if seq, ok := f.sentAt[txid]; ok {
 		return seq, nil
 	}
@@ -212,6 +218,24 @@ func (f *FakePostern) RecordSeq(_ context.Context, txid string) (int64, error) {
 			return r.Seq, nil
 		}
 		head = max(head, r.Seq)
+	}
+	return head, nil
+}
+
+// Head implements application.Postern: the index head, in one read.
+func (f *FakePostern) Head(_ context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	if f.Err != nil {
+		return 0, f.Err
+	}
+	var head int64
+	for _, r := range f.records {
+		head = max(head, r.Seq)
+	}
+	for _, seq := range f.sentAt {
+		head = max(head, seq)
 	}
 	return head, nil
 }

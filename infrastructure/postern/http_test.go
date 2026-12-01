@@ -937,6 +937,34 @@ func TestRecordSeqIsOneRequestAndLetsAReaderStartThere(t *testing.T) {
 	}
 }
 
+// The head of the index is read in one bounded request, GET
+// /api/messages?txid=<a name no record has>, whose next is the head; the
+// backend reads an empty txid= as no filter and answers the whole index, which
+// is what made mw postern owed time out. RecordSeq with no txid is refused
+// before it asks anything.
+func TestHeadIsReadWithoutAnEmptyTxid(t *testing.T) {
+	b, backend := serve(t, map[string]answer{
+		"GET /api/messages?txid=direct%3Ahead": {200, `{"records":[],"next":4321,"more":false}`},
+	})
+
+	head, err := backend.Head(context.Background())
+	if err != nil || head != 4321 {
+		t.Fatalf("expected the head 4321, got %d, %v", head, err)
+	}
+	if _, err := backend.RecordSeq(context.Background(), ""); err == nil {
+		t.Fatalf("expected RecordSeq with an empty txid to be refused")
+	}
+	reqs := requestsFor(b, "/api/messages")
+	if len(reqs) != 1 {
+		t.Fatalf("expected one request for the messages, got %v", reqs)
+	}
+	for _, r := range reqs {
+		if strings.Contains(r, "txid=&") || strings.HasSuffix(r, "txid=") {
+			t.Fatalf("a request carried an empty txid: %v", reqs)
+		}
+	}
+}
+
 // cutMidBody is a backend that answers the challenge, then sends the headers of
 // every other answer and part of the body before it drops the connection: with
 // reset it is a reset (RST), without it a plain close short of Content-Length.

@@ -198,7 +198,12 @@ type Postern interface {
 	// index head when the backend holds none of that name, in one request and
 	// never a page of the store: where a reader that wants only what comes
 	// after a record starts.
+	// A txid must name a record: an empty one is refused, because the backend
+	// reads GET /api/messages?txid= as no filter and answers the whole index.
 	RecordSeq(ctx context.Context, txid string) (int64, error)
+	// Head reports the index head, the sequence number of the newest record,
+	// in one bounded request: where a reader of the newest window starts.
+	Head(ctx context.Context) (int64, error)
 	// Blob downloads the whole body stored under hash at the postern
 	// backend's blob store, postern's docs/protocol.md section 8: the raw
 	// ciphertext bytes an attachment was uploaded as, untouched.
