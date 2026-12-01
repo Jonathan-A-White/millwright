@@ -129,6 +129,7 @@ func TestEveryKindIsNamedWithItsMachine(t *testing.T) {
 		events.KindVerifyFolded:  "",
 		events.KindSeatLimited:   "",
 		events.KindSeatPastLine:  "",
+		events.KindOwed:          "",
 	}
 	got := events.Kinds()
 	if len(got) != len(want) {

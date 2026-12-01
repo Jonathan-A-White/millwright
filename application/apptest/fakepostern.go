@@ -28,6 +28,7 @@ type FakePostern struct {
 	uploaded   [][]byte
 	deleted    []string
 	reads      int
+	pages      int
 	served     int
 	sinces     []int64
 	cutAfter   int
@@ -177,6 +178,15 @@ func (f *FakePostern) Reads() int {
 	return f.reads
 }
 
+// Pages is how many requests the real backend would have been asked for in all:
+// a Messages or MessagesBetween read of n records is one request for each
+// PageSize of them, at least one, and Head or RecordSeq is one.
+func (f *FakePostern) Pages() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pages
+}
+
 // Served is how many records Messages has handed back in all, which the real
 // backend pays for in pages.
 func (f *FakePostern) Served() int {
@@ -201,6 +211,7 @@ func (f *FakePostern) RecordSeq(_ context.Context, txid string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
+	f.pages++
 	if f.Err != nil {
 		return 0, f.Err
 	}
@@ -227,6 +238,7 @@ func (f *FakePostern) Head(_ context.Context) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
+	f.pages++
 	if f.Err != nil {
 		return 0, f.Err
 	}
@@ -269,8 +281,26 @@ func (f *FakePostern) ChainCalls() int {
 	return f.chainCalls
 }
 
+// PageSize is how many records a page of the real backend holds: the fake
+// counts a read's pages (Pages) as the HTTP adapter would ask for them.
+const PageSize = 200
+
 // Messages implements application.Postern.
 func (f *FakePostern) Messages(_ context.Context, since int64) ([]application.PosternRecord, error) {
+	return f.between(since, 0)
+}
+
+// MessagesBetween implements application.Postern: the records with
+// since < Seq <= until.
+func (f *FakePostern) MessagesBetween(_ context.Context, since, until int64) ([]application.PosternRecord, error) {
+	if until <= since {
+		return nil, nil
+	}
+	return f.between(since, until)
+}
+
+// between is Messages, and with until above zero MessagesBetween.
+func (f *FakePostern) between(since, until int64) ([]application.PosternRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
@@ -280,10 +310,11 @@ func (f *FakePostern) Messages(_ context.Context, since int64) ([]application.Po
 	}
 	var found []application.PosternRecord
 	for _, r := range f.records {
-		if r.Seq > since {
+		if r.Seq > since && (until == 0 || r.Seq <= until) {
 			found = append(found, r)
 		}
 	}
+	f.pages += max(1, (len(found)+PageSize-1)/PageSize)
 	sort.Slice(found, func(i, j int) bool { return found[i].Seq < found[j].Seq })
 	if f.cutErr != nil {
 		cut := f.cutErr

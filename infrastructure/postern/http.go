@@ -115,6 +115,21 @@ const messagesPageLimit = 200
 // all) comes back with only its Seq and Txid, addressed to nobody, so the
 // inbox's cursor still moves past it.
 func (h *HTTP) Messages(ctx context.Context, since int64) ([]application.PosternRecord, error) {
+	return h.messages(ctx, since, 0)
+}
+
+// MessagesBetween implements application.Postern: Messages from since, stopped
+// at the first page that reaches until, and cut to the records at or before it.
+func (h *HTTP) MessagesBetween(ctx context.Context, since, until int64) ([]application.PosternRecord, error) {
+	if until <= since {
+		return []application.PosternRecord{}, nil
+	}
+	return h.messages(ctx, since, until)
+}
+
+// messages is the paged read; until, when above zero, is the highest seq it
+// returns, and no page is asked for once one has reached it.
+func (h *HTTP) messages(ctx context.Context, since, until int64) ([]application.PosternRecord, error) {
 	records := []application.PosternRecord{}
 	from := since
 	for {
@@ -130,7 +145,15 @@ func (h *HTTP) Messages(ctx context.Context, since int64) ([]application.Postern
 			}
 			return nil, err
 		}
+		reached := false
 		for _, r := range body.Records {
+			if until > 0 && r.Seq > until {
+				reached = true
+				continue
+			}
+			if until > 0 && r.Seq == until {
+				reached = true
+			}
 			record := application.PosternRecord{Seq: r.Seq, Txid: r.Txid, Signer: r.Signer, SignerApps: r.SignerApps}
 			if raw, ok := DecodeRecordScript(r.ScriptHex); ok {
 				var p application.PosternPayload
@@ -144,7 +167,7 @@ func (h *HTTP) Messages(ctx context.Context, since int64) ([]application.Postern
 		}
 		// A backend that claims more but does not move its cursor would be
 		// asked the same page for ever.
-		if !body.More || body.Next <= since {
+		if !body.More || body.Next <= since || reached || (until > 0 && body.Next >= until) {
 			return records, nil
 		}
 		since = body.Next

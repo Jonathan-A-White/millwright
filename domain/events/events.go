@@ -48,9 +48,10 @@ const (
 	KindVerifyFolded  = "verify_folded"  // a landing's verify need went unverified past verify_days and is now published folded
 	KindSeatLimited   = "seat_limited"   // a seat's pane found stopped at the harness's usage limit, once per limit
 	KindSeatPastLine  = "seat_past_line" // a seat's session stopped past its context line with mail unread: its window was closed and a successor sprung
+	KindOwed          = "owed"           // a post of the Governor's passed the owed grace with no answer of the seat's, once per post
 )
 
-var kinds = []string{KindBeadChanged, KindCardAsked, KindCardAnswered, KindCardApplied, KindMessage, KindTalkTurn, KindHandsRan, KindMail, KindJob, KindHandover, KindControl, KindActionApplied, KindCloud, KindVerifyFolded, KindSeatLimited, KindSeatPastLine}
+var kinds = []string{KindBeadChanged, KindCardAsked, KindCardAnswered, KindCardApplied, KindMessage, KindTalkTurn, KindHandsRan, KindMail, KindJob, KindHandover, KindControl, KindActionApplied, KindCloud, KindVerifyFolded, KindSeatLimited, KindSeatPastLine, KindOwed}
 
 // kindMachine is the machine each kind is a transition of; a kind missing
 // here has none.

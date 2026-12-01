@@ -256,11 +256,11 @@ func thisWindowName(ctx context.Context) string {
 // which marks event N of the log and hands the seat to the successor already up.
 func newSeatHandoverCmd() *cobra.Command {
 	var at uint64
-	var to string
+	var to, despiteOwed string
 	var whenWaiting bool
 	var limit time.Duration
 	cmd := &cobra.Command{
-		Use:   "handover [--at <seq>] [--to <window>] [--when-waiting [--limit 10m]]",
+		Use:   "handover [--at <seq>] [--to <window>] [--when-waiting [--limit 10m]] [--despite-owed <why>]",
 		Short: "Hand the Mayor's seat to the successor that is already up, at event N of the log",
 		Long: "handover is what the old Mayor runs last, once the successor (bin/respawn-mayor) is up beside it.\n" +
 			"It marks event N of the home's event log, --at (default: the log's head), the last event the old\n" +
@@ -273,6 +273,9 @@ func newSeatHandoverCmd() *cobra.Command {
 			"begun before it, ends with 'You hold the mayor seat from event N', and its waits then read from\n" +
 			"N (mw events wait --since N; mw talk wait, from the talk cursor), so nothing the Governor sends\n" +
 			"falls between the two. It works on tmux's default server unless $" + TmuxSocketEnv + " names another.\n\n" +
+			"It is refused, writing nothing, while a post of his is owed an answer (what mw postern owed lists, or\n" +
+			"when the postern cannot be read to say): it prints the owed lines, with the mw postern send line that\n" +
+			"answers each. --despite-owed \"<why>\" hands over anyway and says why in what it prints.\n\n" +
 			"It is refused, writing nothing, while the Mayor's boot set (mw seat boot mayor) is over the ceiling\n" +
 			"of seats/mayor/boot.toml: it names the bytes, the ceiling and the handoff to shorten.\n\n" +
 			"With --when-waiting it first waits, printing nothing, until a process of this user is mw events wait\n" +
@@ -291,7 +294,11 @@ func newSeatHandoverCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := application.SeatHandoverRequest{Successor: to, WhenWaiting: whenWaiting, Limit: limit}
+			req := application.SeatHandoverRequest{Successor: to, WhenWaiting: whenWaiting, Limit: limit, DespiteOwed: despiteOwed}
+			owed, err := handoverOwed()
+			if err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("at") {
 				req.At = &at
 			}
@@ -308,10 +315,12 @@ func newSeatHandoverCmd() *cobra.Command {
 				Out:      cmd.OutOrStdout(),
 				Ceiling:  application.SeatBootCeiling{Files: files, Rigs: rigs, Commands: shellcmd.New(shellcmd.DefaultTimeout), Host: host},
 				Procs:    procs.Table{},
+				Owed:     owed,
 			}.Run(cmd.Context(), req)
 			return err
 		},
 	}
+	cmd.Flags().StringVar(&despiteOwed, "despite-owed", "", "hand over though a post of his is owed an answer (mw postern owed), giving the reason")
 	cmd.Flags().Uint64Var(&at, "at", 0, "the seq of the last event the old Mayor answers (default: the log's head)")
 	cmd.Flags().StringVar(&to, "to", "", "the successor's window name (default: the newest other window of the Mayor)")
 	cmd.Flags().BoolVar(&whenWaiting, "when-waiting", false, "first wait until the successor's mw events wait --for mayor --kinds handover is running, then hand over")

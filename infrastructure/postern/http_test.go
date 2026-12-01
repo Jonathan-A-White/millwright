@@ -212,6 +212,31 @@ func TestMessagesDrainsEveryPageInOneCall(t *testing.T) {
 	}
 }
 
+// MessagesBetween asks no page once one has reached until, and hands back only
+// the records up to it (mw-gq6.1806).
+func TestMessagesBetweenStopsAtTheUntilItIsGiven(t *testing.T) {
+	b, backend := serve(t, map[string]answer{
+		"GET /api/messages?since=2&limit=200": pageOf([]int64{3, 4}, 4, true),
+		"GET /api/messages?since=4&limit=200": pageOf([]int64{5, 6}, 6, true),
+	})
+
+	got, err := backend.MessagesBetween(context.Background(), 2, 5)
+	if err != nil {
+		t.Fatalf("reading messages: %v", err)
+	}
+	var seqs []int64
+	for _, r := range got {
+		seqs = append(seqs, r.Seq)
+	}
+	if !reflect.DeepEqual(seqs, []int64{3, 4, 5}) {
+		t.Fatalf("expected the records after 2 up to 5, got %v", seqs)
+	}
+	want := []string{"/api/messages?since=2&limit=200", "/api/messages?since=4&limit=200"}
+	if reqs := requestsFor(b, "/api/messages"); !reflect.DeepEqual(reqs, want) {
+		t.Fatalf("expected two page requests %v, got %v", want, reqs)
+	}
+}
+
 // A page whose records the backend filtered to none (an app key sees only its
 // own) still moves the cursor on, to its next.
 func TestMessagesAdvancesPastAPageFilteredToNothing(t *testing.T) {

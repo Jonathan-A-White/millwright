@@ -45,8 +45,17 @@ type SeatHandover struct {
 	// processes and waits between looks with; Poll is the time between looks,
 	// DefaultHandoverPoll when zero. Sleep nil is a real sleep.
 	Procs UserProcesses
+	// Owed, when set, is asked before anything is written what mw postern owed
+	// lists: a handover is refused while a post of the Governor's is owed an
+	// answer, unless the request says DespiteOwed (mw-gq6.1806).
+	Owed  OwedReport
 	Sleep func(ctx context.Context, d time.Duration) error
 	Poll  time.Duration
+}
+
+// OwedReport is mw postern owed: PosternOwed, with no Out.
+type OwedReport interface {
+	Run(ctx context.Context) (PosternOwedReport, error)
 }
 
 // DefaultHandoverWaitLimit is how long a WhenWaiting handover waits for the
@@ -65,11 +74,15 @@ const DefaultHandoverPoll = 3 * time.Second
 // process of this user is `mw events wait` for the seat with handover among its
 // kinds: the successor's wait, armed. Limit is how long it waits for it, zero
 // DefaultHandoverWaitLimit; at the limit nothing is handed over.
+//
+// DespiteOwed, when not empty, is the reason the seat is handed over though a
+// post of his is owed an answer (or the postern could not be read to say).
 type SeatHandoverRequest struct {
 	At          *uint64
 	Successor   string
 	WhenWaiting bool
 	Limit       time.Duration
+	DespiteOwed string
 }
 
 // Run hands the seat over and returns the event it emitted.
@@ -97,6 +110,10 @@ func (h SeatHandover) Run(ctx context.Context, req SeatHandoverRequest) (events.
 			return events.Event{}, fmt.Errorf("the %s seat is not handed over, nothing is written: %w", h.Seat, err)
 		}
 	}
+	despite, err := h.checkOwed(ctx, req.DespiteOwed)
+	if err != nil {
+		return events.Event{}, err
+	}
 	if req.WhenWaiting {
 		if successor, err = h.waitForSuccessor(ctx, req, successor); err != nil {
 			return events.Event{}, err
@@ -112,12 +129,48 @@ func (h SeatHandover) Run(ctx context.Context, req SeatHandoverRequest) (events.
 	if err := h.Acting.WriteActing(ctx, h.Seat, ActingText(h.Seat, successor, at, h.Now())); err != nil {
 		return ev, fmt.Errorf("event %d says the %s seat is handed over at %d, but its acting file was not written: %w", ev.Seq, h.Seat, at, err)
 	}
+	if h.Out != nil && despite != "" {
+		fmt.Fprint(h.Out, despite)
+	}
 	if h.Out != nil {
 		fmt.Fprintf(h.Out, "Handed over to %s at event %d (the handover is event %d). Answer nothing past event %d: "+
 			"this is the last thing you run. Your window closes itself once it is idle, as bin/respawn-mayor armed it to.\n",
 			successor, at, ev.Seq, at)
 	}
 	return ev, nil
+}
+
+// checkOwed refuses the handover while mw postern owed lists a post of his, or
+// cannot be read to say, unless the reason is given; it returns the line that
+// says the seat is handed over despite them, "" when nothing is owed.
+func (h SeatHandover) checkOwed(ctx context.Context, despite string) (string, error) {
+	if h.Owed == nil {
+		return "", nil
+	}
+	despite = strings.TrimSpace(despite)
+	report, err := h.Owed.Run(ctx)
+	switch {
+	case err != nil && despite == "":
+		return "", fmt.Errorf("the %s seat is not handed over, nothing is written: what is owed of his posts could not be read (%w): "+
+			"try mw postern owed, or hand over anyway with --despite-owed \"<why>\"", h.Seat, err)
+	case err != nil:
+		return fmt.Sprintf("Handing over though the postern could not be read to say what is owed (%v): %s\n", err, despite), nil
+	case len(report.Owed) == 0:
+		return "", nil
+	case despite == "":
+		return "", fmt.Errorf("the %s seat is not handed over, nothing is written: %d of his posts are owed an answer:\n%s"+
+			"answer them with the line under each, or hand over anyway with --despite-owed \"<why>\"", h.Seat, len(report.Owed), report.Lines())
+	}
+	return fmt.Sprintf("Handing over despite %d of his posts owed (%s): %s\n", len(report.Owed), owedTxids(report), despite), nil
+}
+
+// owedTxids are the txids of the posts owed, comma separated.
+func owedTxids(r PosternOwedReport) string {
+	var txids []string
+	for _, p := range r.Owed {
+		txids = append(txids, p.Txid)
+	}
+	return strings.Join(txids, ", ")
 }
 
 // waitForSuccessor looks every Poll for the successor's handover wait among the

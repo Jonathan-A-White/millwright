@@ -33,6 +33,12 @@ const (
 	owedTextRunes = 60
 	// threadSteps bounds how far up a reply chain a thread's root is followed.
 	threadSteps = 32
+	// owedWindow is how many records one read of the index takes, walking back
+	// from its head: two pages of the backend's 200.
+	owedWindow = 400
+	// owedMaxWindows bounds the walk back: 25 windows are 10,000 records and 50
+	// requests, whatever the lookback says.
+	owedMaxWindows = 25
 )
 
 // PosternReceiptKey is the note key that keeps the receipt of his post txid
@@ -182,7 +188,20 @@ func (s PosternSend) clearReceipts(ctx context.Context, notes PosternNotes, re s
 	if len(rest) == 0 || s.Postern == nil || s.Cipher == nil || s.Keys == nil {
 		return nil
 	}
-	posts, _, err := readThreads(ctx, s.Postern, s.Cipher, s.Keys, s.GovernorKey)
+	// The posts of the threads of the receipts that remain stand before the
+	// oldest of them was sent: look back an hour before it.
+	// Never further than owedLookback, the most a thread is followed.
+	var oldest time.Time
+	for _, r := range rest {
+		if !r.At.IsZero() && (oldest.IsZero() || r.At.Before(oldest)) {
+			oldest = r.At
+		}
+	}
+	notBefore := s.now().Add(-owedLookback)
+	if !oldest.IsZero() && oldest.Add(-time.Hour).After(notBefore) {
+		notBefore = oldest.Add(-time.Hour)
+	}
+	posts, _, _, err := readThreads(ctx, s.Postern, s.Cipher, s.Keys, s.GovernorKey, notBefore)
 	if err != nil {
 		return fmt.Errorf("the receipts of other posts were not checked against this thread: %w", err)
 	}
@@ -264,28 +283,70 @@ func channelKeyOfRecord(r PosternRecord) string {
 	return channelKey(PosternGeneralThread, false)
 }
 
-// readThreads reads the newest flatWindow records of the index and reports his
+// readThreads reads the index back from its head, a window of owedWindow
+// records at a time (two pages), until a window holds a record older than
+// notBefore, the start of the index, or owedMaxWindows windows, and reports his
 // posts among them, decrypted and verified as his (a reply to a card, a
 // transcript, a later part of a long post and a talk or call record are not
-// posts to answer), oldest first, and the records of ours, which it
-// cannot read and need not: each says its channel in the clear (Bead, Channel).
-func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, governor string) (posts []owedPost, ours []PosternRecord, err error) {
+// posts to answer), oldest first, and the records of ours, which it cannot read
+// and need not: each says its channel in the clear (Bead, Channel). short is
+// true when it stopped at owedMaxWindows with notBefore not yet reached: a post
+// older than what it read may be missed (mw-gq6.1806).
+func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, governor string, notBefore time.Time) (posts []owedPost, ours []PosternRecord, short bool, err error) {
 	own, _, err := keys.PublicKey()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	privKey, err := keys.PrivateKeyWIF()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	head, err := p.Head(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	records, err := p.Messages(ctx, max(head-flatWindow, 0))
-	if err != nil {
-		return nil, nil, err
+	// Each window is read newest first, and its posts and records are kept
+	// whole, so they are put oldest first at the end.
+	var postWindows [][]owedPost
+	var oursWindows [][]PosternRecord
+	until := head
+	for windows := 0; ; windows++ {
+		since := max(until-owedWindow, 0)
+		records, err := p.MessagesBetween(ctx, since, until)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		windowPosts, windowOurs := sortRecords(records, own, privKey, governor, c)
+		postWindows, oursWindows = append(postWindows, windowPosts), append(oursWindows, windowOurs)
+		if since == 0 || olderThan(records, notBefore) {
+			break
+		}
+		if windows+1 >= owedMaxWindows {
+			short = true
+			break
+		}
+		until = since
 	}
+	for i := len(postWindows) - 1; i >= 0; i-- {
+		posts = append(posts, postWindows[i]...)
+		ours = append(ours, oursWindows[i]...)
+	}
+	return posts, ours, short, nil
+}
+
+// olderThan says some record has a time, and a time before t.
+func olderThan(records []PosternRecord, t time.Time) bool {
+	for _, r := range records {
+		if !r.Ts.IsZero() && r.Ts.Before(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// sortRecords is the records of one window as readThreads keeps them: his
+// posts to us, and our records to him.
+func sortRecords(records []PosternRecord, own, privKey, governor string, c Cipher) (posts []owedPost, ours []PosternRecord) {
 	for _, r := range records {
 		if r.Class == talkRecordClass || r.Class == callRecordClass {
 			continue
@@ -311,7 +372,7 @@ func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, 
 			posts = append(posts, owedPost{Txid: r.Txid, Re: posternReOf(text), Text: display, Thread: thread, IsBead: isBead, Ts: r.Ts})
 		}
 	}
-	return posts, ours, nil
+	return posts, ours
 }
 
 // PosternOwed is mw postern owed: the posts of his that have only a receipt of
@@ -343,6 +404,29 @@ type PosternOwedPost struct {
 // PosternOwedReport is what Run found, the oldest post first.
 type PosternOwedReport struct {
 	Owed []PosternOwedPost
+	// Short is true when the read stopped at owedMaxWindows before it reached
+	// the lookback: a post older than what it read may be missing.
+	Short bool
+}
+
+// Lines is the report as mw postern owed prints it: one post to a line with the
+// command that answers it under it, or "nothing owed".
+func (r PosternOwedReport) Lines() string {
+	var b strings.Builder
+	if len(r.Owed) == 0 {
+		b.WriteString("nothing owed\n")
+	}
+	for _, p := range r.Owed {
+		why := "no reply"
+		if p.OnlyReceipt {
+			why = "only a receipt"
+		}
+		fmt.Fprintf(&b, "%s  %s  %s  %q\n  %s\n", p.Txid, elapsed(p.Age), why, p.Text, p.Answer)
+	}
+	if r.Short {
+		fmt.Fprintf(&b, "(read the newest %d records only, short of the %s lookback: an older post of his may be missing)\n", owedWindow*owedMaxWindows, owedLookback)
+	}
+	return b.String()
 }
 
 // Run reads the receipts kept and the index, prints what is owed, one post to a
@@ -357,7 +441,7 @@ func (o PosternOwed) Run(ctx context.Context) (PosternOwedReport, error) {
 	if err != nil {
 		return PosternOwedReport{}, fmt.Errorf("mw postern owed: %w", err)
 	}
-	posts, ours, err := readThreads(ctx, o.Postern, o.Cipher, o.Keys, o.GovernorKey)
+	posts, ours, short, err := readThreads(ctx, o.Postern, o.Cipher, o.Keys, o.GovernorKey, now.Add(-owedLookback))
 	if err != nil {
 		return PosternOwedReport{}, fmt.Errorf("mw postern owed: reading the postern: %w", err)
 	}
@@ -403,17 +487,9 @@ func (o PosternOwed) Run(ctx context.Context) (PosternOwedReport, error) {
 	}
 	sort.SliceStable(report.Owed, func(i, j int) bool { return report.Owed[i].Age > report.Owed[j].Age })
 
+	report.Short = short
 	if o.Out != nil {
-		if len(report.Owed) == 0 {
-			fmt.Fprintln(o.Out, "nothing owed")
-		}
-		for _, p := range report.Owed {
-			why := "no reply"
-			if p.OnlyReceipt {
-				why = "only a receipt"
-			}
-			fmt.Fprintf(o.Out, "%s  %s  %s  %q\n  %s\n", p.Txid, elapsed(p.Age), why, p.Text, p.Answer)
-		}
+		fmt.Fprint(o.Out, report.Lines())
 	}
 	return report, nil
 }

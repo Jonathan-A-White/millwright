@@ -69,8 +69,8 @@ type Subscription struct {
 }
 
 // Matches reports whether ev is one the seat subscribed to. A mail event is
-// the seat's only when its box is the seat's own; the other kinds are not
-// kept apart by seat.
+// the seat's only when its box is the seat's own, and an owed event when it
+// names the seat; the other kinds are not kept apart by seat.
 func (s Subscription) Matches(ev events.Event) bool {
 	for _, kind := range s.Kinds {
 		switch {
@@ -81,6 +81,10 @@ func (s Subscription) Matches(ev events.Event) bool {
 		case kind != ev.Kind:
 		case kind == events.KindMail:
 			if ev.Detail == s.Seat {
+				return true
+			}
+		case kind == events.KindOwed:
+			if owed, ok := events.OwedOf(ev); ok && owed.Seat == s.Seat {
 				return true
 			}
 		default:
