@@ -168,6 +168,12 @@ type EventFollow struct {
 	// anything. With Aside it is run in a goroutine of its own, one at a time,
 	// for it reads the backend too.
 	Tapper EventTapper
+	// Owing, when set, is called each pass, after the Tapper: it writes an owed
+	// event for a post of the Governor's that has stood unanswered past
+	// OwedGrace (OwedWatch), reading the postern at most every few minutes. With
+	// Aside it is run in a goroutine of its own, one at a time, for it reads the
+	// backend too.
+	Owing EventOwing
 	// Trimmer, when set, is called at the end of the first pass of each UTC
 	// day, after the Shipper, to move old events out of the log (EventTrim);
 	// with Aside, in the goroutine of the Shipper, after its send, so the two
@@ -210,6 +216,12 @@ type EventFollow struct {
 // one-tap actions: PosternTaps.
 type EventTapper interface {
 	Tap(ctx context.Context) error
+}
+
+// EventOwing is what EventFollow calls each pass to wake a seat for a post that
+// goes unanswered: OwedWatch.
+type EventOwing interface {
+	Watch(ctx context.Context) error
 }
 
 // Run follows the beads until ctx ends, which is a clean stop: it returns nil.
@@ -301,7 +313,7 @@ func (f EventFollow) Run(ctx context.Context) error {
 			do()
 		}()
 	}
-	var tapping, shipping atomic.Bool
+	var tapping, owing, shipping atomic.Bool
 	var read, trimmedDay string
 	var cursor *FollowCursor
 	// letThrough is the head last let through to the view and when: a new head
@@ -412,6 +424,17 @@ func (f EventFollow) Run(ctx context.Context) error {
 					}
 				} else {
 					quiet("applying the Governor's taps")
+				}
+			})
+		}
+		if f.Owing != nil && f.Log != nil && ctx.Err() == nil {
+			aside(&owing, func() {
+				if err := f.Owing.Watch(ctx); err != nil {
+					if ctx.Err() == nil {
+						say("telling a seat of a post owed", err)
+					}
+				} else {
+					quiet("telling a seat of a post owed")
 				}
 			})
 		}

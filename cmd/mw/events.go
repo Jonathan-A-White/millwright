@@ -154,6 +154,7 @@ func runEventsFollow(cmd *cobra.Command, every time.Duration) error {
 	}
 	var shipper application.EventShipper
 	var tapper application.EventTapper
+	var owing application.EventOwing
 	if keys, err := posternKeys(); err != nil {
 		return err
 	} else if exists, err := keys.Exists(); err != nil {
@@ -171,6 +172,15 @@ func runEventsFollow(cmd *cobra.Command, every time.Duration) error {
 		ship.Postern, ship.Cipher, ship.Keys, ship.Err = backend, posternCipher(keys), keys, cmd.ErrOrStderr()
 		ship.ChainRoad = newChain(backend, keys, cmd.ErrOrStderr())
 		shipper = ship
+		// A post of his left unanswered past the grace wakes the Mayor with an
+		// owed event, as it is found, so none waits for the Mayor to look.
+		owing = &application.OwedWatch{
+			Owed: application.PosternOwed{
+				Postern: backend, Cipher: posternCipher(keys), Keys: keys, Notes: gateway,
+				GovernorKey: ship.GovernorKey,
+			},
+			Notes: gateway, Log: eventlog.New(path), Now: eventsClock,
+		}
 		// His one-tap actions are applied here, as they come, so none waits for a
 		// seat to run mw postern inbox. Wiring that fails leaves the follower
 		// without taps, said once, rather than stopping it.
@@ -238,6 +248,7 @@ func runEventsFollow(cmd *cobra.Command, every time.Duration) error {
 		Springer:   spring,
 		Watcher:    watcher,
 		Tapper:     tapper,
+		Owing:      owing,
 		Controller: controller,
 		Trimmer:    eventTrim(path),
 		Head:       gateway,
