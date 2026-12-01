@@ -200,7 +200,7 @@ func (u *UsageFresh) Probe(ctx context.Context) (application.Verdict, string) {
 		return application.DoctorCannotTell, err.Error()
 	}
 	if found.page {
-		return application.DoctorFaulty, found.why + "; " + u.usageFreshFix(ctx)
+		return application.DoctorFaulty, found.why + "; " + application.UsageStaleConsequence + "; " + application.UsageStaleCure + "; " + u.usageFreshFix(ctx)
 	}
 	if err := u.ended(ctx, last); err != nil {
 		return application.DoctorCannotTell, err.Error()
@@ -219,7 +219,7 @@ func (u *UsageFresh) Cure(ctx context.Context) error {
 	if u.Alarm == nil {
 		return fmt.Errorf("there is no way to send the usage-fresh alarm")
 	}
-	seq, err := u.Alarm(ctx, "Usage reading "+found.why+"; "+u.usageFreshFix(ctx))
+	seq, err := u.Alarm(ctx, "Usage reading "+found.why+"; "+application.UsageStaleConsequence+"; "+application.UsageStaleCure+"; "+u.usageFreshFix(ctx))
 	if err != nil {
 		return fmt.Errorf("the usage-fresh alarm could not be sent: %w", err)
 	}

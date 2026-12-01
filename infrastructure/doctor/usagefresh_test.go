@@ -328,3 +328,19 @@ func TestUsageFreshIsNeverReportedCuredByTheDoctor(t *testing.T) {
 		t.Errorf("expected the alarm to be sent, got none")
 	}
 }
+
+func TestUsageFreshFaultNamesWhatItStopsAndTheCure(t *testing.T) {
+	ctx := context.Background()
+	verdict, reason := usageFreshCheck(t, 7*time.Hour, 24*time.Hour).Probe(ctx)
+	if verdict != application.DoctorFaulty {
+		t.Fatalf("a reading 7h old: %v, want faulty", verdict)
+	}
+	for _, want := range []string{application.UsageStaleConsequence, application.UsageStaleCure} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("the fault should say %q, got %q", want, reason)
+		}
+	}
+	if verdict, reason := usageFreshCheck(t, 30*time.Minute, 24*time.Hour).Probe(ctx); verdict != application.DoctorOK || strings.Contains(reason, "release-paced") {
+		t.Errorf("a fresh reading: %v %q, want ok and silent", verdict, reason)
+	}
+}

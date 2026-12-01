@@ -2187,7 +2187,7 @@ func (s Status) usageLines(ctx context.Context) []string {
 	last := all[len(all)-1]
 	lines := []string{fmt.Sprintf("USAGE %.1f%% read %s · resets %s", last.Percent, last.At.UTC().Format("01-02 15:04Z"), last.Resets.UTC().Format("01-02 15:04Z"))}
 	if why := last.Stale(s.now()); why != "" {
-		lines = append(lines, "  STALE: "+why)
+		lines = append(lines, "  STALE: "+why, UsageStaleLine())
 	}
 	return lines
 }

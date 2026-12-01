@@ -6728,12 +6728,12 @@ host can take it.
 **usage-fresh** faults when the newest quota reading (`mw usage show`) is stale and
 worth his phone (mw-gq6.855, mw-gq6.883). A reading older than 70 minutes, or taken before
 the week's reset, which has since passed, is marked `STALE` in `mw usage show` and in the
-USAGE line of `mw status`, and a reading from before a passed reset is never counted
+USAGE line of `mw status` (which then also says what it stops and the cure), and a reading from before a passed reset is never counted
 against the reserve. It pages only when the week has reset since the reading, the reading
 is over six hours old, its percent is within 20 points of where the pause trips, or there
 is no reading at all; a stale reading with room to spare reads ok, saying "STALE, no page".
 (PROVISIONAL, the Governor to confirm: `UsageFreshPageAge`, `UsageFreshPageMargin`.) The
-fault names the age and what is so of the timer, read from `systemctl --user`: not
+fault names the age, what it stops (`mw release-paced releases nothing until mw usage read succeeds`), the cure for a logged-out claude (`claude auth login` on that host, then `mw usage read`; mw-gq6.1810) and what is so of the timer, read from `systemctl --user`: not
 installed (`sh scripts/install-units.sh --enable mw-usage-read`), installed but not turned
 on, or on and not reading. Its cure is one alarm push to the Governor, every three hours,
 up to eight times; when a reading no longer pages, the check sends a Clear naming each
