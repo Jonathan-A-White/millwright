@@ -162,7 +162,9 @@ func saysNothing(text string) bool {
 // that closes that one is the line's last character, as in '(I did not run the
 // tests named above.)' (mw-gq6.1297). A line that holds a parenthesis, or starts
 // with one and goes on after its closing one, is a finding. A note is no
-// finding and not something said: it ends no section and starts none.
+// finding and not something said: it ends no section and starts none. The
+// common errors and rig memory sections read it through this one too
+// (mw-gq6.1582).
 func isBuilderNote(text string) bool {
 	if !strings.HasPrefix(text, "(") {
 		return false
