@@ -210,8 +210,10 @@ Feature: mw pause and mw resume
   Scenario: Status names what a stale reading stops and the cure
     Given the Governor reported 95 percent at "2026-10-22T09:00:00Z" with the week resetting at "2026-10-23T13:00:00Z"
     When the Governor runs mw status
-    Then the output says "mw release-paced releases nothing until mw usage read succeeds"
-    And the output says "claude auth login on that host, then mw usage read"
+    Then the output says "STOPPED: mw release-paced releases nothing"
+    And the output says "until mw usage read succeeds"
+    And the output says "CURE: claude auth login on that host,"
+    And the output says "then mw usage read"
 
   Scenario: Status shows no STALE line when the newest reading is fresh
     Given the Governor reported 95 percent at "2026-10-22T11:40:00Z" with the week resetting at "2026-10-23T13:00:00Z"

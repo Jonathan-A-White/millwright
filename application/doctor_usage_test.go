@@ -7,14 +7,20 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 )
 
-func TestUsageStaleLineNamesTheConsequenceAndTheCure(t *testing.T) {
-	line := application.UsageStaleLine()
+func TestUsageStaleLinesNameTheConsequenceAndTheCureWithinTheStatusWidth(t *testing.T) {
+	lines := application.UsageStaleLines()
+	text := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
 	for _, want := range []string{
-		"mw release-paced releases nothing until mw usage read succeeds",
-		"claude auth login on that host, then mw usage read",
+		"STOPPED: " + application.UsageStaleConsequence,
+		"CURE: " + application.UsageStaleCure,
 	} {
-		if !strings.Contains(line, want) {
-			t.Errorf("the stale line should say %q, got %q", want, line)
+		if !strings.Contains(text, want) {
+			t.Errorf("the stale lines should say %q, got %q", want, text)
+		}
+	}
+	for _, line := range lines {
+		if len([]rune(line)) > application.Width {
+			t.Errorf("line %q is wider than the status's %d", line, application.Width)
 		}
 	}
 }

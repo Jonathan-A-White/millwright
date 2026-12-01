@@ -14,8 +14,14 @@ const (
 	UsageStaleCure = "claude auth login on that host, then mw usage read"
 )
 
-// UsageStaleLine is the line mw status shows under STALE while the newest
-// reading is stale: what it stops and the cure.
-func UsageStaleLine() string {
-	return "  STOPPED: " + UsageStaleConsequence + " (" + UsageStaleCure + ")"
+// UsageStaleLines are the lines mw status shows under STALE while the newest
+// reading is stale: what it stops and the cure, each short enough for the
+// status's Width so no line is clipped.
+func UsageStaleLines() []string {
+	return []string{
+		"  STOPPED: mw release-paced releases nothing",
+		"    until mw usage read succeeds",
+		"  CURE: claude auth login on that host,",
+		"    then mw usage read",
+	}
 }
