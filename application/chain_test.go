@@ -20,6 +20,9 @@ type directOnlyBackend struct{}
 func (directOnlyBackend) Messages(context.Context, int64) ([]application.PosternRecord, error) {
 	return nil, nil
 }
+func (directOnlyBackend) MessagesBetween(context.Context, int64, int64) ([]application.PosternRecord, error) {
+	return nil, nil
+}
 func (directOnlyBackend) RecordSeq(context.Context, string) (int64, error) { return 0, nil }
 func (directOnlyBackend) Head(context.Context) (int64, error)              { return 0, nil }
 func (directOnlyBackend) Deliver(context.Context, []byte) (string, error)  { return "", nil }

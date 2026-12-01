@@ -194,6 +194,11 @@ type Postern interface {
 	// holding the pages it read; a caller that does not want them reads err as
 	// any other.
 	Messages(ctx context.Context, since int64) ([]PosternRecord, error)
+	// MessagesBetween reports the indexed records with since < Seq <= until,
+	// oldest first, and reads no page past until: where a reader that walks
+	// back from the head, a window at a time, pays for that window and not for
+	// everything after it. A cut read fails as Messages does.
+	MessagesBetween(ctx context.Context, since, until int64) ([]PosternRecord, error)
 	// RecordSeq reports the sequence number of the record named txid, or the
 	// index head when the backend holds none of that name, in one request and
 	// never a page of the store: where a reader that wants only what comes
