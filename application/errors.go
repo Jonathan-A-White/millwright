@@ -1027,7 +1027,7 @@ func ParseCommonErrors(comment string) CommonErrorProposals {
 			if saidNothing {
 				return found
 			}
-		case strings.EqualFold(strings.Trim(text, " .*_`"), "nothing"):
+		case saysNothing(text):
 			saidNothing = true
 			found.Lines = append(found.Lines, CommonErrorLine{Nothing: true})
 		case m != nil && !strayClosingBacktick(text):

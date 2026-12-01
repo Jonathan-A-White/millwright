@@ -574,3 +574,17 @@ func TestParseCommonErrorsLeavesOutABuildersParenthesisedNoteLine(t *testing.T) 
 		t.Errorf("a line that goes on after its parenthesis is still Malformed, got %+v", got.Lines)
 	}
 }
+
+func TestParseCommonErrorsReadsNothingWithItsReasonAsNothing(t *testing.T) {
+	for _, line := range []string{"nothing (no new class)", "Nothing: no new class.", "**nothing** — by design", "none (no new class)"} {
+		got := application.ParseCommonErrors("For common errors:\n" + line)
+		if !got.Found || len(got.Lines) != 1 || !got.Lines[0].Nothing || got.Lines[0].Malformed != "" {
+			t.Errorf("%q should be one Nothing line, got %+v", line, got)
+		}
+	}
+	// A line where the word starts a sentence is still not nothing.
+	got := application.ParseCommonErrors("For common errors:\nNothing stops the clock when it is slow")
+	if len(got.Lines) != 1 || got.Lines[0].Nothing || got.Lines[0].Malformed == "" {
+		t.Errorf("a sentence that starts with nothing is Malformed, got %+v", got.Lines)
+	}
+}

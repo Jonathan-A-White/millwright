@@ -617,3 +617,16 @@ func TestParseFactProposalsLeavesOutABuildersParenthesisedNoteLine(t *testing.T)
 		t.Errorf("a note before a blank line does not end the section, got %+v", got.Lines)
 	}
 }
+
+func TestParseFactProposalsReadsNothingWithItsReasonAsNothing(t *testing.T) {
+	for _, line := range []string{"nothing (no fact)", "Nothing: no fact.", "- **nothing** — by design"} {
+		got := application.ParseFactProposals("For the rig memory:\n" + line)
+		if !got.Found || len(got.Lines) != 1 || got.Lines[0].Malformed != "" || got.Lines[0].Proposal.Verb != application.ProposeNothing {
+			t.Errorf("%q should be one ProposeNothing, got %+v", line, got)
+		}
+	}
+	got := application.ParseFactProposals("For the rig memory:\nNothing stops the clock when it is slow")
+	if len(got.Lines) != 1 || got.Lines[0].Malformed == "" {
+		t.Errorf("a sentence that starts with nothing is Malformed, got %+v", got.Lines)
+	}
+}

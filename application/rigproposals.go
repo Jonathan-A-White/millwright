@@ -136,7 +136,7 @@ func strayClosingBacktick(text string) bool {
 }
 
 func parseFactProposal(text string) (FactProposal, bool) {
-	if strings.EqualFold(strings.Trim(text, " .*_`"), string(ProposeNothing)) {
+	if saysNothing(text) {
 		return FactProposal{Verb: ProposeNothing}, true
 	}
 	if strings.HasPrefix(text, memoryCommandPrefix) {
