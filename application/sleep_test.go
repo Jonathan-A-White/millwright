@@ -1051,3 +1051,65 @@ func TestNoOldHoldWritesNoSectionAndChangesNoBead(t *testing.T) {
 		t.Errorf("summary = %q, want no line about holds when none is old", result.Summary)
 	}
 }
+
+// handPassAt is a hand mw sleep pass at the given time, marking the day through
+// the notes as cmd/mw does.
+func (f *sleepFixture) handPassAt(at time.Time, notes application.SleepNotes) (application.SleepResult, error) {
+	f.pass.Now = func() time.Time { return at }
+	f.pass.Notes = notes
+	return f.pass.Run(context.Background(), application.SleepOptions{})
+}
+
+func TestAHandSleepPassBeforeSleepHourMarksTheDayAndTheFollowerDoesNotRepeatIt(t *testing.T) {
+	ctx := context.Background()
+	notes := &sleepNotes{kv: map[string]string{}}
+	f := newSleepFixture()
+	if _, err := f.handPassAt(time.Date(2026, 10, 16, 5, 10, 0, 0, time.UTC), notes); err != nil {
+		t.Fatalf("the hand pass: %v", err)
+	}
+	if got := notes.kv[application.SleepDayKey]; got != "2026-10-16" {
+		t.Fatalf("after the hand pass %s = %q, want 2026-10-16", application.SleepDayKey, got)
+	}
+
+	now := time.Date(2026, 10, 16, 7, 30, 12, 0, time.UTC)
+	runs := 0
+	job := (&application.SleepNightly{
+		Hour: 7, Minute: 30, Notes: notes,
+		Run:  func(context.Context) error { runs++; return nil },
+		Home: func(context.Context) (bool, error) { return true, nil },
+		Now:  func() time.Time { return now },
+	}).Job()
+	if _, due := job.Probe(ctx); due {
+		t.Fatal("the follower finds the pass due at 07:30Z after a hand pass the same day")
+	}
+	err := job.Run(ctx)
+	var skipped *application.SkippedPassError
+	if !errors.As(err, &skipped) || !strings.Contains(err.Error(), "already begun") {
+		t.Fatalf("the follower's pass = %v, want a pass passed over as already begun", err)
+	}
+	if runs != 0 {
+		t.Fatalf("the follower made the pass %d times after the hand pass, want none", runs)
+	}
+}
+
+func TestAHandSleepPassThatWroteNothingMarksNoDay(t *testing.T) {
+	notes := &sleepNotes{kv: map[string]string{}}
+	at := time.Date(2026, 10, 16, 5, 10, 0, 0, time.UTC)
+
+	// A dry run starts no agent and writes nothing.
+	f := newSleepFixture()
+	f.pass.Now = func() time.Time { return at }
+	f.pass.Notes = notes
+	if _, err := f.pass.Run(context.Background(), application.SleepOptions{DryRun: true}); err != nil {
+		t.Fatalf("the dry run: %v", err)
+	}
+	// An agent that could not run writes nothing either.
+	g := newSleepFixture()
+	g.grinder.Err = errors.New("the model was down")
+	if _, err := g.handPassAt(at, notes); err == nil {
+		t.Fatal("a pass whose agent could not run returned no error")
+	}
+	if got := notes.kv[application.SleepDayKey]; got != "" {
+		t.Fatalf("a hand pass that wrote nothing left %s = %q, want nothing marked", application.SleepDayKey, got)
+	}
+}

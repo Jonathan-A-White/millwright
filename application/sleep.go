@@ -342,6 +342,13 @@ type SleepPass struct {
 	// (mw-4xdnis.5).
 	Beads  VerifyBeads
 	Verify VerifySettings
+	// Notes, when set, is where a pass that wrote its plan marks the UTC day in
+	// SleepDayKey, so the follower's pass of that day finds it already begun. The
+	// hand mw sleep pass sets it; the follower's own pass leaves it nil, for
+	// SleepNightly marks the day before it runs (mw-gq6.1800).
+	Notes interface {
+		SetNote(ctx context.Context, key, value string) error
+	}
 	// Ledger is where the ideas of the pass's recommendations are appended to
 	// plans/improvements/ledger.jsonl, read through it and written through
 	// Vault; without it none is (mw-gq6.776).
@@ -536,6 +543,14 @@ func (p SleepPass) Run(ctx context.Context, opts SleepOptions) (SleepResult, err
 		result.Files = append(result.Files, file.name)
 	}
 	log.Outcome, log.Files = SleepWritten, result.Files
+	// The hand pass marks the day the follower marks, so the follower's pass
+	// does not make the night's again (mw-gq6.1800).
+	var markErr error
+	if p.Notes != nil {
+		if err := p.Notes.SetNote(ctx, SleepDayKey, window.Date); err != nil {
+			markErr = fmt.Errorf("mw sleep pass: the plan is written but marking the day %s failed: %w", window.Date, err)
+		}
+	}
 	runPath, logErr := p.keepLog(ctx, window.Date, log)
 	if runPath != "" {
 		paths = append(paths, runPath)
@@ -566,7 +581,7 @@ func (p SleepPass) Run(ctx context.Context, opts SleepOptions) (SleepResult, err
 		}
 	}
 	p.say("mw sleep pass: %d files written to %s (%s/%s, %s tokens)\n", len(result.Files), result.Dir, model, effort, Thousands(log.Tokens.Total))
-	return result, errors.Join(proposeErr, holdsErr, ledgerErr, logErr, commitErr, mailErr)
+	return result, errors.Join(proposeErr, holdsErr, ledgerErr, markErr, logErr, commitErr, mailErr)
 }
 
 // oldHolds are the held beads past SleepHoldDays, read from Holds; none, and no

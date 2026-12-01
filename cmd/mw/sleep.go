@@ -83,6 +83,9 @@ func newSleepPassCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// A hand pass marks the day, so the follower's pass of that day is
+			// not made again (mw-gq6.1800).
+			pass.Notes = mwGateway(dir, host)
 			_, err = pass.Run(cmd.Context(), application.SleepOptions{DryRun: dryRun, Model: model, Effort: effort})
 			return err
 		},
