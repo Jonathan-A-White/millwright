@@ -405,6 +405,7 @@ apt_lock_wait() {
 	if same 644 "$APT_LOCK_FILE" "$APT_LOCK_TEXT"; then
 		skip "apt already waits for the dpkg lock ($APT_LOCK_FILE)"
 	elif act "write $APT_LOCK_FILE ($APT_LOCK_TEXT: every apt-get, and the one playwright --with-deps runs, waits up to ten minutes for the dpkg lock)"; then
+		as_root mkdir -p "$(dirname "$APT_LOCK_FILE")"
 		printf '%s\n' "$APT_LOCK_TEXT" | as_root tee "$APT_LOCK_FILE" >/dev/null
 		as_root chmod 644 "$APT_LOCK_FILE"
 	fi
