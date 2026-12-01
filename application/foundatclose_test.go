@@ -52,6 +52,18 @@ func TestParseFoundNotFixed(t *testing.T) {
 		{"a finding that contains a parenthesis is a finding", "Found, not fixed:\nA is wrong (a.go:1) and B too", true, []string{"A is wrong (a.go:1) and B too"}},
 		{"a finding that starts with a parenthesis and goes on is a finding", "Found, not fixed:\n(a.go:1) is wrong. AC: go test passes (here)", true, []string{"(a.go:1) is wrong. AC: go test passes (here)"}},
 		{"a finding that starts with a parenthesis and ends with one after more text", "Found, not fixed:\n(a.go) is wrong (see b.go)", true, []string{"(a.go) is wrong (see b.go)"}},
+		// mw-gq6.1799: 'nothing' or 'none' with its reason after it is no finding.
+		{"nothing with its reason in brackets", "Found, not fixed:\nnothing (deliberately left: Mayor's call).", true, nil},
+		{"nothing with its reason after a colon", "Found, not fixed:\nNothing: by design.", true, nil},
+		{"none with its reason after a comma", "Found, not fixed:\nnone, the sweep found no other", true, nil},
+		{"nothing with its reason after an em dash", "Found, not fixed:\nnothing — all covered", true, nil},
+		{"nothing with its reason after a semicolon", "Found, not fixed: nothing; all covered", true, nil},
+		{"none with its reason after a hyphen", "Found, not fixed:\n- none - all covered", true, nil},
+		{"bold nothing with its reason", "Found, not fixed: **nothing** (all covered)", true, nil},
+		{"nothing with a reason then a blank line ends the section", "Found, not fixed: nothing (all covered)\n\nNot used: no subagents.", true, nil},
+		{"nothing that starts a sentence is a finding", "Found, not fixed:\nNothing stops the clock when the tab sleeps (src/x.ts:12)", true, []string{"Nothing stops the clock when the tab sleeps (src/x.ts:12)"}},
+		{"none that starts a sentence is a finding", "Found, not fixed:\nNone of the callers check the error (a.go:3)", true, []string{"None of the callers check the error (a.go:3)"}},
+		{"a word that only starts with nothing is a finding", "Found, not fixed:\nNothingness is not handled (a.go:3)", true, []string{"Nothingness is not handled (a.go:3)"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

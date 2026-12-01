@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Jonathan-A-White/millwright/domain"
 )
@@ -78,7 +79,8 @@ type FoundNotFixed struct {
 // ParseFoundNotFixed reads the 'Found, not fixed:' section of one closing
 // comment: the text after the heading's colon and the lines after it, a bullet
 // or number in front of a line ignored, to the first blank line after a
-// finding or the heading of another section. The word nothing is no finding.
+// finding or the heading of another section. The word nothing or none, alone or
+// with its reason after it, is no finding (saysNothing).
 // When the comment holds the heading more than once, the last is the section.
 func ParseFoundNotFixed(comment string) FoundNotFixed {
 	lines := strings.Split(strings.ReplaceAll(comment, "\r\n", "\n"), "\n")
@@ -102,7 +104,7 @@ func ParseFoundNotFixed(comment string) FoundNotFixed {
 			return
 		}
 		said = true
-		if strings.EqualFold(strings.Trim(text, " .*_`"), "nothing") || seen[text] {
+		if saysNothing(text) || seen[text] {
 			return
 		}
 		seen[text] = true
@@ -122,6 +124,37 @@ func ParseFoundNotFixed(comment string) FoundNotFixed {
 		take(raw)
 	}
 	return found
+}
+
+// saysNothing says whether text, a line of the section already trimmed, is the
+// Builder saying there is no finding: the word nothing or none, in any case and
+// with emphasis marks round it, and then the end of the line or its reason after
+// '(', ':', ',', ';', ' -' or an em or en dash, as in 'nothing (the slots' draw
+// is by design).' (mw-gq6.1799). A line where the word starts a sentence
+// ('Nothing stops the clock when ...') is a finding.
+func saysNothing(text string) bool {
+	rest := strings.TrimLeft(text, " *_`")
+	for _, word := range []string{"nothing", "none"} {
+		if len(rest) < len(word) || !strings.EqualFold(rest[:len(word)], word) {
+			continue
+		}
+		after := strings.TrimLeft(rest[len(word):], "*_`")
+		if strings.Trim(after, " .") == "" {
+			return true
+		}
+		switch r, _ := utf8.DecodeRuneInString(after); r {
+		case '(', ':', ',', ';', '—', '–':
+			return true
+		case ' ':
+			next := strings.TrimLeft(after, " ")
+			r, _ = utf8.DecodeRuneInString(next)
+			return r == '(' || r == '-' || r == '—' || r == '–' || r == ':' || r == ',' || r == ';'
+		}
+		if strings.HasPrefix(after, "-") && len(after) > 1 && after[1] == ' ' {
+			return true
+		}
+	}
+	return false
 }
 
 // isBuilderNote says whether text, a line of the section already trimmed, is a
