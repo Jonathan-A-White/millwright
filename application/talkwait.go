@@ -1048,6 +1048,12 @@ func (r *talkWaitRun) turnSaved() string {
 	return "saved: " + path + "\n"
 }
 
+// TalkShowWindow is how many of the newest records mw talk show reads to find
+// a talk's turns: a bounded read, as the flat check and mw postern owed make,
+// not the whole index, which the backend does not answer within the client's
+// timeout. A talk older than the window is not shown.
+const TalkShowWindow = 500
+
 // TalkShow prints every turn of one talk the Governor sent the Mayor's key, read
 // from the backend, whole: its role, turn, time, text and picture path. It never
 // cuts a turn. The Mayor's own answers are sealed to the Governor's key, so the
@@ -1076,7 +1082,11 @@ func (s TalkShow) Run(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("mw talk show: which talk? give its id")
 	}
-	records, err := s.Postern.Messages(ctx, 0)
+	head, err := s.Postern.Head(ctx)
+	if err != nil {
+		return fmt.Errorf("mw talk show: reading the index head: %w", err)
+	}
+	records, err := s.Postern.Messages(ctx, max(head-TalkShowWindow, 0))
 	if err != nil {
 		return fmt.Errorf("mw talk show: reading the records: %w", err)
 	}

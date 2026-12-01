@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -580,5 +581,31 @@ func TestTalkShowListsEveryFileOfATurn(t *testing.T) {
 	want := "text: Look at these\nimage: " + filepath.Join(dir, "direct-many-1.jpg") + " (one.jpg)\nfile: " + filepath.Join(dir, "direct-many-2.pdf") + " (spec.pdf)\n"
 	if !strings.Contains(printed, want) {
 		t.Errorf("expected %q, got:\n%s", want, printed)
+	}
+}
+
+// mw talk show reads the newest window of the index, not the whole of it: the
+// unbounded read is what timed out mw postern owed.
+func TestTalkShowReadsAWindowOfTheIndexNotAllOfIt(t *testing.T) {
+	f := newTalkPosternFixture(t)
+	for i := 0; i < 1000; i++ {
+		f.addTurnOf(fmt.Sprintf("direct:old%d", i), "talk-old", 1, "old")
+	}
+	f.addTurnOf("direct:new", "talk-new", 1, "newest turn")
+
+	printed, err := f.show("talk-new", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(printed, "text: newest turn") {
+		t.Errorf("expected the newest turn, got:\n%s", printed)
+	}
+	if served := f.postern.Served(); served > application.TalkShowWindow {
+		t.Errorf("expected at most %d records read, the backend served %d", application.TalkShowWindow, served)
+	}
+	for _, since := range f.postern.Sinces() {
+		if since == 0 {
+			t.Errorf("expected no read from the start of the index, got cursors %v", f.postern.Sinces())
+		}
 	}
 }
