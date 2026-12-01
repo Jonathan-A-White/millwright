@@ -60,6 +60,13 @@ type Digest struct {
 	Graph BeadGraph
 	// DryRun prints the card and files and sends nothing.
 	DryRun bool
+	// Notes, when set, is where a send that went out marks the UTC day in
+	// DigestLastKey, so the follower's weekly pass does not send it again. The
+	// hand mw digest send sets it; the follower's own send leaves it nil, for
+	// DigestWeekly marks the day before it sends.
+	Notes interface {
+		SetNote(ctx context.Context, key, value string) error
+	}
 	// Now dates the digest's title; nil reads the real clock.
 	Now func() time.Time
 	// Out is where what was done is said; nil says nothing.
@@ -157,6 +164,14 @@ func (d Digest) Run(ctx context.Context) (DigestReport, error) {
 	}
 	report.Txid = txid
 	d.say("sent the digest card on %s: %s\n", id, txid)
+	if d.Notes != nil {
+		// The hand send marks the day the follower marks, so its Monday pass
+		// does not send the same digest again (mw-gq6.1798).
+		day := d.now().UTC().Format(time.DateOnly)
+		if err := d.Notes.SetNote(ctx, DigestLastKey, day); err != nil {
+			return report, fmt.Errorf("sent the digest card on %s but marking the day %s failed: %w", id, day, err)
+		}
+	}
 	return report, nil
 }
 

@@ -556,3 +556,84 @@ func TestDigestSendListsTheHeldDemosLabelledDigest(t *testing.T) {
 		}
 	}
 }
+
+// handSend is a hand mw digest send at the given time, marking the day through
+// the tracker's notes as cmd/mw does, with whatever sender the fixture holds.
+func (f *digestFixture) handSend(at time.Time) error {
+	f.tracker.AddStory("mw-e", domain.Story{ID: "mw-e.hand", Title: "Demo: by hand"})
+	_, err := application.Digest{
+		Tracker: f.tracker, Sender: f.sender, Parent: "mw-6ww.119", Notes: f.tracker,
+		Now: func() time.Time { return at }, Out: &f.out,
+	}.Run(context.Background())
+	return err
+}
+
+func TestDigestHandSendOnAMondayMarksTheDayAndTheFollowerSendsNothingMore(t *testing.T) {
+	ctx := context.Background()
+	f := newDigestFixture()
+	f.demo(t, "mw-e.1", "Demo: typed rig memory", []string{application.LabelDemo, application.LabelDigest}, "VERIFIED by the Mayor")
+
+	// The loop sitting's hand send, Monday 2026-10-19 07:45Z, before the follower's 11:00Z.
+	if err := f.handSend(time.Date(2026, 10, 19, 7, 45, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("the hand send: %v", err)
+	}
+	if got := len(f.sender.Sent()); got != 1 {
+		t.Fatalf("the hand send sent %d cards, want 1", got)
+	}
+	if day, err := f.tracker.Note(ctx, application.DigestLastKey); err != nil || day != "2026-10-19" {
+		t.Fatalf("after the hand send %s = %q (%v), want 2026-10-19", application.DigestLastKey, day, err)
+	}
+
+	at := time.Date(2026, 10, 19, 11, 0, 37, 0, time.UTC)
+	sends := 0
+	job := weeklyDigest(f.tracker, &at, true, &sends).Job()
+	if _, due := job.Probe(ctx); due {
+		t.Fatal("the follower finds the digest due at 11:00Z after a hand send the same Monday")
+	}
+	err := job.Run(ctx)
+	var skipped *application.SkippedPassError
+	if !errors.As(err, &skipped) || !strings.Contains(err.Error(), "already begun") {
+		t.Fatalf("the follower's pass = %v, want a pass passed over as already begun", err)
+	}
+	if sends != 0 {
+		t.Fatalf("the follower sent %d digests after the hand send, want none", sends)
+	}
+}
+
+func TestDigestHandSendThatFailsMarksNothingAndTheFollowerStillSends(t *testing.T) {
+	ctx := context.Background()
+	f := newDigestFixture()
+	f.demo(t, "mw-e.1", "Demo: typed rig memory", []string{application.LabelDemo, application.LabelDigest}, "VERIFIED by the Mayor")
+	f.sender.Err = errors.New("postern is down")
+
+	if err := f.handSend(time.Date(2026, 10, 19, 7, 45, 0, 0, time.UTC)); err == nil {
+		t.Fatal("the hand send with a failing sender returned no error")
+	}
+	if day, err := f.tracker.Note(ctx, application.DigestLastKey); err != nil || day != "" {
+		t.Fatalf("a failed hand send left %s = %q (%v), want nothing marked", application.DigestLastKey, day, err)
+	}
+
+	at := time.Date(2026, 10, 19, 11, 0, 37, 0, time.UTC)
+	sends := 0
+	if _, due := weeklyDigest(f.tracker, &at, true, &sends).Job().Probe(ctx); !due {
+		t.Fatal("the follower does not find the digest due after a hand send that failed")
+	}
+}
+
+func TestDigestHandSendWithNothingToDigestOrADryRunMarksNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newDigestFixture()
+	at := time.Date(2026, 10, 19, 7, 45, 0, 0, time.UTC)
+	if _, err := (application.Digest{Tracker: f.tracker, Sender: f.sender, Parent: "mw-6ww.119", Notes: f.tracker,
+		Now: func() time.Time { return at }, Out: &f.out}).Run(ctx); err != nil {
+		t.Fatalf("a hand send with nothing to digest: %v", err)
+	}
+	f.demo(t, "mw-e.1", "Demo: typed rig memory", []string{application.LabelDemo, application.LabelDigest}, "VERIFIED by the Mayor")
+	if _, err := (application.Digest{Tracker: f.tracker, Sender: f.sender, Parent: "mw-6ww.119", Notes: f.tracker, DryRun: true,
+		Now: func() time.Time { return at }, Out: &f.out}).Run(ctx); err != nil {
+		t.Fatalf("a hand dry run: %v", err)
+	}
+	if day, err := f.tracker.Note(ctx, application.DigestLastKey); err != nil || day != "" {
+		t.Fatalf("a send that sent nothing left %s = %q (%v), want nothing marked", application.DigestLastKey, day, err)
+	}
+}

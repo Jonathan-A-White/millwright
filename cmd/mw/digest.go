@@ -74,6 +74,7 @@ func newDigestSendCmd() *cobra.Command {
 				Sender:  newDigestSender(gateway),
 				Loop:    loop,
 				Graph:   gateway,
+				Notes:   gateway,
 				Parent:  parent,
 				DryRun:  dryRun,
 				Out:     cmd.OutOrStdout(),
