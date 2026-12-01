@@ -135,8 +135,15 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 	if !ok {
 		return report, fmt.Errorf("superseding the bugs of %s: there is no such story", f.Fold)
 	}
+	// A fold that landed and closed is accepted (mw-gq6.1797): the Mayor leaves a
+	// folded bug held until the fold lands, so its supersede comes after the
+	// close. One closed without landing is refused, and says so.
+	landed := false
 	if strings.ToLower(strings.TrimSpace(fold.Status)) == StatusClosed {
-		return report, fmt.Errorf("superseding the bugs of %s: it is closed", f.Fold)
+		if !f.foldLanded(ctx, fold) {
+			return report, fmt.Errorf("superseding the bugs of %s: it is closed and not landed (its run is not recorded %s=%s); a fold closed without landing carries no work to supersede its bugs by", f.Fold, RunState, RunLanded)
+		}
+		landed = true
 	}
 	ids := foldedBugIDs(fold.Description)
 	if len(ids) == 0 {
@@ -182,7 +189,7 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 			bug.Outcome = foldSuperseded
 		}
 		if bug.Outcome == foldSuperseded {
-			failure = f.supersede(ctx, &bug, byID, needs, inFold, otherFold)
+			failure = f.supersede(ctx, &bug, byID, needs, inFold, otherFold, landed)
 		}
 		report.Bugs = append(report.Bugs, bug)
 		f.printBug(bug, failure)
@@ -196,10 +203,13 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 // supersede moves what waits on the bug to wait on the fold, then closes the
 // bug as superseded by it. needs is the waits as read, kept up to date as edges
 // are made.
-func (f FoldSupersede) supersede(ctx context.Context, bug *FoldSupersedeBug, byID map[string]StoryDetail, needs map[string][]string, inFold map[string]bool, otherFold map[string]string) error {
+//
+// A fold that landed and closed has nothing to wait on, so no wait is moved
+// onto it: closing the bug frees what waited on it.
+func (f FoldSupersede) supersede(ctx context.Context, bug *FoldSupersedeBug, byID map[string]StoryDetail, needs map[string][]string, inFold map[string]bool, otherFold map[string]string, foldLanded bool) error {
 	var dependents []string
 	for id, waits := range needs {
-		if id == f.Fold || inFold[id] || !slices.Contains(waits, bug.ID) || strings.ToLower(strings.TrimSpace(byID[id].Status)) == StatusClosed {
+		if foldLanded || id == f.Fold || inFold[id] || !slices.Contains(waits, bug.ID) || strings.ToLower(strings.TrimSpace(byID[id].Status)) == StatusClosed {
 			continue
 		}
 		dependents = append(dependents, id)
@@ -349,4 +359,20 @@ func reaches(needs map[string][]string, from, to string) bool {
 		return false
 	}
 	return walk(from)
+}
+
+// foldLanded is whether the fold's last run landed it: the run label on the
+// listing, or, where the tracker can say, the run state read fresh.
+func (f FoldSupersede) foldLanded(ctx context.Context, fold StoryDetail) bool {
+	if LandedRun(fold) {
+		return true
+	}
+	states, ok := f.Tracker.(interface {
+		StoryState(ctx context.Context, id, dimension string) (string, error)
+	})
+	if !ok {
+		return false
+	}
+	was, err := states.StoryState(ctx, fold.Story.ID, RunState)
+	return err == nil && was == RunLanded
 }

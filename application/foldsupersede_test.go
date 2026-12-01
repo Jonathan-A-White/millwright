@@ -245,3 +245,70 @@ func TestFoldRuleSaysTheBugIsClosedAsSuperseded(t *testing.T) {
 		t.Errorf("the fold rule is out of date: %q", application.FoldRule)
 	}
 }
+
+// aLandedFold is a fold that has landed and closed (mw-gq6.1797): mw-f carries
+// three bugs: l.1 is held, l.2 is open with the story l.d waiting on it, and l.3
+// was closed already.
+func aLandedFold(t *testing.T) *apptest.FakeTracker {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-e", domain.Path{Rig: "lampas", Branch: "main", Harness: domain.HarnessClaude, Model: domain.ModelSonnet, Effort: domain.EffortHigh, Host: "laptop", Formula: "tdd-feature"})
+	for _, id := range []string{"mw-f", "mw-l.1", "mw-l.2", "mw-l.3", "mw-l.d"} {
+		tracker.AddStory("mw-e", domain.Story{ID: id, Title: "[bug] lampas: " + id})
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(tracker.SetDescription("mw-f", "Folded bugs:\n\n• mw-l.1: one\n• mw-l.2: two\n• mw-l.3: three\n"))
+	must(tracker.SetAcceptance("mw-f", "1. Each folded bug's own check passes:\n• mw-l.1: a\n• mw-l.2: b\n• mw-l.3: c\n"))
+	must(tracker.SetStatus("mw-l.1", apptest.StatusDeferred))
+	must(tracker.SetStatus("mw-l.3", apptest.StatusClosed))
+	tracker.Needs("mw-l.d", "mw-l.2")
+	must(tracker.SetStatus("mw-f", apptest.StatusClosed))
+	return tracker
+}
+
+func TestFoldSupersedeAcceptsAFoldThatLandedAndClosed(t *testing.T) {
+	tracker := &loggedFoldTracker{FakeTracker: aLandedFold(t)}
+	if err := tracker.SetStoryState(context.Background(), "mw-f", application.RunState, application.RunLanded, "landed"); err != nil {
+		t.Fatal(err)
+	}
+	_, out := runSupersede(t, tracker, false)
+	for _, id := range []string{"mw-l.1", "mw-l.2"} {
+		if status(t, tracker.FakeTracker, id) != apptest.StatusClosed || tracker.SupersededBy(id) != "mw-f" {
+			t.Errorf("%s is not closed as superseded by the fold\n%s", id, out)
+		}
+	}
+	if tracker.SupersededBy("mw-l.3") != "" {
+		t.Errorf("a bug closed already was superseded")
+	}
+	if line := lineWith(out, "mw-l.3"); !strings.Contains(line, "already closed") {
+		t.Errorf("the closed bug is not said to be left alone: %q\n%s", line, out)
+	}
+	for _, entry := range tracker.log {
+		if strings.HasPrefix(entry, "add ") {
+			t.Errorf("an edge was moved onto the closed fold: %s", entry)
+		}
+	}
+	all, _ := tracker.StoriesSince(context.Background(), time.Time{})
+	for _, s := range all {
+		if s.Story.ID == "mw-l.d" && strings.Contains(strings.Join(s.Needs, ","), "mw-f") {
+			t.Errorf("the waiting story was moved onto the closed fold: %v", s.Needs)
+		}
+	}
+}
+
+func TestFoldSupersedeRefusesAClosedFoldThatDidNotLand(t *testing.T) {
+	tracker := aLandedFold(t)
+	var out bytes.Buffer
+	_, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &out}.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not landed") {
+		t.Fatalf("expected a refusal saying the fold did not land, got %v", err)
+	}
+	if status(t, tracker, "mw-l.2") == apptest.StatusClosed {
+		t.Errorf("a bug was superseded by a fold that did not land")
+	}
+}
