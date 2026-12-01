@@ -219,6 +219,101 @@ func (d Disk) Used(ctx context.Context, dir string) (int64, error) {
 	return total, err
 }
 
+// Survey implements application.TmpDisk: what Used, Entries and Uncovered say
+// of dir, from one walk of it instead of three (mw-gq6.1796). Each top-level
+// entry is walked once; what is the user's counts toward Total, and the entry
+// goes to Entries or Uncovered by its name as in those two.
+func (d Disk) Survey(ctx context.Context, dir string) (application.TmpSurvey, error) {
+	var out application.TmpSurvey
+	top, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	uid := d.uid()
+	for _, e := range top {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		name := e.Name()
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		mine := owned(info, uid)
+		switch {
+		case info.Mode().IsRegular():
+			if !mine {
+				continue
+			}
+			out.Total += info.Size()
+			entry := application.TmpEntry{Path: path, Size: info.Size(), Used: info.ModTime()}
+			if isLeftover(name) {
+				out.Entries = append(out.Entries, entry)
+			} else if !covered(name) {
+				out.Uncovered = append(out.Uncovered, entry)
+			}
+		case info.IsDir():
+			cache := mine && (name == nodeCache || strings.HasPrefix(name, playwrightCache))
+			whole := mine && (strings.HasPrefix(name, testDirPrefix) || isLeftover(name))
+			rest := mine && !covered(name)
+			size, newest, files, err := surveyTree(ctx, path, uid, whole || rest, cache)
+			out.Total += size
+			if err != nil {
+				return out, err
+			}
+			switch {
+			case whole:
+				out.Entries = append(out.Entries, application.TmpEntry{Path: path, Size: size, Used: newest})
+			case rest:
+				out.Uncovered = append(out.Uncovered, application.TmpEntry{Path: path, Size: size, Used: newest})
+			case cache:
+				out.Entries = append(out.Entries, files...)
+			}
+		}
+	}
+	return out, nil
+}
+
+// surveyTree walks path once: the bytes of the user's regular files in it, the
+// newest modification time of anything in it when wantNewest (the directories
+// included), and each of those files when wantFiles.
+func surveyTree(ctx context.Context, path string, uid int, wantNewest, wantFiles bool) (int64, time.Time, []application.TmpEntry, error) {
+	var size int64
+	var newest time.Time
+	var files []application.TmpEntry
+	err := filepath.WalkDir(path, func(p string, de fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // a file gone, or one that is not ours to open
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		regular := de.Type().IsRegular()
+		if !regular && !wantNewest {
+			return nil
+		}
+		fi, err := de.Info()
+		if err != nil {
+			return nil
+		}
+		if wantNewest && fi.ModTime().After(newest) {
+			newest = fi.ModTime()
+		}
+		if regular && owned(fi, uid) {
+			size += fi.Size()
+			if wantFiles {
+				files = append(files, application.TmpEntry{Path: p, Size: fi.Size(), Used: fi.ModTime()})
+			}
+		}
+		return nil
+	})
+	return size, newest, files, err
+}
+
 // Remove implements application.TmpDisk; what is already gone is removed. A
 // directory goes with what is in it, but only one named Test* or a factory
 // leftover's: the tidy never lists another, and this is the belt for the braces.

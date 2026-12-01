@@ -12,15 +12,30 @@ type fakeTmpDisk struct {
 	uncovered []TmpEntry
 	used      int64
 	removed   []string
+	walks     int // how many times the dir was walked: each of the reads is one walk
 }
 
 func (f *fakeTmpDisk) Uncovered(context.Context, string) ([]TmpEntry, error) {
+	f.walks++
 	return f.uncovered, nil
 }
 
-func (f *fakeTmpDisk) Entries(context.Context, string) ([]TmpEntry, error) { return f.entries, nil }
-func (f *fakeTmpDisk) Used(context.Context, string) (int64, error)         { return f.used, nil }
-func (f *fakeTmpDisk) Remove(path string) error                            { f.removed = append(f.removed, path); return nil }
+func (f *fakeTmpDisk) Entries(context.Context, string) ([]TmpEntry, error) {
+	f.walks++
+	return f.entries, nil
+}
+
+func (f *fakeTmpDisk) Used(context.Context, string) (int64, error) {
+	f.walks++
+	return f.used, nil
+}
+
+func (f *fakeTmpDisk) Survey(context.Context, string) (TmpSurvey, error) {
+	f.walks++
+	return TmpSurvey{Total: f.used, Entries: f.entries, Uncovered: f.uncovered}, nil
+}
+
+func (f *fakeTmpDisk) Remove(path string) error { f.removed = append(f.removed, path); return nil }
 
 // mw-d40q096: /tmp held 254 GB on the Laptop, and the doctor named nothing.
 func TestTmpSizeCheckNamesTheDirOverTwentyGBAndCuresByTheTidy(t *testing.T) {
@@ -107,6 +122,39 @@ func TestTmpSizeCheckSaysTheCureCannotBringItUnderAndStopsCuring(t *testing.T) {
 	}
 	if err := fresh.Cure(context.Background()); err != nil || len(disk.removed) != 0 {
 		t.Errorf("a second cure removed %v (%v)", disk.removed, err)
+	}
+}
+
+// mw-gq6.1796: the probe walked /tmp three times (Used, Entries, Uncovered) and
+// passed the doctor's 60 s budget on a 55 GB /tmp, so it was cannot-tell on every
+// run. One probe walks the directory once, over the limit or under it.
+func TestTmpSizeCheckProbeWalksTheDirOnce(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	disk := &fakeTmpDisk{
+		used:    62_000_000_000,
+		entries: []TmpEntry{{Path: "/tmp/go-build9", Size: 1000, Used: now.Add(-time.Hour)}},
+		uncovered: []TmpEntry{
+			{Path: "/tmp/lcv8", Size: 1_000_000_000},
+			{Path: "/tmp/boxtest", Size: 5_900_000_000},
+		},
+	}
+	check := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: disk, Now: func() time.Time { return now }}
+	verdict, why := check.Probe(context.Background())
+	if verdict != DoctorFaulty {
+		t.Fatalf("verdict %v, want faulty: %q", verdict, why)
+	}
+	want := "laptop: /tmp holds 62.0 GB, over 20 GB; the cure (mw host tidy tmp) cannot bring it under, as it frees 0.0 GB; the biggest it does not cover: boxtest 5.9 GB, lcv8 1.0 GB"
+	if why != want {
+		t.Errorf("line %q, want %q", why, want)
+	}
+	if disk.walks != 1 {
+		t.Errorf("a probe that cannot bring /tmp under walked it %d times, want 1", disk.walks)
+	}
+
+	under := &fakeTmpDisk{used: 5_000_000_000}
+	ok := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: under}
+	if v, _ := ok.Probe(context.Background()); v != DoctorOK || under.walks != 1 {
+		t.Errorf("an under-limit probe: %v after %d walks, want ok after 1", v, under.walks)
 	}
 }
 

@@ -2,6 +2,7 @@ package tmpdisk
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -190,5 +191,85 @@ func touchAll(t *testing.T, dir string, when time.Time) {
 		if err := os.Chtimes(paths[i], when, when); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// mw-gq6.1796: one walk of the temp directory says what Used, Entries and
+// Uncovered say of it, on a tree with covered, uncovered and leftover entries.
+func TestSurveyEqualsUsedEntriesAndUncoveredOnTheSameTree(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, n int) {
+		t.Helper()
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("node-compile-cache/a/x", 11)
+	write("node-compile-cache/y", 13)
+	write("playwright-transform-cache-1000/z", 17)
+	write("Test1/f", 19)
+	write("Test1/sub/g", 23)
+	write("go-build1/h", 29)
+	write("mw-report9/i", 31)
+	write("mw-dispatch-windows1", 37)
+	write("boxtest/big", 41)
+	write("boxtest/deep/er", 43)
+	write("all-closed.json", 47)
+	write("TestLooseFile", 53) // a loose file named Test*: covered by name, never listed
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "alink")); err != nil {
+		t.Fatal(err)
+	}
+	touchAll(t, dir, time.Now().Add(-48*time.Hour))
+	ctx := context.Background()
+	disk := Disk{}
+
+	survey, err := disk.Survey(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, err := disk.Used(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := disk.Entries(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uncovered, err := disk.Uncovered(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used == 0 || survey.Total != used {
+		t.Errorf("total %d, Used says %d", survey.Total, used)
+	}
+	same := func(name string, got, want []application.TmpEntry) {
+		t.Helper()
+		if len(want) == 0 {
+			t.Fatalf("%s: the tree gave no entries to compare", name)
+		}
+		key := func(es []application.TmpEntry) []string {
+			var out []string
+			for _, e := range es {
+				out = append(out, fmt.Sprintf("%s %d %s", e.Path, e.Size, e.Used.UTC().Format(time.RFC3339Nano)))
+			}
+			sort.Strings(out)
+			return out
+		}
+		if g, w := strings.Join(key(got), "\n"), strings.Join(key(want), "\n"); g != w {
+			t.Errorf("%s:\n%s\nwant (what the single reads say):\n%s", name, g, w)
+		}
+	}
+	same("entries", survey.Entries, entries)
+	same("uncovered", survey.Uncovered, uncovered)
+}
+
+func TestSurveyOfAMissingDirIsEmpty(t *testing.T) {
+	got, err := (Disk{}).Survey(context.Background(), filepath.Join(t.TempDir(), "nope"))
+	if err != nil || got.Total != 0 || len(got.Entries) != 0 || len(got.Uncovered) != 0 {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }

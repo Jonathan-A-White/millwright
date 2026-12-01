@@ -29,6 +29,15 @@ type TmpEntry struct {
 	Used time.Time
 }
 
+// TmpSurvey is what one walk of the temp directory found: the bytes the user
+// owns in all of it (what Used totals), what the tidy may delete (what Entries
+// lists) and the top-level entries it never lists (what Uncovered lists).
+type TmpSurvey struct {
+	Total     int64
+	Entries   []TmpEntry
+	Uncovered []TmpEntry
+}
+
 // TmpDisk is the part of the disk the tmp tidy works through.
 type TmpDisk interface {
 	// Entries lists what under dir the tidy may delete, owned by the user running
@@ -42,6 +51,10 @@ type TmpDisk interface {
 	Uncovered(ctx context.Context, dir string) ([]TmpEntry, error)
 	// Used totals the bytes of the files under dir that the user owns.
 	Used(ctx context.Context, dir string) (int64, error)
+	// Survey reads Used, Entries and Uncovered of dir in one walk of it, which
+	// is what the doctor's probe needs: three walks of a 55 GB /tmp passed its
+	// budget (mw-gq6.1796). The three may stay for the tidy and other callers.
+	Survey(ctx context.Context, dir string) (TmpSurvey, error)
 	// Remove deletes one entry Entries listed, with what is inside it.
 	Remove(path string) error
 }
@@ -151,13 +164,14 @@ func (c *TmpSizeCheck) warn() int64 {
 // Probe implements DoctorCheck: faulty, naming the host, the directory and the
 // size, when it is over the limit; cannot-tell when it cannot be read.
 func (c *TmpSizeCheck) Probe(ctx context.Context) (Verdict, string) {
-	total, err := c.Disk.Used(ctx, c.Dir)
+	survey, err := c.Disk.Survey(ctx, c.Dir)
 	if err != nil {
 		return DoctorCannotTell, err.Error()
 	}
+	total := survey.Total
 	c.cannot, c.freeable = false, 0
 	if total > c.warn() {
-		if why, freeable, cannot := c.cannotCure(ctx, total); cannot {
+		if why, freeable, cannot := c.cannotCure(survey); cannot {
 			c.cannot = true
 			c.freeable = freeable
 			return DoctorFaulty, why
@@ -170,19 +184,16 @@ func (c *TmpSizeCheck) Probe(ctx context.Context) (Verdict, string) {
 
 // cannotCure reports, when the tidy would not bring total under Warn, the line
 // that says so and names the three biggest top-level entries it does not cover
-// (mw-gq6.1781). What it cannot read, it leaves to the ordinary line.
-func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, int64, bool) {
-	entries, err := c.Disk.Entries(ctx, c.Dir)
-	if err != nil {
-		return "", 0, false
-	}
+// (mw-gq6.1781), all from the one survey the probe made (mw-gq6.1796).
+func (c *TmpSizeCheck) cannotCure(survey TmpSurvey) (string, int64, bool) {
+	total := survey.Total
 	now := time.Now
 	if c.Now != nil {
 		now = c.Now
 	}
 	cutoff := now().Add(-TmpTidyAge)
 	var freeable int64
-	for _, e := range entries {
+	for _, e := range survey.Entries {
 		if e.Used.Before(cutoff) {
 			freeable += e.Size
 		}
@@ -192,7 +203,7 @@ func (c *TmpSizeCheck) cannotCure(ctx context.Context, total int64) (string, int
 	}
 	line := fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure (mw host tidy tmp) cannot bring it under, as it frees %.1f GB",
 		c.Host, c.Dir, float64(total)/1e9, float64(c.warn())/1e9, float64(freeable)/1e9)
-	if rest, err := c.Disk.Uncovered(ctx, c.Dir); err == nil && len(rest) > 0 {
+	if rest := survey.Uncovered; len(rest) > 0 {
 		sort.SliceStable(rest, func(i, j int) bool { return rest[i].Size > rest[j].Size })
 		if len(rest) > 3 {
 			rest = rest[:3]
