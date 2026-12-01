@@ -1119,7 +1119,8 @@ func newPosternOwedCmd() *cobra.Command {
 			"--receipt, or a short post that begins \"Got it\"), or that has no reply of ours at all, once it has\n" +
 			"stood over ten minutes: its txid, how old it is, his first 60 characters and the mw postern send\n" +
 			"--re line that answers it. A post of ours that is not a receipt, with --re into the same thread (his\n" +
-			"post or its root), clears a receipt. It reads the newest 300 records of the postern. With nothing\n" +
+			"post or its root), clears a receipt. It reads the postern back from its head, 400 records at a\n" +
+			"time, to a post 48 hours old (at most 10,000 records; it says so when it stops short). With nothing\n" +
 			"owed it prints \"nothing owed\" and exits 0. mw status DAMPERS names the receipts as 'owed'.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
