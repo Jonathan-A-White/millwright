@@ -36,9 +36,12 @@ const (
 	// owedWindow is how many records one read of the index takes, walking back
 	// from its head: two pages of the backend's 200.
 	owedWindow = 400
-	// owedMaxWindows bounds the walk back: 25 windows are 10,000 records and 50
-	// requests, whatever the lookback says.
-	owedMaxWindows = 25
+	// owedMaxWindows is the safety cap of the walk back, not what ends it: the
+	// walk ends at the first window older than owedLookback. 125 windows are
+	// 50,000 records and 250 requests, over three times the 16,000 records the
+	// busiest 48 h held (mw-gq6.1808); an index with no record older than the
+	// lookback is read no further.
+	owedMaxWindows = 125
 )
 
 // PosternReceiptKey is the note key that keeps the receipt of his post txid
@@ -201,7 +204,7 @@ func (s PosternSend) clearReceipts(ctx context.Context, notes PosternNotes, re s
 	if !oldest.IsZero() && oldest.Add(-time.Hour).After(notBefore) {
 		notBefore = oldest.Add(-time.Hour)
 	}
-	posts, _, _, err := readThreads(ctx, s.Postern, s.Cipher, s.Keys, s.GovernorKey, notBefore)
+	posts, _, _, err := readThreads(ctx, s.Postern, s.Cipher, s.Keys, s.GovernorKey, notBefore, nil)
 	if err != nil {
 		return fmt.Errorf("the receipts of other posts were not checked against this thread: %w", err)
 	}
@@ -292,7 +295,11 @@ func channelKeyOfRecord(r PosternRecord) string {
 // and need not: each says its channel in the clear (Bead, Channel). short is
 // true when it stopped at owedMaxWindows with notBefore not yet reached: a post
 // older than what it read may be missed (mw-gq6.1806).
-func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, governor string, notBefore time.Time) (posts []owedPost, ours []PosternRecord, short bool, err error) {
+//
+// A non-nil cache keeps the windows read, so that the next read of the same
+// index reads only the records that have arrived since and walks back through
+// what it kept (records of an index do not change once written).
+func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, governor string, notBefore time.Time, cache *OwedWindowCache) (posts []owedPost, ours []PosternRecord, short bool, err error) {
 	own, _, err := keys.PublicKey()
 	if err != nil {
 		return nil, nil, false, err
@@ -307,41 +314,107 @@ func readThreads(ctx context.Context, p Postern, c Cipher, keys PosternKeyFile, 
 	}
 	// Each window is read newest first, and its posts and records are kept
 	// whole, so they are put oldest first at the end.
-	var postWindows [][]owedPost
-	var oursWindows [][]PosternRecord
+	var kept []owedWindowRead
+	cached := cache.windowsBelow(head)
+	// New records, from the head down to where the cache began (none, when it
+	// holds nothing: the walk below then reads on from the head), then what the
+	// cache holds.
+	floor := head
+	if len(cached) > 0 {
+		floor = cached[0].until
+	}
 	until := head
-	for windows := 0; ; windows++ {
-		since := max(until-owedWindow, 0)
+	for until > floor {
+		since := max(until-owedWindow, floor)
 		records, err := p.MessagesBetween(ctx, since, until)
 		if err != nil {
 			return nil, nil, false, err
 		}
-		windowPosts, windowOurs := sortRecords(records, own, privKey, governor, c)
-		postWindows, oursWindows = append(postWindows, windowPosts), append(oursWindows, windowOurs)
-		if since == 0 || olderThan(records, notBefore) {
+		w := owedWindowRead{since: since, until: until, oldest: oldestOf(records)}
+		w.posts, w.ours = sortRecords(records, own, privKey, governor, c)
+		kept = append(kept, w)
+		until = since
+	}
+	kept = append(kept, cached...)
+	// Walk the windows newest first; past the cached ones, read on.
+	var walked []owedWindowRead
+	for i := 0; ; i++ {
+		if i == len(kept) {
+			upto := head
+			if len(walked) > 0 {
+				upto = walked[len(walked)-1].since
+			}
+			since := max(upto-owedWindow, 0)
+			records, err := p.MessagesBetween(ctx, since, upto)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			w := owedWindowRead{since: since, until: upto, oldest: oldestOf(records)}
+			w.posts, w.ours = sortRecords(records, own, privKey, governor, c)
+			kept = append(kept, w)
+		}
+		w := kept[i]
+		walked = append(walked, w)
+		if w.since == 0 || (!w.oldest.IsZero() && w.oldest.Before(notBefore)) {
 			break
 		}
-		if windows+1 >= owedMaxWindows {
+		if len(walked) >= owedMaxWindows {
 			short = true
 			break
 		}
-		until = since
 	}
-	for i := len(postWindows) - 1; i >= 0; i-- {
-		posts = append(posts, postWindows[i]...)
-		ours = append(ours, oursWindows[i]...)
+	cache.keep(walked, head)
+	for i := len(walked) - 1; i >= 0; i-- {
+		posts = append(posts, walked[i].posts...)
+		ours = append(ours, walked[i].ours...)
 	}
 	return posts, ours, short, nil
 }
 
-// olderThan says some record has a time, and a time before t.
-func olderThan(records []PosternRecord, t time.Time) bool {
+// owedWindowRead is one window of the index as readThreads kept it: the records
+// after since up to until, sorted, and the oldest time among them (zero when
+// none has one).
+type owedWindowRead struct {
+	since, until int64
+	posts        []owedPost
+	ours         []PosternRecord
+	oldest       time.Time
+}
+
+// OwedWindowCache keeps the windows of the index mw postern owed has read, so
+// that a watch that reads every few minutes asks the backend only for what has
+// arrived. A nil cache keeps nothing. It is for one backend and one set of keys.
+type OwedWindowCache struct {
+	head    int64
+	windows []owedWindowRead // newest first, each ending where the next begins
+}
+
+// windowsBelow are the windows kept, newest first, when the index still has at
+// least what they covered; none when it has shrunk (a different index).
+func (c *OwedWindowCache) windowsBelow(head int64) []owedWindowRead {
+	if c == nil || len(c.windows) == 0 || head < c.head {
+		return nil
+	}
+	return c.windows
+}
+
+// keep replaces what is kept with windows, read with the index at head.
+func (c *OwedWindowCache) keep(windows []owedWindowRead, head int64) {
+	if c == nil {
+		return
+	}
+	c.head, c.windows = head, windows
+}
+
+// oldestOf is the earliest time among records, zero when none has one.
+func oldestOf(records []PosternRecord) time.Time {
+	var oldest time.Time
 	for _, r := range records {
-		if !r.Ts.IsZero() && r.Ts.Before(t) {
-			return true
+		if !r.Ts.IsZero() && (oldest.IsZero() || r.Ts.Before(oldest)) {
+			oldest = r.Ts
 		}
 	}
-	return false
+	return oldest
 }
 
 // sortRecords is the records of one window as readThreads keeps them: his
@@ -385,6 +458,8 @@ type PosternOwed struct {
 	GovernorKey string
 	Now         func() time.Time
 	Out         io.Writer
+	// Cache, when set, keeps the windows read between runs (OwedWatch's).
+	Cache *OwedWindowCache
 }
 
 // PosternOwedPost is one post of his that is owed an answer.
@@ -441,7 +516,7 @@ func (o PosternOwed) Run(ctx context.Context) (PosternOwedReport, error) {
 	if err != nil {
 		return PosternOwedReport{}, fmt.Errorf("mw postern owed: %w", err)
 	}
-	posts, ours, short, err := readThreads(ctx, o.Postern, o.Cipher, o.Keys, o.GovernorKey, now.Add(-owedLookback))
+	posts, ours, short, err := readThreads(ctx, o.Postern, o.Cipher, o.Keys, o.GovernorKey, now.Add(-owedLookback), o.Cache)
 	if err != nil {
 		return PosternOwedReport{}, fmt.Errorf("mw postern owed: reading the postern: %w", err)
 	}

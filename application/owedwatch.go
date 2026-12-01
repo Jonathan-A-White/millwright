@@ -38,7 +38,8 @@ type OwedWatch struct {
 	Every time.Duration
 	Now   func() time.Time
 
-	last time.Time
+	last  time.Time
+	cache OwedWindowCache
 }
 
 // Watch is one look: nothing when the last one was less than Every ago.
@@ -63,6 +64,7 @@ func (w *OwedWatch) Watch(ctx context.Context) error {
 	owed.Out = nil
 	owed.Now = w.Now
 	owed.Notes = w.Notes
+	owed.Cache = &w.cache
 	report, err := owed.Run(ctx)
 	if err != nil {
 		return err

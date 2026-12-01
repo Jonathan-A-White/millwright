@@ -88,18 +88,48 @@ func TestOwedReadsAFiveThousandRecordIndexInBoundedPages(t *testing.T) {
 	}
 }
 
-// The walk back stops at owedMaxWindows however young the records stay: a
-// short read says so, and the report with it.
+// The walk back stops at the safety cap however young the records stay: 50,000
+// records, 125 windows. A short read says so, and the report with it.
 func TestOwedSaysSoWhenTheWalkBackStopsShortOfTheLookback(t *testing.T) {
 	f := newOwedFixture()
-	for range 12000 {
+	for range 52000 {
 		f.backFiller(owedNow.Add(-time.Minute))
 	}
 	out, report := f.owed(t)
 	if !report.Short || !strings.Contains(out, "short of the 48h0m0s lookback") {
 		t.Fatalf("expected a short read to be said, got %+v\n%s", report, out)
 	}
-	if pages := f.backend.Pages(); pages > 1+2*25 {
-		t.Errorf("a read of 12,000 recent records made %d requests, want at most %d", pages, 1+2*25)
+	if pages := f.backend.Pages(); pages > 1+2*125 {
+		t.Errorf("a read of 52,000 recent records made %d requests, want at most %d", pages, 1+2*125)
+	}
+	if served := f.backend.Served(); served > 50000+2*400 {
+		t.Errorf("the capped read was handed %d records, want about 50,000", served)
+	}
+}
+
+// His post 40 h old, 16,000 records back in an index of 20,000 spread over 50 h
+// (about 400 an hour, a little busier than today), is owed and the read is not
+// short: the walk stops at the lookback, not at a count of records chosen by
+// hand (mw-gq6.1808).
+func TestOwedFindsHisPostFortyHoursOldInABusyIndex(t *testing.T) {
+	f := newOwedFixture()
+	const total, postAgo = 20000, 40 * time.Hour
+	postAt := owedNow.Add(-postAgo)
+	before := total - 16000
+	for i := 1; i < before; i++ {
+		f.backFiller(postAt.Add(-time.Duration(before-i) * 9 * time.Second))
+	}
+	f.his(t, owedHis1, "can you make the hold button bigger", "", postAgo)
+	after := total - before
+	for i := 1; i <= after; i++ {
+		f.backFiller(postAt.Add(postAgo * time.Duration(i) / time.Duration(after+1)))
+	}
+
+	out, report := f.owed(t)
+	if len(report.Owed) != 1 || report.Owed[0].Txid != owedHis1 {
+		t.Fatalf("expected his 40 h old post, 16,000 records back, to be owed, got %+v\n%s", report.Owed, out)
+	}
+	if report.Short || strings.Contains(out, "short of") {
+		t.Fatalf("expected a read that reaches the lookback, got a short one\n%s", out)
 	}
 }

@@ -161,3 +161,44 @@ func TestEventFollowCallsTheOwedWatchEachPass(t *testing.T) {
 		t.Fatalf("expected the follower to write the one owed event, got %+v", got)
 	}
 }
+
+// OwedWatch reads cheaply every Every: a second look, when nothing new has
+// arrived in the index, asks a handful of requests, not the whole walk back
+// again; a record that has arrived is read and no more (mw-gq6.1808).
+func TestTheOwedWatchesSecondReadAsksAHandfulOfRequests(t *testing.T) {
+	f := newOwedFixture()
+	f.backIndexWith(t, 20*time.Hour)
+	log := &apptest.FakeEventLog{}
+	now := owedNow
+	watch := f.owedWatch(log, &now)
+
+	if err := watch.Watch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first := f.backend.Pages()
+	if first < 20 {
+		t.Fatalf("expected the first read to walk back (more than 20 requests), made %d", first)
+	}
+
+	now = now.Add(4 * time.Minute)
+	if err := watch.Watch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if second := f.backend.Pages() - first; second > 5 {
+		t.Errorf("a second read with nothing new made %d requests, want a handful (at most 5)", second)
+	}
+
+	f.backFiller(now)
+	f.backFiller(now)
+	before := f.backend.Pages()
+	now = now.Add(4 * time.Minute)
+	if err := watch.Watch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if third := f.backend.Pages() - before; third > 5 {
+		t.Errorf("a read with two new records made %d requests, want a handful (at most 5)", third)
+	}
+	if raised := owedEvents(t, log); len(raised) != 1 {
+		t.Fatalf("expected his post still told once, got %+v", raised)
+	}
+}
