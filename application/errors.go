@@ -1018,6 +1018,10 @@ func ParseCommonErrors(comment string) CommonErrorProposals {
 			break
 		}
 		text := unfenced(strings.TrimSpace(domain.TrimListMarker(raw)))
+		if isBuilderNote(text) {
+			// A Builder's note is no line and says nothing (mw-gq6.1582).
+			continue
+		}
 		switch m := commonErrorForm.FindStringSubmatch(text); {
 		case text == "":
 			if saidNothing {

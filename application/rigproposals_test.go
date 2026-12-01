@@ -605,3 +605,15 @@ func TestASentBackAttemptsOwnCommonErrorsLineStillWins(t *testing.T) {
 		t.Errorf("the newest comment's common-errors line does not win:\n%s", body)
 	}
 }
+
+func TestParseFactProposalsLeavesOutABuildersParenthesisedNoteLine(t *testing.T) {
+	line := "mw memory add millwright --kind gotcha --subject x --source mw-1 \"A fact.\""
+	got := application.ParseFactProposals("For the rig memory:\n" + line + "\n(nothing else to propose.)\n")
+	if !got.Found || len(got.Lines) != 1 || got.Lines[0].Malformed != "" {
+		t.Errorf("want one proposal and no Malformed, got %+v", got)
+	}
+	got = application.ParseFactProposals("For the rig memory:\n(I proposed no more.)\n\n" + line + "\n")
+	if len(got.Lines) != 1 || got.Lines[0].Malformed != "" {
+		t.Errorf("a note before a blank line does not end the section, got %+v", got.Lines)
+	}
+}

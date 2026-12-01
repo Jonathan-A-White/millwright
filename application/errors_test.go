@@ -557,3 +557,20 @@ func TestABacktickedCommonErrorsLineIsReadLikeTheBareLine(t *testing.T) {
 		t.Errorf("an unmatched backtick stays malformed, got %+v", got.Lines)
 	}
 }
+
+func TestParseCommonErrorsLeavesOutABuildersParenthesisedNoteLine(t *testing.T) {
+	got := application.ParseCommonErrors("For common errors:\nthe-class: the symptom\n(I did not check the register.)")
+	if !got.Found || len(got.Lines) != 1 || got.Lines[0].Malformed != "" || got.Lines[0].Slug != "the-class" {
+		t.Errorf("the note is no line and not Malformed, got %+v", got)
+	}
+	// A note says nothing: it does not end the section before a later line, and
+	// a line that goes on after its closing parenthesis is still read.
+	got = application.ParseCommonErrors("For common errors:\n(Checked the register.)\n\nthe-class: the symptom\n")
+	if len(got.Lines) != 1 || got.Lines[0].Slug != "the-class" {
+		t.Errorf("a note before a blank line does not end the section, got %+v", got.Lines)
+	}
+	got = application.ParseCommonErrors("For common errors:\n(a) trailing words\n")
+	if len(got.Lines) != 1 || got.Lines[0].Malformed == "" {
+		t.Errorf("a line that goes on after its parenthesis is still Malformed, got %+v", got.Lines)
+	}
+}

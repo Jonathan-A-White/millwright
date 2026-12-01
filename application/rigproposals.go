@@ -93,6 +93,10 @@ func ParseFactProposals(comment string) FactProposals {
 			break
 		}
 		text := unfenced(strings.TrimSpace(domain.TrimListMarker(raw)))
+		if isBuilderNote(text) {
+			// A Builder's note is no proposal and says nothing (mw-gq6.1582).
+			continue
+		}
 		if text == "" {
 			if saidNothing {
 				break
