@@ -6,17 +6,6 @@ import (
 	"strings"
 )
 
-// TocCommitter is a Changes that can also mend the tables of contents of docs in
-// a story's worktree and commit them there, as one commit on the story's branch
-// (mw-gq6.1358); Next asserts for it, and a Changes without it fixes nothing, so
-// a stale table is refused as it was.
-type TocCommitter interface {
-	// CommitToc writes the table of each of files, relative to the worktree's
-	// root, as mw toc fix does, and commits them, and nothing else, under
-	// message. It is an error when a file cannot be mended or nothing changes.
-	CommitToc(ctx context.Context, worktree string, files []string, message string) error
-}
-
 // tocFixSuffix ends the subject of the commit mw makes of a story's tables of
 // contents, after the paths: '<paths>: table of contents (mw toc fix, <story>)'.
 const tocFixSuffix = ": table of contents (mw toc fix, "
