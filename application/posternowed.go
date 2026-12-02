@@ -258,6 +258,8 @@ type owedPost struct {
 	Thread string
 	IsBead bool
 	Ts     time.Time
+	// Seq is where the index holds it: the order the home read it in.
+	Seq int64
 }
 
 // channelKey names a channel for comparing: a bead's channel by its bead id, a
@@ -442,7 +444,7 @@ func sortRecords(records []PosternRecord, own, privKey, governor string, c Ciphe
 				continue
 			}
 			thread, display, isBead, _, _ := posternThreadAndText(r.Class, text)
-			posts = append(posts, owedPost{Txid: r.Txid, Re: posternReOf(text), Text: display, Thread: thread, IsBead: isBead, Ts: r.Ts})
+			posts = append(posts, owedPost{Txid: r.Txid, Re: posternReOf(text), Text: display, Thread: thread, IsBead: isBead, Ts: r.Ts, Seq: r.Seq})
 		}
 	}
 	return posts, ours
@@ -527,11 +529,17 @@ func (o PosternOwed) Run(ctx context.Context) (PosternOwedReport, error) {
 		receipted[bareTxid(r.Re)] = r
 		receiptTxids[bareTxid(r.Txid)] = true
 	}
-	// A record of ours answers only a post in its own channel.
-	latestReply := map[string]time.Time{}
+	// A record of ours answers only a post in its own channel, and only a post
+	// that was in the index before it: a post stamped earlier that arrived later
+	// (a network outage on his side) was not read when the record was written.
+	latestReply := map[string]PosternRecord{}
 	for _, r := range ours {
-		if key := channelKeyOfRecord(r); !receiptTxids[bareTxid(r.Txid)] && r.Ts.After(latestReply[key]) {
-			latestReply[key] = r.Ts
+		key := channelKeyOfRecord(r)
+		if receiptTxids[bareTxid(r.Txid)] {
+			continue
+		}
+		if standing, ok := latestReply[key]; !ok || r.Seq > standing.Seq || (r.Seq == standing.Seq && r.Ts.After(standing.Ts)) {
+			latestReply[key] = r
 		}
 	}
 
@@ -547,7 +555,7 @@ func (o PosternOwed) Run(ctx context.Context) (PosternOwedReport, error) {
 		receipt, hasReceipt := receipted[key]
 		switch {
 		case hasReceipt && now.Sub(receipt.At) > OwedGrace:
-		case !hasReceipt && age < owedLookback && !latestReply[p.channelKey()].After(p.Ts):
+		case !hasReceipt && age < owedLookback && !answersPost(latestReply[p.channelKey()], p):
 		default:
 			continue
 		}
@@ -567,6 +575,21 @@ func (o PosternOwed) Run(ctx context.Context) (PosternOwedReport, error) {
 		fmt.Fprint(o.Out, report.Lines())
 	}
 	return report, nil
+}
+
+// answersPost says reply, the newest record of ours in a post's channel (the
+// zero record when there is none), came after the post. Order in the index is
+// the order the home read them in, so the sequence numbers decide when both
+// have one; a post's own stamp is the sender's clock and says nothing of when it
+// arrived. With no sequence number the stamps are all there is (mw-gq6.1816).
+func answersPost(reply PosternRecord, p owedPost) bool {
+	if reply.Txid == "" && reply.Seq == 0 && reply.Ts.IsZero() {
+		return false
+	}
+	if reply.Seq > 0 && p.Seq > 0 {
+		return reply.Seq > p.Seq
+	}
+	return reply.Ts.After(p.Ts)
 }
 
 // owedPost is p as a line of the report.
