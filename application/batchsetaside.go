@@ -336,6 +336,10 @@ func (b BatchLand) giveBack(ctx context.Context, s BatchStory, report *BatchRepo
 			report.Notes = append(report.Notes, b.leftAloneNote(s.ID))
 			return "", true
 		}
+		if strings.EqualFold(strings.TrimSpace(detail.Status), StatusHeld) {
+			b.leaveHeld(ctx, s, report)
+			return "", true
+		}
 		holder, claimedAt = detail.Assignee, detail.ClaimedAt
 	}
 	err := writeRetrying(ctx, n, nil, "the give-back of the claim on "+s.ID, func() error {
@@ -358,6 +362,32 @@ func (b BatchLand) giveBack(ctx context.Context, s BatchStory, report *BatchRepo
 		return fmt.Sprintf("its claim could not be given back: %v", err), false
 	}
 	return "", false
+}
+
+// leaveHeld leaves story s as it is: it was held, by mw land --set-aside or any
+// written reason, after the batch took it, and handing it back would open it
+// for the next dispatch tick against the hold (mw-gq6.1818). Its run state stays
+// queued, as a set-aside leaves it, so that mw release puts it back in the queue
+// and a later batch answers what this one meant to. A comment on the story names
+// the hold, and the report says the story was left held.
+func (b BatchLand) leaveHeld(ctx context.Context, s BatchStory, report *BatchReport) {
+	n := b.Next
+	hold := "no reason was written"
+	if comments, err := n.Tracker.StoryComments(ctx, s.ID); err == nil {
+		for i := len(comments) - 1; i >= 0; i-- {
+			if IsHoldComment(comments[i].Text) {
+				hold = "its hold reads: " + firstLine(strings.TrimSpace(comments[i].Text))
+				break
+			}
+		}
+	}
+	comment := fmt.Sprintf("%s left this story held: it was to be taken off the batch queue and handed back to a Builder, but the story was held after the batch took it (%s), so the batch changed nothing. "+
+		"Its run state %s is kept: mw release %s puts it back in the queue, and the next batch answers it again.",
+		report.Label(), hold, RunState+":"+RunQueued, s.ID)
+	if err := writeRetrying(ctx, n, nil, "the note that it was left held", func() error { return n.Tracker.CommentOnStory(ctx, s.ID, comment) }); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s was left held, but the comment saying why could not be written on it: %v", s.ID, err))
+	}
+	report.Notes = append(report.Notes, fmt.Sprintf("%s was held after this batch took it (%s), so the batch left it held and did not hand it back", s.ID, hold))
 }
 
 // leftAloneNote is the note that the batch left story id alone: it was taken by
