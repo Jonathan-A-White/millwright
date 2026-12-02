@@ -102,7 +102,12 @@ func newMemoryAddCmd() *cobra.Command {
 			"(one flagged recheck is to be superseded or retired), a sentence with a newline and a kind\n" +
 			"that is not gotcha or decision. An add that takes the boot render over its budget still writes the\n" +
 			"fact, then WARNs with the overage and the command `mw memory make-room <rig> --bytes 0`;\n" +
-			"--make-room runs that first, for the new line's own size (see make-room), and adds only if it made the room.\n" +
+			"--make-room runs that first, for the new line's own size (see make-room). When it cannot free the bytes\n" +
+			"(every boot fact placed within 2 days, so none may be taken), it writes the new fact demoted (boot: no) with\n" +
+			"the eval question make-room would give it (its first eight words; a decision's second question is its subject\n" +
+			"plus them), checked to put it in the top 3, appends that question to eval.md, leaves the render unchanged and says\n" +
+			"'added <slug> demoted: no room in the boot render'; only when no question ranks it top 3 does it add nothing\n" +
+			"('not added: <why>', exit non-zero). The fact is then found by mw memory query, not lost.\n" +
 			"A new fact that ranks ahead of an expected fact and pushes it out of the top 3 of an eval.md question is\n" +
 			"named in a 'WARN: eval question at line N' line.\n" +
 			"--boot no writes the fact demoted (boot: no), for a line the rig's own test enforces: it needs --question,\n" +
@@ -468,7 +473,7 @@ func newMemoryMakeRoomCmd() *cobra.Command {
 			"and then, for a rig too young for those rules, a gotcha or decision of any age whose source is a story that is\n" +
 			"closed and landed, oldest first, each asked by its slug's words first. No tier takes a fact placed within the\n" +
 			"last 2 days: lines placed in one sitting stay in the render, and an add --make-room that cannot make room\n" +
-			"from older facts adds nothing and says why. It prints the render before, each demotion and the\n" +
+			"from older facts writes the new fact demoted instead (see add). It prints the render before, each demotion and the\n" +
 			"render after. When the facts that qualify cannot free N bytes it changes nothing and exits 1.\n" +
 			"--bytes 0 gets the render under the budget. --dry-run prints 'would demote <slug>' for each\n" +
 			"and the render before and after, and writes nothing.",

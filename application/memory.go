@@ -332,6 +332,7 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 		return m.notAdded(err)
 	}
 	var written []string
+	demotedNew := false
 	if req.NoBoot {
 		_, _, facts, err := m.load(ctx, req.Rig)
 		if err != nil {
@@ -353,7 +354,19 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 			return m.notAdded(err)
 		}
 		if cost > free {
-			if err := m.makeRoom(ctx, req.Rig, cost, &fact, false); err != nil {
+			err := m.makeRoom(ctx, req.Rig, cost, &fact, false)
+			var noRoom errNoRoom
+			switch {
+			case errors.As(err, &noRoom):
+				// Nothing can be taken (a boot render of facts all placed within
+				// MakeRoomKeepDays): write the new fact demoted, found by its question.
+				paths, derr := m.demoteNew(ctx, req.Rig, &fact)
+				if derr != nil {
+					return m.notAdded(fmt.Errorf("%w; it could not be written demoted either: %v", err, derr))
+				}
+				written = append(written, paths...)
+				demotedNew = true
+			case err != nil:
 				return m.notAdded(err)
 			}
 		}
@@ -367,6 +380,9 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 		return err
 	}
 	said := "added " + fact.Slug
+	if demotedNew {
+		said += " demoted: no room in the boot render"
+	}
 	for i, other := range near {
 		fmt.Fprintf(m.Out, "near: %s %s\n", other.Slug, firstWords(other.Sentence, nearWords))
 		if i == 0 {
@@ -383,6 +399,31 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 		return err
 	}
 	return m.warnOverBudget(ctx, req.Rig)
+}
+
+// demoteNew makes fact a demoted one (boot: no) with the question make-room would
+// give it, which is checked to put it in the top EvalTop results over the rig's
+// facts and it, and writes eval.md with that question. It returns the paths it
+// wrote; the fact itself is written by Add. It is an error, writing nothing, when
+// no question does.
+func (m Memory) demoteNew(ctx context.Context, rig string, fact *RigFact) ([]string, error) {
+	_, _, facts, err := m.load(ctx, rig)
+	if err != nil {
+		return nil, err
+	}
+	question := roomQuestion(*fact, orderedFacts(withFact(facts, *fact)), roomGotcha)
+	if question == "" {
+		return nil, fmt.Errorf("no question made from the first %d words of its sentence (nor its subject with them) puts it in the top %d", makeRoomQuestionWords, EvalTop)
+	}
+	text, err := m.questionFinding(ctx, rig, withFact(facts, *fact), fact.Slug, question)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.Files.WriteRigEval(ctx, m.Seat, rig, text); err != nil {
+		return nil, err
+	}
+	fact.Unbooted = true
+	return []string{pathpkg.Join(SeatsDir, m.Seat, RigsDir, rig, EvalFile)}, nil
 }
 
 // warnPushedOutByAdd warns of each eval.md question that finds an expected
@@ -1437,6 +1478,13 @@ func (m Memory) Stats(ctx context.Context, req MemoryStats) error {
 	return nil
 }
 
+// errNoRoom is the error makeRoom returns when the facts that qualify cannot free
+// the bytes asked and it changed nothing; add --make-room then writes the new fact
+// demoted instead (demoteNew).
+type errNoRoom struct{ error }
+
+func (e errNoRoom) Unwrap() error { return e.error }
+
 // MakeRoomKeepDays is how recent a fact's since may be for make-room to leave it
 // in the boot render: a fact placed within this many days is not demoted.
 const MakeRoomKeepDays = 2
@@ -1538,8 +1586,8 @@ func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigF
 		if decisionsSkipped == 1 {
 			noun = "decision"
 		}
-		return fmt.Errorf("make-room can leave %d bytes free at most, not the %d asked (render %d/%d now): no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken (%d %s skipped for their age or their question); nothing was changed",
-			m.Budget-after, bytes, size, m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, decisionsSkipped, noun)
+		return errNoRoom{fmt.Errorf("make-room can leave %d bytes free at most, not the %d asked (render %d/%d now): no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken (%d %s skipped for their age or their question); nothing was changed",
+			m.Budget-after, bytes, size, m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, decisionsSkipped, noun)}
 	}
 	fmt.Fprintf(m.Out, "render before: %d/%d bytes\n", size, m.Budget)
 	for _, move := range moves {

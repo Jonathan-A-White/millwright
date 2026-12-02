@@ -1921,20 +1921,20 @@ func TestThreeAddsWithMakeRoomInARowDemoteNoneOfTheThree(t *testing.T) {
 	}
 }
 
-func TestAddWithMakeRoomWhenOnlyFreshFactsRemainAddsNothingAndSaysWhy(t *testing.T) {
+func TestAddWithMakeRoomWhenOnlyFreshFactsRemainWritesTheFactDemotedAndSaysWhy(t *testing.T) {
 	files, m, out := aTodaysFilesRig()
 	err := m.Add(context.Background(), application.MemoryAdd{
 		Rig: "kiln", Slug: "vict", Subject: "application/vict.go", Source: "mw-9", Kind: application.FactGotcha, MakeRoom: true,
 		Sentence: "The vict probe answers only on its own port.",
 	})
-	if err == nil {
-		t.Fatalf("want add to refuse\n%s", out)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
-	if files.files["vict.md"] != "" {
-		t.Errorf("the fact was written though no room was made")
+	if !demoted(files, "vict") {
+		t.Errorf("the fact was not written demoted:\n%s", files.files["vict.md"])
 	}
-	if !strings.Contains(out.String(), "not added:") || !strings.Contains(out.String(), "placed within") {
-		t.Errorf("want 'not added' with the reason:\n%s", out)
+	if !strings.Contains(out.String(), "added vict demoted: no room in the boot render") {
+		t.Errorf("want the demotion said:\n%s", out)
 	}
 	for _, slug := range []string{"zulu", "yank", "xray", "wolf"} {
 		if demoted(files, slug) {
@@ -2029,5 +2029,68 @@ func TestMakeRoomLeavesAFactPlacedWithinKeepDaysWhateverItsSince(t *testing.T) {
 				t.Errorf("a fact placed today was taken: wrote %v\n%s", files.wrote, &out)
 			}
 		})
+	}
+}
+
+// aFreshRig is a rig whose boot render sits exactly at its budget and holds only
+// facts placed within MakeRoomKeepDays, so make-room can take none of them.
+func aFreshRig() (*editableFiles, application.Memory, *bytes.Buffer) {
+	files := &editableFiles{files: map[string]string{
+		"alpha.md": roomFact("alpha", "gotcha", "2026-10-17", "The alpha service restarts only after its socket file is removed by hand."),
+		"bravo.md": roomFact("bravo", "gotcha", "2026-10-17", "The bravo ledger keeps one line a landing and never rewrites an old line."),
+	}}
+	var out bytes.Buffer
+	m := anEditableMemory(files, &recordingVault{}, &out)
+	list, _ := application.LoadRigFacts(files.files)
+	m.Budget = len(application.RenderRigMemory("About.", list))
+	return files, m, &out
+}
+
+func TestAddWithMakeRoomWritesTheFactDemotedWhenNothingCanBeTaken(t *testing.T) {
+	files, m, out := aFreshRig()
+	before := renderSize(files)
+	err := m.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "clk", Source: "mw-1", Kind: application.FactGotcha, MakeRoom: true,
+		Sentence: "The clock fixture starts at midnight UTC of the day.",
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	slug := "the-clock-fixture-starts-at"
+	if !demoted(files, slug) {
+		t.Fatalf("the new fact is missing or not demoted:\n%s\n%s", files.files[slug+".md"], out)
+	}
+	if !strings.Contains(out.String(), "added "+slug+" demoted: no room in the boot render") {
+		t.Errorf("the add does not say it was demoted:\n%s", out)
+	}
+	if !strings.Contains(files.eval, "The clock fixture starts at midnight UTC of") || !strings.Contains(files.eval, slug) {
+		t.Errorf("eval.md holds no question for the fact:\n%s", files.eval)
+	}
+	if got := renderSize(files); got != before {
+		t.Errorf("the render changed from %d to %d", before, got)
+	}
+	if demoted(files, "alpha") || demoted(files, "bravo") {
+		t.Errorf("a fresh fact was demoted")
+	}
+}
+
+func TestAddWithMakeRoomAddsNothingWhenNoQuestionRanksTheDemotedFactTop3(t *testing.T) {
+	files, m, out := aFreshRig()
+	same := "Always run the gate before landing any change, said "
+	for _, s := range []string{"a", "b", "c"} {
+		files.files[s+"-same.md"] = roomFact(s, "gotcha", "2026-10-17", same+s+".")
+	}
+	list, _ := application.LoadRigFacts(files.files)
+	m.Budget = len(application.RenderRigMemory("About.", list))
+	before := len(files.files)
+	err := m.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "zed", Source: "mw-1", Kind: application.FactGotcha, MakeRoom: true,
+		Sentence: same + "zed.",
+	})
+	if err == nil {
+		t.Fatalf("the add succeeded\n%s", out)
+	}
+	if !strings.Contains(out.String(), "not added:") || len(files.files) != before {
+		t.Errorf("a fact was added or 'not added' not said (%d files, was %d):\n%s", len(files.files), before, out)
 	}
 }
