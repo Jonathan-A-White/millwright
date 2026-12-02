@@ -53,9 +53,15 @@ func everyOneApplied(applied map[string]string, mine []PosternInboxMessage) bool
 // was already applied by a pass, so that the wait does not count it unread, as
 // the inbox's count does not (mw-gq6.1685). A voice note stays: its notice
 // carries the transcript the pass heard, and the wait is where the Mayor meets
-// it. A tracker that cannot be read counts the message, as before.
+// it. A tracker that cannot be read counts the message, as before. A post with
+// files on the general thread or a named channel stays too: the hook only saves
+// its files and notes it, with no comment on a bead and no mail to the Mayor, so
+// the wait is the only thing that wakes him to it (mw-gq6.1815).
 func (r *talkWaitRun) appliedNotUnread(message PosternInboxMessage) bool {
 	if message.Txid == "" || r.Memory == nil {
+		return false
+	}
+	if !message.ThreadIsBead && len(message.files()) > 0 {
 		return false
 	}
 	note, err := r.Memory.Note(r.ctx, PosternAppliedKey(message.Txid))
