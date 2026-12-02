@@ -2175,8 +2175,9 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 
 	// What the commits do to a markdown doc's table of contents: a stale or
 	// missing one is mended by one mw toc fix, named while the branch is still
-	// the session's (mw-nft5a06.3).
-	if refusal, refused := n.tocRefusal(ctx, c, report); refused && refuse(refusal.Reason, refusal.Why, refusal.Said) {
+	// the session's (mw-nft5a06.3). A close-out mends and commits them itself
+	// (mw-gq6.1358); a check, which writes nothing, names them.
+	if refusal, refused := n.tocRefusal(ctx, c, report, all); refused && refuse(refusal.Reason, refusal.Why, refusal.Said) {
 		return found
 	}
 

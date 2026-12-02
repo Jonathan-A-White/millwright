@@ -204,6 +204,11 @@ func (n Next) newestCommit(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	var newest time.Time
 	for _, commit := range commits {
+		// mw's own commit of the story's tables of contents is not the session's
+		// (mw-gq6.1358): a closing comment written before it still stands.
+		if isTocFixCommit(commit.Message, c.id) {
+			continue
+		}
 		if commit.Committed.After(newest) {
 			newest = commit.Committed
 		}

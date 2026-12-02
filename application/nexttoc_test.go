@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // tocStub is a branch that changes the files it lists and holds the documents
@@ -27,7 +28,7 @@ func tocRefusalOf(t *testing.T, changes BranchChanges) (Refusal, bool, *NextRepo
 	t.Helper()
 	report := &NextReport{}
 	c := &closeOut{id: "mw-t.1", rigDir: "/rig", branch: "mw/mw-t.1", target: "main"}
-	refusal, refused := Next{Changes: changes}.tocRefusal(context.Background(), c, report)
+	refusal, refused := Next{Changes: changes}.tocRefusal(context.Background(), c, report, true)
 	return refusal, refused, report
 }
 
@@ -113,4 +114,138 @@ func TestATableOfContentsRefusalIsOnlyANetAndSaysNothingWhenTheBranchCannotBeRea
 	if len(report.Notes) == 0 {
 		t.Errorf("expected a note that the file could not be read")
 	}
+}
+
+// tocFixingStub is a tocStub whose worktree can be mended and committed: it
+// keeps what CommitToc was asked, rewrites each file it is given to a current
+// table, or fails with err.
+type tocFixingStub struct {
+	*tocStub
+	err      error
+	dir      string
+	files    []string
+	messages []string
+}
+
+func (s *tocFixingStub) CommitToc(_ context.Context, worktree string, files []string, message string) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.dir, s.files = worktree, files
+	s.messages = append(s.messages, message)
+	for _, file := range files {
+		s.docs[file] = "# Title\n\n<!-- toc -->\n\n- [New](#new)\n\n<!-- /toc -->\n\n## New\n\ntext\n"
+	}
+	return nil
+}
+
+func aTOCFixingBranch(changed ...string) *tocFixingStub {
+	docs := map[string]string{}
+	for _, file := range changed {
+		docs[file] = staleToc
+	}
+	return &tocFixingStub{tocStub: &tocStub{branchChangesStub: branchChangesStub(changed), docs: docs}}
+}
+
+func tocFixOf(t *testing.T, changes BranchChanges, all bool) (Refusal, bool, *NextReport) {
+	t.Helper()
+	report := &NextReport{}
+	c := &closeOut{id: "mw-t.1", rigDir: "/rig", worktree: "/rig/wt", branch: "mw/mw-t.1", target: "main"}
+	refusal, refused := Next{Changes: changes}.tocRefusal(context.Background(), c, report, all)
+	return refusal, refused, report
+}
+
+func TestATOCThatOnlyNeedsMwTocFixIsFixedAndCommittedByMwAndTheCloseOutGoesOn(t *testing.T) {
+	stub := aTOCFixingBranch("docs/a.md", "docs/b.md", "src/x.go")
+	refusal, refused, report := tocFixOf(t, stub, false)
+	if refused {
+		t.Fatalf("expected no refusal after the fix, got %+v", refusal)
+	}
+	if stub.dir != "/rig/wt" || strings.Join(stub.files, " ") != "docs/a.md docs/b.md" {
+		t.Errorf("expected the two stale docs fixed in the worktree, got %q %v", stub.dir, stub.files)
+	}
+	if want := "docs/a.md, docs/b.md: table of contents (mw toc fix, mw-t.1)"; len(stub.messages) != 1 || stub.messages[0] != want {
+		t.Errorf("expected one commit with the message %q, got %q", want, stub.messages)
+	}
+	if want := "fixed the table of contents of docs/a.md, docs/b.md and committed it"; len(report.Notes) != 1 || report.Notes[0] != want {
+		t.Errorf("expected the note %q, got %q", want, report.Notes)
+	}
+}
+
+func TestATOCIsNotFixedByACheckWhichWritesNothingAndIsRefusedAsToday(t *testing.T) {
+	stub := aTOCFixingBranch("docs/a.md")
+	refusal, refused, report := tocFixOf(t, stub, true)
+	if !refused || refusal.Reason != ReasonTOCStale || !strings.Contains(refusal.Said, "Run: mw toc fix docs/a.md, then commit.") {
+		t.Fatalf("expected the toc-stale refusal, got %+v, %v", refusal, refused)
+	}
+	if len(stub.messages) != 0 || len(report.Notes) != 0 {
+		t.Errorf("expected nothing written, got %q and notes %q", stub.messages, report.Notes)
+	}
+}
+
+func TestATOCThatMwTocFixCannotWriteIsRefusedAsToday(t *testing.T) {
+	stub := aTOCFixingBranch("docs/a.md")
+	stub.err = errors.New("exit status 1")
+	refusal, refused, _ := tocFixOf(t, stub, false)
+	if !refused || refusal.Reason != ReasonTOCStale {
+		t.Fatalf("expected the toc-stale refusal, got %+v, %v", refusal, refused)
+	}
+	for _, want := range []string{"1 doc(s) with a stale or missing table of contents: docs/a.md", "Run: mw toc fix docs/a.md, then commit.", "Nothing was merged"} {
+		if !strings.Contains(refusal.Said, want) {
+			t.Errorf("expected the refusal to say %q, got:\n%s", want, refusal.Said)
+		}
+	}
+}
+
+func TestATOCFixThatLeavesTheDocStaleIsRefused(t *testing.T) {
+	stub := aTOCFixingBranch("docs/a.md")
+	stub.tocStub = &tocStub{branchChangesStub: branchChangesStub{"docs/a.md"}, docs: map[string]string{"docs/a.md": staleToc}}
+	frozen := &frozenTOC{tocFixingStub: stub}
+	if refusal, refused, _ := tocFixOf(t, frozen, false); !refused || refusal.Reason != ReasonTOCStale {
+		t.Fatalf("expected the toc-stale refusal when the doc is still stale, got %+v, %v", refusal, refused)
+	}
+}
+
+// frozenTOC commits without mending anything.
+type frozenTOC struct{ *tocFixingStub }
+
+func (f *frozenTOC) CommitToc(context.Context, string, []string, string) error { return nil }
+
+func TestACommitOfMwsOwnTOCFixIsNotTheNewestCommitForTheClosingComment(t *testing.T) {
+	at := time.Now()
+	tocFix := tocFixMessage([]string{"docs/a.md"}, "mw-t.1")
+	landing := &commitsLanding{commits: []Commit{
+		{Message: "Build it", Committed: at},
+		{Message: tocFix, Committed: at.Add(2 * time.Minute)},
+	}}
+	tracker := &readFailTracker{comments: []Comment{{Text: aRealClosingComment, Created: at.Add(time.Minute)}}}
+	n := Next{Landing: landing, Tracker: tracker}
+	c := &closeOut{id: "mw-t.1", rigDir: "/rig", branch: "mw/mw-t.1", target: "main"}
+	c.detail.Molecule.RootID = "mw-mol-1"
+	if refusal, refused := n.closingCommentRefusal(context.Background(), c, &NextReport{}, "main"); refused {
+		t.Fatalf("expected the comment written before mw's TOC commit to stand, got %+v", refusal)
+	}
+
+	// A commit of the Builder's own after the comment is still the newest.
+	landing.commits = append(landing.commits, Commit{Message: "One more thing", Committed: at.Add(3 * time.Minute)})
+	refusal, refused := n.closingCommentRefusal(context.Background(), c, &NextReport{}, "main")
+	if !refused || refusal.Reason != ReasonNoClosingComment {
+		t.Fatalf("expected %s for a Builder commit after the comment, got %+v, %v", ReasonNoClosingComment, refusal, refused)
+	}
+
+	// A commit that only looks like it, for another story, is a Builder's too.
+	landing.commits = []Commit{{Message: "Build it", Committed: at}, {Message: tocFixMessage([]string{"docs/a.md"}, "mw-other.2"), Committed: at.Add(2 * time.Minute)}}
+	if _, refused := n.closingCommentRefusal(context.Background(), c, &NextReport{}, "main"); !refused {
+		t.Errorf("expected another story's TOC commit to count as the newest commit")
+	}
+}
+
+// commitsLanding says the branch holds commits.
+type commitsLanding struct {
+	Landing
+	commits []Commit
+}
+
+func (l *commitsLanding) Commits(context.Context, string, string, string) ([]Commit, error) {
+	return l.commits, nil
 }

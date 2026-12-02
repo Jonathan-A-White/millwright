@@ -214,18 +214,38 @@ func (n Next) lockfileSSHRefusal(ctx context.Context, c *closeOut, report *NextR
 // a CHANGELOG*.md, a file under node_modules and a doc with the opt-out line are
 // not asked. A rig with no Changes, a Changes that cannot read a file of the
 // branch, or a file that cannot be read is not refused: the check is a net.
-func (n Next) tocRefusal(ctx context.Context, c *closeOut, report *NextReport) (Refusal, bool) {
-	if n.Changes == nil {
+func (n Next) tocRefusal(ctx context.Context, c *closeOut, report *NextReport, all bool) (Refusal, bool) {
+	stale := n.staleTocDocs(ctx, c, report)
+	if len(stale) == 0 {
 		return Refusal{}, false
+	}
+	// A close-out mends them itself, in the worktree, and commits it; a check
+	// writes nothing (mw-gq6.1358).
+	if !all && n.fixTocs(ctx, c, report, stale) {
+		return Refusal{}, false
+	}
+	why := fmt.Sprintf("%s changes %d doc(s) with a stale or missing table of contents: %s", c.branch, len(stale), strings.Join(stale, ", "))
+	said := fmt.Sprintf("%d doc(s) with a stale or missing table of contents: %s. Run: mw toc fix %s, then commit. "+
+		"Nothing was merged: the branch is still the session's to amend. Add the commit (or amend the one that changed the doc) and run `mw next %s` again. "+
+		"A doc that wants no table says so with the line %s.",
+		len(stale), strings.Join(stale, ", "), strings.Join(stale, " "), c.id, domain.TocNone)
+	return Refusal{ReasonTOCStale, why, said}, true
+}
+
+// staleTocDocs is the docs the branch changes whose table of contents is stale
+// or wanted and missing.
+func (n Next) staleTocDocs(ctx context.Context, c *closeOut, report *NextReport) []string {
+	if n.Changes == nil {
+		return nil
 	}
 	files, ok := n.Changes.(BranchFiles)
 	if !ok {
-		return Refusal{}, false
+		return nil
 	}
 	changed, err := n.Changes.ChangedFiles(ctx, c.rigDir, StartPoint(n.remote(), c.target), c.branch)
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the files %s changed could not be read to look for stale tables of contents: %v", c.id, err))
-		return Refusal{}, false
+		return nil
 	}
 	var stale []string
 	for _, file := range changed {
@@ -241,15 +261,7 @@ func (n Next) tocRefusal(ctx context.Context, c *closeOut, report *NextReport) (
 			stale = append(stale, file)
 		}
 	}
-	if len(stale) == 0 {
-		return Refusal{}, false
-	}
-	why := fmt.Sprintf("%s changes %d doc(s) with a stale or missing table of contents: %s", c.branch, len(stale), strings.Join(stale, ", "))
-	said := fmt.Sprintf("%d doc(s) with a stale or missing table of contents: %s. Run: mw toc fix %s, then commit. "+
-		"Nothing was merged: the branch is still the session's to amend. Add the commit (or amend the one that changed the doc) and run `mw next %s` again. "+
-		"A doc that wants no table says so with the line %s.",
-		len(stale), strings.Join(stale, ", "), strings.Join(stale, " "), c.id, domain.TocNone)
-	return Refusal{ReasonTOCStale, why, said}, true
+	return stale
 }
 
 // gristExampleExpr is a path of a grind example, grinds/examples/<kind>/<name>.json,
