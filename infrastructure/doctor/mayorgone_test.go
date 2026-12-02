@@ -271,3 +271,30 @@ func TestTheMayorGoneProbeCannotTellOtherTmuxFailuresAndSaysWhatTmuxSaid(t *test
 		t.Errorf("expected the reason to carry tmux's stderr, got %q", reason)
 	}
 }
+
+// TestTheMayorGoneCureFailsWhenMayorUpSaysTheWindowDied is mw-gq6.1812: the
+// vault's bin/mayor-up exits 4 and says so when the window it started was gone
+// within its settle time. Cure must return an error carrying that line, which
+// the doctor counts as a failed cure (Doctor.faulty: Cures is spent and
+// LastCureFailed set, a note after the second), the same as 'cannot:
+// bin/respawn-mayor failed'; it must not read the died window as a Mayor started.
+func TestTheMayorGoneCureFailsWhenMayorUpSaysTheWindowDied(t *testing.T) {
+	vault := mayorGoneVault(t, "mayor-2026-09-23-40")
+	died := "started a Mayor in window @7 'mayor-2026-09-23-40' but it died within 5 seconds: read " + vault + "/.mayor-launch.sh and run it in a kept-open window"
+	script := "#!/bin/sh\necho '" + died + "'\nexit 4\n"
+	if err := os.WriteFile(filepath.Join(vault, "bin", "mayor-up"), []byte(script), 0o755); err != nil {
+		t.Fatalf("writing bin/mayor-up: %v", err)
+	}
+	check := &doctor.MayorGone{Vault: vault}
+
+	err := check.Cure(context.Background())
+	if err == nil {
+		t.Fatal("expected the cure to fail when bin/mayor-up exits 4 for a window that died")
+	}
+	if !strings.Contains(err.Error(), "but it died within 5 seconds") {
+		t.Errorf("the failed cure does not carry mayor-up's died line: %v", err)
+	}
+	if got := check.WayBack(); strings.Contains(got, "kill-window -t '@7'") {
+		t.Errorf("a window that died is not a way back to name: %s", got)
+	}
+}

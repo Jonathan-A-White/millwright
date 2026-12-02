@@ -54,7 +54,7 @@ build:
 # The same goes for the other fast parts of make lint (mw-gq6.1260): the checks
 # that read only the tree and take under 2 s each (gofmt, realclock, chain stamps
 # doc, shellcheck directives, gate jobs, tracked binaries, private terms,
-# template) run first, and go vet runs after go test, which has by then built
+# template, respawn launcher) run first, and go vet runs after go test, which has by then built
 # what vet reads (about 2 s, where vet alone on a cold cache took 60 s). They
 # stay in make lint too, so make lint alone still holds every rule. The slow
 # parts (deadcode, toc, the installer and bootstrap checks, tmux and the rest)
@@ -70,6 +70,7 @@ test:
 	scripts/check-private-terms.sh
 	@if git rev-parse --verify -q origin/main >/dev/null; then scripts/check-private-terms.sh --commits=origin/main..HEAD; fi
 	scripts/check-template.sh
+	scripts/check-respawn-launcher.sh
 	$(GO) test -tags $(TAGS) -timeout $(TEST_TIMEOUT) $(TIMING_FLAGS) $(PKG)
 	$(GO) vet -tags $(TAGS) $(PKG)
 	contrib/scorer/test.sh --gate-note
@@ -117,7 +118,12 @@ test:
 # that no non-test Go file is over 2,500 lines unless it is on the list of long
 # files in scripts/check-file-length.sh, and that no listed file has grown past
 # its ceiling (scripts/check-file-length.sh, with its test
-# scripts/check-file-length_test.sh, mw-6ww.175.16). Every
+# scripts/check-file-length_test.sh, mw-6ww.175.16). Then the vault's
+# bin/respawn-mayor and bin/mayor-up, copied into a temp vault and run against
+# stand-ins: the launcher must run and send the prompt exactly for any note, and a
+# Mayor window that died at once must be exit 4, not 'started'
+# (scripts/check-respawn-launcher.sh, mw-gq6.1812; it says it skips, and passes,
+# on a vault whose scripts do not carry that fix yet, and it also runs in make test). Every
 # other check here reads only this repository (and a temporary directory)
 # and starts nothing.
 lint:
@@ -147,6 +153,7 @@ lint:
 	scripts/check-private-terms.sh
 	@if git rev-parse --verify -q origin/main >/dev/null; then scripts/check-private-terms.sh --commits=origin/main..HEAD; fi
 	scripts/check-realclock.sh
+	scripts/check-respawn-launcher.sh
 	scripts/check-file-length_test.sh
 	scripts/check-file-length.sh
 
