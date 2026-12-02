@@ -85,7 +85,9 @@
 # a vhdx left attached). A drive it does not free prints 'not freeing: <why>'. For the
 # shrink, -FlagWord shrink puts that word in the flag on the first tick, -ShrinkGB N is the
 # installed size (none by default), -WslVersion, -DriveSizeGB, -RootSizeGB and -RootUsedGB
-# are what the stand-ins say, and -ResizeFails makes the resize fail. The tests run both
+# are what the stand-ins say, and -ResizeFails makes the resize fail. -ShowVhdx prints the
+# vhdx path resolved from the registry key -LxssRoot (the user's Lxss key by default) and
+# stops. The tests run both
 # under Windows PowerShell 5.1.
 
 param([switch]$StateDryRun,
@@ -102,7 +104,9 @@ param([switch]$StateDryRun,
       [double]$DriveSizeGB = 286,
       [double]$RootSizeGB = 1007,
       [double]$RootUsedGB = 150,
-      [switch]$ResizeFails)
+      [switch]$ResizeFails,
+      [switch]$ShowVhdx,
+      [string]$LxssRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss')
 $env:WSL_UTF8 = '1'
 $distro    = 'Ubuntu-24.04'
 $wslUser   = 'jwhite'
@@ -114,7 +118,26 @@ $inventory = "$wslDir/windows-inventory.txt"
 $result    = "$wslDir/wsl-flag.result"
 $actsFile  = "$wslDir/windows-acts"
 $installed = "$env:ProgramData\millwright\wsl-flag-watch.ps1"
-$vhdx      = 'D:\wsl\Ubuntu-24.04\ext4.vhdx'
+# The vhdx is where the registry says the distro lives: the Lxss key of this user whose
+# DistributionName is the distro, its BasePath + '\ext4.vhdx' (a '\\?\' prefix cut); the
+# desktop's own path is only the fallback when no key matches (mw-gq6.1819).
+function Resolve-Vhdx([string]$Root, [string]$Name, [string]$Fallback) {
+    try {
+        foreach ($key in @(Get-ChildItem -LiteralPath $Root -ErrorAction Stop)) {
+            try {
+                $props = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction Stop
+                $base = [string]$props.BasePath
+                if ($props.DistributionName -eq $Name -and $base) {
+                    if ($base.StartsWith('\\?\')) { $base = $base.Substring(4) }
+                    return ($base.TrimEnd('\') + '\ext4.vhdx')
+                }
+            } catch { }
+        }
+    } catch { }
+    return $Fallback
+}
+$vhdx      = Resolve-Vhdx $LxssRoot $distro 'D:\wsl\Ubuntu-24.04\ext4.vhdx'
+if ($ShowVhdx) { $vhdx; return }
 $logDir    = "$env:ProgramData\millwright"
 $log       = "$logDir\wsl-flag-watch.log"
 $script:skew = 0

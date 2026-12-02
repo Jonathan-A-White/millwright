@@ -1009,3 +1009,74 @@ func TestWSLFlagWatchScriptKeepsTheShrinkSizeInItsOwnFolder(t *testing.T) {
 		t.Errorf("the script must read the size from shrink-gb beside its log")
 	}
 }
+
+// The vhdx is where the registry says the distro lives (HKCU Lxss, the key whose
+// DistributionName is the distro, BasePath + '\ext4.vhdx', a '\\?\' prefix cut), and
+// the desktop's D: path only when no key matches (mw-gq6.1819).
+func TestWSLFlagWatchScriptTakesTheVhdxFromTheLxssRegistryWithTheDriveAsFallback(t *testing.T) {
+	s := millwright.WSLFlagWatch
+	for _, want := range []string{`HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss`, "DistributionName", "BasePath", `\ext4.vhdx`, `\\?\`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("expected %q in the script's vhdx resolver", want)
+		}
+	}
+	if n := strings.Count(s, `D:\wsl`); n != 1 {
+		t.Errorf(`the desktop's D:\wsl path must be in the script once, as the fallback, found %d`, n)
+	}
+	if !regexp.MustCompile(`(?m)^\$vhdx\s*=\s*Resolve-Vhdx\b`).MatchString(s) {
+		t.Errorf("expected $vhdx to be set by Resolve-Vhdx")
+	}
+}
+
+// runShowVhdx runs the script's -ShowVhdx under Windows PowerShell 5.1 against a
+// stand-in Lxss key under HKCU that holds the given entries (base paths by
+// distribution name), and returns the vhdx path it prints. Skipped where there is
+// no Windows PowerShell.
+func runShowVhdx(t *testing.T, entries map[string]string) string {
+	t.Helper()
+	if _, err := os.Stat(windowsPowerShell); err != nil {
+		t.Skip("no Windows PowerShell on this host")
+	}
+	prelude := `$root='HKCU:\Software\millwright-test-vhdx-' + [guid]::NewGuid().ToString('N'); ` +
+		`New-Item -Path $root -Force | Out-Null; `
+	i := 0
+	for name, base := range entries {
+		i++
+		prelude += `$k=New-Item -Path ($root + '\{k` + string(rune('0'+i)) + `}') -Force; ` +
+			`New-ItemProperty -Path $k.PSPath -Name DistributionName -Value '` + name + `' | Out-Null; ` +
+			`New-ItemProperty -Path $k.PSPath -Name BasePath -Value '` + base + `' | Out-Null; `
+	}
+	cmd := exec.Command(windowsPowerShell, "-NoProfile", "-NonInteractive", "-Command",
+		prelude+`$t=[Console]::In.ReadToEnd(); try { & ([scriptblock]::Create($t)) -ShowVhdx -LxssRoot $root } finally { Remove-Item -Path $root -Recurse -Force }`)
+	cmd.Stdin = strings.NewReader(millwright.WSLFlagWatch)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		t.Skipf("Windows PowerShell is not usable here: %v: %s", err, errOut.String())
+	}
+	if errOut.Len() > 0 {
+		t.Errorf("the vhdx resolver wrote to stderr:\n%s", errOut.String())
+	}
+	return strings.TrimSpace(strings.ReplaceAll(out.String(), "\r", ""))
+}
+
+func TestWSLFlagWatchVhdxIsTheBasePathOfTheDistrosLxssKey(t *testing.T) {
+	got := runShowVhdx(t, map[string]string{
+		"Other-Distro": `C:\Users\x\AppData\Local\wsl\{other}`,
+		"Ubuntu-24.04": `\\?\C:\Users\x\AppData\Local\wsl\{guid}`,
+	})
+	if want := `C:\Users\x\AppData\Local\wsl\{guid}\ext4.vhdx`; got != want {
+		t.Errorf("vhdx = %q, want %q", got, want)
+	}
+	got = runShowVhdx(t, map[string]string{"Ubuntu-24.04": `C:\Users\x\AppData\Local\wsl\{guid}`})
+	if want := `C:\Users\x\AppData\Local\wsl\{guid}\ext4.vhdx`; got != want {
+		t.Errorf("vhdx = %q, want %q", got, want)
+	}
+}
+
+func TestWSLFlagWatchVhdxIsTheDesktopsPathWhenNoLxssKeyMatches(t *testing.T) {
+	got := runShowVhdx(t, map[string]string{"Other-Distro": `C:\Users\x\AppData\Local\wsl\{other}`})
+	if want := `D:\wsl\Ubuntu-24.04\ext4.vhdx`; got != want {
+		t.Errorf("vhdx = %q, want %q", got, want)
+	}
+}
