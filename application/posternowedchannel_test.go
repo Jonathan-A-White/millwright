@@ -86,3 +86,20 @@ func TestPosternOwedChannelCheckAddressingSeesPastAPostElsewhere(t *testing.T) {
 		t.Fatalf("expected no refusal once answered in Factory, got %v", err)
 	}
 }
+
+// A post of his that reaches the index after a record of ours was written there
+// is not answered by it, whatever its own stamp says: the post was stamped
+// before our record, but arrived late (a network outage on his side) and the
+// home had not read it when it answered (mw-gq6.1816).
+func TestPosternOwedALatePostIsNotAnsweredByARecordWrittenBeforeItArrived(t *testing.T) {
+	f := newOwedFixture()
+	// Our answer to an earlier post, stamped 10 minutes ago, is in the index
+	// first; his post, stamped 20 minutes ago, arrives after it.
+	f.oursIn(t, "direct:ours1", 10*time.Minute, "", "")
+	f.his(t, owedHis1, "a post the outage held back", "", 20*time.Minute)
+
+	out, report := f.owed(t)
+	if len(report.Owed) != 1 || report.Owed[0].Txid != owedHis1 || report.Owed[0].OnlyReceipt {
+		t.Fatalf("expected his late post owed with no reply, got %+v\n%s", report.Owed, out)
+	}
+}
