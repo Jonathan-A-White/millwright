@@ -10,7 +10,10 @@ import (
 // earlier: ...", never as a message, so the pane notifier must not type it as
 // unread (mw-gq6.1500). An applied comment goes too: its words are already a
 // comment on its bead, and the Mayor is mailed that, so a count that kept it
-// woke the Mayor to read nothing new (mw-gq6.1685). Like Run, it reads the
+// woke the Mayor to read nothing new (mw-gq6.1685). A post with files on the
+// general thread or a named channel, not a voice note, stays: the hook only saves
+// its files and notes it, with no comment and no mail, so the count is what tells
+// the Mayor of it (mw-gq6.1817). Like Run, it reads the
 // applied notes only when it has a Tracker.
 func (i PosternInbox) unreadWithoutApplied(ctx context.Context, mine []PosternInboxMessage) ([]PosternInboxMessage, error) {
 	if i.Tracker == nil || len(mine) == 0 {
@@ -22,7 +25,7 @@ func (i PosternInbox) unreadWithoutApplied(ctx context.Context, mine []PosternIn
 	}
 	var unread []PosternInboxMessage
 	for _, m := range mine {
-		if appliedTxid(applied, m.Txid) {
+		if appliedTxid(applied, m.Txid) && !m.savedOnlyByHook() {
 			continue
 		}
 		unread = append(unread, m)
@@ -36,17 +39,35 @@ func (i PosternInbox) unreadWithoutApplied(ctx context.Context, mine []PosternIn
 const nothingNewLine = "nothing new: every message here was already applied earlier"
 
 // everyOneApplied reports whether mine is not empty and every message in it
-// was already applied.
+// was already applied, less a post the hook only saved, which the count keeps
+// unread (mw-gq6.1817), so a read does not say nothing is new beside it.
 func everyOneApplied(applied map[string]string, mine []PosternInboxMessage) bool {
 	if len(mine) == 0 {
 		return false
 	}
 	for _, m := range mine {
-		if !appliedTxid(applied, m.Txid) {
+		if !appliedTxid(applied, m.Txid) || m.savedOnlyByHook() {
 			return false
 		}
 	}
 	return true
+}
+
+// savedOnlyByHook reports whether m carries a picture or other file that is not
+// a voice note, on the general thread or a named channel: the hook only saves
+// the files and notes the post applied, with no comment on a bead and no mail to
+// the Mayor, so being applied does not make it read. A voice note is not one: its
+// line holds what was heard (mw-gq6.1815, mw-gq6.1817).
+func (m PosternInboxMessage) savedOnlyByHook() bool {
+	if m.ThreadIsBead {
+		return false
+	}
+	for _, file := range m.files() {
+		if file != nil && !isPosternAudio(file.Mime) {
+			return true
+		}
+	}
+	return false
 }
 
 // appliedNotUnread reports whether message, a post that would end mw talk wait,
@@ -61,7 +82,7 @@ func (r *talkWaitRun) appliedNotUnread(message PosternInboxMessage) bool {
 	if message.Txid == "" || r.Memory == nil {
 		return false
 	}
-	if !message.ThreadIsBead && len(message.files()) > 0 {
+	if message.savedOnlyByHook() {
 		return false
 	}
 	note, err := r.Memory.Note(r.ctx, PosternAppliedKey(message.Txid))
