@@ -61,8 +61,32 @@ func TestAWindowRunningMwLandIsNotClosedUntilTheLandEnds(t *testing.T) {
 	}
 }
 
-func TestAWaitForARunningCommandGivesUpAfterTheAgentWait(t *testing.T) {
-	reap, windows, clock, log := aWatchOfAWindowRunning(t, landCommand)
+func TestAWindowRunningAMwLandForFortyFiveMinutesIsNotClosedAndIsClosedAfterTheLandEnds(t *testing.T) {
+	reap, windows, clock, log := aWatchOfAWindowRunning(t, "claude", "/bin/bash -c eval 'mw land lampas'", "mw land lampas --only X")
+	endsAt := clock.now.Add(45 * time.Minute)
+	sleep := reap.Sleep
+	reap.Sleep = func(ctx context.Context, d time.Duration) error {
+		if !clock.now.Before(endsAt) {
+			windows.EndsCommand("@3", "mw land lampas --only X")
+		}
+		return sleep(ctx, d)
+	}
+
+	report, err := reap.Run(context.Background())
+
+	if err != nil || report.Outcome != application.ReapClosed {
+		t.Fatalf("expected the window closed once the land ended, it ended %q with %v", report.Outcome, err)
+	}
+	if clock.now.Before(endsAt) {
+		t.Errorf("the window was closed at %s, before the land ended at %s", clock.now, endsAt)
+	}
+	if strings.Contains(strings.Join(log.lines, "\n"), "gave up waiting") {
+		t.Errorf("the reaper gave up waiting for a land: %q", log.lines)
+	}
+}
+
+func TestAWaitForARunningBuildGivesUpAfterTheAgentWait(t *testing.T) {
+	reap, windows, clock, log := aWatchOfAWindowRunning(t, "go test ./...")
 	armed := clock.now
 
 	report, err := reap.Run(context.Background())
@@ -76,8 +100,24 @@ func TestAWaitForARunningCommandGivesUpAfterTheAgentWait(t *testing.T) {
 	if len(windows.ClosedIDs()) != 1 {
 		t.Errorf("expected the window closed once, got %v", windows.ClosedIDs())
 	}
-	if len(log.lines) != 4 || !strings.Contains(log.lines[2], "gave up waiting for the running command after 30m0s; closing over it ("+landCommand+")") {
+	if len(log.lines) != 4 || !strings.Contains(log.lines[2], "gave up waiting for the running command after 30m0s; closing over it (go test ./...)") {
 		t.Errorf("expected armed, waiting, gave up waiting naming the command, and closed, got %q", log.lines)
+	}
+}
+
+func TestAReapThatReachesItsLimitWithALandRunningClosesNothingAndLogsTheCommand(t *testing.T) {
+	for _, command := range []string{landCommand, "mw retry mw-abc.1", "mw sync"} {
+		reap, windows, _, log := aWatchOfAWindowRunning(t, command)
+		reap.Limit = 2 * time.Hour
+
+		report, err := reap.Run(context.Background())
+
+		if err == nil || report.Outcome != application.ReapGaveUp || len(windows.ClosedIDs()) != 0 {
+			t.Errorf("%s: expected the watch to give up and close nothing, it ended %q with %v, closed %v", command, report.Outcome, err, windows.ClosedIDs())
+		}
+		if !strings.Contains(strings.Join(log.lines, "\n"), command) {
+			t.Errorf("%s: the log does not name the command: %q", command, log.lines)
+		}
 	}
 }
 
@@ -156,22 +196,39 @@ func TestRunningCommandSaysWhichCommandsHoldAWindow(t *testing.T) {
 	}
 }
 
-func TestAWindowRunningACommandIsNotFinishedUntilItEndsOrHasRunAHalfHourPastTheHandoff(t *testing.T) {
-	reap, windows, clock, _ := aWatchOfAWindowRunning(t, landCommand)
+func TestAWindowRunningABuildIsNotFinishedUntilItEndsOrHasRunAHalfHourPastTheHandoff(t *testing.T) {
+	const build = "go test ./..."
+	reap, windows, clock, _ := aWatchOfAWindowRunning(t, build)
 	window := application.ReapWindow{ID: "@3", Name: "mayor-2026-09-19-12", Opened: time.Date(2026, 9, 19, 8, 0, 0, 0, time.UTC)}
 	// The newest handoff was written at 11:00.
 	clock.now = time.Date(2026, 9, 19, 11, 10, 0, 0, time.UTC)
 
 	if _, finished := reap.Finished(context.Background(), window); finished {
-		t.Fatalf("a window with %q running was finished", landCommand)
+		t.Fatalf("a window with %q running was finished", build)
 	}
-	windows.EndsCommand("@3", landCommand)
+	windows.EndsCommand("@3", build)
 	if _, finished := reap.Finished(context.Background(), window); !finished {
 		t.Errorf("a window with nothing running was not finished")
 	}
-	windows.RunsCommand("@3", landCommand)
+	windows.RunsCommand("@3", build)
 	clock.now = clock.now.Add(time.Hour)
 	if _, finished := reap.Finished(context.Background(), window); !finished {
 		t.Errorf("a window whose command ran an hour past the handoff was never finished")
+	}
+}
+
+func TestAWindowRunningALandIsNeverFinishedWhileItRuns(t *testing.T) {
+	for _, command := range []string{landCommand, "mw next mw-abc", "mw retry mw-abc.1", "mw sync"} {
+		reap, windows, clock, _ := aWatchOfAWindowRunning(t, command)
+		window := application.ReapWindow{ID: "@3", Name: "mayor-2026-09-19-12", Opened: time.Date(2026, 9, 19, 8, 0, 0, 0, time.UTC)}
+		clock.now = time.Date(2026, 9, 19, 11, 10, 0, 0, time.UTC).Add(3 * time.Hour)
+
+		if _, finished := reap.Finished(context.Background(), window); finished {
+			t.Errorf("a window with %q running three hours past the handoff was finished", command)
+		}
+		windows.EndsCommand("@3", command)
+		if _, finished := reap.Finished(context.Background(), window); !finished {
+			t.Errorf("a window with %q ended was not finished", command)
+		}
 	}
 }

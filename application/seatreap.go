@@ -256,6 +256,11 @@ const (
 // the log. A session's own waits (`mw events wait`, `mw talk wait`) are not such
 // a command.
 //
+// An `mw land`, `mw retry` or `mw sync` is never closed over (neverClosedOver):
+// a lampas land takes over half an hour, and the reaper waits while it runs and
+// gives up only at Limit, closing nothing and naming the command in the log
+// (mw-gq6.1823). Only a build or a test run is closed over after AgentWait.
+//
 // It gives up after Limit, closing nothing. Arming, closing and giving up each
 // append one dated line to the seat's reaper log.
 type SeatReap struct {
@@ -402,6 +407,7 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 	agentsWaitedOut := false
 	var commandSince time.Time
 	commandWaitedOut := false
+	lastCommand := ""
 	for s.now().Before(deadline) {
 		if err := s.wait(ctx, interval); err != nil {
 			return ReapReport{}, err
@@ -467,6 +473,10 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 				continue
 			}
 			command, running := RunningCommand(commands, false)
+			lastCommand = ""
+			if running {
+				lastCommand = command
+			}
 			switch {
 			case !running:
 				commandSince = time.Time{}
@@ -476,7 +486,9 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 					return ReapReport{}, err
 				}
 				continue
-			case s.now().Sub(commandSince) < agentWait:
+			case neverClosedOver(command) || s.now().Sub(commandSince) < agentWait:
+				// A land, a retry or a sync is waited on until the watch's own
+				// limit, which logs the command it gave up on (mw-gq6.1823).
 				continue
 			default:
 				commandWaitedOut = true
@@ -581,7 +593,11 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 		return s.end(ctx, ReapClosed, s.closedLine(limit, draft))
 	}
 
-	report, err := s.end(ctx, ReapGaveUp, fmt.Sprintf("gave up after %s without closing anything", limit))
+	gaveUp := fmt.Sprintf("gave up after %s without closing anything", limit)
+	if lastCommand != "" {
+		gaveUp += fmt.Sprintf("; %s still ran in this window", lastCommand)
+	}
+	report, err := s.end(ctx, ReapGaveUp, gaveUp)
 	if err != nil {
 		return report, err
 	}
