@@ -102,6 +102,10 @@ func InitializeMemoryScenario(ctx *godog.ScenarioContext) {
 		c.err = c.memory().Eval(context.Background(), rig)
 		return nil
 	})
+	ctx.When(`^the Mayor fixes the eval of the rig "([^"]*)" with --reword$`, func(rig string) error {
+		c.err = c.memory().EvalFixReword(context.Background(), rig)
+		return nil
+	})
 	ctx.Then(`^the memory status line names no line of the rig "([^"]*)"$`, c.statusNamesNoLineOf)
 
 	ctx.Given(`^the rig "([^"]*)" keeps its memory in one file:$`, c.theRigKeepsItsMemory)

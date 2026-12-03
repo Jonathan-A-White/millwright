@@ -393,3 +393,132 @@ func TestEvalFixAloneDoesNotRewordAFailingQuestionThatIsNotStale(t *testing.T) {
 		t.Errorf("printed %q, eval %q", out.String(), files.eval)
 	}
 }
+
+// A fact whose slug gives three terms gets an auto question of four or more
+// terms, lifted from its sentence, that still ranks it in the top three.
+func TestDemoteAutoMakesAQuestionOfAtLeastFourTermsWhenTheSlugGivesThree(t *testing.T) {
+	var out bytes.Buffer
+	files := &editableFiles{files: map[string]string{
+		"a-test-that-fakes-the.md": staleFact("current", "", "A test that fakes the Hebrew list fetch never touches the network."),
+		"other-test.md":            staleFact("current", "", "Another test fakes the clock."),
+	}}
+	m := anEditableMemory(files, &recordingVault{}, &out)
+	if err := m.DemoteAuto(context.Background(), "zoo", "a-test-that-fakes-the"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Q: A test that fakes the Hebrew list fetch\nexpect: a-test-that-fakes-the\n"; files.eval != want {
+		t.Errorf("got %q, want %q", files.eval, want)
+	}
+}
+
+// When the first eight words of the sentence hold fewer than four terms, the
+// next words are added until they do.
+func TestDemoteAutoAddsTheSentencesNextWordsUntilTheQuestionHasFourTerms(t *testing.T) {
+	var out bytes.Buffer
+	files := &editableFiles{files: map[string]string{
+		"stopped.md": staleFact("current", "", "It is a test of the what is how to when does the fake rig work."),
+	}}
+	m := anEditableMemory(files, &recordingVault{}, &out)
+	if err := m.DemoteAuto(context.Background(), "zoo", "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Q: It is a test of the what is how to when does the fake rig\nexpect: stopped\n"; files.eval != want {
+		t.Errorf("got %q, want %q", files.eval, want)
+	}
+}
+
+// strengthenMemory is a rig where 'test that fakes' once found the zebra fact
+// first and now loses to four newer facts that hold the same words.
+func strengthenMemory(eval string, out *bytes.Buffer) (application.Memory, *editableFiles, *recordingVault) {
+	files := &editableFiles{
+		files: map[string]string{
+			"zz-fake.md": staleFact("current", "", "A test that fakes the Hebrew list fetch."),
+			"t1.md":      staleFact("current", "", "A test that fakes the clock."),
+			"t2.md":      staleFact("current", "", "A test that fakes the socket."),
+			"t3.md":      staleFact("current", "", "A test that fakes the mail."),
+			"t4.md":      staleFact("current", "", "A test that fakes the vault."),
+		},
+		eval: eval,
+	}
+	vault := &recordingVault{}
+	return anEditableMemory(files, vault, out), files, vault
+}
+
+func TestEvalFixRewordStrengthensAFailingQuestionFromTheFactsOwnWords(t *testing.T) {
+	var out bytes.Buffer
+	m, files, vault := strengthenMemory("Q: a test that fakes the\nexpect: zz-fake\n", &out)
+	if err := m.EvalFixReword(context.Background(), "zoo"); err != nil {
+		t.Fatalf("%v, printed:\n%s", err, out.String())
+	}
+	if want := "Q: a test that fakes the Hebrew\nexpect: zz-fake\n"; files.eval != want {
+		t.Errorf("got %q, want %q", files.eval, want)
+	}
+	if !strings.Contains(out.String(), "reworded") || strings.Contains(out.String(), "FAIL") || strings.Contains(out.String(), "REWORD ") {
+		t.Errorf("printed:\n%s", out.String())
+	}
+	if len(vault.messages) != 1 {
+		t.Errorf("want the change committed once, got %v", vault.messages)
+	}
+}
+
+func TestEvalFixAloneLeavesAFailingQuestionThatCouldBeStrengthened(t *testing.T) {
+	var out bytes.Buffer
+	m, files, _ := strengthenMemory("Q: a test that fakes the\nexpect: zz-fake\n", &out)
+	if err := m.EvalFix(context.Background(), "zoo"); err == nil {
+		t.Fatal("want a failing eval")
+	}
+	if files.eval != "Q: a test that fakes the\nexpect: zz-fake\n" || !strings.Contains(out.String(), "FAIL zz-fake not in top 3") {
+		t.Errorf("eval %q, printed:\n%s", files.eval, out.String())
+	}
+}
+
+// Four facts hold every word of the zebra fact's sentence, so no words of its
+// own can lift it.
+func TestEvalFixRewordLeavesAQuestionItCannotStrengthenAndPrintsREWORD(t *testing.T) {
+	var out bytes.Buffer
+	files := &editableFiles{
+		files: map[string]string{
+			"zz-fake.md": staleFact("current", "", "A test that fakes."),
+			"t1.md":      staleFact("current", "", "A test that fakes the clock."),
+			"t2.md":      staleFact("current", "", "A test that fakes the socket."),
+			"t3.md":      staleFact("current", "", "A test that fakes the mail."),
+			"t4.md":      staleFact("current", "", "A test that fakes the vault."),
+		},
+		eval: "Q: a test that fakes\nexpect: zz-fake\n",
+	}
+	vault := &recordingVault{}
+	m := anEditableMemory(files, vault, &out)
+	err := m.EvalFixReword(context.Background(), "zoo")
+	if err == nil || !strings.Contains(err.Error(), "eval failing: 1 of 1") {
+		t.Fatalf("got %v, want eval failing: 1 of 1", err)
+	}
+	if !strings.Contains(out.String(), "REWORD zz-fake  a test that fakes") || strings.Contains(out.String(), "FAIL") {
+		t.Errorf("printed:\n%s", out.String())
+	}
+	if files.eval != "Q: a test that fakes\nexpect: zz-fake\n" || len(files.wrote) != 0 || len(vault.messages) != 0 {
+		t.Errorf("eval %q, wrote %v, committed %v", files.eval, files.wrote, vault.messages)
+	}
+}
+
+// Words added to a question that expects two facts must be words both hold.
+func TestEvalFixRewordAddsOnlyWordsEveryExpectedFactHolds(t *testing.T) {
+	var out bytes.Buffer
+	files := &editableFiles{
+		files: map[string]string{
+			"zz-a.md": staleFact("current", "", "A test that fakes the Hebrew list fetch and the roster."),
+			"zz-b.md": staleFact("current", "", "A test that fakes the roster too."),
+			"t1.md":   staleFact("current", "", "A test that fakes the clock."),
+			"t2.md":   staleFact("current", "", "A test that fakes the socket."),
+			"t3.md":   staleFact("current", "", "A test that fakes the mail."),
+			"t4.md":   staleFact("current", "", "A test that fakes the vault."),
+		},
+		eval: "Q: a test that fakes\nexpect: zz-a, zz-b\n",
+	}
+	m := anEditableMemory(files, &recordingVault{}, &out)
+	if err := m.EvalFixReword(context.Background(), "zoo"); err != nil {
+		t.Fatalf("%v, printed:\n%s", err, out.String())
+	}
+	if want := "Q: a test that fakes roster\nexpect: zz-a, zz-b\n"; files.eval != want {
+		t.Errorf("got %q, want %q", files.eval, want)
+	}
+}

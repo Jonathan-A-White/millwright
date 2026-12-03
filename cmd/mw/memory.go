@@ -351,8 +351,12 @@ func newMemoryEvalCmd() *cobra.Command {
 			"with the rest of the fix) only when the question then finds its facts in the top three; else\n" +
 			"it prints REWORD as above and leaves the question's words as they were. --reword also looks\n" +
 			"at a question that is not stale but fails (one an earlier --fix rewrote and left failing), and\n" +
-			"drops the words its fact lacks in the same way; with nothing stale and nothing it can mend\n" +
-			"it prints 'nothing stale' and changes nothing.",
+			"drops the words its fact lacks in the same way. A question whose fact holds every one of its\n" +
+			"words but ranks below the top three is strengthened: --reword appends the fact's next sentence\n" +
+			"words that the question lacks (and every expected fact holds), in order, until it ranks in the\n" +
+			"top three or has ten terms, and keeps that only when it then passes; else it prints REWORD\n" +
+			"and leaves the question as it was. With nothing stale and nothing it can mend it prints\n" +
+			"'nothing stale' and changes nothing.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			memory, err := memoryFor(cmd)
@@ -392,8 +396,9 @@ func newMemoryDemoteCmd() *cobra.Command {
 			"One term per argument, as in query: the words of --question are separate terms, each of which must start a\n" +
 			"word of the fact's slug, subject, sentence or source, and the fact must rank in the top 3 of them.\n" +
 			"--auto-question makes the question itself, as make-room does: the fact's slug's words, else the first eight\n" +
-			"words of its sentence, else its subject with them; the first that puts the fact in the top 3 is used\n" +
-			"(else nothing is changed). It cannot be combined with --question.",
+			"words of its sentence, else its subject with them; the first of four or more terms that puts the fact\n" +
+			"in the top 3 is used (the sentence's next words are added when its first eight have fewer than four\n" +
+			"terms; a shorter question only when none of four does); else nothing is changed. It cannot be combined with --question.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if auto && question != "" {
