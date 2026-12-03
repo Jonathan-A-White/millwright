@@ -729,6 +729,83 @@ Feature: mw memory
       FAIL vault-flag not in top 3  Where is the tmux socket?
       """
 
+  Scenario: eval --fix --reword strengthens a question that lost the top three with words of the fact's own sentence
+    Given the fact file "zz-fake" of the rig "millwright" holds:
+      """
+      ---
+      subject: tests
+      kind: gotcha
+      status: current
+      source: mw-1
+      since: 2026-09-01
+      ---
+
+      A test that fakes the Hebrew list fetch.
+      """
+    And the fact file "t1" of the rig "millwright" holds:
+      """
+      ---
+      subject: tests
+      kind: gotcha
+      status: current
+      source: mw-1
+      since: 2026-09-01
+      ---
+
+      A test that fakes the clock.
+      """
+    And the fact file "t2" of the rig "millwright" holds:
+      """
+      ---
+      subject: tests
+      kind: gotcha
+      status: current
+      source: mw-1
+      since: 2026-09-01
+      ---
+
+      A test that fakes the socket.
+      """
+    And the fact file "t3" of the rig "millwright" holds:
+      """
+      ---
+      subject: tests
+      kind: gotcha
+      status: current
+      source: mw-1
+      since: 2026-09-01
+      ---
+
+      A test that fakes the mail.
+      """
+    And the fact file "t4" of the rig "millwright" holds:
+      """
+      ---
+      subject: tests
+      kind: gotcha
+      status: current
+      source: mw-1
+      since: 2026-09-01
+      ---
+
+      A test that fakes the vault.
+      """
+    And the rig "millwright" has an eval:
+      """
+      Q: a test that fakes the
+      expect: zz-fake
+      """
+    When the Mayor runs the eval of the rig "millwright"
+    Then the memory command was refused saying "eval failing: 1 of 1"
+    When the Mayor fixes the eval of the rig "millwright" with --reword
+    Then the memory command succeeded
+    And the memory command printed "reworded the question at line 1 (a test that fakes the): added Hebrew from the fact's sentence; now a test that fakes the Hebrew"
+    And the file "eval.md" of the rig "millwright" holds:
+      """
+      Q: a test that fakes the Hebrew
+      expect: zz-fake
+      """
+
   Scenario: eval exits 0 when every question finds its fact
     Given the rig "millwright" holds facts for querying
     And the rig "millwright" has an eval:

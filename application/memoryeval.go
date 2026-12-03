@@ -533,15 +533,23 @@ func (m Memory) evalFix(ctx context.Context, rig string, reword bool) error {
 // words of the question, it records the REWORD line that stands in for the FAIL
 // line the final run prints. With reword set it first drops those words from
 // the question, and when the question then finds every fact it returns the
-// question to write and a line saying so, and records no REWORD line.
+// question to write and a line saying so, and records no REWORD line. If it
+// still does not, reword adds words of the fact's sentence (strengthen), and a
+// fact that holds every word of the question yet ranks below the top EvalTop
+// gets a REWORD line too, when no such words lift it.
 func rewordNote(q EvalQuestion, expect []string, bySlug map[string]RigFact, all []RigFact, reword bool, rewords map[string]string) (question, note string) {
 	fixed := q
 	fixed.Expect = expect
 	lines := map[string]string{}
 	var union []string
-	for _, slug := range fixed.unfound(all) {
+	unfound := fixed.unfound(all)
+	for _, slug := range unfound {
+		fail := fmt.Sprintf("FAIL %s not in top %d  %s", slug, EvalTop, q.Question)
 		missing := fixed.missingFrom(bySlug[slug])
 		if len(missing) == 0 {
+			if reword {
+				lines[fail] = fmt.Sprintf("REWORD %s  %s  (the fact holds every word of it, but newer facts rank above it and no words of its sentence lift it)", slug, q.Question)
+			}
 			continue
 		}
 		for _, term := range missing {
@@ -549,22 +557,86 @@ func rewordNote(q EvalQuestion, expect []string, bySlug map[string]RigFact, all 
 				union = append(union, term)
 			}
 		}
-		fail := fmt.Sprintf("FAIL %s not in top %d  %s", slug, EvalTop, q.Question)
 		lines[fail] = fmt.Sprintf("REWORD %s  %s  (missing from the fact: %s)", slug, q.Question, strings.Join(missing, ", "))
 	}
 	if len(lines) == 0 {
 		return "", ""
 	}
 	if reword {
-		trimmed := fixed.without(union)
-		if len(trimmed.Terms()) > 0 && len(trimmed.unfound(all)) == 0 {
-			return trimmed.Question, fmt.Sprintf("reworded the question at line %d (%s): dropped %s, which the fact lacks; now %s", q.Line, q.Question, strings.Join(union, ", "), trimmed.Question)
+		trimmed := fixed
+		var dropped string
+		if len(union) > 0 {
+			trimmed = fixed.without(union)
+			dropped = fmt.Sprintf("dropped %s, which the fact lacks; ", strings.Join(union, ", "))
+		}
+		if len(trimmed.Terms()) > 0 {
+			var added []string
+			if len(trimmed.unfound(all)) > 0 {
+				trimmed, added = strengthen(trimmed, bySlug, all)
+			}
+			if len(trimmed.unfound(all)) == 0 {
+				if len(added) > 0 {
+					dropped += fmt.Sprintf("added %s from the fact's sentence; ", strings.Join(added, ", "))
+				}
+				return trimmed.Question, fmt.Sprintf("reworded the question at line %d (%s): %snow %s", q.Line, q.Question, dropped, trimmed.Question)
+			}
 		}
 	}
 	for fail, line := range lines {
 		rewords[fail] = line
 	}
 	return "", ""
+}
+
+// evalStrengthenTerms is how many terms a question may have after strengthen
+// has added to it.
+const evalStrengthenTerms = 10
+
+// strengthen appends words of the sentence of the first fact the question does
+// not find, in the order the sentence has them, each one a word the question
+// lacks and that every expected fact holds, until the question finds all its
+// facts in the top EvalTop or has evalStrengthenTerms terms. It returns the
+// question as it ended and the words added; the question still fails when it
+// did not get there.
+func strengthen(q EvalQuestion, bySlug map[string]RigFact, all []RigFact) (EvalQuestion, []string) {
+	unfound := q.unfound(all)
+	if len(unfound) == 0 {
+		return q, nil
+	}
+	have := map[string]bool{}
+	for _, term := range q.Terms() {
+		have[term] = true
+	}
+	var added []string
+	for _, word := range strings.Fields(bySlug[unfound[0]].Sentence) {
+		if len(have) >= evalStrengthenTerms {
+			break
+		}
+		term := queryTerm(word)
+		if term == "" || have[term] {
+			continue
+		}
+		everyone := true
+		for _, slug := range q.Expect {
+			if !bySlug[slug].matches([]string{term}) {
+				everyone = false
+				break
+			}
+		}
+		if !everyone {
+			continue
+		}
+		have[term] = true
+		word = strings.TrimFunc(word, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		q.Question += " " + word
+		added = append(added, word)
+		if len(q.unfound(all)) == 0 {
+			break
+		}
+	}
+	return q, added
 }
 
 func indexOf(slugs []string, slug string) int {

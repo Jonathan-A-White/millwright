@@ -1499,7 +1499,7 @@ func aYoungRig() (*editableFiles, application.Memory, *bytes.Buffer) {
 	return files, m, &out
 }
 
-func TestMakeRoomOnAYoungRigListsTheFactsOfLandedStoriesOldestFirstEachWithAQuestionFromItsSlug(t *testing.T) {
+func TestMakeRoomOnAYoungRigListsTheFactsOfLandedStoriesOldestFirstEachWithAQuestionOfFourTerms(t *testing.T) {
 	files, m, out := aYoungRig()
 	want := roomLine("zulu", "The zulu socket lives under the run directory of the host.") +
 		roomLine("yankee", "The yankee lease is renewed by every heartbeat of the session.")
@@ -1507,7 +1507,7 @@ func TestMakeRoomOnAYoungRigListsTheFactsOfLandedStoriesOldestFirstEachWithAQues
 		t.Fatalf("%v\n%s", err, out)
 	}
 	got := out.String()
-	yankee, zulu := strings.Index(got, "would demote yankee-lease-ttl  (Q: yankee lease ttl)"), strings.Index(got, "would demote zulu-socket-path  (Q: zulu socket path)")
+	yankee, zulu := strings.Index(got, "would demote yankee-lease-ttl  (Q: The yankee lease is renewed by every heartbeat)"), strings.Index(got, "would demote zulu-socket-path  (Q: The zulu socket lives under the run directory)")
 	if yankee < 0 || zulu < 0 || yankee > zulu {
 		t.Errorf("want both landed facts, the older yankee first:\n%s", got)
 	}
@@ -1523,8 +1523,8 @@ func TestMakeRoomOnAYoungRigListsTheFactsOfLandedStoriesOldestFirstEachWithAQues
 	if !demoted(files, "zulu-socket-path") || !demoted(files, "yankee-lease-ttl") || demoted(files, "xray-open-story") {
 		t.Errorf("the wrong facts were demoted:\n%s", out)
 	}
-	if !strings.Contains(files.eval, "Q: yankee lease ttl\nexpect: yankee-lease-ttl") {
-		t.Errorf("eval.md lacks the slug question:\n%s", files.eval)
+	if !strings.Contains(files.eval, "Q: The yankee lease is renewed by every heartbeat\nexpect: yankee-lease-ttl") {
+		t.Errorf("eval.md lacks the question of four terms:\n%s", files.eval)
 	}
 	var evalOut bytes.Buffer
 	m.Out = &evalOut
@@ -1569,14 +1569,14 @@ func TestMakeRoomTakesADecisionOfOneFileYoungerThan14DaysOldestFirst(t *testing.
 	}
 }
 
-func TestDemoteAutoQuestionBuildsAQuestionFromTheSlugAndChecksItPasses(t *testing.T) {
+func TestDemoteAutoQuestionBuildsAQuestionOfFourTermsAndChecksItPasses(t *testing.T) {
 	files, vault := demotable(), &recordingVault{}
 	var out bytes.Buffer
 	m := anEditableMemory(files, vault, &out)
 	if err := m.DemoteAuto(context.Background(), "kiln", "gate"); err != nil {
 		t.Fatal(err)
 	}
-	if want := "Q: where is the tmux socket\nexpect: other\n\nQ: gate\nexpect: gate\n"; files.eval != want {
+	if want := "Q: where is the tmux socket\nexpect: other\n\nQ: The gate runs make test then make lint.\nexpect: gate\n"; files.eval != want {
 		t.Errorf("eval.md:\n%q\nwant\n%q", files.eval, want)
 	}
 	if !demoted(files, "gate") {
