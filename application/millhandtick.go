@@ -615,6 +615,12 @@ func (t MillhandTick) restartAfterLimit(ctx context.Context, name string) (gone 
 	if !on || !limit.Over(t.now()) {
 		return false, "", "", nil
 	}
+	// A command of the session still running is lost with the window: it is
+	// left up for it until it has run DefaultReapAgentWait past the reset
+	// (mw-gq6.1822).
+	if _, held := holdsRunningCommand(ctx, t.Millhand.Terminal, window.ID, limit.Resets, t.now()); held {
+		return false, "", "", nil
+	}
 
 	why := limit.resetLine()
 	told = fmt.Sprintf("the Millhand woken before this one was %s, and the tick closed its window %s", why, name)
@@ -871,8 +877,12 @@ func (t MillhandTick) stalled(ctx context.Context, rule SeatReap, window ReapWin
 	}
 	// An idle pane that shows a background agent running is at work, not stalled
 	// (mw-gq6.833).
-	_, agents := holdsBackgroundAgents(ctx, rule.Terminal, window.ID, time.Time{}, rule.now())
-	return !agents
+	if _, agents := holdsBackgroundAgents(ctx, rule.Terminal, window.ID, time.Time{}, rule.now()); agents {
+		return false
+	}
+	// Nor is one that runs a command of its session (mw-gq6.1822).
+	_, running := holdsRunningCommand(ctx, rule.Terminal, window.ID, time.Time{}, rule.now())
+	return !running
 }
 
 // reapRule is the rule of mw seat reap --when-idle, for this host's Millhand.

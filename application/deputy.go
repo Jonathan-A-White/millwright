@@ -210,6 +210,11 @@ func (d Deputy) closeAtLimit(ctx context.Context, name string) (bool, error) {
 	if !limit.Over(d.now()) {
 		return false, &DeputyAlreadyUp{Window: name, Limit: &limit}
 	}
+	// A command of the session still running is lost with the window: it is left
+	// up for it until it has run DefaultReapAgentWait past the reset (mw-gq6.1822).
+	if _, held := holdsRunningCommand(ctx, d.Terminal, window.ID, limit.Resets, d.now()); held {
+		return false, nil
+	}
 	if err := d.Terminal.Close(ctx, window.ID); err != nil {
 		return false, fmt.Errorf("closing the window %s of the Deputy stopped at the usage limit: %w", name, err)
 	}
@@ -325,6 +330,15 @@ func (d Deputy) closeHandedOff(ctx context.Context, name string) (bool, error) {
 		agents, held := holdsBackgroundAgents(ctx, d.Terminal, window.ID, handoff, d.now())
 		if held {
 			return false, nil
+		}
+		// A command of the session still running is lost with the window the same
+		// way (mw-gq6.1822).
+		command, held := holdsRunningCommand(ctx, d.Terminal, window.ID, handoff, d.now())
+		if held {
+			return false, nil
+		}
+		if command != "" && d.Out != nil {
+			fmt.Fprintf(d.Out, "closing the window %s over a command that has run since its handoff: %s\n", name, command)
 		}
 		if agents != "" && d.Out != nil {
 			fmt.Fprintf(d.Out, "closing the window %s over a background agent that has run since its handoff: %s\n", name, agents)

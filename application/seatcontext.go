@@ -487,7 +487,7 @@ func unreadIn(ctx context.Context, mail Mailbox, boxes []string) (int, error) {
 
 // stoppedPastLine reports whether the session in window, known to be past its
 // line, has stopped with mail unread: its pane is idle at an empty input line,
-// no background agent runs in it, no `mw next` runs in it, and its boxes hold
+// no background agent runs in it, no `mw next` and no other command of the session runs in it (mw-gq6.1822), and its boxes hold
 // unread mail, which it counts. A pane or a look that cannot be made is a
 // session that has not stopped, and closing is the one thing that cannot be
 // undone.
@@ -500,6 +500,9 @@ func stoppedPastLine(ctx context.Context, term ReapTerminal, mail Mailbox, boxes
 		return 0, false, nil
 	}
 	if _, running, nerr := term.NextRunning(ctx, window.ID); nerr != nil || running {
+		return 0, false, nil
+	}
+	if _, held := holdsRunningCommand(ctx, term, window.ID, time.Time{}, time.Time{}); held {
 		return 0, false, nil
 	}
 	unread, err = unreadIn(ctx, mail, boxes)
