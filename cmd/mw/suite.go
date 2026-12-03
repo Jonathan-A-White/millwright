@@ -56,7 +56,10 @@ func newSuiteCmd() *cobra.Command {
 			"and no second bug. One mail to the mayor then names each bead and whether it is new. A rig with\n" +
 			"no suite_epic in its rules file is refused with --file before anything runs. Without --file\n" +
 			"nothing is filed and no mail is sent.\n\n" +
-			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run.",
+			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run, except\n" +
+			"that a run whose every failing file is flaky (passed alone) and named, with --file, on a bead\n" +
+			"already open exits 0: its mail and summary say it failed, and a unit that failed too would\n" +
+			"only send the Mayor a second mail.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := config.Vault()
@@ -124,7 +127,7 @@ func newSuiteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if report.Failed {
+			if report.Fails() {
 				return fmt.Errorf("the suite of %s failed on its main (see %s)", args[0], report.ResultPath)
 			}
 			return nil

@@ -218,6 +218,39 @@ type SuiteReport struct {
 	Filed []SuiteFiled
 }
 
+// Fails says whether mw suite exits 1: the run did not pass, unless every one of
+// its failures is a file that failed in the whole run and passed alone (flaky)
+// and that --file found already named on an open bead (filed, not new), and
+// nothing else failed (mw-gq6.1824). That run is said in its Suite mail and
+// summary as ever; it is no failure of the unit, which a second 'job failed'
+// mail would only repeat. A run with no --file knows of no bead and fails.
+func (r SuiteReport) Fails() bool {
+	if !r.Failed {
+		return false
+	}
+	result := r.Result
+	if len(result.Failing) == 0 || len(result.Unnamed) > 0 || len(result.SkippedForLoad) > 0 {
+		return true
+	}
+	for _, file := range result.Failing {
+		if !file.Flaky || file.Void || !r.namedOnOpenBead(file.File) {
+			return true
+		}
+	}
+	return false
+}
+
+// namedOnOpenBead says whether --file wrote file's failure on a bead that was
+// already open (a comment), and not on a bug it filed now or as nothing.
+func (r SuiteReport) namedOnOpenBead(file string) bool {
+	for _, one := range r.Filed {
+		if one.File == file && !one.New && one.Mended == "" && one.ID != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // String is the short summary a suite prints.
 func (r SuiteReport) String() string {
 	var b strings.Builder

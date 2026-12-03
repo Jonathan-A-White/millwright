@@ -343,7 +343,7 @@ func (c *suiteContext) theSuiteExits(want int) error {
 	switch {
 	case c.err != nil:
 		got = 2
-	case c.report.Failed:
+	case c.report.Fails():
 		got = 1
 	}
 	if got != want {
