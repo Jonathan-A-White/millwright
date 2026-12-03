@@ -12,6 +12,11 @@ import (
 	millwright "github.com/Jonathan-A-White/millwright"
 )
 
+// noLxssRoot is a registry key that does not exist, handed to the watcher as its
+// -LxssRoot so a dry run never reads this host's own Lxss key: the vhdx is then the
+// desktop's D: fallback on every host (mw-gq6.1827).
+const noLxssRoot = `'HKCU:\Software\millwright-test-no-lxss-key'`
+
 // runWatchDryRun runs the watcher script's tick dry run under the real Windows
 // PowerShell 5.1 with a stand-in for wsl.exe: it prints what it would do and
 // writes nothing. Skipped where there is no Windows PowerShell.
@@ -21,7 +26,7 @@ func runWatchDryRun(t *testing.T, args ...string) []string {
 		t.Skip("no Windows PowerShell on this host")
 	}
 	cmd := exec.Command(windowsPowerShell, "-NoProfile", "-NonInteractive", "-Command",
-		`$t=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($t)) -DryRun `+strings.Join(args, " "))
+		`$t=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($t)) -DryRun -LxssRoot `+noLxssRoot+` `+strings.Join(args, " "))
 	cmd.Stdin = strings.NewReader(millwright.WSLFlagWatch)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
