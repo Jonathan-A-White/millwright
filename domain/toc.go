@@ -281,3 +281,21 @@ func ApplyToc(doc string, min int) string {
 	}
 	return doc
 }
+
+// WithoutToc is doc's text outside its table of contents, the markers and the
+// list between them left out, and blank lines too: two versions of a document
+// that agree here differ in nothing but their table, which a tool writes.
+func WithoutToc(doc string) string {
+	lines := docLines(doc)
+	open, closing := tocSpan(lines)
+	var kept []string
+	for i, line := range lines {
+		if open >= 0 && i >= open && i <= closing {
+			continue
+		}
+		if strings.TrimSpace(line.text) != "" {
+			kept = append(kept, line.text)
+		}
+	}
+	return strings.Join(kept, "\n")
+}

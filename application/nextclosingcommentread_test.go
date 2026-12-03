@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // readFailLanding fails the read of the branch's commits with err, or after the
@@ -130,5 +132,102 @@ func TestAClosingCommentThatCannotBeReadIsNotTakenForOpenStepsWhenOneStepIsOpen(
 	}
 	if written, err := n.closingCommentWritten(context.Background(), c, &NextReport{}, step, "main"); written || err == nil {
 		t.Errorf("expected an error and no 'written', got %v, %v", written, err)
+	}
+}
+
+// twoCommitLanding says the branch holds the session's commit and, a minute after
+// it, a second commit.
+type twoCommitLanding struct {
+	Landing
+	first, second time.Time
+}
+
+func (l twoCommitLanding) Commits(context.Context, string, string, string) ([]Commit, error) {
+	return []Commit{{Hash: "aaa", Message: "the work", Committed: l.first}, {Hash: "bbb", Message: "regenerate", Committed: l.second}}, nil
+}
+
+// commitDiffs is what each commit of a branch changed and the files as each
+// revision held them.
+type commitDiffs struct {
+	BranchChanges
+	files map[string][]string // by commit hash
+	data  map[string]string   // by "<rev>:<path>"
+}
+
+func (d commitDiffs) ChangedFiles(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
+}
+
+func (d commitDiffs) CommitFiles(_ context.Context, _, hash string) ([]string, error) {
+	return d.files[hash], nil
+}
+
+func (d commitDiffs) ReadFileAt(_ context.Context, _, rev, file string) ([]byte, bool, error) {
+	text, found := d.data[rev+":"+file]
+	return []byte(text), found, nil
+}
+
+type regeneratedRules struct{ entries []domain.RegeneratedFiles }
+
+func (r regeneratedRules) EpicRequirements(context.Context, string) (domain.EpicRequirements, error) {
+	return domain.EpicRequirements{RegeneratedFiles: r.entries}, nil
+}
+
+// aClosingCommentBetween is a story whose closing comment was written between its
+// two commits, so that it stands only when the second does not count.
+func aClosingCommentBetween(diffs commitDiffs) (Next, *closeOut) {
+	at := time.Now()
+	landing := twoCommitLanding{first: at, second: at.Add(2 * time.Minute)}
+	tracker := &readFailTracker{comments: []Comment{{Text: aRealClosingComment, Created: at.Add(time.Minute)}}}
+	n := Next{Landing: landing, Tracker: tracker, Changes: diffs,
+		Rules:     regeneratedRules{[]domain.RegeneratedFiles{{Paths: []string{"docs/*.gen"}, Run: "make gen"}}},
+		RetryWait: func(context.Context, time.Duration) error { return nil }}
+	c := &closeOut{id: "mw-t.1", rigDir: "/rig", branch: "mw/mw-t.1", target: "main"}
+	c.detail.Molecule.RootID = "mw-mol-1"
+	c.path.Rig = "lampas"
+	return n, c
+}
+
+func TestAClosingCommentOlderThanACommitOfOnlyGeneratedFilesStands(t *testing.T) {
+	n, c := aClosingCommentBetween(commitDiffs{files: map[string][]string{"bbb": {"docs/a.gen", "docs/b.gen"}}})
+	if refusal, refused := n.closingCommentRefusal(context.Background(), c, &NextReport{}, "main"); refused {
+		t.Fatalf("expected a commit of regenerated files not to make the comment old, got %+v", refusal)
+	}
+}
+
+func TestAClosingCommentOlderThanACommitOfOnlyATableOfContentsStands(t *testing.T) {
+	before := "# T\n\n## A\n\n## B\n"
+	after := domain.ApplyToc(before, 0)
+	if after == before {
+		t.Fatal("expected the table to change the doc")
+	}
+	n, c := aClosingCommentBetween(commitDiffs{
+		files: map[string][]string{"bbb": {"docs/x.md"}},
+		data:  map[string]string{"bbb^:docs/x.md": before, "bbb:docs/x.md": after},
+	})
+	if refusal, refused := n.closingCommentRefusal(context.Background(), c, &NextReport{}, "main"); refused {
+		t.Fatalf("expected a commit of only a table of contents not to make the comment old, got %+v", refusal)
+	}
+}
+
+func TestAClosingCommentOlderThanACommitOfAnyOtherFileIsStillRefused(t *testing.T) {
+	before := "# T\n\n## A\n\n## B\n"
+	changed := domain.ApplyToc(before, 0) + "\nA new paragraph.\n"
+	for name, diffs := range map[string]commitDiffs{
+		"another file alone":             {files: map[string][]string{"bbb": {"application/x.go"}}},
+		"another file with a generated":  {files: map[string][]string{"bbb": {"docs/a.gen", "application/x.go"}}},
+		"a doc whose text changed":       {files: map[string][]string{"bbb": {"docs/x.md"}}, data: map[string]string{"bbb^:docs/x.md": before, "bbb:docs/x.md": changed}},
+		"a commit that changed no file":  {files: map[string][]string{}},
+		"a doc that cannot be read":      {files: map[string][]string{"bbb": {"docs/x.md"}}},
+		"a doc of a table and its prose": {files: map[string][]string{"bbb": {"docs/x.md", "docs/a.gen"}}, data: map[string]string{"bbb^:docs/x.md": before, "bbb:docs/x.md": changed}},
+	} {
+		n, c := aClosingCommentBetween(diffs)
+		refusal, refused := n.closingCommentRefusal(context.Background(), c, &NextReport{}, "main")
+		if !refused || refusal.Reason != ReasonNoClosingComment {
+			t.Errorf("%s: expected %s, got %+v, %v", name, ReasonNoClosingComment, refusal, refused)
+		}
+		if refused && !strings.Contains(refusal.Why, "no closing comment") {
+			t.Errorf("%s: unexpected why %q", name, refusal.Why)
+		}
 	}
 }

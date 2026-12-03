@@ -143,3 +143,17 @@ func TestTocMarkersInFencedCodeAreNotMarkers(t *testing.T) {
 		t.Fatalf("state = %v, want missing", got)
 	}
 }
+
+func TestTwoVersionsOfADocAgreeOutsideTheirTableWhenOnlyTheTableDiffers(t *testing.T) {
+	plain := "# T\n\n## A\n\ntext\n\n## B\n"
+	withTable := ApplyToc(plain, 0)
+	if withTable == plain {
+		t.Fatal("expected the table to change the doc")
+	}
+	if WithoutToc(plain) != WithoutToc(withTable) {
+		t.Errorf("expected the same text outside the table:\n%q\n%q", WithoutToc(plain), WithoutToc(withTable))
+	}
+	if WithoutToc(plain) == WithoutToc(withTable+"more\n") {
+		t.Error("expected a changed paragraph to show")
+	}
+}

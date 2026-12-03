@@ -702,3 +702,34 @@ func isExecutableImage(content string) bool {
 	}
 	return false
 }
+
+var _ application.CommitDiffs = (*Worktrees)(nil)
+
+// CommitFiles implements application.CommitDiffs: `git diff-tree` of the commit
+// against its parent, or against nothing for a root commit.
+func (w *Worktrees) CommitFiles(ctx context.Context, rigDir, hash string) ([]string, error) {
+	out, err := w.git(ctx, rigDir, "diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", hash)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, file := range strings.Split(out, "\x00") {
+		if file != "" {
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
+// ReadFileAt implements application.CommitDiffs: `git show <rev>:<path>`. A
+// revision or a file the rig lacks is not found.
+func (w *Worktrees) ReadFileAt(ctx context.Context, rigDir, rev, file string) ([]byte, bool, error) {
+	if _, err := w.git(ctx, rigDir, "rev-parse", "--verify", "--quiet", rev+":"+file); err != nil {
+		return nil, false, nil
+	}
+	out, err := w.git(ctx, rigDir, "show", rev+":"+file)
+	if err != nil {
+		return nil, false, err
+	}
+	return []byte(out), true, nil
+}

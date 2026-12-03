@@ -202,16 +202,18 @@ func (n Next) newestCommit(ctx context.Context, c *closeOut, report *NextReport,
 	if err != nil {
 		return time.Time{}, &closeReadError{ReasonGitFailed, "the commits of " + c.branch, err}
 	}
-	var newest time.Time
+	// mw's own commit of the story's tables of contents is not the session's
+	// (mw-gq6.1358), nor is a commit of nothing but generated files (mw-gq6.1821):
+	// a closing comment written before either still stands.
+	var made []Commit
 	for _, commit := range commits {
-		// mw's own commit of the story's tables of contents is not the session's
-		// (mw-gq6.1358): a closing comment written before it still stands.
-		if isTocFixCommit(commit.Message, c.id) {
-			continue
+		if !isTocFixCommit(commit.Message, c.id) {
+			made = append(made, commit)
 		}
-		if commit.Committed.After(newest) {
-			newest = commit.Committed
-		}
+	}
+	var newest time.Time
+	if counted := n.countedCommits(ctx, c, report, made); len(counted) > 0 {
+		newest = counted[0].Committed
 	}
 	return newest, nil
 }

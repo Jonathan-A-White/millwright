@@ -370,6 +370,34 @@ func TestAFileOfTheBranchIsReadAsTheBranchHasIt(t *testing.T) {
 	}
 }
 
+func TestACommitIsReadForItsFilesAndTheFilesAsItAndItsParentHeldThem(t *testing.T) {
+	here := aRigWithAServer(t)
+	ctx := context.Background()
+	write(t, here, "docs/a.md", "one\n")
+	write(t, here, "docs/b.md", "keep\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "Two docs")
+	write(t, here, "docs/a.md", "two\n")
+	write(t, here, "docs/c.md", "new\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "One changed, one added")
+	hash := strings.TrimSpace(run(t, here, "git", "rev-parse", "HEAD"))
+
+	files, err := rig.New().CommitFiles(ctx, here, hash)
+	if err != nil || !reflect.DeepEqual(files, []string{"docs/a.md", "docs/c.md"}) {
+		t.Errorf("expected the two files the commit changed, got %v, %v", files, err)
+	}
+	if got, found, err := rig.New().ReadFileAt(ctx, here, hash, "docs/a.md"); err != nil || !found || string(got) != "two\n" {
+		t.Errorf("expected the file as the commit holds it, got %q, %v, %v", got, found, err)
+	}
+	if got, found, err := rig.New().ReadFileAt(ctx, here, hash+"^", "docs/a.md"); err != nil || !found || string(got) != "one\n" {
+		t.Errorf("expected the file as the parent held it, got %q, %v, %v", got, found, err)
+	}
+	if _, found, err := rig.New().ReadFileAt(ctx, here, hash+"^", "docs/c.md"); found || err != nil {
+		t.Errorf("expected a file the parent lacks not found without error, got %v, %v", found, err)
+	}
+}
+
 // aNodeRig is aRig with a package-lock.json pushed, and a stand-in npm that
 // records where it ran and what it was asked, and makes node_modules the way
 // npm ci would. fails makes it exit non-zero with a message instead.
