@@ -133,6 +133,10 @@ type VersionBump struct {
 	Changelog []string
 	Entry     domain.ChangelogEntry
 	Entries   []domain.ChangelogEntry
+	// NoRaise writes Entries under the version the files hold now and raises
+	// nothing: the notes of a story that joined the batch after its Version
+	// commit was made, in a commit of its own (mw-gq6.1826).
+	NoRaise bool
 }
 
 // Notes are the changelog entries a bump writes, in the order they are put at
@@ -260,7 +264,8 @@ type Landing interface {
 	// number while the story waited), the version is raised once more from what
 	// the merge holds, so each landing has a version of its own (mw-vvrix1t). The files keep every byte but the version fields. With bump.Changelog
 	// the entry is written into those files in the same commit, or, for a story
-	// that raised the version itself, in a commit of its own.
+	// that raised the version itself, in a commit of its own. With bump.NoRaise the
+	// version is left as it is and the entries go under it in a commit of their own.
 	BumpVersion(ctx context.Context, landingDir string, bump VersionBump) (Bumped, error)
 
 	// Push publishes what the landing worktree has checked out as branch on the

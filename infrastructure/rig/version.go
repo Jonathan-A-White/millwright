@@ -18,6 +18,12 @@ func (w *Worktrees) BumpVersion(ctx context.Context, landingDir string, bump app
 		return application.Bumped{}, fmt.Errorf("raising the version in %s: which files, merged from which commit and branch?", landingDir)
 	}
 
+	// A note for a story that joined the batch after its Version commit goes under
+	// the version the files hold, and raises nothing (mw-gq6.1826).
+	if bump.NoRaise {
+		return w.noteUnderCurrentVersion(ctx, landingDir, bump)
+	}
+
 	// Did the story's own commits change the version? Then the Builder raised it
 	// by hand (a story in flight from before bump=minor) and mw adds nothing to it.
 	// A file the story added, with no version before, is a rig's first landing
@@ -104,6 +110,20 @@ func (w *Worktrees) noteUnderOwnVersion(ctx context.Context, landingDir string, 
 		return application.Bumped{}, err
 	}
 	return application.Bumped{Commit: commit, Tidied: tidied}, nil
+}
+
+// noteUnderCurrentVersion is noteUnderOwnVersion for the version the first of
+// bump.Files holds in the landing worktree now.
+func (w *Worktrees) noteUnderCurrentVersion(ctx context.Context, landingDir string, bump application.VersionBump) (application.Bumped, error) {
+	first, err := os.ReadFile(filepath.Join(landingDir, filepath.FromSlash(bump.Files[0])))
+	if err != nil {
+		return application.Bumped{}, fmt.Errorf("reading the version in %s: %w", bump.Files[0], err)
+	}
+	current, err := domain.VersionOf(first)
+	if err != nil {
+		return application.Bumped{}, fmt.Errorf("%s: %w", bump.Files[0], err)
+	}
+	return w.noteUnderOwnVersion(ctx, landingDir, bump, current)
 }
 
 // commitFiles stages the files and commits them under message, returning the

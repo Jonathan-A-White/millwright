@@ -206,3 +206,30 @@ func TestAStoryWhoseHandRaisedVersionIsAboveMainsIsLeftAlone(t *testing.T) {
 		t.Errorf("expected the story's own 0.1.2 to stand, got:\n%s", text)
 	}
 }
+
+// mw-gq6.1826: a story that joined the batch after its Version commit has its
+// note written under the version the batch raised, which stays as it is.
+func TestANoteForAStoryThatJoinedAfterTheVersionCommitGoesUnderTheBatchsVersion(t *testing.T) {
+	bumped, dir := bumpedFrom(t, aStoryAndTwoPatchBumps(t), false)
+	ctx := context.Background()
+	noted, err := rig.New().BumpVersion(ctx, dir, application.VersionBump{
+		Files: []string{"package.json", "package-lock.json"}, Before: "HEAD", Branch: "HEAD", StoryID: "batch 7 of fixture", NoRaise: true,
+		Changelog: []string{"changelog.json", "CHANGELOG.md"},
+		Entries:   []domain.ChangelogEntry{{Date: "2026-12-03", Story: "mw-x.2", Kind: "Fixed", Text: "The late story's note."}},
+	})
+	if err != nil {
+		t.Fatalf("writing the note: %v", err)
+	}
+	if noted.Version != "" || noted.Commit == "" {
+		t.Fatalf("expected a commit of the note and no new version, got %+v", noted)
+	}
+	if text := run(t, dir, "git", "show", "HEAD:package.json"); !strings.Contains(text, `"version": "`+bumped.Version+`"`) {
+		t.Errorf("expected the batch's version %s to stand, got:\n%s", bumped.Version, text)
+	}
+	for _, file := range []string{"changelog.json", "CHANGELOG.md"} {
+		text := run(t, dir, "git", "show", "HEAD:"+file)
+		if !strings.Contains(text, "The late story's note.") || !strings.Contains(text, bumped.Version) {
+			t.Errorf("expected %s to hold the note under %s, got:\n%s", file, bumped.Version, text)
+		}
+	}
+}

@@ -777,6 +777,8 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 				return
 			}
 			gate = redo
+		} else if !b.noteFixerMerged(ctx, dir, rigDir, rules, report, nr) {
+			return
 		} else {
 			gate = b.runGate(ctx, dir, rigDir, report, nr)
 		}
