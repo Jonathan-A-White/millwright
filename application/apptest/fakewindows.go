@@ -43,6 +43,9 @@ type FakeWindows struct {
 	// commands is the command line of each process running below the pane of
 	// each window, by id (RunsCommand).
 	commands map[string][]string
+	// subagents is the newest subagent transcript of each window's session, by
+	// id (WritesSubagent).
+	subagents map[string]subagentWrite
 	// screens is the screen each window's pane shows, by id, where a test gave
 	// one (Shows).
 	screens map[string]string

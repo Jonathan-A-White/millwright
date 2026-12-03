@@ -2,8 +2,10 @@ package tmux
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 )
@@ -267,5 +269,61 @@ func TestCommandsBelowListsEveryProcessUnderThePaneNearestFirst(t *testing.T) {
 	}
 	if got := commandsBelow([]string{"320"}, processes); len(got) != 0 {
 		t.Errorf("a pane with nothing below it holds %q", got)
+	}
+}
+
+func TestProjectDirNameIsTheWorkingDirectoryWithEveryOtherCharacterADash(t *testing.T) {
+	got := projectDirName("/home/jwhite/.mw-worktrees/mw-g2cslw4.1")
+	if want := "-home-jwhite--mw-worktrees-mw-g2cslw4-1"; got != want {
+		t.Errorf("projectDirName = %q; want %q", got, want)
+	}
+}
+
+func TestClaudeBelowFindsTheSessionsBelowThePaneAndTheIdTheyNameIfAny(t *testing.T) {
+	processes := `    1     0 /sbin/init
+  100     1 -bash
+  200   100 claude --dangerously-skip-permissions --resume abc-123 --model x
+  300   200 /bin/sh /home/x/contrib/mw-heavy npm run lxx:pending
+  400   100 claude
+  900     1 claude --resume other
+`
+	got := claudeBelow([]string{"100"}, processes)
+	if len(got) != 2 || got[0] != (claudeProcess{pid: "200", id: "abc-123"}) || got[1] != (claudeProcess{pid: "400"}) {
+		t.Errorf("claudeBelow = %v", got)
+	}
+}
+
+func TestNewestSubagentIsTheTranscriptWrittenLastOfTheSessionsOfTheProject(t *testing.T) {
+	projects := t.TempDir()
+	cwd := "/home/x/.work/story-1"
+	write := func(session, name string, at time.Time) {
+		t.Helper()
+		dir := filepath.Join(projects, projectDirName(cwd), session, "subagents")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "agent-"+name+".jsonl")
+		if err := os.WriteFile(file, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noon := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	write("sess-a", "old", noon.Add(-time.Hour))
+	write("sess-a", "a093d33834f0c2792", noon)
+	write("sess-b", "other", noon.Add(-time.Minute))
+
+	agent, written, found := newestSubagent(projects, cwd, "")
+	if !found || agent != "a093d33834f0c2792" || !written.Equal(noon) {
+		t.Errorf("newestSubagent = %q, %v, %v", agent, written, found)
+	}
+	agent, _, found = newestSubagent(projects, cwd, "sess-b")
+	if !found || agent != "other" {
+		t.Errorf("newestSubagent of sess-b = %q, %v", agent, found)
+	}
+	if _, _, found := newestSubagent(projects, "/home/x/elsewhere", ""); found {
+		t.Errorf("a project with no sessions has a subagent")
 	}
 }

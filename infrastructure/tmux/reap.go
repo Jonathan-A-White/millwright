@@ -383,6 +383,155 @@ func commandsBelow(roots []string, processes string) []string {
 	return commands
 }
 
+// Windows also says whether a window's Claude session has a subagent at work.
+var _ application.SubagentTerminal = (*Windows)(nil)
+
+// SubagentWrite implements application.SubagentTerminal: the newest transcript
+// of a subagent of the Claude session below the window's panes, found by that
+// process's working directory (mw-gq6.1825). A window with no Claude session in
+// it has none.
+func (w *Windows) SubagentWrite(ctx context.Context, window string) (string, time.Time, bool, error) {
+	if err := windowID(window); err != nil {
+		return "", time.Time{}, false, err
+	}
+	panes, err := w.call(ctx, "list-panes", "-t", window, "-F", "#{pane_pid}")
+	if err != nil {
+		if noServer(err) {
+			return "", time.Time{}, false, nil
+		}
+		return "", time.Time{}, false, err
+	}
+	var processes bytes.Buffer
+	if err := runBounded(ctx, w.deadline, &processes, nil, psProgram, "-e", "-o", "pid=,ppid=,args="); err != nil {
+		return "", time.Time{}, false, fmt.Errorf("listing processes: %w", err)
+	}
+	projects := filepath.Join(claudeConfigDir(), "projects")
+	var (
+		agent   string
+		written time.Time
+		found   bool
+	)
+	for _, session := range claudeBelow(strings.Fields(string(panes)), processes.String()) {
+		cwd, err := os.Readlink(filepath.Join("/proc", session.pid, "cwd"))
+		if err != nil {
+			// A session that has gone, or whose directory cannot be read, shows
+			// nothing; one process is not the whole window.
+			continue
+		}
+		name, at, ok := newestSubagent(projects, cwd, session.id)
+		if ok && (!found || at.After(written)) {
+			agent, written, found = name, at, true
+		}
+	}
+	return agent, written, found, nil
+}
+
+// claudeConfigDir is Claude Code's configuration directory: CLAUDE_CONFIG_DIR,
+// else .claude in the home directory.
+func claudeConfigDir() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ".claude"
+	}
+	return filepath.Join(home, ".claude")
+}
+
+// claudeProcess is a Claude Code session found below a pane: its pid, and the
+// session id its command line names (--resume or --session-id), "" for none.
+type claudeProcess struct {
+	pid string
+	id  string
+}
+
+// claudeBelow reads a listing of processes, a line each of pid, parent pid and
+// the command line, and finds the processes named claude below the root pids.
+func claudeBelow(roots []string, processes string) []claudeProcess {
+	type process struct {
+		pid  string
+		args []string
+	}
+	children := map[string][]process{}
+	for _, line := range strings.Split(processes, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		children[fields[1]] = append(children[fields[1]], process{pid: fields[0], args: fields[2:]})
+	}
+	var found []claudeProcess
+	seen := map[string]bool{}
+	for queue := roots; len(queue) > 0; queue = queue[1:] {
+		parent := queue[0]
+		if seen[parent] {
+			continue
+		}
+		seen[parent] = true
+		for _, child := range children[parent] {
+			if filepath.Base(child.args[0]) == "claude" {
+				found = append(found, claudeProcess{pid: child.pid, id: sessionNamed(child.args[1:])})
+			}
+			queue = append(queue, child.pid)
+		}
+	}
+	return found
+}
+
+// sessionNamed is the session id a Claude Code command line names with --resume
+// (-r) or --session-id, "" when it names none.
+func sessionNamed(args []string) string {
+	for i, arg := range args {
+		switch {
+		case (arg == "--resume" || arg == "-r" || arg == "--session-id") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
+			return args[i+1]
+		case strings.HasPrefix(arg, "--resume="):
+			return strings.TrimPrefix(arg, "--resume=")
+		case strings.HasPrefix(arg, "--session-id="):
+			return strings.TrimPrefix(arg, "--session-id=")
+		}
+	}
+	return ""
+}
+
+// newestSubagent is the subagent whose transcript, subagents/agent-*.jsonl under
+// a session of the project of cwd in Claude Code's projects directory, was
+// written last, with when. A session id limits it to that session; "" looks at
+// every session of the project.
+func newestSubagent(projects, cwd, session string) (agent string, written time.Time, found bool) {
+	project := filepath.Join(projects, projectDirName(cwd))
+	pattern := filepath.Join(project, "*", "subagents", "agent-*.jsonl")
+	if session != "" && !strings.ContainsAny(session, "/*?[\\") {
+		pattern = filepath.Join(project, session, "subagents", "agent-*.jsonl")
+	}
+	transcripts, _ := filepath.Glob(pattern)
+	for _, transcript := range transcripts {
+		info, err := os.Stat(transcript)
+		if err != nil {
+			continue
+		}
+		if !found || info.ModTime().After(written) {
+			name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(transcript), "agent-"), ".jsonl")
+			agent, written, found = name, info.ModTime(), true
+		}
+	}
+	return agent, written, found
+}
+
+// projectDirName is how Claude Code names the directory of a working
+// directory's sessions: every character that is not a letter or a digit becomes
+// a dash.
+func projectDirName(cwd string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		}
+		return '-'
+	}, cwd)
+}
+
 // Close implements application.ReapTerminal: the window named by id, and what
 // runs in it. A window that is already gone is not a failure.
 func (w *Windows) Close(ctx context.Context, window string) error {

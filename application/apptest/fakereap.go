@@ -15,6 +15,9 @@ var _ application.ReapTerminal = (*FakeWindows)(nil)
 // And the terminal `mw seat take` renames a window through.
 var _ application.SeatTakeTerminal = (*FakeWindows)(nil)
 
+// And the one a window's subagents are looked for through.
+var _ application.SubagentTerminal = (*FakeWindows)(nil)
+
 // add opens a window of the given id — a numbered one when the id is empty —
 // with an idle pane. The caller holds the lock.
 func (f *FakeWindows) add(id string, window application.Window) {
@@ -189,6 +192,34 @@ func (f *FakeWindows) RunningCommands(_ context.Context, id string) ([]string, e
 		return nil, f.Err
 	}
 	return append([]string(nil), f.commands[id]...), nil
+}
+
+// WritesSubagent says that a subagent of the session in the window, named
+// agent, wrote its transcript at the time given, as a Clerk at work does.
+func (f *FakeWindows) WritesSubagent(id, agent string, written time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subagents == nil {
+		f.subagents = map[string]subagentWrite{}
+	}
+	f.subagents[id] = subagentWrite{agent: agent, written: written}
+}
+
+// subagentWrite is the newest transcript of a subagent of a window's session.
+type subagentWrite struct {
+	agent   string
+	written time.Time
+}
+
+// SubagentWrite implements application.SubagentTerminal.
+func (f *FakeWindows) SubagentWrite(_ context.Context, id string) (string, time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return "", time.Time{}, false, f.Err
+	}
+	have, found := f.subagents[id]
+	return have.agent, have.written, found, nil
 }
 
 // Vanish removes a window as if a person had closed it: it is not recorded as

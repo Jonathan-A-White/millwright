@@ -156,6 +156,18 @@ type ReapTerminal interface {
 	Close(ctx context.Context, window string) error
 }
 
+// SubagentTerminal is the optional port of a terminal that can say whether the
+// Claude session in a window has a background subagent at work, which no pane or
+// process shows while the subagent is thinking. A terminal that does not
+// implement it reports none.
+type SubagentTerminal interface {
+	// SubagentWrite reports the newest transcript of a subagent of the window's
+	// session (subagents/agent-*.jsonl beside the session's own file): the
+	// subagent's name and when the transcript was last written. found is false
+	// when the session has none. A look that cannot be made is an error.
+	SubagentWrite(ctx context.Context, window string) (agent string, written time.Time, found bool, err error)
+}
+
 // ReapLog is the port a reaper says what it did through: one line, appended to
 // the seat's reaper log. The line arrives whole and dated; the log is only
 // where it goes.
@@ -255,6 +267,15 @@ const (
 // again, and the window closed after AgentWait with the command that was cut in
 // the log. A session's own waits (`mw events wait`, `mw talk wait`) are not such
 // a command.
+//
+// Nor is one whose session has a background subagent at work with no command and
+// no pane line to show it (a Clerk thinking between two tool calls): the
+// terminal's SubagentTerminal says the newest transcript of a subagent of the
+// session and when it was written, and one written within DefaultSubagentQuiet
+// holds the window. The reaper says so once with the subagent's name, looks
+// again, and closes the window when no transcript has been written for that
+// long, or after AgentWait with the subagent that was cut in the log
+// (mw-gq6.1825).
 //
 // An `mw land`, `mw retry` or `mw sync` is never closed over (neverClosedOver):
 // a lampas land takes over half an hour, and the reaper waits while it runs and
@@ -408,6 +429,8 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 	var commandSince time.Time
 	commandWaitedOut := false
 	lastCommand := ""
+	var subagentSince time.Time
+	subagentWaitedOut := false
 	for s.now().Before(deadline) {
 		if err := s.wait(ctx, interval); err != nil {
 			return ReapReport{}, err
@@ -493,6 +516,31 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 			default:
 				commandWaitedOut = true
 				if _, err := s.say(ctx, fmt.Sprintf("gave up waiting for the running command after %s; closing over it (%s)", agentWait, command)); err != nil {
+					return ReapReport{}, err
+				}
+			}
+		}
+
+		if !subagentWaitedOut {
+			agent, live, failed := liveSubagent(ctx, s.Terminal, s.Window, s.now())
+			switch {
+			case failed:
+				// A session whose subagents cannot be looked for may have one: not
+				// closing.
+				continue
+			case !live:
+				subagentSince = time.Time{}
+			case subagentSince.IsZero():
+				subagentSince = s.now()
+				if _, err := s.say(ctx, fmt.Sprintf("waiting: subagent %s of this window's session is writing its transcript", agent)); err != nil {
+					return ReapReport{}, err
+				}
+				continue
+			case s.now().Sub(subagentSince) < agentWait:
+				continue
+			default:
+				subagentWaitedOut = true
+				if _, err := s.say(ctx, fmt.Sprintf("gave up waiting for the subagent after %s; closing over it (%s)", agentWait, agent)); err != nil {
 					return ReapReport{}, err
 				}
 			}
