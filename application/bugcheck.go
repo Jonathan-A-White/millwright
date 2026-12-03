@@ -106,6 +106,14 @@ var commandRunners = map[string]bool{
 	"go": true, "mw": true, "make": true, "vitest": true, "playwright": true,
 }
 
+// textTools are the shell tools that read a file or test its text. A criterion
+// that begins with one is another check even when it names the title's spec: it
+// reads the spec, it does not run it (mw-gq6.1828).
+var textTools = map[string]bool{
+	"sed": true, "grep": true, "awk": true, "sh": true, "bash": true,
+	"test": true, "find": true, "wc": true,
+}
+
 // envAssignment is a leading NAME=value word of a command.
 var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
@@ -130,7 +138,8 @@ var (
 // that is not a run of spec: the bug's own check, so a test its title names is the
 // symptom's and not the check (mw-gq6.841). A command is a backticked span or the
 // rest of the line, beginning with a runner such as npx, npm, go, mw or make,
-// after any NAME=value assignments. A command that runs spec under such an
+// or a shell text tool such as sed, grep or awk (which counts even when it names
+// spec), after any NAME=value assignments. A command that runs spec under such an
 // assignment is another check too: the bare run is not it (mw-gq6.845).
 func acceptanceRunsAnother(acceptance, spec string) bool {
 	for _, line := range strings.Split(acceptance, "\n") {
@@ -146,7 +155,7 @@ func acceptanceRunsAnother(acceptance, spec string) bool {
 		commands = append(commands, rest)
 		for _, command := range commands {
 			runner, assigned := commandRunner(command)
-			if commandRunners[runner] && (assigned || !strings.Contains(command, spec)) {
+			if textTools[runner] || commandRunners[runner] && (assigned || !strings.Contains(command, spec)) {
 				return true
 			}
 		}
