@@ -1715,11 +1715,18 @@ func (m Memory) roomFresh(fact RigFact) bool {
 	return !m.sinceBefore(fact, MakeRoomKeepDays)
 }
 
+// roomQuestionTerms is how many non-stop terms make-room's questions have at
+// least: a question of fewer loses the top EvalTop to newer facts as a rig grows.
+const roomQuestionTerms = 4
+
 // roomQuestion is the first question that puts fact in the top EvalTop results
 // over queried, or "". A gotcha or decision taken for its age is asked by the
 // first words of its sentence (a decision then by its subject with them); one
 // taken as a file's decision or for its landed story is asked by its slug's
-// words first, then by those.
+// words first, then by those. A question of at least roomQuestionTerms terms is
+// preferred: when none of those has so many, the sentence's next words are
+// added to it until it has, and only when that finds nothing does a shorter
+// question that does stand.
 func roomQuestion(fact RigFact, queried []RigFact, tier int) string {
 	sentence := firstWords(fact.Sentence, makeRoomQuestionWords)
 	var tries []string
@@ -1731,9 +1738,36 @@ func roomQuestion(fact RigFact, queried []RigFact, tier int) string {
 	default:
 		tries = []string{sentence}
 	}
-	for _, question := range tries {
+	finds := func(question string) bool {
 		q := EvalQuestion{Question: question}
-		if len(q.Terms()) > 0 && q.finds(queried, fact.Slug) {
+		return len(q.Terms()) > 0 && q.finds(queried, fact.Slug)
+	}
+	var short []string
+	for _, question := range tries {
+		if len((EvalQuestion{Question: question}).Terms()) < roomQuestionTerms {
+			short = append(short, question)
+		} else if finds(question) {
+			return question
+		}
+	}
+	words := strings.Fields(fact.Sentence)
+	prefixes := []string{""}
+	if fact.Kind == FactDecision || tier >= roomFileDecision {
+		prefixes = append(prefixes, fact.Subject+" ")
+	}
+	for _, prefix := range prefixes {
+		for n := makeRoomQuestionWords + 1; n <= len(words); n++ {
+			question := prefix + strings.Join(words[:n], " ")
+			if len((EvalQuestion{Question: question}).Terms()) >= roomQuestionTerms {
+				if finds(question) {
+					return question
+				}
+				break
+			}
+		}
+	}
+	for _, question := range short {
+		if finds(question) {
 			return question
 		}
 	}
