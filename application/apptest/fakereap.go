@@ -154,6 +154,43 @@ func (f *FakeWindows) NextRunning(_ context.Context, id string) (string, bool, e
 	return story, running, nil
 }
 
+// RunsCommand says that a process with this command line runs below the pane of
+// the window, as a shell command of the session does: `mw land lampas --only X`,
+// or the `mw events wait` of a session that is waiting for mail.
+func (f *FakeWindows) RunsCommand(id, command string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.commands == nil {
+		f.commands = map[string][]string{}
+	}
+	f.commands[id] = append(f.commands[id], command)
+}
+
+// EndsCommand says that the process with this command line, which RunsCommand
+// put below the pane of the window, has ended.
+func (f *FakeWindows) EndsCommand(id, command string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var kept []string
+	for _, have := range f.commands[id] {
+		if have != command {
+			kept = append(kept, have)
+		}
+	}
+	f.commands[id] = kept
+}
+
+// RunningCommands implements application.ReapTerminal: the command lines
+// RunsCommand put below the pane of the window.
+func (f *FakeWindows) RunningCommands(_ context.Context, id string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	return append([]string(nil), f.commands[id]...), nil
+}
+
 // Vanish removes a window as if a person had closed it: it is not recorded as
 // closed by anyone the test is watching.
 func (f *FakeWindows) Vanish(id string) {

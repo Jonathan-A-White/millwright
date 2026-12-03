@@ -40,6 +40,9 @@ type FakeWindows struct {
 	// nexts is the story of the `mw next` running in each window, by id
 	// (RunsNext).
 	nexts map[string]string
+	// commands is the command line of each process running below the pane of
+	// each window, by id (RunsCommand).
+	commands map[string][]string
 	// screens is the screen each window's pane shows, by id, where a test gave
 	// one (Shows).
 	screens map[string]string

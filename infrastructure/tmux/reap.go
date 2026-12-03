@@ -330,6 +330,59 @@ func nextBelow(roots []string, processes string) (story string, running bool) {
 	return "", false
 }
 
+// RunningCommands implements application.ReapTerminal: the command line of each
+// process below the pids of the window's panes, found in one listing of every
+// process.
+func (w *Windows) RunningCommands(ctx context.Context, window string) ([]string, error) {
+	if err := windowID(window); err != nil {
+		return nil, err
+	}
+	panes, err := w.call(ctx, "list-panes", "-t", window, "-F", "#{pane_pid}")
+	if err != nil {
+		if noServer(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var processes bytes.Buffer
+	if err := runBounded(ctx, w.deadline, &processes, nil, psProgram, "-e", "-o", "pid=,ppid=,args="); err != nil {
+		return nil, fmt.Errorf("listing processes: %w", err)
+	}
+	return commandsBelow(strings.Fields(string(panes)), processes.String()), nil
+}
+
+// commandsBelow reads a listing of processes, a line each of pid, parent pid and
+// the command line, and gives the command line of each process below the root
+// pids, the roots themselves left out, nearest first.
+func commandsBelow(roots []string, processes string) []string {
+	type process struct {
+		pid     string
+		command string
+	}
+	children := map[string][]process{}
+	for _, line := range strings.Split(processes, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		children[fields[1]] = append(children[fields[1]], process{pid: fields[0], command: strings.Join(fields[2:], " ")})
+	}
+	var commands []string
+	seen := map[string]bool{}
+	for queue := roots; len(queue) > 0; queue = queue[1:] {
+		parent := queue[0]
+		if seen[parent] {
+			continue
+		}
+		seen[parent] = true
+		for _, child := range children[parent] {
+			commands = append(commands, child.command)
+			queue = append(queue, child.pid)
+		}
+	}
+	return commands
+}
+
 // Close implements application.ReapTerminal: the window named by id, and what
 // runs in it. A window that is already gone is not a failure.
 func (w *Windows) Close(ctx context.Context, window string) error {

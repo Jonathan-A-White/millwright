@@ -143,6 +143,14 @@ type ReapTerminal interface {
 	// look that cannot be made is an error.
 	NextRunning(ctx context.Context, window string) (story string, running bool, err error)
 
+	// RunningCommands reports the command line of every process below the pids
+	// of the window's panes, one string each, the processes' own arguments
+	// joined by spaces: the shell commands a session has started, the session's
+	// helpers and the session itself among them. A look that cannot be made is
+	// an error. What counts as a command that holds the window is the use
+	// case's to say (RunningCommand).
+	RunningCommands(ctx context.Context, window string) ([]string, error)
+
 	// Close closes the window and what runs in it. Closing a window that is
 	// already gone is not a failure.
 	Close(ctx context.Context, window string) error
@@ -238,6 +246,15 @@ const (
 // the pane reads idle, but closing it kills the agent's work half done
 // (mw-gq6.833). The same rule holds: said once, looked at again, and the window
 // closed after AgentWait with the line that was cut in the log.
+//
+// Nor is one with a shell command of the session still running below its pane
+// (RunningCommand: an `mw land`, `mw sync`, `mw grist ...`, a build): the pane
+// reads idle once the session has ended its turn on a command it ran in the
+// background, and closing the window kills the command half done
+// (mw-gq6.1822). The same rule holds: said once with the command, looked at
+// again, and the window closed after AgentWait with the command that was cut in
+// the log. A session's own waits (`mw events wait`, `mw talk wait`) are not such
+// a command.
 //
 // It gives up after Limit, closing nothing. Arming, closing and giving up each
 // append one dated line to the seat's reaper log.
@@ -383,6 +400,8 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 	}
 	var agentsSince time.Time
 	agentsWaitedOut := false
+	var commandSince time.Time
+	commandWaitedOut := false
 	for s.now().Before(deadline) {
 		if err := s.wait(ctx, interval); err != nil {
 			return ReapReport{}, err
@@ -436,6 +455,32 @@ func (s SeatReap) Run(ctx context.Context) (ReapReport, error) {
 			default:
 				agentsWaitedOut = true
 				if _, err := s.say(ctx, fmt.Sprintf("gave up waiting for the background agent after %s; closing over it (%s)", agentWait, agents)); err != nil {
+					return ReapReport{}, err
+				}
+			}
+		}
+
+		if !commandWaitedOut {
+			commands, err := s.Terminal.RunningCommands(ctx, s.Window)
+			if err != nil {
+				// Processes that cannot be listed may hold a command: not closing.
+				continue
+			}
+			command, running := RunningCommand(commands, false)
+			switch {
+			case !running:
+				commandSince = time.Time{}
+			case commandSince.IsZero():
+				commandSince = s.now()
+				if _, err := s.say(ctx, fmt.Sprintf("waiting: %s runs in this window", command)); err != nil {
+					return ReapReport{}, err
+				}
+				continue
+			case s.now().Sub(commandSince) < agentWait:
+				continue
+			default:
+				commandWaitedOut = true
+				if _, err := s.say(ctx, fmt.Sprintf("gave up waiting for the running command after %s; closing over it (%s)", agentWait, command)); err != nil {
 					return ReapReport{}, err
 				}
 			}
@@ -613,6 +658,9 @@ func (s SeatReap) Finished(ctx context.Context, window ReapWindow) (handoff time
 		return time.Time{}, false
 	}
 	if _, held := holdsBackgroundAgents(ctx, s.Terminal, window.ID, handoff, s.now()); held {
+		return time.Time{}, false
+	}
+	if _, held := holdsRunningCommand(ctx, s.Terminal, window.ID, handoff, s.now()); held {
 		return time.Time{}, false
 	}
 	return handoff, true

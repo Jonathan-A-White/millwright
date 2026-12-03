@@ -245,3 +245,27 @@ func TestScreenNotLoggedInWantsTheStatusLineNotAQuotation(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsBelowListsEveryProcessUnderThePaneNearestFirst(t *testing.T) {
+	processes := `    1     0 /sbin/init
+  100     1 -bash
+  200   100 claude --resume
+  300   200 /bin/bash -c eval 'mw land lampas --only mw-u2w5klk.494'
+  310   300 /home/jwhite/millwright/bin/mw land lampas --only mw-u2w5klk.494
+  320   310 go test ./...
+  900     1 /home/jwhite/millwright/bin/mw land other
+`
+	got := commandsBelow([]string{"100"}, processes)
+	want := []string{
+		"claude --resume",
+		"/bin/bash -c eval 'mw land lampas --only mw-u2w5klk.494'",
+		"/home/jwhite/millwright/bin/mw land lampas --only mw-u2w5klk.494",
+		"go test ./...",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("commandsBelow = %q; want %q", got, want)
+	}
+	if got := commandsBelow([]string{"320"}, processes); len(got) != 0 {
+		t.Errorf("a pane with nothing below it holds %q", got)
+	}
+}
