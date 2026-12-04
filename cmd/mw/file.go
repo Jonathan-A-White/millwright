@@ -28,6 +28,7 @@ func newFileCmd() *cobra.Command {
 	var because string
 	var guestAsk string
 	var check bool
+	var parent string
 
 	cmd := &cobra.Command{
 		Use:   "file <plan.json>",
@@ -71,6 +72,12 @@ func newFileCmd() *cobra.Command {
 			"belongs on a VERIFY AFTER LANDING line of the description (mw-gq6.1567). Never a refusal.\n\n" +
 			"A criterion that runs 'vitest run' on a .feature file is warned of too, naming the steps file\n" +
 			"(features/steps/<x>.steps.tsx) to run instead, since vitest runs 0 tests on a .feature file (mw-gq6.1775).\n\n" +
+			"--parent <epic-id> files the plan's stories, held, under an epic that exists already (a design\n" +
+			"story's build stories, say): no epic is made, the plan's epic block gives only the default path,\n" +
+			"and each story carries that whole path on its own metadata. A story's \"needs\" may then also name a\n" +
+			"bead outside the plan; one that does not exist is refused, naming it. What the rig requires of an\n" +
+			"epic (epic_sections, epic_last_story_labels) is not asked, and --waive does not apply. The stories are\n" +
+			"released one by one (mw release <story-id>), never by the epic, which holds other stories.\n\n" +
 			"--check runs every one of these checks and files nothing: it prints every refusal across\n" +
 			"every story of the plan at once, exits non-zero if there is any, and otherwise prints\n" +
 			"the priority each story would be filed at (P0 to P4) and 'ok: <n> stories would be filed'.\n" +
@@ -118,6 +125,7 @@ func newFileCmd() *cobra.Command {
 				GristApps: gristApps,
 				Waive:     application.EpicWaiver{Names: waive, Because: because},
 				GuestAsk:  guestAsk,
+				Parent:    parent,
 				Contacts:  contactBook(),
 				Out:       cmd.OutOrStdout(),
 				Err:       cmd.ErrOrStderr(),
@@ -139,6 +147,8 @@ func newFileCmd() *cobra.Command {
 		"the Governor's own words for waiving it, written on the epic")
 	cmd.Flags().StringVar(&guestAsk, "guest-ask", "",
 		"the owner's own words asking for work in a guest rig, written on the epic; needed to file a plan in one")
+	cmd.Flags().StringVar(&parent, "parent", "",
+		"file the stories under this existing epic instead of making one: held, each carrying the plan's default path")
 	cmd.Flags().BoolVar(&check, "check", false,
 		"run every check filing runs, print every refusal across the plan, and file nothing")
 	return cmd

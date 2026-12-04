@@ -56,6 +56,13 @@ type File struct {
 	// (TextNumbers). Nil files every description as written.
 	Contacts ContactBook
 
+	// Parent, when it is set, is an epic that exists already: the plan's stories are
+	// filed held under it, no epic is made, and the plan's epic block gives only the
+	// default path. Each story carries that whole path on its own metadata, a wait
+	// may name a bead outside the plan that exists, and what the rig requires of an
+	// epic is not asked of the plan (mw-gq6.1831).
+	Parent string
+
 	// Out is where the tree is printed. A nil Out prints nothing.
 	Out io.Writer
 
@@ -93,7 +100,11 @@ type FiledPlan struct {
 	EpicID   string
 	Title    string
 	Defaults domain.Path
-	Stories  []FiledStory
+	// Under says the plan was filed under an epic that existed (File.Parent): a
+	// release of the epic would release stories that are not this plan's, so the
+	// report names each story to release instead.
+	Under   bool
+	Stories []FiledStory
 	// Epics are the epics filed directly under this one, which a plan read back
 	// from the tracker may have and a plan just filed never does. They are not
 	// stories: nothing here releases them, and the tree names them as epics.
@@ -241,7 +252,8 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 		return FiledPlan{}, fmt.Errorf("filing a plan: there is no work tracker to file it in")
 	}
 	plan = f.withUsableHosts(ctx, plan)
-	reasons, guests, rules, err := f.refusals(ctx, plan)
+	plan, parent := f.readParent(ctx, plan)
+	reasons, guests, rules, err := f.refusals(ctx, plan, parent)
 	if len(reasons) > 0 {
 		return FiledPlan{}, &domain.PlanRefused{Reasons: reasons}
 	}
@@ -257,19 +269,24 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 	// stories are never among it. Failing to read it refuses nothing.
 	work, workErr := f.Tracker.WorkInHand(ctx)
 
-	epicPriority, epicMostUrgent := newPriority(plan.Epic.Priority)
-	epicID, err := f.Tracker.CreateEpic(ctx, NewEpic{
-		Title:           plan.Epic.Title,
-		Description:     plan.Epic.Description,
-		SuccessCriteria: plan.Epic.Success,
-		Priority:        epicPriority,
-		MostUrgent:      epicMostUrgent,
-		Defaults:        plan.Epic.Defaults,
-	})
-	if err != nil {
-		return FiledPlan{}, fmt.Errorf("filing the epic %q: %w", plan.Epic.Title, err)
+	epicID, title := f.Parent, parent.Title
+	if f.Parent == "" {
+		epicPriority, epicMostUrgent := newPriority(plan.Epic.Priority)
+		var err error
+		epicID, err = f.Tracker.CreateEpic(ctx, NewEpic{
+			Title:           plan.Epic.Title,
+			Description:     plan.Epic.Description,
+			SuccessCriteria: plan.Epic.Success,
+			Priority:        epicPriority,
+			MostUrgent:      epicMostUrgent,
+			Defaults:        plan.Epic.Defaults,
+		})
+		if err != nil {
+			return FiledPlan{}, fmt.Errorf("filing the epic %q: %w", plan.Epic.Title, err)
+		}
+		title = plan.Epic.Title
 	}
-	filed := FiledPlan{EpicID: epicID, Title: plan.Epic.Title, Defaults: plan.Epic.Defaults}
+	filed := FiledPlan{EpicID: epicID, Title: title, Defaults: plan.Epic.Defaults, Under: f.Parent != ""}
 
 	// The stories go in the order nothing comes before what it waits on, so
 	// that a story can name what it waits on by the id it already has.
@@ -284,6 +301,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 		for _, need := range story.Needs {
 			needs = append(needs, ids[need])
 		}
+		needs = append(needs, parent.Outside[story.Key]...)
 
 		description := story.Description
 		if hasLabel(story.Labels, LabelHitlTodo) {
@@ -298,12 +316,15 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 			Priority:        priority,
 			MostUrgent:      mostUrgent,
 			EstimateMinutes: story.Estimate,
-			Overrides:       story.PathOverrides(),
+			Overrides:       f.pathOverrides(story, path),
 			Labels:          story.Labels,
 		})
 		if err != nil {
-			return filed, fmt.Errorf("filing story %s under %s (the epic and %d of its stories are filed and held): %w",
-				story.Key, epicID, len(filed.Stories), err)
+			filedSoFar := fmt.Sprintf("the epic and %d of its stories are filed and held", len(filed.Stories))
+			if f.Parent != "" {
+				filedSoFar = fmt.Sprintf("%d of its stories are filed and held", len(filed.Stories))
+			}
+			return filed, fmt.Errorf("filing story %s under %s (%s): %w", story.Key, epicID, filedSoFar, err)
 		}
 		// The waits are written after the create, one dependency at a time and
 		// tried again on a passing fault, as a create with --deps runs the cycle
@@ -433,7 +454,8 @@ func (f File) Check(ctx context.Context, plan domain.Plan) error {
 	if f.Tracker == nil {
 		return fmt.Errorf("checking a plan: there is no work tracker to check it against")
 	}
-	reasons, _, _, err := f.refusals(ctx, plan)
+	plan, parent := f.readParent(ctx, plan)
+	reasons, _, _, err := f.refusals(ctx, plan, parent)
 	if len(reasons) > 0 {
 		return &domain.PlanRefused{Reasons: reasons}
 	}
@@ -534,7 +556,7 @@ func (f File) warnNotRunnable(ctx context.Context, plan domain.Plan, label func(
 // passes is a plan Run does not refuse. It also returns the guest rigs and the
 // rig's requirements Run goes on to record. The error is a reading that failed;
 // the checks that did not need it have still been made.
-func (f File) refusals(ctx context.Context, plan domain.Plan) ([]string, []guestRig, domain.EpicRequirements, error) {
+func (f File) refusals(ctx context.Context, plan domain.Plan, parent parentRead) ([]string, []guestRig, domain.EpicRequirements, error) {
 	var reasons []string
 	var readErr error
 	note := func(err error) {
@@ -548,7 +570,14 @@ func (f File) refusals(ctx context.Context, plan domain.Plan) ([]string, []guest
 		}
 	}
 
-	note(plan.Validate())
+	if f.Parent != "" {
+		note(plan.ValidateUnderParent())
+		reasons = append(reasons, parent.Reasons...)
+		note(parent.Err)
+		note(f.underParentRefusals())
+	} else {
+		note(plan.Validate())
+	}
 	reasons = append(reasons, f.validateFormulasOf(ctx, plan, &readErr)...)
 	reasons = append(reasons, f.validateFiles(plan.Stories, plan.Epic.Defaults)...)
 	reasons = append(reasons, f.validateBranches(plan.Stories, plan.Epic.Defaults)...)
@@ -558,8 +587,12 @@ func (f File) refusals(ctx context.Context, plan domain.Plan) ([]string, []guest
 	guests, err := f.guestRigsOf(ctx, plan)
 	note(err)
 	note(f.checkGuests(guests))
-	rules, err := f.requirementsOf(ctx, plan)
-	note(err)
+	var rules domain.EpicRequirements
+	if f.Parent == "" {
+		var err error
+		rules, err = f.requirementsOf(ctx, plan)
+		note(err)
+	}
 	return reasons, guests, rules, readErr
 }
 
@@ -989,6 +1022,15 @@ func (p FiledPlan) Unblocked() []string {
 // holdings is what a person is told about a plan nobody released: that none of
 // it can be dispatched, and how to release it without filing it twice.
 func (p FiledPlan) holdings() string {
+	if p.Under {
+		var release strings.Builder
+		for _, story := range p.Stories {
+			fmt.Fprintf(&release, "  mw release %s\n", story.ID)
+		}
+		return fmt.Sprintf("\nAll %d stories are held under %s: nothing here can be dispatched.\n"+
+			"Filing this plan again would file a second copy of it, so when it is approved, release each of these (not the epic, which holds other stories):\n%s",
+			len(p.Stories), p.EpicID, release.String())
+	}
 	return fmt.Sprintf("\nAll %d stories of %s are held: nothing here can be dispatched.\n"+
 		"Filing this plan again would file a second copy of it, so when it is approved, release this one:\n"+
 		"  mw release %s\n", len(p.Stories), p.EpicID, p.EpicID)

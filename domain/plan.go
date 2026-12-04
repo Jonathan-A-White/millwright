@@ -217,17 +217,26 @@ func FitTitle(title string) string { return FitTitleToSteps(title, "", nil) }
 // story of the FactoryRig whose acceptance has no Expect line ParseExpect reads, a
 // story waiting on a key no story in the plan has, and stories waiting on each
 // other. It comes back as a *PlanRefused, or nil when the plan is filable.
-func (p Plan) Validate() error {
+func (p Plan) Validate() error { return p.validate(false) }
+
+// ValidateUnderParent is Validate for a plan filed under an epic that exists
+// already (mw file --parent): the plan's epic block gives only the default path,
+// so its title and priority are not asked for (mw-gq6.1831).
+func (p Plan) ValidateUnderParent() error { return p.validate(true) }
+
+func (p Plan) validate(underParent bool) error {
 	var reasons []string
 
-	if strings.TrimSpace(p.Epic.Title) == "" {
-		reasons = append(reasons, "the epic has no title")
-	}
-	if n := len(p.Epic.Title); n > MaxTitleLength {
-		reasons = append(reasons, fmt.Sprintf("the epic has a title %d bytes long, and the tracker takes at most %d", n, MaxTitleLength))
-	}
-	if why := priorityRefusal("the epic", p.Epic.Priority); why != "" {
-		reasons = append(reasons, why)
+	if !underParent {
+		if strings.TrimSpace(p.Epic.Title) == "" {
+			reasons = append(reasons, "the epic has no title")
+		}
+		if n := len(p.Epic.Title); n > MaxTitleLength {
+			reasons = append(reasons, fmt.Sprintf("the epic has a title %d bytes long, and the tracker takes at most %d", n, MaxTitleLength))
+		}
+		if why := priorityRefusal("the epic", p.Epic.Priority); why != "" {
+			reasons = append(reasons, why)
+		}
 	}
 	if len(p.Stories) == 0 {
 		reasons = append(reasons, "the plan has no stories")
