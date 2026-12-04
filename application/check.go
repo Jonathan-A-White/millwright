@@ -370,7 +370,10 @@ func (k Check) Run(ctx context.Context, storyID string) (CheckReport, error) {
 	report, err := k.check(ctx, storyID)
 	// A check that could not be made has nothing to report, and the error says
 	// why; only a branch that was actually read has a verdict to print.
-	if k.Out != nil && report.Branch != "" {
+	// A report with no refusal and no wait reads as a pass, so one the checking
+	// stopped on (a process of its own that kept no verdict, mw-oycjczl) is not
+	// printed: it would say 'mw next would land it' of what was never checked.
+	if k.Out != nil && report.Branch != "" && (err == nil || !report.Passed()) {
 		fmt.Fprint(k.Out, report.String())
 	} else if err != nil {
 		// Nothing was printed, so the log would end with no verdict at all.
