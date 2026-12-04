@@ -213,3 +213,28 @@ func TestUnmetCriterionPhrasesEachSayWhereTheyWereSeen(t *testing.T) {
 		}
 	}
 }
+
+// A quoted span wrapped across a line break is masked whole, so the test case a
+// comment quotes is not read as a criterion said unmet (mw-gq6.1842).
+func TestSaysUnmetMasksAQuotedSpanWrappedAcrossALine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		comment string
+		refused bool
+	}{
+		"wrapped quote":                  {"AC 3 holds; its test case 'AC 3 NOT met:queued; AC 4\nNOT met' passes after.", false},
+		"wrapped quote, marker split":    {"AC 3 holds; its test case 'AC 3 NOT met:queued; AC 4 NOT\nmet' passes after.", false},
+		"the quote on one line":          {"AC 3 holds; its test case 'AC 3 NOT met:queued; AC 4 NOT met' passes after.", false},
+		"unquoted on its own line":       {"AC 3 holds; its case 'AC 4 NOT met:queued; AC 4\nNOT met' passes.\nAC 4 NOT met", true},
+		"apostrophe before a blank line": {"It was 'odd.\n\nAC 2 NOT met\n\nthe end' of it.", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := application.UnmetCriteria(tc.comment)
+			if tc.refused && len(got) != 1 {
+				t.Fatalf("expected one refusal, got %q", got)
+			}
+			if !tc.refused && len(got) != 0 {
+				t.Fatalf("expected the comment to land, got %q", got)
+			}
+		})
+	}
+}

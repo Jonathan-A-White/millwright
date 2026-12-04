@@ -58,8 +58,11 @@ func (a ACNotMet) Subject() string { return MailLanded + ", AC " + a.Words() + "
 func ReadACNotMet(text string) ACNotMet {
 	var found ACNotMet
 	seen := map[int]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		masked := maskQuoted(line)
+	// The whole comment is masked first, line breaks kept, so a quoted span
+	// wrapped across lines is masked on each of them (mw-gq6.1842).
+	maskedLines := strings.Split(maskQuoted(text), "\n")
+	for i, line := range strings.Split(text, "\n") {
+		masked := maskedLines[i]
 		said := false
 		for _, at := range acNotMetLine.FindAllStringSubmatchIndex(masked, -1) {
 			// 'NOT met:queued' is a label, a colon straight before a word, not
