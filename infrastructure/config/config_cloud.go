@@ -28,8 +28,10 @@ const (
 	DefaultCloudHourlyUSD     = 0.132
 	DefaultCloudBoxCap        = 2
 	// DefaultCloudUpMinutes is how long a make may run before it reads the
-	// instance back: a snapshot restore took about 50 minutes (mw-gq6.465).
-	DefaultCloudUpMinutes = 60
+	// instance back: twice the slowest restore of the 350 GiB snapshot seen,
+	// 60 minutes (mw-gq6.1191), the application's DefaultCloudUp. Raise it with
+	// application.SlowestCloudRestoreSeen.
+	DefaultCloudUpMinutes = 120
 	// DefaultCloudSlowMakeMinutes is how long a make may run before it is a
 	// cloud event and a DAMPERS line (mw-gq6.1113).
 	DefaultCloudSlowMakeMinutes = 75

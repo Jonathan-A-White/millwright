@@ -186,7 +186,7 @@ monthly_cap_usd = 75        # the most the boxes may cost in a UTC month
 idle_minutes    = 30        # a box with no story this long is destroyed
 hourly_usd      = 0.132     # what one box costs an hour
 box_cap         = 2         # sessions a box runs at once; a change reaches the boxes up (see "A changed box_cap")
-up_minutes      = 60        # how long a make may run before it reads the box back from Vultr
+up_minutes      = 120       # how long a make may run before it reads the box back from Vultr
 slow_make_minutes = 75      # how long a make may run, unfinished, before it is a cloud event and a DAMPERS line
 no_dispatch_minutes = 30    # how long after its make a box may go with no dispatch before it is destroyed
 prefix          = "cloud"   # a box is named the prefix and a number: cloud1, cloud2 (lower-case letters and hyphens)
@@ -228,7 +228,7 @@ Each check:
    `up_minutes` (the code's default is 120, twice the slowest restore seen: a restore of
    our image took about 50 minutes on 2026-10-15, so 20 killed every make, and of the
    350 GiB image more than 60 on five of nine makes on 2026-11-12/13, mw-gq6.1191;
-   the config's own default is still 60, so set `up_minutes = 120` in `[cloud]`). That process runs the wrapper
+   the config's own default is 120 too). That process runs the wrapper
    and writes the end into the book and a `cloud` event, under the cloud lock only
    while it writes. A box being made is never destroyed as idle, and a check that
    finds one begun `up_minutes` and 15 minutes ago, with the process gone (a

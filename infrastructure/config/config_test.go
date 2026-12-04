@@ -2388,6 +2388,25 @@ func TestCloudSlowMakeMinutesDefaultsToSeventyFive(t *testing.T) {
 	}
 }
 
+// The config's default for up_minutes fills the make's deadline whenever [cloud]
+// does not name it, so it must outlast the slowest restore of the 350 GiB
+// snapshot seen (mw-gq6.1847); it is the same two restores the code's own
+// DefaultCloudUp is.
+func TestTheCloudDefaultUpMinutesIsLongerThanTheSlowestRestoreSeen(t *testing.T) {
+	deadline := time.Duration(config.DefaultCloudUpMinutes) * time.Minute
+	if deadline <= application.SlowestCloudRestoreSeen {
+		t.Errorf("DefaultCloudUpMinutes is %d minutes, not past the slowest restore seen, %s", config.DefaultCloudUpMinutes, application.SlowestCloudRestoreSeen)
+	}
+	if deadline != application.DefaultCloudUp {
+		t.Errorf("DefaultCloudUpMinutes is %d minutes, but the code's DefaultCloudUp is %s", config.DefaultCloudUpMinutes, application.DefaultCloudUp)
+	}
+	writeConfig(t, "[cloud]\ncommand = \"/x/vultr-boost\"\n")
+	got, ok, err := config.Cloud()
+	if err != nil || !ok || got.UpMinutes != config.DefaultCloudUpMinutes {
+		t.Errorf("expected a config with no up_minutes to read %d, got %+v, %v, %v", config.DefaultCloudUpMinutes, got, ok, err)
+	}
+}
+
 func TestCloudReadsTheTableWithItsDefaultsAndRefusesABadOne(t *testing.T) {
 	writeConfig(t, "host = \"desktop\"\n\n[rigs]\nmillwright = \"/home/m/millwright\"\n\n[cloud]\nsnapshot = \"snap-1\"  # made by contrib/vultr-boost snapshot\nmonthly_cap_usd = 40.5\n\n[cloud.caps]\ndesktop = 2\nlaptop = 1\n")
 	cloud, ok, err := config.Cloud()
@@ -2395,7 +2414,7 @@ func TestCloudReadsTheTableWithItsDefaultsAndRefusesABadOne(t *testing.T) {
 		t.Fatalf("reading [cloud]: %v, %v", ok, err)
 	}
 	if cloud.Provider != "vultr" || cloud.MaxBoxes != 2 || cloud.MonthlyCapUSD != 40.5 || cloud.IdleMinutes != 30 ||
-		cloud.HourlyUSD != config.DefaultCloudHourlyUSD || cloud.BoxCap != 2 || cloud.UpMinutes != 60 || cloud.SlowMakeMinutes != 75 || cloud.NoDispatchMinutes != 30 || cloud.Snapshot != "snap-1" ||
+		cloud.HourlyUSD != config.DefaultCloudHourlyUSD || cloud.BoxCap != 2 || cloud.UpMinutes != 120 || cloud.SlowMakeMinutes != 75 || cloud.NoDispatchMinutes != 30 || cloud.Snapshot != "snap-1" ||
 		cloud.Command != "/home/m/millwright/contrib/vultr-boost" || cloud.HostCaps["desktop"] != 2 || cloud.HostCaps["laptop"] != 1 {
 		t.Errorf("expected the defaults beside what the table says, got %+v", cloud)
 	}
