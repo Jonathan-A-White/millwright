@@ -835,6 +835,10 @@ type closeOut struct {
 	// slot for waits (Next.SlotYield), so that the slot is taken alone again with the
 	// lock given back (gateslotlock.go); nil otherwise.
 	gateHold *slotYieldingLock
+	// slotKeptAlone says the close-out took its merge slot back alone after the
+	// first wait it gave the slot up for, and keeps it through its later waits
+	// (yieldForAWait, mw-gq6.1603).
+	slotKeptAlone bool
 	// slot is the rig's merge slot as the merge yields it (mergeYielding); nil before.
 	slot     *batchSlot
 	detail   StoryDetail

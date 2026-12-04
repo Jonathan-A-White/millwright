@@ -27,18 +27,35 @@ import (
 // not sharing it, a check of another rig, cannot be waiting on the batch's slot and
 // does not take the lock from it (mw-gq6.1457).
 
-// slotAndLockTries is how many times a close-out that gives its merge slot up for
-// a wait for the gate lock gives the lock back to take the slot alone again, and
-// waits for the lock once more with the slot given up, before it keeps the slot.
-const slotAndLockTries = 3
+// A close-out gives its slot up for the first of its own waits only (mw-gq6.1603):
+// the checks let in during that wait are waited for when the slot is taken alone
+// again, and from then on the slot is kept alone through every later wait of the
+// close-out (for the gate lock again, for a calm host), so a check that comes in a
+// later wait waits for the tests and does not go ahead of them. The lock is then
+// waited for with the slot kept, as no check can wait for the lock beside it.
+
+// yieldForAWait gives the rig's merge slot up for a wait of the close-out's own
+// (Next.SlotYield), when this is its first such wait, and returns the function
+// that takes the slot back alone; nil when the close-out yields no slot or has
+// yielded it once already and keeps it (mw-gq6.1603). The batch's fixer, whose
+// wait is no wait of a gate's, gives its slot up apart from this (batchslot.go).
+func (n Next) yieldForAWait(ctx context.Context, c *closeOut) (resume func()) {
+	if n.SlotYield == nil || c.slotKeptAlone {
+		return nil
+	}
+	back := n.SlotYield(ctx)
+	return func() {
+		back()
+		c.slotKeptAlone = true
+	}
+}
 
 // takeGateLockUnderTheSlot is the host's gate lock taken by a close-out that may
-// yield its merge slot for the wait (Next.SlotYield), in the lock order above: the
+// yield its merge slot for the wait (yieldForAWait), in the lock order above: the
 // slot is given up for the wait for the lock and, when the lock comes, the lock is
-// given back, the slot taken alone again and the lock asked for once more, up to
-// slotAndLockTries times; after that the lock is waited for with the slot kept, as
-// no check can then wait for the lock beside it. The turn's wait is the sum of the
-// asks'.
+// given back if somebody needs it, the slot taken alone again and the lock asked
+// for once more, now with the slot kept, as no check can then wait for the lock
+// beside it. The turn's wait is the sum of the asks'.
 func (n Next) takeGateLockUnderTheSlot(ctx context.Context, c *closeOut, report *NextReport, what string) (GateTurn, error) {
 	_, saysItsOwn := n.GateLock.(checkGateLock)
 	var turn GateTurn
@@ -47,7 +64,6 @@ func (n Next) takeGateLockUnderTheSlot(ctx context.Context, c *closeOut, report 
 	var waitedFor string
 	for try := 0; ; try++ {
 		var resume func()
-		yielding := n.SlotYield != nil && try < slotAndLockTries
 		turn, err = n.GateLock.Take(ctx, c.id, func(by string) {
 			// A check's lock says its own wait, naming more (Check.heldLine).
 			if !saysItsOwn && try == 0 {
@@ -56,8 +72,8 @@ func (n Next) takeGateLockUnderTheSlot(ctx context.Context, c *closeOut, report 
 			// The close-out says it is waiting, so that mw status and the quiet
 			// alarm do not take the story for quiet while it queues.
 			n.markCloseOut(ctx, c.id, c.began, true)
-			if yielding && resume == nil {
-				resume = n.SlotYield(ctx)
+			if resume == nil {
+				resume = n.yieldForAWait(ctx, c)
 			}
 		})
 		waited += turn.Waited

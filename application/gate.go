@@ -199,10 +199,11 @@ func (n Next) calmWait(ctx context.Context, report *NextReport, c *closeOut, wha
 	// The close-out says it is waiting, and says it is running again once it stops.
 	n.markCloseOut(ctx, c.id, c.began, true)
 	defer n.markCloseOut(ctx, c.id, c.began, false)
-	if n.SlotYield != nil {
+	if resume := n.yieldForAWait(ctx, c); resume != nil {
 		// The slot is taken alone again with the gate lock given back first, when the
-		// close-out holds it (resumeSlot, mw-gq6.1316).
-		defer n.resumeSlot(ctx, c, report, n.SlotYield(ctx))
+		// close-out holds it (resumeSlot, mw-gq6.1316), and is kept alone after: a
+		// later wait gives it up no more (mw-gq6.1603).
+		defer n.resumeSlot(ctx, c, report, resume)
 	}
 	since := n.now()
 	waited, said := spent, spent
