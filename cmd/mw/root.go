@@ -79,6 +79,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newPauseCmd())
 	root.AddCommand(newResumeCmd())
 	root.AddCommand(newRetryCmd())
+	root.AddCommand(newCloseFixedCmd())
 	root.AddCommand(newSeatCmd())
 	root.AddCommand(newSecretsCmd())
 	root.AddCommand(newShowCmd())

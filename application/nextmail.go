@@ -226,6 +226,9 @@ func (n Next) mayorMail(c *closeOut, report *NextReport, verdict, said string) N
 	}
 	if verdict == MailRefused || verdict == MailBlocked {
 		body = strings.TrimRight(body, "\n") + "\n\n" + CauseLine(c.id) + "\n"
+		if report.Reason == ReasonNoCommits {
+			body += CloseFixedLine(c.id) + "\n"
+		}
 	}
 	if slim {
 		body = strings.TrimRight(body, "\n") + "\n" + whereTheWholeReportIs(c.id, report.RunFolder) + "\n"
