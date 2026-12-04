@@ -286,7 +286,9 @@ func boostSnapshotRig(t *testing.T) (env []string, home, curlCalls string) {
 		filepath.Join(bin, "mw"):  "#!/bin/bash\n[ \"$1 $2\" = 'secrets get' ] && echo token-9\n",
 		filepath.Join(bin, "age"): "#!/bin/bash\necho '" + state + "'\n",
 		filepath.Join(bin, "curl"): "#!/bin/bash\necho \"$*\" >>" + curlCalls + "\ncat >/dev/null\n" +
-			"echo '{\"snapshot\":{\"id\":\"snap-1\"}}'\n",
+			"echo '{\"snapshot\":{\"id\":\"snap-1\"},\"instance\":{\"power_status\":\"stopped\"}}'\n",
+		// The box is this host here: its shutdown notes the halt and stops nothing.
+		filepath.Join(bin, "shutdown"):                  "#!/bin/bash\necho \"$*\" >" + filepath.Join(home, "ssh-halted") + "\n",
 		filepath.Join(home, ".config", "mw", "age.key"): "AGE-SECRET-KEY-1\n",
 		// The state the vault keeps for cloud1, which the age stand-in "decrypts".
 		filepath.Join(home, "vault", "hosts", "vultr", "terraform.tfstate.age"): "encrypted\n",
@@ -348,5 +350,27 @@ func TestVultrBoostSnapshotWaitsForABootstrapAndTakesABoxWhoseBootstrapIsDone(t 
 	}
 	if !strings.Contains(out, "snap-1") || !strings.Contains(readOrEmpty(curlCalls), "snapshots") {
 		t.Errorf("expected the snapshot asked of Vultr and named, got out %q, curl %q", out, readOrEmpty(curlCalls))
+	}
+}
+
+// The snapshot of a running box needs journal recovery and carries the box's
+// mid-run files, so the box is halted over ssh before Vultr is asked
+// (mw-gq6.1188): the dry run says so before its snapshot step, and a real run
+// sends the halt before curl is called.
+func TestVultrBoostSnapshotHaltsTheBoxBeforeAskingVultr(t *testing.T) {
+	env, home, curlCalls := boostSnapshotRig(t)
+	out, errOut, err := runBoost(t, env, "snapshot", "--dry-run", "--name", "cloud1")
+	if err != nil {
+		t.Fatalf("snapshot --dry-run: %v: %s", err, errOut)
+	}
+	halt, snap := strings.Index(out, "halt"), strings.Index(out, "/snapshots")
+	if halt < 0 || snap < 0 || halt > snap {
+		t.Errorf("expected the dry run to halt the box before its snapshot step, got:\n%s", out)
+	}
+	if _, errOut, err := runBoost(t, env, "snapshot", "--name", "cloud1"); err != nil {
+		t.Fatalf("snapshot: %v: %s", err, errOut)
+	}
+	if got := readOrEmpty(filepath.Join(home, "ssh-halted")); got == "" {
+		t.Errorf("expected the box asked to halt over ssh, and nothing noted (curl: %q)", readOrEmpty(curlCalls))
 	}
 }

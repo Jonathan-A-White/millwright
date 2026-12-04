@@ -225,8 +225,10 @@ Each check:
    writes the box into the book as *being made*, prints `making cloudN in the
    background; the book says when it is up`, and starts `mw cloud make cloudN`
    (hidden) in a session and systemd scope of its own, with the deadline of
-   `up_minutes` (default 60: a Vultr snapshot restore of our image took about 50
-   minutes on 2026-10-15, so 20 killed every make). That process runs the wrapper
+   `up_minutes` (the code's default is 120, twice the slowest restore seen: a restore of
+   our image took about 50 minutes on 2026-10-15, so 20 killed every make, and of the
+   350 GiB image more than 60 on five of nine makes on 2026-11-12/13, mw-gq6.1191;
+   the config's own default is still 60, so set `up_minutes = 120` in `[cloud]`). That process runs the wrapper
    and writes the end into the book and a `cloud` event, under the cloud lock only
    while it writes. A box being made is never destroyed as idle, and a check that
    finds one begun `up_minutes` and 15 minutes ago, with the process gone (a
@@ -447,11 +449,14 @@ a snapshot is working in about two. To make the snapshot:
 1. `contrib/vultr-boost up --name cloud1`, and let the bootstrap finish
    (`~/boost-bootstrap.log` on the box; it shows in `mw status` once it dispatches).
 2. `contrib/vultr-boost snapshot --name cloud1` asks the box whether its bootstrap finished
-   and, only when it did, asks Vultr for a snapshot of it and prints its id. A box whose
-   bootstrap has not finished or ended in error is not snapshotted: it would become the image
-   every later box is made from. Vultr takes some minutes to finish the snapshot.
+   and, only when it did, halts the box over ssh, waits for Vultr to say it is stopped, asks
+   Vultr for a snapshot of it and prints its id. A box whose bootstrap has not finished or
+   ended in error is not snapshotted: it would become the image every later box is made from.
+   The box is halted first because a snapshot of a running box is of a disk mid-write: its
+   journal needs recovery and it carries the box's mid-run files (mw-gq6.1188). The box is
+   left halted. Vultr takes some minutes to finish the snapshot.
 3. Put the id in `[cloud] snapshot = "<id>"`, and `contrib/vultr-boost down
-   --name cloud1`.
+   --name cloud1` (the halted box is still billed until `down` removes it).
 
 A box made from it runs the bootstrap again through cloud-init, which changes only
 what is the box's own (its name, WireGuard key and address) and brings `mw` level with

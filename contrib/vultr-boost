@@ -39,7 +39,8 @@
 # status  the box's state (from the state in the vault and Vultr's API) and what it
 #         costs; with no box, the price one would cost.
 # snapshot  makes a Vultr snapshot of a box that is up and bootstrapped, and prints its
-#         id: the ready-made image `up --snapshot ID` (mw's [cloud] snapshot) makes a box
+#         id (it halts the box first, so the image is of a disk at rest, and leaves it
+#         halted for down: mw-gq6.1188): the ready-made image `up --snapshot ID` (mw's [cloud] snapshot) makes a box
 #         from, working in a couple of minutes instead of bootstrapping in full. It asks the
 #         box first, over ssh, and snapshots none whose bootstrap (cloud-init) has not finished or
 #         ended in error (mw-gq6.1277).
@@ -417,10 +418,11 @@ if [ "$DRY" = 1 ]; then
 		step "state: encrypt it back to $STATE_AGE with age, commit hosts/vultr in the vault, remove the private directory"
 		;;
 	snapshot)
-		STEPS=3
+		STEPS=5
 		echo "vultr-boost snapshot --dry-run: nothing below is run"
 		step "state: open $STATE_AGE with age (read only) and read $NAME's id from it"
 		step "ssh $(box_user)@<$NAME's address>: ask cloud-init status whether the bootstrap finished; a box whose bootstrap has not finished or ended in error is not snapshotted (nothing on the box changes)"
+		step "ssh $(box_user)@<$NAME's address>: halt the box (sudo shutdown -h now), so its disk is whole and its journal clean, then curl $API/instances/<id> until Vultr says its power_status is stopped (the box stays halted: down removes it)"
 		step "curl -X POST $API/snapshots with the token on stdin: a snapshot of $NAME, whose id is printed for [cloud] snapshot"
 		;;
 	check)
@@ -852,7 +854,7 @@ box_id() {
 }
 
 do_snapshot() {
-	STEPS=3
+	STEPS=5
 	need mw age jq curl ssh
 	step "state: read $NAME's id from the vault's"
 	local id token reply snap rc=0
@@ -864,8 +866,21 @@ do_snapshot() {
 	ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$(box_user)@$ADDR" "sh -s" <<<"$BOX_BOOTSTRAP" >/dev/null || rc=$?
 	bootstrap_refused "$rc" "$(box_user)@$ADDR" "snapshotted"
 	[ "$rc" = 0 ] || die "could not ask $NAME whether its bootstrap finished ($(box_user)@$ADDR)"
-	step "vultr: snapshot $id"
+	# A snapshot of a running box is of a disk mid-write: its journal needs recovery
+	# and it carries the box's mid-run files (mw-gq6.1188). So the box is halted
+	# first, and Vultr is asked only once it says the box is stopped.
+	step "box: halt $NAME, so the snapshot is of a disk at rest"
 	token=$(secret vultr_api_token) || die "no vultr_api_token kept: mw secrets put vultr_api_token < token.txt"
+	# The halt drops the ssh session, so its exit says nothing: Vultr's power_status does.
+	ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$(box_user)@$ADDR" "sudo -n shutdown -h now" >/dev/null 2>&1 || true
+	local tries=0 power=""
+	while [ "$power" != stopped ]; do
+		tries=$((tries + 1))
+		[ "$tries" -le "${VULTR_BOOST_HALT_TRIES:-60}" ] || die "$NAME ($id) did not stop within ${VULTR_BOOST_HALT_TRIES:-60} tries: Vultr says power_status '${power:-unknown}'; nothing was snapshotted (start it again at my.vultr.com)"
+		power=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -fsS -m 60 -K - "$API/instances/$id" | jq -r '.instance.power_status // empty') || power=""
+		[ "$power" = stopped ] || sleep "${VULTR_BOOST_HALT_WAIT:-5}"
+	done
+	step "vultr: snapshot $id"
 	reply=$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$token" |
 		curl -fsS -K - -X POST --data "{\"instance_id\":\"$id\",\"description\":\"mw boost $NAME $(date -u +%Y-%m-%d)\"}" "$API/snapshots") ||
 		die "Vultr would not snapshot $id"
@@ -873,6 +888,7 @@ do_snapshot() {
 	[ -n "$snap" ] || die "Vultr's answer named no snapshot"
 	echo "    snapshot: $snap (Vultr takes some minutes to finish it; it bills for its size while kept)"
 	echo "    put it in ~/.config/mw/config.toml: [cloud] snapshot = \"$snap\""
+	echo "    $NAME is halted: down --name $NAME removes it"
 }
 
 # --- list -----------------------------------------------------------------------

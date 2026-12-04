@@ -292,6 +292,7 @@ hub-enrol:*"wg-enrol "*) echo FORCED-STDOUT; echo FORCED-STDERR >&2; return 2 ;;
 esac
 case \$last in
 *"/^# peer "*"/etc/wireguard/wg0.conf"*) sh -c "\$(printf '%s' "\$last" | sed 's#/etc/wireguard/wg0.conf#$HUB/wg0.conf#g')" ;;
+*"shutdown -h now"*) : >"$T/halted" ;; # a box halted before its snapshot
 "sh -s") cat >/dev/null ;; # a box asked over ssh: its bootstrap is done (no cloud-init says nothing)
 *"wg-enrol --remove"*) sh -c "\$(printf '%s' "\$last" | sed 's#/etc/wireguard/wg0.conf#$HUB/wg0.conf#g')" ;;
 *"wg-enrol "*)
@@ -326,7 +327,7 @@ for last; do :; done
 # -K - reads curl's config (the token's header) from stdin
 case " \$* " in *" -K - "*) cat >>"$CURLLOG" ;; esac
 case \$last in
-*/instances/inst-1234) echo '{"instance":{"id":"inst-1234","status":"active","power_status":"running","server_status":"ok","plan":"vhp-8c-16gb-amd","region":"zzz","date_created":"2026-10-09T10:00:00+00:00"}}' ;;
+*/instances/inst-1234) echo '{"instance":{"id":"inst-1234","status":"active","power_status":"'"\$([ -f "$T/halted" ] && echo stopped || echo running)"'","server_status":"ok","plan":"vhp-8c-16gb-amd","region":"zzz","date_created":"2026-10-09T10:00:00+00:00"}}' ;;
 */plans*) echo '{"plans":[{"id":"vhp-8c-16gb-amd","vcpu_count":8,"ram":16384,"monthly_cost":96,"hourly_cost":0.132}]}' ;;
 */billing/pending-charges) echo '{"pending_charges":[{"description":"cloud1 (vhp-8c-16gb-amd)","total":1.5},{"description":"hub vps","total":6},{"description":"cloud2 (vhp-8c-16gb-amd)","total":0.25},{"description":"cloud12","total":9}]}' ;;
 */instances\?per_page=500) echo '{"instances":[{"id":"inst-1234","label":"cloud1","status":"active","server_status":"ok"},{"id":"orphan-1","label":"cloud2","status":"pending","server_status":"locked"},{"id":"other-1","label":"","status":"active","server_status":"ok"}]}'; case " \$* " in *" -w "*) printf '\n200' ;; esac ;;
@@ -514,6 +515,8 @@ cmp -s "$T/cloud1.state.keep" "$VAULT/hosts/vultr/terraform.tfstate.age" || fail
 out=$(run snapshot --name cloud2 2>&1) || fail "snapshot failed: $out"
 grep -q '^curl .*-X POST.*instance_id.*inst-1234.*/snapshots' "$CALLS" || fail "snapshot did not ask Vultr to snapshot cloud2's box: $(grep '^curl' "$CALLS" | tail -n 1)"
 grep -q '^ssh .* sh -s$' "$CALLS" || fail "snapshot did not ask the box whether its bootstrap finished: $(grep '^ssh' "$CALLS" | tail -n 2)"
+grep -q '^ssh .*shutdown -h now$' "$CALLS" || fail "snapshot did not halt the box before its snapshot: $(grep '^ssh' "$CALLS" | tail -n 2)"
+[ "$(grep -n 'shutdown -h now$' "$CALLS" | head -n 1 | cut -d: -f1)" -lt "$(grep -n 'instance_id.*/snapshots' "$CALLS" | head -n 1 | cut -d: -f1)" ] || fail "snapshot asked Vultr before it halted the box"
 echo "$out" | grep -q 'snap-77' || fail "snapshot does not print the snapshot's id: $out"
 echo "$out" | grep -q 'snapshot = "snap-77"' || fail "snapshot does not say where the id goes: $out"
 grep -q "$VULTR_KEY" "$CURLLOG" || fail "snapshot did not send the token to curl on stdin"
