@@ -403,8 +403,11 @@ func cloudPlan(settings config.CloudSettings, host string) (application.CloudPla
 		Up:            time.Duration(settings.UpMinutes) * time.Minute,
 		MakeSlow:      time.Duration(settings.SlowMakeMinutes) * time.Minute,
 		NoDispatch:    time.Duration(settings.NoDispatchMinutes) * time.Minute,
-		HostCaps:      caps,
-		Prefix:        settings.Prefix,
+		// A box made from a snapshot is cleared by two checks that far apart
+		// (mw-gq6.1187).
+		Snapshot: settings.Snapshot != "",
+		HostCaps: caps,
+		Prefix:   settings.Prefix,
 		// A retired host's line in [cloud.caps] counts no sessions (mw-gq6.1111).
 		Retired: retired,
 	}, nil
@@ -429,6 +432,17 @@ func cloudSpringJob(out io.Writer) (application.SpringJob, bool, error) {
 // cloudLockFile is the lock one cloud check holds while it runs, beside the
 // dispatch lock: the follower's check and one by hand never make a box at once.
 const cloudLockFile = "cloud.lock"
+
+// tryCloudLock takes this host's cloud lock without waiting and says whether it
+// did, for a sync to put away the cloud files a check cut short left only when
+// none runs (mw-gq6.1185).
+func tryCloudLock(ctx context.Context) (func(), bool, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, false, err
+	}
+	return hostlock.NewTry(filepath.Join(home, DispatchStateDir), cloudLockFile).TryTake(ctx)
+}
 
 // cloudMakeLog is the file the processes making boxes append their output to,
 // beside the lock.

@@ -139,3 +139,25 @@ func TestACloudPrefixThatIsNotLettersIsRefused(t *testing.T) {
 		t.Fatalf("expected a refusal naming prefix, got %v", err)
 	}
 }
+
+// A [cloud] with a snapshot makes its boxes from it, and the plan says so for
+// the check to hold each box until its disk has settled (mw-gq6.1187).
+func TestCloudPlanSaysBoxesAreMadeFromTheSnapshotOfTheConfig(t *testing.T) {
+	for text, want := range map[string]bool{
+		"host = \"laptop\"\n\n[cloud]\ncommand = \"/opt/millwright/contrib/vultr-boost\"\nsnapshot = \"snap-1\"\n": true,
+		"host = \"laptop\"\n\n[cloud]\ncommand = \"/opt/millwright/contrib/vultr-boost\"\n":                        false,
+	} {
+		mwConfig(t, text)
+		settings, ok, err := config.Cloud()
+		if err != nil || !ok {
+			t.Fatalf("expected a [cloud] table, got %v, %v", ok, err)
+		}
+		plan, err := cloudPlan(settings, "laptop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Snapshot != want {
+			t.Errorf("plan.Snapshot is %v for %q, want %v", plan.Snapshot, text, want)
+		}
+	}
+}

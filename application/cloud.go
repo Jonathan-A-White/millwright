@@ -327,6 +327,13 @@ type CloudBox struct {
 	Checked    time.Time `json:"checked,omitzero"`
 	CheckFault string    `json:"check_fault,omitempty"`
 	Gate       string    `json:"gate,omitempty"`
+	// FromSnapshot is that the box was made from a Vultr snapshot, and
+	// DiskPassed when it first passed its own check since: the restore that
+	// made it may still be writing its disk when Vultr says it is up, so it is
+	// cleared by a second pass CloudDiskSettle after the first, and takes no
+	// story before it (mw-gq6.1187).
+	FromSnapshot bool      `json:"from_snapshot,omitempty"`
+	DiskPassed   time.Time `json:"disk_passed,omitzero"`
 	// Alerted is that the Governor was told of this spell of refusals, so that
 	// the checks after it do not tell him again; a saved box clears it.
 	Alerted bool `json:"alerted,omitempty"`
@@ -435,6 +442,10 @@ type CloudPlan struct {
 	// its own reaching the beads server before the check destroys it ([cloud]
 	// no_dispatch_minutes); zero is DefaultCloudNoDispatch (mw-gq6.1143).
 	NoDispatch time.Duration
+	// Snapshot is that the boxes are made from a Vultr snapshot ([cloud]
+	// snapshot is set): such a box is cleared only once its disk has settled
+	// (CloudDiskSettle, mw-gq6.1187).
+	Snapshot bool
 }
 
 // DefaultCloudNoDispatch is how long a box made may go with no dispatch before
@@ -1022,6 +1033,7 @@ func (p *cloudPass) settleRestoring(ctx context.Context, instances []CloudInstan
 		case inst.Up() && p.adopt(ctx, box, inst):
 			p.setBox(box.Name, func(b *CloudBox) {
 				b.Restoring, b.InstanceID, b.RestoringSince, b.IdleSince, b.Made = false, "", time.Time{}, p.now, p.now
+				b.FromSnapshot = true
 			})
 			p.state.FeeLimitAt = time.Time{}
 			p.move(ctx, fmt.Sprintf("made %s: Vultr finished restoring it, %s after the make gave up waiting; adopted; %s", box.Name, since, cloudUpWhen))
@@ -1270,7 +1282,7 @@ func (p *cloudPass) seeDispatch(ctx context.Context) {
 			continue
 		}
 		// A box that failed its own check does not dispatch, and the book says why.
-		if box.NotDispatching != "" || box.CheckFault != "" || p.now.Sub(box.made()) < CloudDispatchWait {
+		if box.NotDispatching != "" || box.CheckFault != "" || p.now.Sub(box.dispatchFrom()) < CloudDispatchWait {
 			continue
 		}
 		why := fmt.Sprintf("no dispatch of %s has reached the beads server in %s since it was made", box.Name, Clock(p.now.Sub(box.made())))
@@ -1304,7 +1316,7 @@ func (p *cloudPass) dropUndispatched(ctx context.Context, work WorkInHand) {
 	}
 	limit := p.check.Plan.NoDispatchLimit()
 	for _, box := range append([]CloudBox(nil), p.state.Boxes...) {
-		if box.Making || box.Restoring || !box.Dispatched.IsZero() || p.unread[box.Name] || p.now.Sub(box.made()) < limit {
+		if box.Making || box.Restoring || !box.Dispatched.IsZero() || p.unread[box.Name] || p.now.Sub(box.dispatchFrom()) < limit {
 			continue
 		}
 		// A box that failed its own check is kept from dispatching by its gate:

@@ -3,6 +3,7 @@ package application_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -414,5 +415,171 @@ func TestABoxsGateIsShutWhileItsClaudeCodeIsReplacedAndOpenAgainAfter(t *testing
 	}
 	if got := bookBox(t, book, "cloud8").Gate; got != application.BoxGateOK {
 		t.Errorf("expected the book to keep the gate open, it says %q", got)
+	}
+}
+
+// snapshotBoxCheck is boxCheck over a plan whose boxes are made from a snapshot.
+func snapshotBoxCheck(t *testing.T, cloud *apptest.FakeCloud, book *apptest.FakeCloudBook, tracker *apptest.FakeTracker, now time.Time) application.CloudReport {
+	t.Helper()
+	plan := boxCheckPlan
+	plan.Snapshot = true
+	report, err := application.CloudCheck{
+		Work: tracker, Notes: tracker, Gate: tracker, Provider: cloud, Book: book, Host: "laptop",
+		Plan: plan, Now: func() time.Time { return now },
+	}.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func snapshotBox(name string) application.CloudBox {
+	box := madeBox(name)
+	box.FromSnapshot = true
+	return box
+}
+
+// Vultr says a restored box active and ok while the restore of a 350 GiB disk
+// may still be writing, so a bootstrap and a check that passed then can be
+// followed by corrupt files (mw-gq6.1187). A box made from a snapshot is
+// cleared by two passing checks at least CloudDiskSettle apart, and no story
+// is taken before the second.
+func TestABoxMadeFromASnapshotIsNotClearedUntilItsDiskHasSettled(t *testing.T) {
+	cloud := &apptest.FakeCloud{}
+	book := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11", Boxes: []application.CloudBox{snapshotBox("cloud4")}}}
+	tracker := apptest.NewFakeTracker()
+
+	report := snapshotBoxCheck(t, cloud, book, tracker, boxCheckNow)
+	box := bookBox(t, book, "cloud4")
+	if box.MayWork() || !box.Checked.IsZero() {
+		t.Fatalf("a snapshot box that passed once may work: %+v", box)
+	}
+	if !box.DiskPassed.Equal(boxCheckNow) {
+		t.Errorf("the first pass is kept as %v, want %v", box.DiskPassed, boxCheckNow)
+	}
+	if said := gateOf(t, tracker, "cloud4"); strings.HasPrefix(said, application.BoxGateOK) || said == "" {
+		t.Errorf("the gate after one pass says %q, want a hold", said)
+	}
+	if report.Free != 0 {
+		t.Errorf("the box counts %d sessions free after one pass, want none", report.Free)
+	}
+
+	// Inside the wait the box is not asked again and stays held.
+	snapshotBoxCheck(t, cloud, book, tracker, boxCheckNow.Add(application.CloudDiskSettle-time.Minute))
+	if calls := cloud.CheckCalls(); len(calls) != 1 {
+		t.Errorf("the box was asked %d times inside the wait, want once", len(calls))
+	}
+	if bookBox(t, book, "cloud4").MayWork() {
+		t.Fatalf("the box may work before its disk has had %s to settle", application.CloudDiskSettle)
+	}
+
+	// At the end of the wait the second pass clears it.
+	later := snapshotBoxCheck(t, cloud, book, tracker, boxCheckNow.Add(application.CloudDiskSettle))
+	box = bookBox(t, book, "cloud4")
+	if !box.MayWork() {
+		t.Fatalf("the box that passed twice, %s apart, may not work: %+v", application.CloudDiskSettle, box)
+	}
+	if calls := cloud.CheckCalls(); len(calls) != 2 {
+		t.Errorf("the box was asked %d times, want twice", len(calls))
+	}
+	if said := gateOf(t, tracker, "cloud4"); !strings.HasPrefix(said, application.BoxGateOK) {
+		t.Errorf("the gate after two passes says %q, want ok", said)
+	}
+	if later.Free == 0 {
+		t.Errorf("the cleared box counts no free sessions: %+v", later)
+	}
+}
+
+// A second check that finds a fault holds the box with it, and its first pass
+// is forgotten: a box Vultr locks again starts over too.
+func TestASnapshotBoxThatFailsItsSecondCheckIsHeldAndStartsOverIfLocked(t *testing.T) {
+	cloud := &apptest.FakeCloud{}
+	book := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11", Boxes: []application.CloudBox{snapshotBox("cloud4")}}}
+	tracker := apptest.NewFakeTracker()
+
+	snapshotBoxCheck(t, cloud, book, tracker, boxCheckNow)
+	cloud.CheckFaults = map[string][]string{"cloud4": {"dmesg: EXT4-fs error"}}
+	snapshotBoxCheck(t, cloud, book, tracker, boxCheckNow.Add(application.CloudDiskSettle))
+	box := bookBox(t, book, "cloud4")
+	if box.MayWork() || !strings.Contains(box.CheckFault, "EXT4-fs error") || !box.DiskPassed.IsZero() {
+		t.Fatalf("expected the second check's fault held and the first pass forgotten, got %+v", box)
+	}
+
+	// A box locked after a first pass is not asked and forgets it.
+	book2 := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11", Boxes: []application.CloudBox{snapshotBox("cloud5")}}}
+	cloud2 := &apptest.FakeCloud{Orphans: []application.CloudInstance{{ID: "e038798f", Label: "cloud5", Status: "active", Server: "ok"}}}
+	snapshotBoxCheck(t, cloud2, book2, tracker, boxCheckNow)
+	if bookBox(t, book2, "cloud5").DiskPassed.IsZero() {
+		t.Fatalf("expected a first pass kept for cloud5: %+v", bookBox(t, book2, "cloud5"))
+	}
+	cloud2.Orphans[0].Server = "locked"
+	snapshotBoxCheck(t, cloud2, book2, tracker, boxCheckNow.Add(2*time.Minute))
+	if got := bookBox(t, book2, "cloud5"); !got.DiskPassed.IsZero() || got.MayWork() {
+		t.Fatalf("expected a locked box to forget its first pass, got %+v", got)
+	}
+}
+
+// A box not made from a snapshot is cleared by one pass, as before.
+func TestABoxNotMadeFromASnapshotIsClearedByOnePass(t *testing.T) {
+	cloud := &apptest.FakeCloud{}
+	book := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11", Boxes: []application.CloudBox{madeBox("cloud4")}}}
+	boxCheck(t, cloud, book, apptest.NewFakeTracker(), boxCheckNow)
+	if !bookBox(t, book, "cloud4").MayWork() {
+		t.Fatalf("a box not from a snapshot is held after its first pass: %+v", bookBox(t, book, "cloud4"))
+	}
+}
+
+// Both places a box becomes made say it came from a snapshot when the plan's
+// boxes do, and a box adopted after a restore always did.
+func TestABoxMadeUnderASnapshotPlanIsMarkedAsMadeFromIt(t *testing.T) {
+	now := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
+	plan := cloudPlan
+	plan.Snapshot = true
+	book := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11",
+		Boxes: []application.CloudBox{{Name: "cloud1", Up: now, Making: true}}}}
+	if err := (application.CloudMake{Provider: &apptest.FakeCloud{}, Book: book, Host: "laptop", Plan: plan,
+		Now: func() time.Time { return now }}).Run(context.Background(), "cloud1"); err != nil {
+		t.Fatal(err)
+	}
+	if box := book.State.Boxes[0]; box.Made.IsZero() || !box.FromSnapshot {
+		t.Errorf("expected cloud1 made and marked from the snapshot, got %+v", box)
+	}
+
+	plain := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11",
+		Boxes: []application.CloudBox{{Name: "cloud1", Up: now, Making: true}}}}
+	if err := (application.CloudMake{Provider: &apptest.FakeCloud{}, Book: plain, Host: "laptop", Plan: cloudPlan,
+		Now: func() time.Time { return now }}).Run(context.Background(), "cloud1"); err != nil {
+		t.Fatal(err)
+	}
+	if box := plain.State.Boxes[0]; box.FromSnapshot {
+		t.Errorf("expected a plan with no snapshot to mark none, got %+v", box)
+	}
+}
+
+// A box made from a snapshot takes no story for CloudDiskSettle after its
+// make, so the wait for its first dispatch, and the destroying of a box that
+// never dispatches, begin that much later than a plain box's (mw-gq6.1187).
+func TestTheWaitForTheFirstDispatchOfASnapshotBoxBeginsWhenItsDiskSettles(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		snapshot bool
+		age      time.Duration
+		gone     bool
+	}{
+		{"a plain box at 35m", false, 35 * time.Minute, true},
+		{"a snapshot box at 35m", true, 35 * time.Minute, false},
+		{"a snapshot box at 55m", true, 55 * time.Minute, true},
+	} {
+		cloud := &apptest.FakeCloud{}
+		box := madeBox("cloud4")
+		box.FromSnapshot = tc.snapshot
+		box.Made = boxCheckNow.Add(-tc.age)
+		box.Up = box.Made.Add(-time.Hour)
+		book := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11", Boxes: []application.CloudBox{box}}}
+		snapshotBoxCheck(t, cloud, book, apptest.NewFakeTracker(), boxCheckNow)
+		held := slices.ContainsFunc(book.State.Boxes, func(b application.CloudBox) bool { return b.Name == "cloud4" })
+		if held == tc.gone {
+			t.Errorf("%s: box held in the book is %v, want %v; calls %v", tc.name, held, !tc.gone, cloud.Calls())
+		}
 	}
 }
