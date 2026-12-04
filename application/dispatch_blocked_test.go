@@ -314,12 +314,13 @@ func TestDispatchClaimsAReadyStoryWhenAHalfWrittenCloudBookIsLeftOnAHostThatIsNo
 func TestDispatchStillRefusesAHalfWrittenCloudBookOnTheHomeOrWhenHomeIsUnknown(t *testing.T) {
 	ctx := context.Background()
 	for name, home := range map[string]application.HomeFile{
-		"home":    &apptest.FakeHomeFile{Text: "vps 2026-11-12T23:31:00Z mayor\n"},
+		"home":    &apptest.FakeHomeFile{Text: "laptop 2026-11-12T23:31:00Z mayor\n"},
 		"unknown": &apptest.FakeHomeFile{Missing: true},
 		"none":    nil,
 	} {
 		dispatch, _, _ := aBlockedDispatch(t, "hosts/vultr/cloud.json")
 		dispatch.Home = home
+		dispatch.Host = "laptop"
 		tracker := dispatch.Tracker.(*apptest.FakeTracker)
 		tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "A story"})
 
