@@ -240,6 +240,53 @@ func TestFoldSupersedeNeedsAFoldWithFoldedBugs(t *testing.T) {
 	}
 }
 
+// A refusal says what to write to pass it (mw-gq6.1853).
+func TestFoldSupersedeNamesTheBulletShapeWhenItReadsNoList(t *testing.T) {
+	for name, description := range map[string]string{
+		"no heading":              "nothing folded here",
+		"a heading and no bullet": "Folded bugs:\n\nmw-b.1 and mw-b.2 are folded\n",
+	} {
+		tracker := supersedeTracker(t)
+		if err := tracker.SetDescription("mw-f", description); err != nil {
+			t.Fatal(err)
+		}
+		_, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &bytes.Buffer{}}.Run(context.Background())
+		if err == nil {
+			t.Fatalf("%s: expected a refusal", name)
+		}
+		for _, want := range []string{"Folded bugs", "• <id>: <text>", "acceptance criteria"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal does not say %q: %v", name, want, err)
+			}
+		}
+	}
+}
+
+func TestFoldSupersedeRefusalsSayWhatToWrite(t *testing.T) {
+	// no such story
+	_, err := application.FoldSupersede{Tracker: supersedeTracker(t), Fold: "mw-nope", Out: &bytes.Buffer{}}.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "Folded bugs") {
+		t.Errorf("the refusal for no such story does not say which story to give: %v", err)
+	}
+	// closed and not landed
+	_, err = application.FoldSupersede{Tracker: aLandedFold(t), Fold: "mw-f", Out: &bytes.Buffer{}}.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "once it has landed") {
+		t.Errorf("the refusal for a fold not landed does not say what to do: %v", err)
+	}
+	// an id not in the acceptance criteria, and one not found
+	tracker := supersedeTracker(t)
+	if err := tracker.SetDescription("mw-f", "Folded bugs:\n\n• mw-b.5: five\n• mw-zz: gone\n"); err != nil {
+		t.Fatal(err)
+	}
+	_, out := runSupersede(t, tracker, false)
+	if line := lineWith(out, "mw-b.5"); !strings.Contains(line, "name mw-b.5 in the fold's acceptance criteria") {
+		t.Errorf("the line for a bug not in the acceptance does not say what to write: %q", line)
+	}
+	if line := lineWith(out, "mw-zz"); !strings.Contains(line, "no story has this id") {
+		t.Errorf("the line for a bug not found does not say what is wrong: %q", line)
+	}
+}
+
 func TestFoldRuleSaysTheBugIsClosedAsSuperseded(t *testing.T) {
 	if !strings.Contains(application.FoldRule, "copied into the fold's acceptance criteria") || !strings.Contains(application.FoldRule, "superseded by the fold") {
 		t.Errorf("the fold rule is out of date: %q", application.FoldRule)

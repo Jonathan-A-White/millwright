@@ -83,6 +83,10 @@ const (
 	foldBugsHeading = "folded bugs"
 )
 
+// FoldListShape says what mw fold supersede reads: the refusals and the
+// command's help say it in the same words (mw-gq6.1853).
+const FoldListShape = "a line holding 'Folded bugs', then one bullet line per bug in the shape '• <id>: <text>' (a '-' or '*' bullet also reads), up to the first blank line after them; each id must also be named in the fold's acceptance criteria"
+
 var (
 	foldBulletID = regexp.MustCompile(`^\s*[•*-]\s*([A-Za-z0-9][A-Za-z0-9._-]*?)\s*:`)
 	foldIDToken  = regexp.MustCompile(`[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?:\.[A-Za-z0-9]+)*`)
@@ -133,7 +137,7 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 	}
 	fold, ok := byID[f.Fold]
 	if !ok {
-		return report, fmt.Errorf("superseding the bugs of %s: there is no such story", f.Fold)
+		return report, fmt.Errorf("superseding the bugs of %s: there is no such story; give the id of the fold, the story whose description holds the 'Folded bugs' list", f.Fold)
 	}
 	// A fold that landed and closed is accepted (mw-gq6.1797): the Mayor leaves a
 	// folded bug held until the fold lands, so its supersede comes after the
@@ -141,13 +145,16 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 	landed := false
 	if strings.ToLower(strings.TrimSpace(fold.Status)) == StatusClosed {
 		if !f.foldLanded(ctx, fold) {
-			return report, fmt.Errorf("superseding the bugs of %s: it is closed and not landed (its run is not recorded %s=%s); a fold closed without landing carries no work to supersede its bugs by", f.Fold, RunState, RunLanded)
+			return report, fmt.Errorf("superseding the bugs of %s: it is closed and not landed (its run is not recorded %s=%s); a fold closed without landing carries no work to supersede its bugs by; run this once it has landed", f.Fold, RunState, RunLanded)
 		}
 		landed = true
 	}
 	ids := foldedBugIDs(fold.Description)
 	if len(ids) == 0 {
-		return report, fmt.Errorf("superseding the bugs of %s: its description has no 'Folded bugs' list", f.Fold)
+		if strings.Contains(strings.ToLower(fold.Description), foldBugsHeading) {
+			return report, fmt.Errorf("superseding the bugs of %s: its description has a 'Folded bugs' line but no bullet line after it that mw can read; write %s", f.Fold, FoldListShape)
+		}
+		return report, fmt.Errorf("superseding the bugs of %s: its description has no 'Folded bugs' list; write %s", f.Fold, FoldListShape)
 	}
 	inFold := map[string]bool{}
 	for _, id := range ids {
@@ -315,6 +322,12 @@ func (f FoldSupersede) printBug(bug FoldSupersedeBug, failure error) {
 		}
 	} else {
 		line += ": left as it is"
+		switch bug.Outcome {
+		case foldNotInAC:
+			line += fmt.Sprintf(" (name %s in the fold's acceptance criteria, with its check, to supersede it)", bug.ID)
+		case foldNotFound:
+			line += " (no story has this id; correct it in the 'Folded bugs' list)"
+		}
 	}
 	if len(bug.Moved) > 0 {
 		moveVerb := "moved"

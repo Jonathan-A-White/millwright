@@ -45,7 +45,7 @@ func newFoldSupersedeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "supersede <fold-id> [--dry-run]",
 		Short: "Close each bug a fold carries as superseded by it, after moving what waited on the bug to wait on the fold",
-		Long: "supersede reads the ids under 'Folded bugs' in the fold's description. A bug a session is working, one\n" +
+		Long: "supersede reads the ids under 'Folded bugs' in the fold's description: " + application.FoldListShape + ". A bug a session is working, one\n" +
 			"already closed, and one whose id is not in the fold's acceptance criteria are left alone and said. For\n" +
 			"each other bug, every open story that waits on it now waits on the fold (a bug of the same fold: nothing;\n" +
 			"a bug of another fold: that fold waits on this one; an edge the tracker refuses as a cycle is left out and\n" +

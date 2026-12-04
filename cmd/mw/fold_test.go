@@ -29,3 +29,18 @@ func TestFoldHelpStatesTheFoldRule(t *testing.T) {
 		}
 	}
 }
+
+// mw fold supersede --help names the bullet shape it reads (mw-gq6.1853).
+func TestFoldSupersedeHelpNamesTheBulletShape(t *testing.T) {
+	var said bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&said)
+	root.SetErr(&said)
+	root.SetArgs([]string{"fold", "supersede", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(said.String(), "• <id>: <text>") || !strings.Contains(said.String(), "named in the fold's acceptance criteria") {
+		t.Errorf("the help does not say the bullet shape:\n%s", said.String())
+	}
+}
