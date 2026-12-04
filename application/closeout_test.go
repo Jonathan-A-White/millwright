@@ -184,6 +184,12 @@ func TestUnmetCriteriaTellsAPhraseSaidFromOneOnlyNamed(t *testing.T) {
 		"test outcome not verified": {"5. the key is missing \u2192 not verified (AC 5)", false},
 		"criterion before arrow":    {"AC 4 -> not run", true},
 		"colon after the criterion": {"AC 4: not run: this host has no age key", true},
+		// A phrase whose last word is followed straight by a colon and a word
+		// character is a label or key (run:queued), not the phrase (mw-gq6.1835).
+		"label after not run":      {"AC1: application/batchconflictlanded_test.go (stub landing): a branch set aside for a conflict is handed back in the same landing (not run:queued, claim given back, comment left); passes.", false},
+		"label after each phrase":  {"AC1 holds, tagged not met:x, not done:x, not verified:x, not switched:x, held in part:x, only in part:x.", false},
+		"colon then space not run": {"AC 2 not run: the host was down", true},
+		"label then a real phrase": {"AC 2 (state not run:queued) was not run", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := application.UnmetCriteria(tc.comment)

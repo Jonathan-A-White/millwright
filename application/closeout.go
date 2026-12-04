@@ -122,6 +122,11 @@ var (
 	negation     = regexp.MustCompile(`(?i)\b(no|none|without)\b`)
 	nothingAfter = regexp.MustCompile(`(?i)^\s*[:=-]?\s*(none|nothing)\b`)
 	clauseEnd    = regexp.MustCompile(`[,:()]| - `)
+	// labelAfter is a colon straight after a phrase and then a word character,
+	// 'not run:queued': the phrase is the start of a key or label, not words
+	// said of a criterion (mw-gq6.1835). 'not run: the host was down' has a
+	// space after its colon and is still said.
+	labelAfter = regexp.MustCompile(`^:\w`)
 	// outcomeArrow is the arrow of a test listed 'case -> outcome (AC n)'.
 	outcomeArrow = regexp.MustCompile(`->|=>|\x{2192}|\x{21d2}`)
 )
@@ -163,7 +168,7 @@ func saysUnmet(sentence string) bool {
 		if negation.MatchString(masked[clauseStart:at[0]]) || nothingAfter.MatchString(masked[at[1]:]) {
 			continue
 		}
-		if expectedOutcome(masked, at[0]) {
+		if expectedOutcome(masked, at[0]) || labelAfter.MatchString(masked[at[1]:]) {
 			continue
 		}
 		return true
