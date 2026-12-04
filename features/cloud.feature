@@ -56,7 +56,7 @@ Feature: The cloud grows and shrinks by demand
     And 1 story waits for any host
     And the cloud check runs and the box is still being made
     And the process making the box dies
-    When 80 minutes pass and the cloud check runs
+    When 140 minutes pass and the cloud check runs
     Then the provider was asked to destroy "cloud1"
     And the book holds no box being made
     And a cloud event says "failed cloud1"
@@ -297,7 +297,7 @@ Feature: The cloud grows and shrinks by demand
     And every host is full
     And 1 story waits for any host
     And the cloud check runs
-    When 59 minutes pass and the cloud check runs
+    When 119 minutes pass and the cloud check runs
     Then the provider was asked to make "cloud1" and nothing else
     And the book holds "cloud1" restoring
     When 2 minutes pass and the cloud check runs
@@ -311,7 +311,7 @@ Feature: The cloud grows and shrinks by demand
     And 1 story waits for any host
     And the cloud check runs
     And Vultr will not destroy an instance yet, for it is locked
-    When 61 minutes pass and the cloud check runs
+    When 121 minutes pass and the cloud check runs
     Then the book holds "cloud1" restoring
     And a cloud event says "Vultr would not delete (locked)"
     And 0 cloud events say "destroyed"
