@@ -119,9 +119,11 @@ var (
 	// space or mark, so an apostrophe in a word is not one.
 	quotedSpan   = regexp.MustCompile("\"[^\"]*\"|\u201c[^\u201d]*\u201d|`[^`]*`")
 	singleQuoted = regexp.MustCompile(`(^|[\s(\[])'[^']*'([\s.,:)\]!?]|$)`)
-	negation     = regexp.MustCompile(`(?i)\b(no|none|without)\b`)
-	nothingAfter = regexp.MustCompile(`(?i)^\s*[:=-]?\s*(none|nothing)\b`)
-	clauseEnd    = regexp.MustCompile(`[,:()]| - `)
+	// paragraphBreak is a blank line: a quoted span does not cross one.
+	paragraphBreak = regexp.MustCompile(`\n[ \t\r]*\n`)
+	negation       = regexp.MustCompile(`(?i)\b(no|none|without)\b`)
+	nothingAfter   = regexp.MustCompile(`(?i)^\s*[:=-]?\s*(none|nothing)\b`)
+	clauseEnd      = regexp.MustCompile(`[,:()]| - `)
 	// labelAfter is a colon straight after a phrase and then a word character,
 	// 'not run:queued': the phrase is the start of a key or label, not words
 	// said of a criterion (mw-gq6.1835). 'not run: the host was down' has a
@@ -146,8 +148,15 @@ func unmetPhraseAlternatives() string {
 // nothing of the story's criteria.
 func UnmetCriteria(comment string) []string {
 	var found []string
-	for _, sentence := range sentenceEnd.Split(comment, -1) {
-		sentence = strings.Join(strings.Fields(sentence), " ")
+	// Quoted spans are masked across the whole comment first, so a span wrapped
+	// across a line, or holding a ';', is not cut into sentences (mw-gq6.1842).
+	masked := maskQuoted(comment)
+	prev := 0
+	cuts := sentenceEnd.FindAllStringIndex(masked, -1)
+	cuts = append(cuts, []int{len(comment), len(comment)})
+	for _, cut := range cuts {
+		sentence := strings.Join(strings.Fields(comment[prev:cut[0]]), " ")
+		prev = cut[1]
 		if criterionRef.MatchString(sentence) && saysUnmet(sentence) {
 			found = append(found, strings.Trim(sentence, " •-:"))
 		}
@@ -191,15 +200,37 @@ func expectedOutcome(masked string, at int) bool {
 
 // maskQuoted is text with every quoted span (double, curly or single quotes,
 // backticks) blanked, so a phrase a comment names rather than says is not read
-// as said. Offsets stay those of text. It is the one quote strip of the readers
-// of a closing comment's verdict: saysUnmet and ReadACNotMet (mw-gq6.726).
+// as said. Offsets and line breaks stay those of text: a span wrapped across a
+// line break is masked whole, so a reader splits the masked text into lines or
+// sentences and reads each against the same offsets in the original. A span
+// never crosses a blank line, a paragraph break, so a stray apostrophe blanks no
+// further than its paragraph. It is the one quote strip of the readers of a
+// closing comment's verdict: saysUnmet and ReadACNotMet (mw-gq6.726, mw-gq6.1842).
 func maskQuoted(text string) string {
+	var b strings.Builder
+	prev := 0
+	for _, at := range paragraphBreak.FindAllStringIndex(text, -1) {
+		b.WriteString(maskParagraph(text[prev:at[0]]))
+		b.WriteString(text[at[0]:at[1]])
+		prev = at[1]
+	}
+	b.WriteString(maskParagraph(text[prev:]))
+	return b.String()
+}
+
+func maskParagraph(text string) string {
 	masked := quotedSpan.ReplaceAllStringFunc(text, blank)
 	return singleQuoted.ReplaceAllStringFunc(masked, blank)
 }
 
-// blank is s as spaces of the same length, so offsets in a masked sentence
-// stay those of the sentence.
+// blank is s as spaces of the same length, its line breaks kept, so offsets in a
+// masked text stay those of the text and a split into lines holds.
 func blank(s string) string {
-	return strings.Repeat(" ", len(s))
+	b := []byte(strings.Repeat(" ", len(s)))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			b[i] = '\n'
+		}
+	}
+	return string(b)
 }

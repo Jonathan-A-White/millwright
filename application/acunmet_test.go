@@ -42,6 +42,14 @@ func TestReadACNotMet(t *testing.T) {
 		{"not met alone", "AC 3 NOT met", []int{3}, "Landed, AC 3 NOT met"},
 		{"label then a real one", "AC 3 NOT met:queued; AC 4 NOT met", []int{4}, "Landed, AC 4 NOT met"},
 		{"quoted and said on one line", "A quoted 'AC 3 NOT met' counts; AC 4 NOT met.", []int{4}, "Landed, AC 4 NOT met"},
+		// A quoted span wrapped across a line break is masked whole (mw-gq6.1842).
+		{"quote wrapped across a line", "The case 'AC 3 NOT met:queued; AC 4\nNOT met' passes after.", nil, ""},
+		{"quote wrapped before the marker", "The case 'AC 3 NOT met:queued; AC 4 NOT\nmet' passes after.", nil, ""},
+		{"quote wrapped with the label on the last line", "The case 'AC 3 NOT met:queued;\nAC 4 NOT met' passes after.", nil, ""},
+		{"same quote on one line", "The case 'AC 3 NOT met:queued; AC 4 NOT met' passes after.", nil, ""},
+		{"unquoted on its own line", "The case 'AC 3 NOT met:queued; AC 4 NOT met' passes.\nAC 4 NOT met", []int{4}, "Landed, AC 4 NOT met"},
+		// An apostrophe that would close only past a blank line masks nothing.
+		{"stray apostrophe before a blank line", "It was 'odd.\n\nAC 2 NOT met\n\nthe end' of it.", []int{2}, "Landed, AC 2 NOT met"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
