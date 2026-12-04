@@ -269,7 +269,7 @@ func TestAPartThatOutrunsTheCallRunsOnAndTheSameCommandWaitsForIt(t *testing.T) 
 	}
 	select {
 	case <-d.parts.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the part to be running on its own")
 	}
 
@@ -682,7 +682,7 @@ func TestAForegroundPartThatTakesTheSlotAndOutrunsTheCallIsNotStartedInTheCall(t
 	landing.Release(context.Background())
 	select {
 	case <-d.parts.started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the process to run the part once the slot was free")
 	}
 	if extra, err := slots.Take(withShortWait(), d.rigDir, "mw land on laptop, landing a batch of millwright"); err == nil {
@@ -791,7 +791,7 @@ func TestAForegroundPartWithNoFigureIsNotCutOffWithTheCall(t *testing.T) {
 		landing.Release(context.Background())
 		select {
 		case <-d.parts.started:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hangGuard):
 			t.Fatal("expected the process to run the part once the slot was free")
 		}
 		close(d.parts.release)
