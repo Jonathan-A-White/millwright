@@ -1206,7 +1206,8 @@ func TestSyncPutsBackTheCloudFilesOfAHostThatIsNotHome(t *testing.T) {
 
 func TestSyncLeavesTheCloudFilesOfTheHomeAlone(t *testing.T) {
 	sync, files, _ := syncing(t)
-	sync.Home = &apptest.FakeHomeFile{Text: "vps 2026-11-12T23:31:00Z mayor\n"}
+	sync.Host = "laptop"
+	sync.Home = &apptest.FakeHomeFile{Text: "laptop 2026-11-12T23:31:00Z mayor\n"}
 	files.Dirty = []string{"hosts/vultr/cloud.json"}
 
 	_, err := sync.Run(context.Background())
@@ -1215,6 +1216,69 @@ func TestSyncLeavesTheCloudFilesOfTheHomeAlone(t *testing.T) {
 	}
 	if len(files.Commits()) != 0 {
 		t.Fatalf("expected nothing committed, got %+v", files.Commits())
+	}
+}
+
+// A cloud file left uncommitted on the home by a check or make that was cut
+// short, with no check or make running now, is the home's own book as it was
+// written: the sync commits it as found, holding the cloud's lock while it does
+// so, so that nothing is blocked for as long as the file stays (mw-gq6.1185).
+func TestSyncCommitsTheCloudFilesOfTheHomeWhenNoCheckIsRunning(t *testing.T) {
+	sync, files, _ := syncing(t)
+	sync.Host = "laptop"
+	sync.Home = &apptest.FakeHomeFile{Text: "laptop 2026-11-12T23:31:00Z mayor\n"}
+	held, released := 0, 0
+	sync.CloudLock = func(context.Context) (func(), bool, error) {
+		held++
+		return func() { released++ }, true, nil
+	}
+	files.Dirty = []string{"hosts/vultr/cloud.json"}
+
+	report, err := sync.Run(context.Background())
+	if err != nil {
+		t.Fatalf("expected the home's cloud file, with no check running, not to block the sync, got %v", err)
+	}
+	if len(report.Blocked) != 0 || len(files.Dirty) != 0 {
+		t.Fatalf("expected the vault left clean, got blocked %v and dirty %v", report.Blocked, files.Dirty)
+	}
+	if commits := files.Commits(); len(commits) != 1 || len(commits[0].Paths) != 1 || commits[0].Paths[0] != "hosts/vultr/cloud.json" {
+		t.Fatalf("expected the cloud file committed alone, got %+v", commits)
+	}
+	if held != 1 || released != 1 {
+		t.Fatalf("expected the cloud's lock taken and let go once, got %d and %d", held, released)
+	}
+}
+
+// With a check or make running the file is its own, to be committed by its next
+// write: the sync leaves it, and the vault half waits as before.
+func TestSyncLeavesTheCloudFilesOfTheHomeWhileACheckIsRunning(t *testing.T) {
+	sync, files, _ := syncing(t)
+	sync.Host = "laptop"
+	sync.Home = &apptest.FakeHomeFile{Text: "laptop 2026-11-12T23:31:00Z mayor\n"}
+	sync.CloudLock = func(context.Context) (func(), bool, error) { return func() {}, false, nil }
+	files.Dirty = []string{"hosts/vultr/cloud.json"}
+
+	_, err := sync.Run(context.Background())
+	if _, blocked := application.Blocked(err); !blocked {
+		t.Fatalf("expected the file of a running check to block the vault half, got %v", err)
+	}
+	if len(files.Commits()) != 0 {
+		t.Fatalf("expected nothing committed, got %+v", files.Commits())
+	}
+}
+
+// A lock that cannot be asked about leaves the file alone: nobody is sure that
+// no check is running.
+func TestSyncLeavesTheCloudFilesOfTheHomeWhenTheLockCannotBeAsked(t *testing.T) {
+	sync, files, _ := syncing(t)
+	sync.Host = "laptop"
+	sync.Home = &apptest.FakeHomeFile{Text: "laptop 2026-11-12T23:31:00Z mayor\n"}
+	sync.CloudLock = func(context.Context) (func(), bool, error) { return nil, false, errors.New("no state dir") }
+	files.Dirty = []string{"hosts/vultr/cloud.json"}
+
+	_, err := sync.Run(context.Background())
+	if _, blocked := application.Blocked(err); !blocked || len(files.Commits()) != 0 {
+		t.Fatalf("expected the file left and the vault half blocked, got %v and %+v", err, files.Commits())
 	}
 }
 
