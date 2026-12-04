@@ -2330,7 +2330,7 @@ func realClockBoundsUnderTheFloor(t *testing.T, file string) []string {
 // realClockBoundFloor. The landing-and-check tests wait on the same lock and
 // slot, and are read with them (mw-gq6.1375).
 func TestNoTestOfTheGateLockReadsARealClockBoundUnderAMinute(t *testing.T) {
-	for _, file := range []string{"checkgatelock_test.go", "landlockorder_test.go"} {
+	for _, file := range []string{"checkgatelock_test.go", "landlockorder_test.go", "checkwholeslot_test.go", "gateslotonce_test.go", "gateslotkeep_test.go", "checkpartshare_test.go"} {
 		for _, line := range realClockBoundsUnderTheFloor(t, file) {
 			t.Error(line)
 		}
