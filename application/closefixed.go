@@ -29,7 +29,8 @@ func CloseFixedLine(id string) string {
 // closed. Last this host's worktree of the story and its branch are taken away,
 // the worktree never forced; a story worked on another host has the one line to
 // run there said, which does the same on that host (a closed story has only its
-// worktree and branch tidied).
+// worktree and branch tidied, and its host is read from its ledger line, as a
+// forced close left no claim to name it: mw-gq6.1830).
 type CloseFixed struct {
 	Tracker   WorkTracker
 	Worktrees Worktrees
@@ -39,6 +40,13 @@ type CloseFixed struct {
 	// Host is this host, and Rigs is where each rig is checked out on it.
 	Host string
 	Rigs map[string]string
+
+	// Vault and Seat are where a story closed already has its host read from, the
+	// run record its close-out left in the seat's ledger: a close made with bd
+	// close --force left no claim to name it (mw-gq6.1830). Without them a closed
+	// story is taken to be worked here.
+	Vault Vault
+	Seat  string
 
 	// Out is where the report is printed. A nil Out prints nothing.
 	Out io.Writer
@@ -127,20 +135,52 @@ func (c CloseFixed) run(ctx context.Context, storyID, commit string) (CloseFixed
 	if worked == "" && path.Host != domain.HostAuto {
 		worked = path.Host
 	}
-	// A story closed already has no claim to say where it was worked, so a run
-	// here is taken as asked: this host's worktree and branch are tidied.
+	// A story closed already may have no claim to say where it was worked (bd
+	// close --force clears it), so the host is read from its run record, the
+	// seat's ledger. With none named a run here is taken as asked: this host's
+	// worktree and branch are tidied.
 	closedAlready := detail.Status == StatusClosed
-	if !closedAlready {
-		if err := c.close(ctx, detail, &report); err != nil {
-			return report, err
-		}
+	if closedAlready {
+		worked = c.ranOn(ctx, detail.Story.ID, storyID)
+	} else if err := c.close(ctx, detail, &report); err != nil {
+		return report, err
 	}
-	if !closedAlready && worked != "" && worked != c.Host {
+	if worked != "" && worked != c.Host {
 		report.Elsewhere = worked
 		report.RunThere = fmt.Sprintf("mw close-fixed %s %s", storyID, commit)
 		return report, nil
 	}
 	return report, c.tidy(ctx, rigDir, &report)
+}
+
+// ranNote is the note of a ledger line that says which host dispatched the story.
+var ranNote = regexp.MustCompile(`dispatched by mw on ([^\s;|]+)`)
+
+// ranOn is the host the newest line of the seat's ledger for the story says
+// worked it, or "" when the ledger cannot be read, holds no line for it or names
+// no host (mw-gq6.1830).
+func (c CloseFixed) ranOn(ctx context.Context, ids ...string) string {
+	if c.Vault == nil || c.Seat == "" {
+		return ""
+	}
+	lines, err := c.Vault.ReadLedger(ctx, c.Seat)
+	if err != nil {
+		return ""
+	}
+	host := ""
+	for _, line := range lines {
+		for _, id := range ids {
+			if id == "" || !LedgerNamesStory(line, id) {
+				continue
+			}
+			host = ""
+			if found := ranNote.FindStringSubmatch(line); found != nil {
+				host = found[1]
+			}
+			break
+		}
+	}
+	return host
 }
 
 // onMain reads the rig's main fresh and checks the commit is in it; a refusal

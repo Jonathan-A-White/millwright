@@ -5,6 +5,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
 
 	"github.com/spf13/cobra"
 )
@@ -26,7 +27,8 @@ func newCloseFixedCmd() *cobra.Command {
 			"work stays, and the error says so.\n\n" +
 			"A story worked on another host has its worktree there: close-fixed closes the story and\n" +
 			"prints the one line to run on that host, which is this same command, and on a story\n" +
-			"already closed takes only that host's worktree and branch away. Run it again after a\n" +
+			"already closed takes only that host's worktree and branch away (a closed story's host is read\n" +
+			"from its ledger line, as a forced close leaves no claim). Run it again after a\n" +
 			"failure: each step that is done is left as it is.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -42,6 +44,10 @@ func newCloseFixedCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			dir, err := config.Vault()
+			if err != nil {
+				return err
+			}
 			worktrees := rig.New()
 			_, err = application.CloseFixed{
 				Tracker:   gateway,
@@ -49,6 +55,8 @@ func newCloseFixedCmd() *cobra.Command {
 				Git:       worktrees,
 				Host:      host,
 				Rigs:      rigs,
+				Vault:     vault.New(dir),
+				Seat:      BuilderSeat,
 				Out:       cmd.OutOrStdout(),
 			}.Run(cmd.Context(), args[0], args[1])
 			return err

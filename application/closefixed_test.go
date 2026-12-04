@@ -170,3 +170,52 @@ func TestCloseFixedNeedsTheRigCheckedOut(t *testing.T) {
 		t.Errorf("expected the story not closed")
 	}
 }
+
+// A story closed by bd close --force has no claim, so the host that worked it is
+// read from the run record, the seat's ledger line for it (mw-gq6.1830).
+func aClosedStoryWorkedOn(t *testing.T, ledgerHost string) (application.CloseFixed, *fakeRetryLanding, *strings.Builder) {
+	t.Helper()
+	closer, tracker, landing, _, out := aStoryFixedOnMain(t, "desktop")
+	if _, err := closer.Run(context.Background(), "mw-gq6.1", fixedCommit); err != nil {
+		t.Fatal(err)
+	}
+	if detail, _ := tracker.ShowStory(context.Background(), "mw-gq6.1"); detail.Status != apptest.StatusClosed || detail.Assignee != "" {
+		t.Fatalf("expected a closed story with no claim, got status %q assignee %q", detail.Status, detail.Assignee)
+	}
+	out.Reset()
+	*landing = fakeRetryLanding{}
+	closer.Seat = "builder"
+	closer.Vault = ledgerSays{lines: []string{
+		"| 2026-12-03 | Some other story (mw-gq6.10) | not landed (no-commits): none | sonnet/high | 1 tokens | dispatched by mw on laptop; session x |",
+		"| 2026-12-03 | [bug] a title (mw-gq6.1) | not landed (no-commits): nothing was committed | sonnet/high | 1 tokens | dispatched by mw on " + ledgerHost + "; session y |",
+	}}
+	return closer, landing, out
+}
+
+func TestCloseFixedOnAClosedStoryWithNoClaimSaysTheCommandOnTheHostItsRunRecordNames(t *testing.T) {
+	closer, landing, out := aClosedStoryWorkedOn(t, "desktop")
+
+	report, err := closer.Run(context.Background(), "mw-gq6.1", fixedCommit)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	want := "on desktop run: mw close-fixed mw-gq6.1 " + fixedCommit
+	if report.Elsewhere != "desktop" || !strings.Contains(out.String(), want) {
+		t.Errorf("expected the line to run on desktop (%q), got %+v\n%s", want, report, out)
+	}
+	if landing.removed || landing.branchDeleted {
+		t.Errorf("expected this host's checkout not touched for a story worked on desktop")
+	}
+}
+
+func TestCloseFixedOnAClosedStoryItsRunRecordSaysWasWorkedHereTidiesHere(t *testing.T) {
+	closer, landing, out := aClosedStoryWorkedOn(t, "vps")
+
+	report, err := closer.Run(context.Background(), "mw-gq6.1", fixedCommit)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if report.Elsewhere != "" || !report.WorktreeRemoved || !landing.removed || strings.Contains(out.String(), "run:") {
+		t.Errorf("expected this host's worktree taken away and no line for another host, got %+v\n%s", report, out)
+	}
+}
