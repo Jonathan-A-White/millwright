@@ -392,9 +392,18 @@ const cloudMovesKept = 5
 // that was making it did not live to say how it ended.
 const CloudMakeStaleMargin = 15 * time.Minute
 
-// DefaultCloudUp is how long a make may run when the plan does not say: a
-// Vultr snapshot restore took about 50 minutes on 2026-10-15.
-const DefaultCloudUp = 60 * time.Minute
+// SlowestCloudRestoreSeen is the longest a Vultr restore of the 350 GiB
+// snapshot is known to have run: at least this, for five of nine makes on
+// 2026-11-12/13 were still restoring when their 60-minute deadline ended them
+// (mw-gq6.1191); it took about 50 minutes on 2026-10-15, when the disk was
+// smaller. When a restore is seen to run longer, raise this and DefaultCloudUp.
+const SlowestCloudRestoreSeen = 60 * time.Minute
+
+// DefaultCloudUp is how long a make may run when the plan does not say: twice
+// the slowest restore seen (SlowestCloudRestoreSeen), so a make is not ended
+// while Vultr is still writing the box's disk. A make over DefaultCloudMakeSlow
+// is called slow well before it.
+const DefaultCloudUp = 2 * SlowestCloudRestoreSeen
 
 // CloudDispatchWait is how long a box made may go with no dispatch of its own
 // reaching the beads server before the book says it is up, not dispatching: a
@@ -1193,56 +1202,6 @@ func (p *cloudPass) seeSlowMakes(ctx context.Context) {
 		p.move(ctx, fmt.Sprintf("%s: the make begun at %s has not finished after %s (the limit is %s); %s",
 			box.Name, box.Up.UTC().Format("15:04Z"), Clock(p.now.Sub(box.Up)), Clock(p.check.Plan.MakeSlowLimit()), box.vultrText()))
 	}
-}
-
-// vultrText is what Vultr said of the box at the last check, in a phrase.
-func (b CloudBox) vultrText() string {
-	if b.Vultr == "" {
-		return "Vultr's status of it is not known"
-	}
-	return "Vultr says " + b.Vultr
-}
-
-// CloudMakeAlarm is one alarm the book holds of a box, for DAMPERS and the quiet
-// alarm: Box names it, Text says it, Identity keeps one alarm one line.
-type CloudMakeAlarm struct {
-	Box, Key, Text, Identity string
-}
-
-func (a CloudMakeAlarm) damper() DamperAlarm {
-	return DamperAlarm{Principle: DamperCloudMake, Text: a.Text, Identity: a.Identity}
-}
-
-// MakeAlarms are the alarms of the boxes the book holds, oldest first: a box being
-// made for longer than the plan's MakeSlowLimit, with Vultr's word and the step
-// that ends it (mw cloud down <box>), and a box Vultr has reported locked for
-// longer than CloudLockedLimit, making or not, with the instance id to open a
-// Vultr ticket for; and a box that failed its own check (mw-gq6.1172), with
-// what it found and the same step.
-func (s CloudState) MakeAlarms(plan CloudPlan, now time.Time) []CloudMakeAlarm {
-	var alarms []CloudMakeAlarm
-	for _, box := range s.Boxes {
-		if box.Making && now.Sub(box.Up) >= plan.MakeSlowLimit() {
-			alarms = append(alarms, CloudMakeAlarm{Box: box.Name, Key: "cloud:" + box.Name, Identity: "cloud make " + box.Name,
-				Text: fmt.Sprintf("%s has been made for %s and the make has not finished; %s; to give it up: mw cloud down %s",
-					box.Name, Clock(now.Sub(box.Up)), box.vultrText(), box.Name)})
-		}
-		if !box.LockedSince.IsZero() && now.Sub(box.LockedSince) >= CloudLockedLimit {
-			id := box.VultrID
-			if id == "" {
-				id = "(id not known)"
-			}
-			alarms = append(alarms, CloudMakeAlarm{Box: box.Name, Key: "cloud.locked:" + box.Name, Identity: "cloud locked " + box.Name,
-				Text: fmt.Sprintf("%s has been locked at Vultr for %s (instance %s): open a Vultr ticket for instance %s, then mw cloud down %s",
-					box.Name, Clock(now.Sub(box.LockedSince)), id, id, box.Name)})
-		}
-		if !box.Making && !box.Restoring && box.CheckFault != "" {
-			alarms = append(alarms, CloudMakeAlarm{Box: box.Name, Key: "cloud.check:" + box.Name, Identity: "cloud check " + box.Name,
-				Text: fmt.Sprintf("%s failed its own check and takes no story, billed all the while (%s); to destroy it: mw cloud down %s",
-					box.Name, box.CheckFault, box.Name)})
-		}
-	}
-	return alarms
 }
 
 // cloudUpWhen is what a move of a box made says of when it is up.

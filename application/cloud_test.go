@@ -1986,3 +1986,22 @@ func TestTheCloudCheckLeavesAStoryWithAHostWhyOnAGoneBox(t *testing.T) {
 		}
 	}
 }
+
+// A make that is stopped at its deadline while Vultr is still writing the box's
+// disk leaves the book to adopt a restoring box. A 350 GiB snapshot restore ran
+// past 60 minutes on five of nine makes on 2026-11-12/13 (mw-gq6.1191), so the
+// deadline a plan that says nothing gets must be longer than the slowest restore
+// seen, and the slow-make line must fall inside it.
+func TestTheMakesDeadlineIsLongerThanTheSlowestRestoreSeen(t *testing.T) {
+	if application.DefaultCloudUp <= application.SlowestCloudRestoreSeen {
+		t.Errorf("expected the make's deadline %v to be longer than the slowest restore seen, %v",
+			application.DefaultCloudUp, application.SlowestCloudRestoreSeen)
+	}
+	if got := (application.CloudPlan{}).UpLimit(); got <= application.SlowestCloudRestoreSeen {
+		t.Errorf("expected a plan that names no deadline to get one past the slowest restore seen, got %v", got)
+	}
+	if application.DefaultCloudMakeSlow >= application.DefaultCloudUp {
+		t.Errorf("expected a make to be called slow (%v) before its deadline (%v)",
+			application.DefaultCloudMakeSlow, application.DefaultCloudUp)
+	}
+}
