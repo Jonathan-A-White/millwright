@@ -31,7 +31,7 @@ func aCloseOutQueuedForTheGate(t *testing.T, w *aSuiteBesideTheHostsGateLock, ho
 
 func untilSaid(t *testing.T, w *aSuiteBesideTheHostsGateLock, want string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for !strings.Contains(w.told.String(), want) {
 		if time.Now().After(deadline) {
 			t.Fatalf("expected the suite to say %q, it said %q", want, w.told.String())
@@ -66,7 +66,7 @@ func TestASuiteDoesNotTakeTheGateLockWhileACloseOutIsQueuedForItAndTakesItOnceTh
 		if err != nil {
 			t.Fatalf("expected the suite to pass once the queue was empty, got %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to take the gate lock once no close-out was queued")
 	}
 	if ran := w.runner.Ran(); len(ran) != 1 {
@@ -110,7 +110,7 @@ func TestASuiteFinishesTheCommandLineItHoldsTheLockForThenGivesWayToACloseOutQue
 	}()
 	select {
 	case <-testsRunning:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to start the rig's tests")
 	}
 
@@ -125,7 +125,7 @@ func TestASuiteFinishesTheCommandLineItHoldsTheLockForThenGivesWayToACloseOutQue
 	select {
 	case <-specsRunning:
 		t.Fatal("expected the suite's changed specs to wait for the close-out ahead of them")
-	case <-time.After(150 * time.Millisecond):
+	case <-quietFor(150 * time.Millisecond):
 	}
 	leave()
 	select {
@@ -133,7 +133,7 @@ func TestASuiteFinishesTheCommandLineItHoldsTheLockForThenGivesWayToACloseOutQue
 		if err != nil {
 			t.Fatalf("expected the suite to pass, got %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to run its changed specs once the queue was empty")
 	}
 	if ran := w.runner.Ran(); len(ran) != 2 {

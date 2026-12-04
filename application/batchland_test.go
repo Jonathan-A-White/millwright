@@ -530,7 +530,7 @@ func TestABatchLandInFlightAcrossAFollowerRestartIsWaitedForAndToldOnce(t *testi
 	}
 	waiting := func() {
 		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); !procs.Waiting("lampas"); time.Sleep(5 * time.Millisecond) {
+		for deadline := time.Now().Add(hangGuard); !procs.Waiting("lampas"); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("nothing waited on the landing of lampas")
 			}
@@ -866,7 +866,7 @@ func TestARigsLandingStillRunningDoesNotHoldBackAnotherRigsLanding(t *testing.T)
 	go func() { done <- landings.Job().Run(context.Background()) }()
 	select {
 	case <-millwrightAsked:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		close(release)
 		t.Fatal("millwright was not landed while the landing of lampas was still running")
 	}
@@ -944,7 +944,7 @@ func TestARigThatFallsDueWhileAnotherLandingRunsIsLandedInThePass(t *testing.T) 
 	clockMu.Unlock()
 	select {
 	case <-millwrightAsked:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		close(release)
 		t.Fatal("millwright fell due while lampas was landing, but was not landed in the pass")
 	}

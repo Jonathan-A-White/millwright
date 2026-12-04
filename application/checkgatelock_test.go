@@ -2325,14 +2325,63 @@ func realClockBoundsUnderTheFloor(t *testing.T, file string) []string {
 	return under
 }
 
+// timeBoundTestFiles names the test files in dir whose name holds slot, land,
+// gate or part: the tests of the merge slot, a landing, the gate and its parts,
+// which wait on the same lock and slot. They are chosen by name, so a file made
+// later with such a name is read without being added to a list (mw-gq6.1851).
+func timeBoundTestFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	all, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for _, file := range all {
+		base := filepath.Base(file)
+		for _, word := range []string{"slot", "land", "gate", "part"} {
+			if strings.Contains(base, word) {
+				named = append(named, file)
+				break
+			}
+		}
+	}
+	return named
+}
+
 // TestNoTestOfTheGateLockReadsARealClockBoundUnderAMinute reads the tests of the
 // gate lock for the bounds they set on real time, and names each under
 // realClockBoundFloor. The landing-and-check tests wait on the same lock and
-// slot, and are read with them (mw-gq6.1375).
+// slot, and are read with them (mw-gq6.1375). The files are every test file of
+// the package whose name holds slot, land, gate or part (mw-gq6.1851).
 func TestNoTestOfTheGateLockReadsARealClockBoundUnderAMinute(t *testing.T) {
-	for _, file := range []string{"checkgatelock_test.go", "landlockorder_test.go", "checkwholeslot_test.go", "gateslotonce_test.go", "gateslotkeep_test.go", "checkpartshare_test.go", "checkpartdetached_test.go", "crossslot_test.go"} {
+	files := timeBoundTestFiles(t, ".")
+	if len(files) == 0 {
+		t.Fatal("expected the lint to find test files by name, it found none")
+	}
+	for _, file := range files {
 		for _, line := range realClockBoundsUnderTheFloor(t, file) {
 			t.Error(line)
+		}
+	}
+}
+
+// A test file made later, with slot, land, gate or part in its name and a wait
+// of 5 s in it, is read by the lint without anyone adding it to a list.
+func TestTheRealClockBoundLintReadsAFileMadeLaterByItsName(t *testing.T) {
+	dir := t.TempDir()
+	body := "package application\n\nfunc TestLater(t *testing.T) {\n\tselect {\n\tcase <-time.After(5 * " + "time.Second):\n\t}\n}\n"
+	for _, name := range []string{"newslot_test.go", "newland_test.go", "newgate_test.go", "newpart_test.go", "unrelated_test.go", "newgate.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := timeBoundTestFiles(t, dir)
+	if len(files) != 4 {
+		t.Fatalf("expected the four test files named slot, land, gate and part, got %v", files)
+	}
+	for _, file := range files {
+		if found := realClockBoundsUnderTheFloor(t, file); len(found) != 1 {
+			t.Errorf("expected the 5 s wait in %s to be caught once, got %v", file, found)
 		}
 	}
 }

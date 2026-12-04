@@ -40,7 +40,7 @@ func newSuiteBesideTheGateLock(t *testing.T, respond func(dir, command string) (
 // that a loaded host can outrun (mw-gq6.921).
 func (w *aSuiteBesideTheHostsGateLock) queued(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
 		entries, _ := os.ReadDir(filepath.Join(w.dir, hostlock.GateQueueDir))
 		for _, entry := range entries {
@@ -85,7 +85,7 @@ func TestACloseOutsGateHoldingTheHostsGateLockMakesMwSuiteWaitAndRunOnceItIsGive
 
 	// While the close-out's gate holds the lock the suite waits, says so, names the holder
 	// and runs nothing: it does not run beside the gate.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for !strings.Contains(w.told.String(), "still waiting") {
 		if time.Now().After(deadline) {
 			t.Fatalf("expected the suite to say it is still waiting for the gate lock, it said %q", w.told.String())
@@ -108,7 +108,7 @@ func TestACloseOutsGateHoldingTheHostsGateLockMakesMwSuiteWaitAndRunOnceItIsGive
 		if err != nil {
 			t.Fatalf("expected the suite to pass once the lock was free, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to run once the close-out's gate gave the lock back")
 	}
 	if ran := w.runner.Ran(); len(ran) != 1 || ran[0].Command != "npm test" {
@@ -130,7 +130,7 @@ func TestAMwSuiteHoldingTheHostsGateLockMakesACloseOutsGateWaitAndGivesItBack(t 
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to start the rig's tests")
 	}
 
@@ -250,7 +250,7 @@ func TestAMwSuiteGivesTheHostsGateLockBackBetweenItsPhasesSoACloseOutWaitsForOne
 	}()
 	select {
 	case <-testsRunning:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to start the rig's tests")
 	}
 
@@ -271,13 +271,13 @@ func TestAMwSuiteGivesTheHostsGateLockBackBetweenItsPhasesSoACloseOutWaitsForOne
 	var turn application.GateTurn
 	select {
 	case turn = <-took:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the close-out's gate to take the lock once the suite's tests had ended, not to wait for the changed specs")
 	}
 	select {
 	case <-specsRunning:
 		t.Fatal("expected the suite's changed specs not to run beside the close-out's gate")
-	case <-time.After(150 * time.Millisecond):
+	case <-quietFor(150 * time.Millisecond):
 	}
 	if holder := w.gate.Holder(); holder != "mw-gq6.894" {
 		t.Errorf("expected the close-out's gate to hold the lock, %q does", holder)
@@ -289,7 +289,7 @@ func TestAMwSuiteGivesTheHostsGateLockBackBetweenItsPhasesSoACloseOutWaitsForOne
 		if err != nil {
 			t.Fatalf("expected the suite to pass once the close-out's gate gave the lock back, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to run its changed specs once the close-out's gate gave the lock back")
 	}
 	if holderAtSpecs == "" {
@@ -393,7 +393,7 @@ func TestASuiteTakesTheGateLockByTurns(t *testing.T) {
 	}()
 	select {
 	case <-partOne:
-	case <-time.After(30 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to start the first part of the rig's gate")
 	}
 
@@ -413,13 +413,13 @@ func TestASuiteTakesTheGateLockByTurns(t *testing.T) {
 	var turn application.GateTurn
 	select {
 	case turn = <-took:
-	case <-time.After(30 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the check to take the lock once the first part had ended, not to wait for the whole suite")
 	}
 	select {
 	case <-partTwo:
 		t.Fatal("expected the second part not to run beside the check")
-	case <-time.After(150 * time.Millisecond):
+	case <-quietFor(150 * time.Millisecond):
 	}
 	turn.Holding.Release(context.Background())
 	select {
@@ -427,7 +427,7 @@ func TestASuiteTakesTheGateLockByTurns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected the suite to pass once the check gave the lock back, got %v", err)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("expected the suite to run its second part once the check gave the lock back")
 	}
 	for _, line := range heldAt {
