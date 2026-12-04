@@ -46,11 +46,34 @@ func BoxGateKey(box string) string { return "host." + box + ".box-gate" }
 // after they came up, on disks that had read well before.
 const CloudBoxRecheck = time.Hour
 
+// CloudDiskSettle is how long a box made from a snapshot waits between its two
+// passing checks: Vultr says a restored instance active and ok while the
+// restore of its 350 GiB disk may still be writing, and a check made then says
+// nothing of the files written after it (mw-gq6.1187).
+const CloudDiskSettle = 20 * time.Minute
+
+// dispatchFrom is when the wait for a box's first dispatch begins: its make
+// for a box made from a snapshot too, but CloudDiskSettle later, since the
+// box takes no story until its second pass (mw-gq6.1187).
+func (b CloudBox) dispatchFrom() time.Time {
+	if b.FromSnapshot {
+		return b.made().Add(CloudDiskSettle)
+	}
+	return b.made()
+}
+
 // MayWork reports whether the box may take a story: its make is over, Vultr
 // does not report it locked, and its own check has passed since. It is the one
 // test every reader of the book uses.
 func (b CloudBox) MayWork() bool {
 	return !b.Making && !b.Restoring && b.LockedSince.IsZero() && b.CheckFault == "" && !b.Checked.IsZero()
+}
+
+// settling says the box made from a snapshot has passed its own check once
+// and has not yet had CloudDiskSettle since, so it is neither asked again nor
+// cleared.
+func (b CloudBox) settling(now time.Time) bool {
+	return b.FromSnapshot && b.Checked.IsZero() && !b.DiskPassed.IsZero() && now.Sub(b.DiskPassed) < CloudDiskSettle
 }
 
 // heldWhy is why the box may not work, in a phrase; "" when it may.
@@ -64,6 +87,8 @@ func (b CloudBox) heldWhy() string {
 		return "Vultr reports it locked"
 	case b.CheckFault != "":
 		return "it failed its own check: " + b.CheckFault
+	case !b.DiskPassed.IsZero():
+		return "its disk is settling after the restore: it passed its own check once and is asked again " + Clock(CloudDiskSettle) + " after"
 	}
 	return "its own check has not passed yet"
 }
@@ -86,8 +111,8 @@ func (p *cloudPass) checkBoxes(ctx context.Context) {
 		}
 		switch {
 		case !box.LockedSince.IsZero():
-			if !box.Checked.IsZero() || box.CheckFault != "" {
-				box.Checked, box.CheckFault = time.Time{}, ""
+			if !box.Checked.IsZero() || box.CheckFault != "" || !box.DiskPassed.IsZero() {
+				box.Checked, box.CheckFault, box.DiskPassed = time.Time{}, "", time.Time{}
 				p.dirty = box.Name + " locked"
 			}
 			p.setGate(ctx, box, BoxGateHold, "Vultr reports it locked")
@@ -97,6 +122,11 @@ func (p *cloudPass) checkBoxes(ctx context.Context) {
 			continue
 		case !box.Checked.IsZero() && p.now.Sub(box.Checked) < CloudBoxRecheck:
 			p.setGate(ctx, box, BoxGateOK, "")
+			continue
+		case box.settling(p.now):
+			// The first pass was too soon for the restore to have ended: the
+			// box is not asked again until its disk has had CloudDiskSettle.
+			p.setGate(ctx, box, BoxGateHold, "its disk is settling after the restore")
 			continue
 		case !p.listed:
 			p.check.say("%s is not asked to check itself: Vultr could not be asked whether it is locked", box.Name)
@@ -114,10 +144,20 @@ func (p *cloudPass) checkBoxes(ctx context.Context) {
 			continue
 		}
 		if len(found.Faults) > 0 {
-			box.Checked, box.CheckFault = time.Time{}, oneLine(strings.Join(found.Faults, "; "))
+			box.Checked, box.CheckFault, box.DiskPassed = time.Time{}, oneLine(strings.Join(found.Faults, "; ")), time.Time{}
 			p.dirty = box.Name + " failed its check"
 			p.setGate(ctx, box, BoxGateHold, "it failed its own check: "+box.CheckFault)
 			p.move(ctx, fmt.Sprintf("%s failed its own check, so it takes no story: %s; to destroy it: mw cloud down %s", box.Name, box.CheckFault, box.Name))
+			continue
+		}
+		if box.FromSnapshot && box.Checked.IsZero() && box.DiskPassed.IsZero() {
+			// One pass of a box made from a snapshot says nothing of the files
+			// the restore writes after it: it is asked again once its disk has
+			// had CloudDiskSettle (mw-gq6.1187).
+			box.DiskPassed = p.now
+			p.dirty = box.Name + " passed once"
+			p.setGate(ctx, box, BoxGateHold, "its disk is settling after the restore")
+			p.check.say("%s passed its own check once; as it was made from a snapshot it takes no story until it passes again %s after", box.Name, Clock(CloudDiskSettle))
 			continue
 		}
 		box.Checked, box.CheckFault = p.now, ""
