@@ -222,3 +222,30 @@ func TestALandingFilesNoBugForAnOptionalCriterionNotDone(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.1848: a sentence is read against the mask of the whole comment, not
+// masked again on its own, so half of a quote wrapped across lines is neither
+// masked wrongly nor left open to pair with the next quote.
+func TestSaysOnlyOptionalUnmetWrappedQuote(t *testing.T) {
+	acceptance := "1. One.\n" +
+		"2. Two.\n" +
+		"3. Three.\n" +
+		"4. Optional and preferred if small: Four."
+	cases := []struct {
+		name    string
+		comment string
+		unmet   int
+	}{
+		{"the open half of a quote after the criterion", "AC 2 optional NOT done; see 'a test case\nAC 3 NOT run'", 1},
+		{"a quote closed in the sentence, then another opened", "see `a test case\nthen` AC 3 NOT run, `AC 4 NOT done`", 1},
+		{"an optional criterion beside a quote closed in the sentence", "see `a test case\nthen` AC 4 NOT done, `AC 3 NOT run`", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			unmet, _ := application.UnmetCriteriaAfterHandoff(c.comment, acceptance)
+			if len(unmet) != c.unmet {
+				t.Fatalf("unmet = %q, want %d of them", unmet, c.unmet)
+			}
+		})
+	}
+}

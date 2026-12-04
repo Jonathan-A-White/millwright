@@ -158,6 +158,25 @@ func UnmetCriteria(comment string) []string {
 // line break is still masked on each of them (mw-gq6.1846).
 func unmetCriteriaMasked(comment, masked string) []string {
 	var found []string
+	for _, s := range unmetSentences(comment, masked) {
+		found = append(found, s.text)
+	}
+	return found
+}
+
+// unmetSentence is a sentence UnmetCriteria reads as saying a criterion unmet:
+// its text as written and its masked, the same words with each quoted span
+// blanked by the mask of the whole comment (mw-gq6.1848).
+type unmetSentence struct {
+	text, masked string
+}
+
+// unmetSentences is the sentences of unmetCriteriaMasked, each with its mask cut
+// from the same offsets, so a reader that looks at a sentence again need not mask
+// it on its own, where half of a quote wrapped across a line would be paired
+// with the next quote (mw-gq6.1848).
+func unmetSentences(comment, masked string) []unmetSentence {
+	var found []unmetSentence
 	prev := 0
 	cuts := sentenceEnd.FindAllStringIndex(masked, -1)
 	cuts = append(cuts, []int{len(comment), len(comment)})
@@ -166,7 +185,7 @@ func unmetCriteriaMasked(comment, masked string) []string {
 		maskedSentence := strings.Join(strings.Fields(masked[prev:cut[0]]), " ")
 		prev = cut[1]
 		if criterionRef.MatchString(sentence) && saysUnmetMasked(maskedSentence) {
-			found = append(found, strings.Trim(sentence, " •-:"))
+			found = append(found, unmetSentence{strings.Trim(sentence, " •-:"), maskedSentence})
 		}
 	}
 	return found

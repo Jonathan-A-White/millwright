@@ -60,7 +60,7 @@ func UnmetCriteriaAfterHandoff(comment, acceptance string) (unmet []string, hand
 	// wrapped across lines is masked on each of them (mw-gq6.1846).
 	maskedLines := strings.Split(maskQuoted(comment), "\n")
 	for i, line := range strings.Split(comment, "\n") {
-		sentences := withoutOptionalUnmet(unmetCriteriaMasked(line, maskedLines[i]), acceptance)
+		sentences := withoutOptionalUnmet(unmetSentences(line, maskedLines[i]), acceptance)
 		if len(sentences) == 0 {
 			continue
 		}

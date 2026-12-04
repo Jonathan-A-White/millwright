@@ -248,9 +248,11 @@ var optionalCriterion = regexp.MustCompile(`(?i)\boptional(?:ly)?\b|\bif small\b
 // one of them a criterion of acceptance that is optional. A sentence that names
 // no number, one the acceptance does not have, or one criterion that is not
 // optional is not: it stands as said unmet. A number inside quotes is named,
-// not said.
-func saysOnlyOptionalUnmet(sentence, acceptance string) bool {
-	matches := acRefNumber.FindAllStringSubmatch(maskQuoted(sentence), -1)
+// not said: the sentence is given with its mask cut from the mask of the whole
+// comment, never masked on its own, where half of a quote wrapped across a line
+// would be masked wrongly (mw-gq6.1848).
+func saysOnlyOptionalUnmet(sentence unmetSentence, acceptance string) bool {
+	matches := acRefNumber.FindAllStringSubmatch(sentence.masked, -1)
 	if len(matches) == 0 {
 		return false
 	}
@@ -269,11 +271,11 @@ func saysOnlyOptionalUnmet(sentence, acceptance string) bool {
 
 // withoutOptionalUnmet is sentences less those that say only optional criteria
 // are unmet (saysOnlyOptionalUnmet).
-func withoutOptionalUnmet(sentences []string, acceptance string) []string {
+func withoutOptionalUnmet(sentences []unmetSentence, acceptance string) []string {
 	var kept []string
 	for _, s := range sentences {
 		if !saysOnlyOptionalUnmet(s, acceptance) {
-			kept = append(kept, s)
+			kept = append(kept, s.text)
 		}
 	}
 	return kept
