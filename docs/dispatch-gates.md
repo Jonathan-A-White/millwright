@@ -95,6 +95,8 @@ dispatch tick writes the `RE-PATHED:` comment itself, quoting the lines added or
 changed, and takes the story in the same tick (mw-gq6.1166). A dry run says it
 would.
 
+When a batch lands and sets a story aside for a conflict, `mw land` tries that story's branch on the main the batch landed, and a story that conflicts with it too is handed back to a Builder in that landing, not queued for a second set-aside that is sure to come (mw-gq6.1833).
+
 ## The held-for gate
 
 A story labelled `held-for-<event>` (`held-for-jonah`, or the id of the epic or demo

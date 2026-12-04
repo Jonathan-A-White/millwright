@@ -115,6 +115,7 @@ func (b BatchLand) HoldingTheSlot(holding Holding) BatchLand {
 func (b BatchLand) LandTheBatchIn(ctx context.Context, dir string, report *BatchReport) {
 	var nr NextReport
 	b.landIn(ctx, dir, dir, domain.EpicRequirements{}, report, &nr)
+	b.tryOnLandedMain(ctx, dir, domain.MergeRules{}, report)
 	b.handBackRepeaters(ctx, report)
 	b.handBackRedAlone(ctx, report)
 	if report.Landed {

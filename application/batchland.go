@@ -217,6 +217,9 @@ type BatchStory struct {
 	ConflictSetAsides   int
 	HandedBack          bool
 	ConflictsWithTarget bool
+	// ConflictsWithLanded says the story, set aside for a conflict, does not merge
+	// onto the main its batch landed either (tryOnLandedMain): handed back at once.
+	ConflictsWithLanded bool
 
 	detail StoryDetail
 	path   domain.Path
@@ -488,6 +491,7 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 		}
 	}
 
+	b.tryOnLandedMain(ctx, rigDir, rules.MergeRules(), &report)
 	b.handBackRepeaters(ctx, &report)
 	b.handBackRedAlone(ctx, &report)
 	if report.Landed {

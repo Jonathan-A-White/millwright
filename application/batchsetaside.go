@@ -215,13 +215,16 @@ func (b BatchLand) handBackRepeaters(ctx context.Context, report *BatchReport) {
 	n := b.Next
 	for i := range report.SetAside {
 		s := &report.SetAside[i]
-		atOnce := s.ConflictsWithTarget && !report.waitsOnItsFixer()
+		atOnce := (s.ConflictsWithTarget || s.ConflictsWithLanded) && !report.waitsOnItsFixer()
 		if (s.ConflictSetAsides < MaxBatchConflicts && !atOnce) || n.Tracker == nil {
 			continue
 		}
 		cause := fmt.Sprintf("set aside for a conflict for the %s time", ordinal(s.ConflictSetAsides))
 		if atOnce {
 			cause = fmt.Sprintf("in conflict with %s, not the batch", report.Target)
+			if s.ConflictsWithLanded {
+				cause = fmt.Sprintf("in conflict with %s as the batch landed it at %s", report.Target, shortCommit(report.Commit))
+			}
 		}
 		why, left := b.handBack(ctx, *s, report)
 		if left {
@@ -286,6 +289,8 @@ func (b BatchLand) handBack(ctx context.Context, s BatchStory, report *BatchRepo
 	}
 	var comment string
 	switch {
+	case s.ConflictsWithLanded:
+		comment = handedBackOnLandedMainComment(s, report, n.remote())
 	case s.ConflictsWithTarget:
 		comment = fmt.Sprintf("Handed back by %s to a Builder to rebase on its target branch: this story conflicts with %s, not the batch (%s)\n%s\n"+
 			"Its branch %s does not merge into %s even without the batch's other stories, so no later batch can merge it. "+
