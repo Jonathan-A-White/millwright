@@ -385,9 +385,18 @@ const cloudMovesKept = 5
 // that was making it did not live to say how it ended.
 const CloudMakeStaleMargin = 15 * time.Minute
 
-// DefaultCloudUp is how long a make may run when the plan does not say: a
-// Vultr snapshot restore took about 50 minutes on 2026-10-15.
-const DefaultCloudUp = 60 * time.Minute
+// SlowestCloudRestoreSeen is the longest a Vultr restore of the 350 GiB
+// snapshot is known to have run: at least this, for five of nine makes on
+// 2026-11-12/13 were still restoring when their 60-minute deadline ended them
+// (mw-gq6.1191); it took about 50 minutes on 2026-10-15, when the disk was
+// smaller. When a restore is seen to run longer, raise this and DefaultCloudUp.
+const SlowestCloudRestoreSeen = 60 * time.Minute
+
+// DefaultCloudUp is how long a make may run when the plan does not say: twice
+// the slowest restore seen (SlowestCloudRestoreSeen), so a make is not ended
+// while Vultr is still writing the box's disk. A make over DefaultCloudMakeSlow
+// is called slow well before it.
+const DefaultCloudUp = 2 * SlowestCloudRestoreSeen
 
 // CloudDispatchWait is how long a box made may go with no dispatch of its own
 // reaching the beads server before the book says it is up, not dispatching: a
