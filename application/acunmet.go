@@ -59,18 +59,24 @@ func ReadACNotMet(text string) ACNotMet {
 	var found ACNotMet
 	seen := map[int]bool{}
 	for _, line := range strings.Split(text, "\n") {
-		matches := acNotMetLine.FindAllStringSubmatch(maskQuoted(line), -1)
-		if len(matches) == 0 {
-			continue
-		}
-		found.Lines = append(found.Lines, strings.TrimSpace(line))
-		for _, m := range matches {
-			for _, digits := range acNumber.FindAllString(m[1], -1) {
+		masked := maskQuoted(line)
+		said := false
+		for _, at := range acNotMetLine.FindAllStringSubmatchIndex(masked, -1) {
+			// 'NOT met:queued' is a label, a colon straight before a word, not
+			// the criterion said unmet (mw-gq6.1840); Go's regexp has no lookahead.
+			if labelAfter.MatchString(masked[at[1]:]) {
+				continue
+			}
+			said = true
+			for _, digits := range acNumber.FindAllString(masked[at[2]:at[3]], -1) {
 				if n, err := strconv.Atoi(digits); err == nil && !seen[n] {
 					seen[n] = true
 					found.ACs = append(found.ACs, n)
 				}
 			}
+		}
+		if said {
+			found.Lines = append(found.Lines, strings.TrimSpace(line))
 		}
 	}
 	sort.Ints(found.ACs)
