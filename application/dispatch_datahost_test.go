@@ -4,8 +4,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
 )
 
@@ -95,5 +97,42 @@ func TestDispatchDataHostsOfARigThatNamesNoneHoldNothing(t *testing.T) {
 	report, err := dispatch.Run(context.Background())
 	if err != nil || len(startedIDs(report)) != 1 || startedIDs(report)[0] != id {
 		t.Fatalf("started %v, %v; want %s", startedIDs(report), err, id)
+	}
+}
+
+// A story pinned to a data host that is full is not moved to host=auto by a
+// host that holds none of the rig's data: it would be held at data-host there,
+// and the pin lost for nothing (mw-gq6.1836).
+func TestRepathDoesNotMoveADataStoryToAHostWithNoData(t *testing.T) {
+	for _, tc := range []struct {
+		host, files string
+		moved       bool
+	}{
+		{"cloud1", "docs/lxx-report.md", false},
+		{"cloud1", "application/x.go", true},
+		{"desktop", "docs/lxx-report.md", true},
+	} {
+		dispatch, _ := aDataHostFactory(t, tc.host, "")
+		tracker := dispatch.Tracker.(*apptest.FakeTracker)
+		dispatch.Cap = 0
+		dispatch.Retired = nil
+		dispatch.Memory = tracker
+		dispatch.Now = func() time.Time { return repathNow }
+		pinnedTo(tracker, "mw-gq6.9", "laptop", "files", tc.files)
+		// A cloud box takes stories once the home has cleared it.
+		if err := tracker.SetNote(context.Background(), application.BoxGateKey(tc.host), application.BoxGateOK); err != nil {
+			t.Fatal(err)
+		}
+		key, value := noRoomFor("laptop", repathNow.Add(-3*time.Hour))
+		if err := tracker.SetNote(context.Background(), key, value); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dispatch.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got := storyHost(t, tracker, "mw-gq6.9")
+		if moved := got == domain.HostAuto; moved != tc.moved {
+			t.Errorf("%s dispatching, files %q: host = %q, want moved = %v", tc.host, tc.files, got, tc.moved)
+		}
 	}
 }

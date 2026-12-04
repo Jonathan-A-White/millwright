@@ -175,17 +175,17 @@ func (d Dispatch) repath(ctx context.Context, noRoom string, network *NetworkRea
 		}
 		why := where.unusable(host)
 		if why == "" {
-			why = d.noGristKeyWhy(host, detail, path, noKey, noRoom, network, report)
+			why = d.noGristKeyWhy(ctx, host, detail, path, noKey, noRoom, network, report)
 		}
 		if why == "" {
-			why = d.noRigWhy(host, detail, path, noRig, noRoom, network, report)
+			why = d.noRigWhy(ctx, host, detail, path, noRig, noRoom, network, report)
 		}
 		if why == "" {
 			n, isFull := full[host]
 			if !isFull || d.now().Sub(n.Since) <= limit {
 				continue
 			}
-			if here := d.cannotTakeInstead(host, detail, path, noRoom, network, report); here != "" {
+			if here := d.cannotTakeInstead(ctx, host, detail, path, noRoom, network, report); here != "" {
 				continue
 			}
 			why = fmt.Sprintf("%s has had no room since %s (%s), more than %s", host, n.Since.UTC().Format(time.RFC3339), n.Why, elapsed(limit))
@@ -222,8 +222,8 @@ func (d Dispatch) repath(ctx context.Context, noRoom string, network *NetworkRea
 // cannotTakeInstead is why this host cannot take a story pinned to another
 // host that is full, or empty when it can: it is the one that has room now and
 // passes the gates the story would meet here (the rig checked out, the network,
-// the grist test key, a harness stop).
-func (d Dispatch) cannotTakeInstead(pinned string, detail StoryDetail, path domain.Path, noRoom string, network *NetworkReading, report *DispatchReport) string {
+// the grist test key, the rig's data, a harness stop).
+func (d Dispatch) cannotTakeInstead(ctx context.Context, pinned string, detail StoryDetail, path domain.Path, noRoom string, network *NetworkReading, report *DispatchReport) string {
 	switch {
 	case pinned == d.Host:
 		return "this is the full host"
@@ -244,6 +244,9 @@ func (d Dispatch) cannotTakeInstead(pinned string, detail StoryDetail, path doma
 	}
 	if d.HasGristTestKey != nil && needsGristTestKey(detail) && !d.HasGristTestKey() {
 		return "this host has no grist test key"
+	}
+	if why := d.dataHostWhy(ctx, path.Rig, path.Files); why != "" {
+		return "this host holds none of the rig's data"
 	}
 	return ""
 }

@@ -68,11 +68,11 @@ func (d Dispatch) hostsThatPassedAt(ctx context.Context, gate, what string, repo
 // grist test key, or empty when it is not: the story needs the key, host noted
 // that it passed the story over at the no-grist-key gate, and this host, which
 // holds the key, passes the gates the story would meet here.
-func (d Dispatch) noGristKeyWhy(host string, detail StoryDetail, path domain.Path, none map[string]map[string]bool, noRoom string, network *NetworkReading, report *DispatchReport) string {
+func (d Dispatch) noGristKeyWhy(ctx context.Context, host string, detail StoryDetail, path domain.Path, none map[string]map[string]bool, noRoom string, network *NetworkReading, report *DispatchReport) string {
 	if !none[host][detail.Story.ID] || !needsGristTestKey(detail) {
 		return ""
 	}
-	if d.cannotTakeInstead(host, detail, path, noRoom, network, report) != "" {
+	if d.cannotTakeInstead(ctx, host, detail, path, noRoom, network, report) != "" {
 		return ""
 	}
 	return fmt.Sprintf("%s has no grist test key (grist_test_key_file in its config file) and the story needs one, while %s has one", host, d.Host)
