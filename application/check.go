@@ -810,6 +810,11 @@ func (r CheckReport) String() string {
 	switch {
 	case r.Waiting != "" && len(r.Refusals) == 0:
 		// Nothing was run: the line above is all there is to say.
+	case len(r.Refusals) == 0 && r.Branch == "" && r.Commits == 0 && r.Tip == "":
+		// No refusal and no wait reads as a pass, but nothing was read of any
+		// branch: a report nothing filled in has no verdict to print, and 'mw next
+		// would land it' of a branch never checked is false (mw-n3tli6o).
+		fmt.Fprintf(&b, "  nothing was checked: no branch was read, so there is no verdict\n")
 	case r.Passed():
 		// Just before the verdict, which stays the last two lines; CheckedTip
 		// reads all three.
