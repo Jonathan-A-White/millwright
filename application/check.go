@@ -577,9 +577,10 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 			}
 			// The process passed the tests at this commit: they are not run again.
 			kept = k.keptTests(ctx, storyID, report.Attempt, tip)
-		} else if fit.outrunsACall() {
+		} else if k.keptToCall() && fit.outrunsACall() {
 			// It cannot start a process, and the call would surely cut the gate off
-			// with the gate lock held: nothing is started (mw-gq6.1354).
+			// with the gate lock held: nothing is started (mw-gq6.1354). A worker
+			// process is kept to no call, and runs its gate.
 			return report, errors.New(k.cannotDetachGateLine(c, fit))
 		} else if noFigure && k.Out != nil {
 			// It cannot start a process: the gate is run in the call as it was, and
