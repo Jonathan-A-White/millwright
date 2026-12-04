@@ -291,6 +291,9 @@ func hostSync(sync application.Sync) (application.Sync, error) {
 		sync.AfterLandingTables = afterLandingTables
 	}
 	sync.Squash = squash
+	if sync.CloudLock == nil {
+		sync.CloudLock = tryCloudLock
+	}
 	if sync.BoostConfig == nil && sync.BoostTarget == nil {
 		// A config or vault that cannot be placed levels nothing: the commands
 		// around this one report on them.

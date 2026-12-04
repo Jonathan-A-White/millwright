@@ -35,6 +35,12 @@ func TestReadACNotMet(t *testing.T) {
 		{"double quotes", `The mail says "AC 3 NOT met" when it should not.`, nil, ""},
 		{"curly quotes", "The mail says \u201cAC 3 NOT met\u201d when it should not.", nil, ""},
 		{"backticks", "The mail says `AC 3 NOT met` when it should not.", nil, ""},
+		// 'NOT met:queued' is a label, a colon straight before a word (mw-gq6.1840).
+		{"label after not met", "AC 3 NOT met:queued", nil, ""},
+		{"label after not done", "AC 3 NOT done:queued", nil, ""},
+		{"colon and space after not met", "AC 3 NOT met: queued", []int{3}, "Landed, AC 3 NOT met"},
+		{"not met alone", "AC 3 NOT met", []int{3}, "Landed, AC 3 NOT met"},
+		{"label then a real one", "AC 3 NOT met:queued; AC 4 NOT met", []int{4}, "Landed, AC 4 NOT met"},
 		{"quoted and said on one line", "A quoted 'AC 3 NOT met' counts; AC 4 NOT met.", []int{4}, "Landed, AC 4 NOT met"},
 	}
 	for _, c := range cases {

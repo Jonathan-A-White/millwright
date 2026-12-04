@@ -204,10 +204,11 @@ func (m CloudMake) settle(ctx context.Context, name string, try int, started tim
 			for i := range p.state.Boxes {
 				if p.state.Boxes[i].Name == name {
 					p.state.Boxes[i].Making, p.state.Boxes[i].Made, found = false, p.now, true
+					p.state.Boxes[i].FromSnapshot = p.state.Boxes[i].FromSnapshot || m.Plan.Snapshot
 				}
 			}
 			if !found {
-				p.state.Boxes = append(p.state.Boxes, CloudBox{Name: name, Up: started, IdleSince: p.now, Made: p.now})
+				p.state.Boxes = append(p.state.Boxes, CloudBox{Name: name, Up: started, IdleSince: p.now, Made: p.now, FromSnapshot: m.Plan.Snapshot})
 			}
 			p.state.FeeLimitAt = time.Time{}
 			// Vultr's word is that the box runs, not that it works: a check says
@@ -293,9 +294,11 @@ func (m CloudMake) restoring(ctx context.Context, p *cloudPass, name string) boo
 	}
 	p.setBox(name, func(b *CloudBox) {
 		b.Making, b.Restoring, b.InstanceID, b.RestoringSince, b.IdleSince = false, true, inst.ID, p.now, time.Time{}
+		// A restore is a snapshot's.
+		b.FromSnapshot = true
 	})
 	if !slices.ContainsFunc(p.state.Boxes, func(b CloudBox) bool { return b.Name == name }) {
-		p.state.Boxes = append(p.state.Boxes, CloudBox{Name: name, Up: p.now, Restoring: true, InstanceID: inst.ID, RestoringSince: p.now})
+		p.state.Boxes = append(p.state.Boxes, CloudBox{Name: name, Up: p.now, Restoring: true, InstanceID: inst.ID, RestoringSince: p.now, FromSnapshot: true})
 	}
 	p.move(ctx, fmt.Sprintf("restoring %s: Vultr still holds instance %s (%s, server %s) after %s, so the box is kept and no second is made; the next check adopts it when it is up, or destroys it after %s more", name, inst.ID, inst.Status, inst.Server, Clock(m.Plan.UpLimit()), Clock(m.Plan.UpLimit())))
 	p.dirty = "restoring " + name

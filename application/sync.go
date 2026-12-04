@@ -1073,6 +1073,13 @@ type Sync struct {
 	CloudBook CloudBook
 	CloudPlan CloudPlan
 
+	// CloudLock takes this host's cloud lock without waiting, the lock a cloud
+	// check or make holds while it runs, and says whether it was taken: only
+	// then, with no check running, is a cloud file left dirty on the home
+	// committed as found. Nil, or an error, leaves such a file alone
+	// (mw-gq6.1185).
+	CloudLock func(ctx context.Context) (release func(), taken bool, err error)
+
 	// Now is the clock, so that a test can pin the time a sync was level at.
 	// The zero value reads the real one.
 	Now func() time.Time
@@ -1229,9 +1236,11 @@ func (s Sync) Run(ctx context.Context) (SyncReport, error) {
 // commit goes out with the next push for the home to reconcile, and nothing is
 // thrown away, since a box's sealed state may be the only copy.
 //
-// The home itself, or a home that cannot be told, commits nothing here: a cloud
-// file there is the home's own book, which its check commits. Best effort: a
-// commit that fails leaves dirty as it was and is noted on the report.
+// The home itself commits them only when CloudLock says no check or make is
+// running: a cloud file there is the home's own book, which a running check
+// commits itself, and one left by a check cut short is put away here. A home
+// that cannot be told commits nothing. Best effort: a commit that fails leaves
+// dirty as it was and is noted on the report.
 func (s Sync) commitCloudFilesOffHome(ctx context.Context, dirty []string, report *SyncReport) []string {
 	var cloud []string
 	for _, file := range dirty {
@@ -1242,10 +1251,25 @@ func (s Sync) commitCloudFilesOffHome(ctx context.Context, dirty []string, repor
 	if len(cloud) == 0 || s.Home == nil {
 		return dirty
 	}
-	if home, err := IsHome(ctx, s.Home, s.Host); err != nil || home {
+	home, err := IsHome(ctx, s.Home, s.Host)
+	if err != nil {
 		return dirty
 	}
 	message := fmt.Sprintf("mw sync: commit as found the cloud files a make left on %s, which is not home", s.Host)
+	if home {
+		// The home's own book, left by a check or make cut short. It is put
+		// away only while no check or make runs, and under the cloud's lock so
+		// that none begins writing it meanwhile (mw-gq6.1185).
+		if s.CloudLock == nil {
+			return dirty
+		}
+		release, taken, err := s.CloudLock(ctx)
+		if err != nil || !taken {
+			return dirty
+		}
+		defer release()
+		message = fmt.Sprintf("mw sync: commit as found the cloud files a check or make cut short left on %s, the home", s.Host)
+	}
 	if _, err := commitWritten(ctx, s.Vault, message, cloud); err != nil {
 		report.CloudFilesNote = fmt.Sprintf("the cloud files left here were not committed: %s", firstLine(err.Error()))
 		return dirty

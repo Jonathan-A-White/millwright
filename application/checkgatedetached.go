@@ -73,6 +73,17 @@ func (k Check) detachesGate() bool {
 // fresh or not, would see it end.
 func (f *callFit) outrunsACall() bool { return f != nil && f.expected >= f.budget }
 
+// cannotDetachGateLine is the one line a foreground whole check ends with, having
+// run nothing, when the rig's gate usually takes at least a whole call and the
+// check cannot start a process of its own to run it (detachesGate is false): the
+// call would cut the gate off with nothing said and the gate lock held, and a check
+// run again in a call would be cut off the same. `mw check --background` is kept to
+// no call (mw-gq6.1354).
+func (k Check) cannotDetachGateLine(c *closeOut, fit *callFit) string {
+	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s --background`",
+		c.id, c.path.Rig, gateWaited(fit.expected), k.Host, c.id)
+}
+
 func (k Check) putGateRecord(ctx context.Context, storyID string, attempt int, rec gateVerdict) error {
 	text, err := json.Marshal(rec)
 	if err != nil {
