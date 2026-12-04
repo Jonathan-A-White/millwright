@@ -147,28 +147,36 @@ func unmetPhraseAlternatives() string {
 // sentence that names no criterion is not one: 'the test was not run red' says
 // nothing of the story's criteria.
 func UnmetCriteria(comment string) []string {
-	var found []string
 	// Quoted spans are masked across the whole comment first, so a span wrapped
 	// across a line, or holding a ';', is not cut into sentences (mw-gq6.1842).
-	masked := maskQuoted(comment)
+	return unmetCriteriaMasked(comment, maskQuoted(comment))
+}
+
+// unmetCriteriaMasked is UnmetCriteria of comment given masked, its maskQuoted:
+// a reader that splits a comment into lines masks the whole comment first and
+// hands each line with the same lines of the mask, so a quote wrapped across a
+// line break is still masked on each of them (mw-gq6.1846).
+func unmetCriteriaMasked(comment, masked string) []string {
+	var found []string
 	prev := 0
 	cuts := sentenceEnd.FindAllStringIndex(masked, -1)
 	cuts = append(cuts, []int{len(comment), len(comment)})
 	for _, cut := range cuts {
 		sentence := strings.Join(strings.Fields(comment[prev:cut[0]]), " ")
+		maskedSentence := strings.Join(strings.Fields(masked[prev:cut[0]]), " ")
 		prev = cut[1]
-		if criterionRef.MatchString(sentence) && saysUnmet(sentence) {
+		if criterionRef.MatchString(sentence) && saysUnmetMasked(maskedSentence) {
 			found = append(found, strings.Trim(sentence, " •-:"))
 		}
 	}
 	return found
 }
 
-// saysUnmet reports whether sentence uses a phrase of UnmetCriterionPhrases to
-// say a criterion is unmet, rather than to name the phrase: not inside quotes,
-// not after 'no', 'none' or 'without' in its clause, not followed by 'none'.
-func saysUnmet(sentence string) bool {
-	masked := maskQuoted(sentence)
+// saysUnmetMasked reports whether sentence, given masked (its maskQuoted), uses
+// a phrase of UnmetCriterionPhrases to say a criterion is unmet, rather than to
+// name the phrase: not inside quotes, not after 'no', 'none' or 'without' in its
+// clause, not followed by 'none'.
+func saysUnmetMasked(masked string) bool {
 	for _, at := range unmetPhraseExpr.FindAllStringIndex(masked, -1) {
 		clauseStart := 0
 		for _, end := range clauseEnd.FindAllStringIndex(masked[:at[0]], -1) {

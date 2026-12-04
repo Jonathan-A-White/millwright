@@ -56,12 +56,15 @@ func (h MayorHanded) Comment() string {
 func UnmetCriteriaAfterHandoff(comment, acceptance string) (unmet []string, handed MayorHanded) {
 	handed.Texts = map[int]string{}
 	seen := map[int]bool{}
-	for _, line := range strings.Split(comment, "\n") {
-		sentences := withoutOptionalUnmet(UnmetCriteria(line), acceptance)
+	// The whole comment is masked first, line breaks kept, so a quoted span
+	// wrapped across lines is masked on each of them (mw-gq6.1846).
+	maskedLines := strings.Split(maskQuoted(comment), "\n")
+	for i, line := range strings.Split(comment, "\n") {
+		sentences := withoutOptionalUnmet(unmetCriteriaMasked(line, maskedLines[i]), acceptance)
 		if len(sentences) == 0 {
 			continue
 		}
-		numbers, ok := handedCriteria(line, acceptance, handed.Texts)
+		numbers, ok := handedCriteria(maskedLines[i], acceptance, handed.Texts)
 		if !ok {
 			unmet = append(unmet, sentences...)
 			continue
@@ -77,11 +80,11 @@ func UnmetCriteriaAfterHandoff(comment, acceptance string) (unmet []string, hand
 	return unmet, handed
 }
 
-// handedCriteria is the criteria numbers a line hands to the Mayor; ok is false
+// handedCriteria is the criteria numbers a line hands to the Mayor, given the
+// line already masked (maskQuoted of the comment, cut into lines); ok is false
 // unless the line names at least one, says it handed it over, and every one it
 // names is a criterion of acceptance that the Mayor runs.
-func handedCriteria(line, acceptance string, texts map[int]string) (numbers []int, ok bool) {
-	masked := maskQuoted(line)
+func handedCriteria(masked, acceptance string, texts map[int]string) (numbers []int, ok bool) {
 	if !handedToMayor.MatchString(masked) {
 		return nil, false
 	}

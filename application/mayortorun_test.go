@@ -115,3 +115,24 @@ func TestACloseOutFilesNoBugForAnACTheMayorRuns(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.1846: a quoted test case wrapped across two lines is masked whole, so
+// it is neither an unmet criterion nor one handed to the Mayor.
+func TestUnmetCriteriaAfterHandoffMasksAQuoteWrappedAcrossLines(t *testing.T) {
+	acceptance := liveDryRunAcceptance + "\n4. Live check against the real sheet, which the Mayor runs."
+	for name, c := range map[string]struct {
+		comment string
+		unmet   bool
+		handed  []int
+	}{
+		"quoted and wrapped":   {"AC 3 holds; its test case 'AC 4 NOT run: handed to the Mayor to run; AC 4\nNOT run' passes.", false, nil},
+		"backticks, wrapped":   {"AC 3 holds; its test case `AC 4 NOT run: handed to the Mayor to run; AC 4\nNOT run` passes.", false, nil},
+		"unquoted, handed":     {"AC 4 NOT run: handed to the Mayor to run; AC 4\nNOT run", false, []int{4}},
+		"unquoted, not handed": {"AC 4 NOT run: no sign-in; AC 4\nNOT run", true, nil},
+	} {
+		unmet, handed := application.UnmetCriteriaAfterHandoff(c.comment, acceptance)
+		if (len(unmet) > 0) != c.unmet || !reflect.DeepEqual(handed.ACs, c.handed) {
+			t.Errorf("%s: expected unmet %v and handed %v, got unmet %v handed %v", name, c.unmet, c.handed, unmet, handed.ACs)
+		}
+	}
+}
