@@ -109,7 +109,7 @@ func TestPartsOfTwoStoriesRunAtTheSameTimeAndALandingWaitsForThemAndTheyForIt(t 
 	for range 2 {
 		select {
 		case <-parts.started:
-		case <-time.After(5 * time.Second):
+		case <-time.After(hangGuard):
 			t.Fatal("expected the parts of both stories to run at the same time, the second never started")
 		}
 	}
@@ -155,7 +155,7 @@ func TestAPartThatCannotGetTheSlotInItsWaitEndsWithOneLineNamingTheHolderAndTheN
 	if err == nil {
 		t.Fatal("expected the part not to run while a landing held the slot")
 	}
-	if time.Since(started) > 5*time.Second {
+	if time.Since(started) > hangGuard {
 		t.Errorf("expected the part to give up at its wait, it took %s", time.Since(started))
 	}
 	said := err.Error()

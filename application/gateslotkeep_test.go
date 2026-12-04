@@ -79,7 +79,7 @@ func TestAYieldedWaitWithNoCheckKeepsTheGateLock(t *testing.T) {
 			if !got.Passed {
 				t.Fatalf("expected the landing's gate to pass, got %+v\n%s", got, l.said.String())
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(hangGuard):
 			t.Fatalf("expected the landing's gate to end\n%s", l.said.String())
 		}
 		if asked := gate.asked(); asked != 1 {
@@ -122,14 +122,14 @@ func (l *aLandingAndACheckOfOneRig) givesTheLockBackFor(t *testing.T, land appli
 	// the check to end before it takes the slot alone: the lock it holds then is the
 	// one that stalls the check (mw-gq6.1316), and it must be free. Both are waited
 	// for as events, with an outer bound that is not what is measured (mw-gq6.1482).
-	for deadline := time.Now().Add(10 * time.Second); sharer.get() == nil; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard); sharer.get() == nil; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("expected a check to share the slot\n%s", l.said.String())
 		}
 	}
 	select {
 	case <-l.resuming:
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatalf("expected the landing to go to take the slot alone again\n%s", l.said.String())
 	}
 	freed = l.gate.Holder() == ""
@@ -138,7 +138,7 @@ func (l *aLandingAndACheckOfOneRig) givesTheLockBackFor(t *testing.T, land appli
 	}
 	select {
 	case gate = <-gated:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatalf("expected the landing's gate to end\n%s", l.said.String())
 	}
 	return freed, gate
@@ -294,7 +294,7 @@ func TestABatchsSlotYieldKeepsTheGateLockFromAnotherRigsCheck(t *testing.T) {
 		if !got.Passed {
 			t.Fatalf("expected the batch's gate to pass, got %+v\n%s", got, l.said.String())
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatalf("expected the batch's gate to end\n%s", l.said.String())
 	}
 	if asked := gate.asked(); asked != 1 {
