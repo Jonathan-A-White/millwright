@@ -1105,26 +1105,54 @@ func TestAForegroundWholeCheckWhoseCalmWaitLeavesTheFitStartsTheGate(t *testing.
 	}
 }
 
-// A gate that cannot end inside even a whole call is started whatever time is
-// left by a check that cannot start a process of its own (no GateStarter):
-// refusing it would refuse it for ever (a rig with no figure, or a figure past
-// the call, is run as before). One that can runs it there (mw-gq6.1273,
+// A foreground whole check that cannot start a process of its own (no
+// GateStarter) and whose rig has no figure for its gate here starts the gate in
+// the call, as before, saying first that the call may cut it off (mw-gq6.1290):
+// nothing says it will not fit. One whose gate usually takes a whole call or
+// longer is not started: the call would surely cut it off, with nothing said and
+// the gate lock held. It ends in one line, having run nothing, naming
+// `mw check <story> --background`, which has no call to fit (mw-gq6.1354). One that
+// can start a process runs the gate there (mw-gq6.1273,
 // TestAForegroundCheckOnAGateLongerThanTheCall).
 func TestAForegroundWholeCheckWhoseGateIsLongerThanAWholeCallStartsItAsBefore(t *testing.T) {
-	for name, expected := range map[string]time.Duration{"no figure": 0, "figure past the call": time.Hour} {
-		t.Run(name, func(t *testing.T) {
-			checks := &scriptedChecks{passes: []bool{true}}
-			w := newWholeCheckBesideTheGateLock(t, checks)
-			w.keep = 10 * time.Minute
-			report, err := w.checkInACall(time.Minute, 10*time.Second, expected)
-			if err != nil || report.Waiting != "" {
-				t.Fatalf("expected the gate to be started, got %v and %q", err, report.Waiting)
+	t.Run("no figure: started in the call, as before", func(t *testing.T) {
+		checks := &scriptedChecks{passes: []bool{true}}
+		w := newWholeCheckBesideTheGateLock(t, checks)
+		w.keep = 10 * time.Minute
+		report, err := w.checkInACall(time.Minute, 10*time.Second, 0)
+		if err != nil || report.Waiting != "" {
+			t.Fatalf("expected the gate to be started, got %v and %q", err, report.Waiting)
+		}
+		if checks.runs != 1 {
+			t.Errorf("expected the tests to run once, ran %d", checks.runs)
+		}
+		if !strings.Contains(w.told.String(), "--background") {
+			t.Errorf("expected the call to say first that it may be cut off, and how to run it past the call, got %q", w.told.String())
+		}
+	})
+	t.Run("figure past the call: refused in one line naming --background", func(t *testing.T) {
+		checks := &scriptedChecks{passes: []bool{true}}
+		w := newWholeCheckBesideTheGateLock(t, checks)
+		w.keep = 10 * time.Minute
+		_, err := w.checkInACall(time.Minute, 10*time.Second, time.Hour)
+		if err == nil {
+			t.Fatal("expected the check not to start a gate no call can fit")
+		}
+		for _, want := range []string{"did not start", "1h", "cannot start a process of its own", "nothing was run", "`mw check mw-x.1 --background`"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("expected the line to say %q, got %q", want, err.Error())
 			}
-			if checks.runs != 1 {
-				t.Errorf("expected the tests to run once, ran %d", checks.runs)
-			}
-		})
-	}
+		}
+		if strings.Contains(err.Error(), "\n") {
+			t.Errorf("expected one line, got %q", err.Error())
+		}
+		if checks.runs != 0 {
+			t.Errorf("expected the tests not to run, ran %d", checks.runs)
+		}
+		if holder := w.gate.Holder(); holder != "" {
+			t.Errorf("expected the gate lock to be free, %q holds it", holder)
+		}
+	})
 }
 
 // quickParts is a rig's gate in two parts that each pass at once, noting which

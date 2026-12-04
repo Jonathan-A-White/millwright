@@ -221,8 +221,9 @@ func (f *callFit) left() time.Duration {
 // foreground check that can start a process of its own runs such a gate there
 // (Check.GateStarter, checkgatedetached.go, mw-gq6.1273), and such a part that takes
 // the merge slot the same (Check.detachesPart, mw-gq6.1289); neither gets here with
-// it; one that cannot start a process runs a whole check as it always was, and a
-// part that takes the merge slot ends in one line (cannotHoldSlotPastCall).
+// it; one that cannot start a process ends a whole check in one line
+// (cannotDetachGateLine, mw-gq6.1354), as a part that takes the merge slot does
+// (cannotHoldSlotPastCall).
 //
 // A part already refused as late in this attempt is not late again: a refusal
 // that said to run the part again must not be the same refusal for ever when the
