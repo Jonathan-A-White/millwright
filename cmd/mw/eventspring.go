@@ -13,6 +13,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/infrastructure/grist"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 	"github.com/Jonathan-A-White/millwright/infrastructure/userunits"
+	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
 )
 
 // springUnits is the user manager the follower starts its jobs' units in. A
@@ -258,10 +259,14 @@ func gristLevelSpringJob(host string, heartbeat time.Duration, out io.Writer) (a
 		if err != nil {
 			return err
 		}
+		after, err := hostLevelAfterLanding(host, dir, rigs)
+		if err != nil {
+			return err
+		}
 		gateway := mwGateway(dir, host)
 		worktrees := rig.New()
 		return application.GristLevel{
-			Apps: apps, Rigs: rigs, Checkout: worktrees, Mailbox: gateway, Host: host, Out: out,
+			Apps: apps, Rigs: rigs, Checkout: worktrees, Mailbox: gateway, Host: host, Out: out, After: after,
 			Book:  gristSmokeBook(gateway, host),
 			Smoke: hostGristSmoke(gateway, host, rigs, worktrees, nil, ""),
 			Home: func(ctx context.Context) (bool, error) {
@@ -269,4 +274,40 @@ func gristLevelSpringJob(host string, heartbeat time.Duration, out io.Writer) (a
 			},
 		}.Run(ctx)
 	}), true, nil
+}
+
+// hostLevelAfterLanding is the rig's own [after_landing] line as the level tick
+// runs it on the home once it has fast-forwarded a checkout onto a story landed
+// from another host (mw-gq6.1843): the command, limit, deploy step and lock `mw
+// after-landing` and the home's self-update use, and the same deployed marks, so
+// that a passing run here is not run again by the self-update.
+func hostLevelAfterLanding(host, vaultDir string, rigs map[string]string) (application.AfterLandingRun, error) {
+	afterLanding, err := config.AfterLanding()
+	if err != nil {
+		return application.AfterLandingRun{}, err
+	}
+	afterLimits, err := config.AfterLandingLimits()
+	if err != nil {
+		return application.AfterLandingRun{}, err
+	}
+	deploySteps, err := afterLandingDeploySteps(afterLanding)
+	if err != nil {
+		return application.AfterLandingRun{}, err
+	}
+	nice, err := config.BuilderNice()
+	if err != nil {
+		return application.AfterLandingRun{}, err
+	}
+	jobs, err := config.BuilderJobs()
+	if err != nil {
+		return application.AfterLandingRun{}, err
+	}
+	return application.AfterLandingRun{
+		AfterLanding: rig.NewAfterLanding(rig.WithAfterCommands(afterLanding), rig.WithAfterLimits(afterLimits), deploySteps, rig.WithAfterNice(nice), rig.WithAfterJobs(jobs)),
+		Slot:         hostSlots(rig.WithSlotSuffix(rig.AfterLandingSlotSuffix)),
+		Built:        hostDeployedMarks(),
+		Checkout:     rig.New(),
+		Landed:       rig.New(),
+		Live:         hostDeployCheck(mwGateway(vaultDir, host), vault.New(vaultDir), host),
+	}, nil
 }

@@ -32,7 +32,9 @@ const GristLevelJobName = "grist-level"
 // A run fetches each app's rig, fast-forwards its checkout onto origin's main
 // the way a landing does (Advance: only a clean checkout on the branch that is
 // behind, never merged, reset or forced) and, when it moved, makes the grist
-// smoke of what the commits it brought changed, as a landing on the home does.
+// smoke of what the commits it brought changed, as a landing on the home does;
+// before the smoke it runs the rig's [after_landing] line, when the host names
+// one, as a landing on the home does (After, mw-gq6.1843).
 // A checkout it had to leave alone is said as a line of mw status (GristSmokeBook
 // Behind) and in one mail to the Mayor, once for as long as the reason stands.
 // A rig that is not named in the host's [grist-apps], and the factory's own
@@ -52,6 +54,11 @@ type GristLevel struct {
 
 	// Book keeps the reason a checkout was left behind, for mw status.
 	Book GristSmokeBook
+
+	// After is the rig's own [after_landing] line, run on the home once the
+	// checkout has moved onto commits that landed from another host (mw-gq6.1843).
+	// A zero After runs none.
+	After AfterLandingRun
 
 	// Mailbox is where the Mayor is told of a checkout left behind. Nil sends none.
 	Mailbox Mailbox
@@ -178,6 +185,7 @@ func (g GristLevel) level(ctx context.Context, app, rigName, dir string) error {
 		return fmt.Errorf("reading the checkout's commit: %w", err)
 	}
 	g.say("grist level: %s checkout %s moved %s → %s", app, dir, updatedRevision(before), updatedRevision(head))
+	g.runAfterLanding(ctx, app, rigName, dir)
 	wanted, notes := g.Smoke.Wants(ctx, rigName, dir, before, head)
 	for _, note := range notes {
 		g.say("%s", note)
@@ -187,6 +195,45 @@ func (g GristLevel) level(ctx context.Context, app, rigName, dir string) error {
 		g.say("%s", line)
 	}
 	return nil
+}
+
+// runAfterLanding runs the rig's [after_landing] line on the home once its
+// checkout has moved onto commits that landed from another host, as a landing
+// on the home runs it (mw-gq6.1843): a rig whose line builds something the
+// landing changed (lampas's Morpheus cache for a new mapping) had it built on
+// no host when the story landed elsewhere. It is AfterLandingRun, under the
+// rig's after-landing lock and limit, and it sets the rig's deployed mark on a
+// pass, so the home's self-update finds the checkout deployed and does not run
+// the line again. A rig the host names no line for runs none. A failure is said
+// in the log and mailed to the Mayor, and is no failure of the level: the
+// checkout is level, and the home's self-update tries the line once more on its
+// next tick, as it does for a deploy of its own.
+func (g GristLevel) runAfterLanding(ctx context.Context, app, rigName, dir string) {
+	run := g.After
+	if run.AfterLanding == nil || run.AfterLanding.Command(rigName) == "" {
+		return
+	}
+	run.Rigs, run.Host, run.Out = map[string]string{rigName: dir}, g.Host, g.Out
+	err := run.Run(ctx, rigName)
+	if err == nil {
+		return
+	}
+	said := firstLine(err.Error())
+	g.say("grist level: %s: the after-landing line failed: %s", app, said)
+	if g.Mailbox == nil {
+		return
+	}
+	_, mailErr := g.Mailbox.Send(ctx, NewMessage{
+		From:    SeatIdentity(MwSeat, g.Host),
+		To:      MayorMailbox,
+		Subject: fmt.Sprintf("the after-landing line of %s failed on %s after its checkout was brought level", rigName, g.Host),
+		Body: fmt.Sprintf("A story landed on %s from some host, and mw on %s fast-forwarded the checkout in %s and ran the rig's [after_landing] line there, as a landing on the home would. "+
+			"It did not go well: %s\n\nThe checkout is level and nothing was undone. The home's self-update tries the line once more on its next tick; "+
+			"`mw after-landing %s` runs it now.", app, g.Host, dir, said, rigName),
+	})
+	if mailErr != nil {
+		g.say("grist level: the Mayor could not be told of %s's after-landing failure: %s", app, firstLine(mailErr.Error()))
+	}
 }
 
 // leftBehind says a checkout was left alone: in mw status, always, and to the
