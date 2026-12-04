@@ -83,6 +83,7 @@ var StarvedHolds = map[string]string{
 	"smoke-hold":             "smoke hold",
 	"metered-network":        "metered network",
 	"no-grist-key":           "no grist key",
+	"data-host":              "needs a data host",
 	"formula-not-installed":  "formula not installed",
 	"no-sweep":               "no sweep",
 	"tester-no-landed-story": "tester names no landed story",

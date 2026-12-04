@@ -38,6 +38,7 @@ var DispatchGates = []DispatchGate{
 	{"smoke-hold", "the rig's last grist smoke failed and the story does not name a failing example in its smoke_examples, title or description"},
 	{"metered-network", "the rig installs dependencies and the network is metered"},
 	{"no-grist-key", "the story's acceptance or description runs mw grist eval or mw grist smoke, or its path carries smoke_examples, or its files key names a path under grinds/, and the host has no readable grist test key"},
+	{"data-host", "its files key names data of the rig that only some hosts hold (the rig's data_hosts and data_files), and this host is not one: it needs a data host"},
 	{"formula-not-installed", "the path's formula is not installed in the vault"},
 	{"no-sweep", "a bug filed after the sweep rule has no line beginning 'Sweep:' in its acceptance"},
 	{"tester-no-landed-story", "it is a Tester story whose description has no 'Landed story: <id>' line, so its session could not file a finding"},

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -95,6 +96,14 @@ type EpicRequirements struct {
 	// is full (mw-gq6.1165). Off by default. It is no requirement of an epic
 	// either, so Any does not count it.
 	NeedsLaptop bool
+	// DataHosts and DataFiles (data_hosts, data_files) say that the rig's data
+	// files, paths and globs relative to the rig, are held only by the named
+	// hosts (the lxx reports of lampas need data/raw and a Morpheus cache that
+	// the Laptop and the desktop have): a story whose files key covers one is not
+	// started on any other host (mw-gq6.1834). Both or neither. Neither is a
+	// requirement of an epic either, so Any does not count them.
+	DataHosts []string
+	DataFiles []string
 	// NightlySuite says the rig's whole test suite is run on its main each night
 	// (mw suite), and SuiteEpic is the epic the beads that run files are filed
 	// under. Neither is a requirement of an epic, so Any does not count them.
@@ -209,6 +218,17 @@ func (r EpicRequirements) LandingSettings() LandingSettings {
 		s.FixerTurns = DefaultFixerTurns
 	}
 	return s
+}
+
+// NeedsDataHost says a story whose files key is files names data only the rig's
+// DataHosts hold, and so is not started on host: the rig names data hosts, host
+// is not one, and a file of the key is covered by a DataFiles name or covers one.
+func (r EpicRequirements) NeedsDataHost(host, files string) bool {
+	if len(r.DataHosts) == 0 || len(r.DataFiles) == 0 || slices.Contains(r.DataHosts, host) {
+		return false
+	}
+	_, shared := SharedFile(FileList(files), r.DataFiles)
+	return shared
 }
 
 // Any reports whether the rig asks anything of its epics at all. A rig that

@@ -1311,6 +1311,15 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 			continue
 		}
 
+		// gate: data-host
+		// A story whose files key names data only some of the rig's hosts hold (the
+		// rig's data_hosts and data_files) stays open, unclaimed, for one of them: a
+		// host without the data could only fail it (mw-gq6.1834).
+		if why := d.dataHostWhy(ctx, path.Rig, detail.Merged().Files); why != "" {
+			report.Passed = append(report.Passed, Passed{StoryID: id, Gate: DataHostGate, Why: why})
+			continue
+		}
+
 		// gate: formula-not-installed
 		// A story whose formula this vault has not installed is refused before
 		// the cap, the same as one whose attempts are exhausted: claiming it

@@ -26,7 +26,7 @@ const DamperNoHost = "no host can take it"
 // hostPassedGates are the gates of Dispatch.run a story is passed at for a
 // reason of the host's own, one that holds until the host is changed and that
 // another host does not share: the rig is not checked out here, the network
-// here is metered, the host has no grist test key (mw-gq6.822). The others are the story's own (blocked, attempts-exhausted,
+// here is metered, the host has no grist test key (mw-gq6.822), the host holds none of the rig's data (mw-gq6.1834). The others are the story's own (blocked, attempts-exhausted,
 // no files key), the rig's or the vault's, which every host shares (smoke-hold,
 // formula-not-installed), or pass in a tick or two with no change made
 // (no-room, harness-hold, cap).
@@ -34,6 +34,7 @@ var hostPassedGates = map[string]bool{
 	"rig-not-checked-out": true,
 	"metered-network":     true,
 	"no-grist-key":        true,
+	DataHostGate:          true,
 	SkipRigsGate:          true,
 }
 
@@ -175,6 +176,8 @@ func (p PassedByHost) fix(rig string) string {
 		return fmt.Sprintf("wait for an unmetered network on %s, or set the story's host to one the rig is checked out on", p.Host)
 	case SkipRigsGate:
 		return fmt.Sprintf("take %s out of skip_rigs on %s, or bring up a host that takes it: %s takes it itself after the way out", rig, p.Host, p.Host)
+	case DataHostGate:
+		return fmt.Sprintf("bring up a data host (data_hosts in the rig's file), or set the story's files key to none of the rig's data files: %s holds none", p.Host)
 	case "no-grist-key":
 		return fmt.Sprintf("set grist_test_key_file in the config file on %s, or set the story's host to one that has a grist test key", p.Host)
 	}

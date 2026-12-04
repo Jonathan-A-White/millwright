@@ -6,7 +6,7 @@ package application
 // host is passed over by every other (mw-gq6.1659). A hold of the host's own
 // fault with the rig (not checked out, a skip, a metered network) is not one.
 func holdIsNotThisHosts(r StarvedRig) bool {
-	return r.Hold == StarvedHolds["no-grist-key"] || r.Hold == StarvedHolds["other-host"]
+	return r.Hold == StarvedHolds["no-grist-key"] || r.Hold == StarvedHolds["data-host"] || r.Hold == StarvedHolds["other-host"]
 }
 
 // hostsStandingAside splits a rig's holds by host: those of the hosts whose every

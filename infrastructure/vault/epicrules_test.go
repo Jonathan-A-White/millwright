@@ -801,3 +801,43 @@ func TestARigsFileNamesTheChangelogCheckAsOneCommandLine(t *testing.T) {
 		}
 	}
 }
+
+func TestARigsFileNamesTheHostsThatHoldItsDataAndTheFilesTheyHold(t *testing.T) {
+	dir := aVault(t)
+	v := vault.New(dir)
+	writeRigFile(t, dir, "lampas", "data_hosts = [\"laptop\", \"desktop\"]\ndata_files = [\"docs/lxx-report.md\", \"docs/lxx-align/**\"]\n")
+	got, err := v.EpicRequirements(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("reading the rig's file: %v", err)
+	}
+	if want := []string{"laptop", "desktop"}; !reflect.DeepEqual(got.DataHosts, want) {
+		t.Errorf("data hosts = %v, want %v", got.DataHosts, want)
+	}
+	if want := []string{"docs/lxx-report.md", "docs/lxx-align/**"}; !reflect.DeepEqual(got.DataFiles, want) {
+		t.Errorf("data files = %v, want %v", got.DataFiles, want)
+	}
+	if got.Any() {
+		t.Errorf("data_hosts is no requirement of an epic, but Any() = true")
+	}
+	if !got.NeedsDataHost("cloud1", "docs/lxx-align/gen.txt") || got.NeedsDataHost("laptop", "docs/lxx-report.md") || got.NeedsDataHost("cloud1", "docs/other.md") {
+		t.Errorf("NeedsDataHost does not say the data files need a data host, and nothing else")
+	}
+
+	// A landing reads the keys too.
+	landing, _, err := v.LandingRequirements(context.Background(), "lampas")
+	if err != nil || !reflect.DeepEqual(landing.DataHosts, []string{"laptop", "desktop"}) {
+		t.Errorf("a landing read %+v, %v", landing, err)
+	}
+
+	for _, bad := range []string{
+		"data_hosts = [\"laptop\"]\n",
+		"data_files = [\"docs/x.md\"]\n",
+		"data_hosts = [\"laptop\"]\ndata_files = [\"/etc/*\"]\n",
+		"data_hosts = [\"lap top\"]\ndata_files = [\"a\"]\n",
+	} {
+		writeRigFile(t, dir, "lampas", bad)
+		if _, err := v.EpicRequirements(context.Background(), "lampas"); err == nil || !strings.Contains(err.Error(), "data_") {
+			t.Errorf("%q: err = %v, want a refusal naming data_hosts or data_files", bad, err)
+		}
+	}
+}
