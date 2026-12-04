@@ -7,8 +7,9 @@ Feature: mw land lands a batch rig's queue under one gate run
   once on the batch under the gate lock and the calm rule, and only when that
   run is green does it push the target branch, as a fast-forward. Each story is then closed run=landed with a ledger line
   naming the batch; one whose claim another host holds is closed by this host
-  taking the claim over, which a comment on the story records. A branch that conflicts is set aside and stays queued, and
-  the rest of the batch lands without it; a red gate pushes nothing: the batch is then held, every story in it
+  taking the claim over, which a comment on the story records. A branch that conflicts is set aside, and
+  the rest of the batch lands without it (the set-aside branch stays queued when it
+  merges onto the main that batch landed, and is handed back at once when it does not); a red gate pushes nothing: the batch is then held, every story in it
   stays queued, and one mail tells the Mayor each story and why. What the
   batch did is kept under runs/batch/<rig>/<n>/.
 
@@ -161,7 +162,10 @@ Feature: mw land lands a batch rig's queue under one gate run
       | mw-gq6.2 |
     And the comment on "mw-gq6.2" says: mw@laptop took the claim over from mw@cloud1 to close it
 
-  Scenario: A fourth branch that conflicts is set aside and stays queued while the other three land
+  # mw-gq6.1833: .4 conflicts with .1, which lands, so it conflicts with the main
+  # the batch landed too: it is handed back at once, not queued for a second
+  # set-aside that is sure to come.
+  Scenario: A fourth branch that conflicts is set aside and handed back at once while the other three land
     Given these stories are queued for batch landing:
       | mw-gq6.1 |
       | mw-gq6.2 |
@@ -169,7 +173,7 @@ Feature: mw land lands a batch rig's queue under one gate run
     And "mw-gq6.4" is queued for batch landing, writing "mw-gq6.1.md" with words of its own
     When mw lands the batch of the rig
     Then the batch set "mw-gq6.4" aside, naming "mw-gq6.1.md" in its conflict
-    And the story "mw-gq6.4" is still queued for batch landing
+    And the story "mw-gq6.4" is handed back to a Builder at once, off the batch queue, for its conflict with the main the batch landed
     And the Mayor's mail names "mw-gq6.4" and its conflict in "mw-gq6.1.md"
     And these stories are on "main" at the rig's origin, closed and recorded as landed, each with a ledger line naming batch 1:
       | mw-gq6.1 |
@@ -416,7 +420,9 @@ Feature: mw land lands a batch rig's queue under one gate run
   # mw-qqxlwm3.2: a batch some of whose branches merge lands them first, tested as
   # merged; the ones set aside stay queued, and are not waited for. Only a batch
   # of which every branch conflicts is given its fixer before a push.
-  Scenario: A batch that sets one branch aside lands the rest first, starts no fixer for it, and leaves it queued with a note on why (mw-qqxlwm3.2)
+  # A branch set aside for a conflict with a batch mate that landed conflicts
+  # with the main as well, and is handed back at once (mw-gq6.1833).
+  Scenario: A batch that sets one branch aside lands the rest first, starts no fixer for it, and hands it back with a note on why (mw-qqxlwm3.2)
     Given these stories are queued for batch landing:
       | mw-gq6.1 |
       | mw-gq6.2 |
@@ -429,25 +435,8 @@ Feature: mw land lands a batch rig's queue under one gate run
     And these stories are on "main" at the rig's origin, closed and recorded as landed, each with a ledger line naming batch 1:
       | mw-gq6.1 |
       | mw-gq6.2 |
-    And the story "mw-gq6.3" is still queued for batch landing
-    And the comment on "mw-gq6.3" says: Set aside by batch 1 of millwright
+    And the story "mw-gq6.3" is handed back to a Builder at once, off the batch queue, for its conflict with the main the batch landed
     And the Mayor's mail names "mw-gq6.3" and its conflict in "mw-gq6.1.md"
-
-  Scenario: The set-aside story's fixer then succeeds, and the story lands in the next batch (mw-qqxlwm3.2)
-    Given these stories are queued for batch landing:
-      | mw-gq6.1 |
-      | mw-gq6.2 |
-    And "mw-gq6.3" is queued for batch landing, writing "mw-gq6.1.md" with words of its own
-    And mw land may start a fixer, which merges "mw-gq6.3" keeping both sides and says it touched "mw-gq6.3"
-    When mw lands the batch of the rig
-    And mw lands the next batch of the rig
-    Then exactly one fixer was started, for batch 2, in a landing worktree holding the work of every story in it
-    And the fixer's prompt names "mw-gq6.1.md" in the conflict of "mw-gq6.3"
-    And the batch landed on "main" in one push, forcing nothing
-    And "mw-gq6.3" is closed and recorded as landed, and "mw-gq6.1.md" at the rig's origin holds the words of both "mw-gq6.1" and "mw-gq6.3"
-    And the ledger line of "mw-gq6.3" says "resolved by the fixer", and those of the others do not:
-      | mw-gq6.1 |
-      | mw-gq6.2 |
 
   Scenario: A batch of which every branch was set aside for its conflicts is given the one fixer too, and lands once it has merged them (mw-gq6.503)
     Given these stories are queued for batch landing:

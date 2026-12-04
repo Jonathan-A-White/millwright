@@ -106,6 +106,7 @@ func registerBatchLandSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	registerBatchLandGiveWaySteps(ctx, c)
 	registerBatchLandSlotSteps(ctx, c)
 	registerBatchLandSmokeSteps(ctx, c)
+	registerBatchLandHandBackSteps(ctx, c)
 }
 
 // tableIDs is the first cell of every row of a one-column table.
