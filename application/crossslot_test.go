@@ -402,7 +402,7 @@ func TestACloseOutWaitingOnTheOtherHostTakesTheSlotAcrossHostsBeforeTheHoldersNe
 		case who := <-landed:
 			order = append(order, who)
 			return who
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangGuard):
 			t.Fatalf("expected another landing, after %q", order)
 		}
 		return ""
