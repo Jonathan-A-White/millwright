@@ -67,6 +67,9 @@ type PathSet struct {
 	// release_on_path = true a given --after also releases the held story last,
 	// unless it is held on purpose (mw-t5shinh.16).
 	After []string
+	// Pause waits between the tries of a wait the tracker could not write for a
+	// passing fault; nil waits for real.
+	Pause func(context.Context, time.Duration) error
 	// Hold is --hold: why the story stays held. It is written as a HELD: comment
 	// and the story is not released.
 	Hold string
@@ -243,8 +246,10 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	// The dependencies go in before the path, and the release is last, so a story
 	// is never open and not yet waiting on what it waits on (mw-b00z.9).
 	for _, blocker := range after {
-		if err := s.Tracker.AddBlocker(ctx, id, blocker); err != nil {
-			return domain.Path{}, fmt.Errorf("making %s wait on %s: %w", id, blocker, err)
+		// A wait the tracker failed on a passing fault (a cycle check whose read
+		// timed out) is tried again after a pause, as mw file does (mw-gq6.1858).
+		if _, unwritten := writeWaits(ctx, s.Tracker, s.Pause, s.sayRetry, id, []string{blocker}); len(unwritten) > 0 {
+			return domain.Path{}, fmt.Errorf("making %s wait on %s: %s", id, blocker, strings.TrimPrefix(unwritten[0], blocker+": "))
 		}
 	}
 
@@ -654,4 +659,11 @@ func (s PathSet) liveURLWarning(ctx context.Context, id, rig, acceptance string)
 	return fmt.Sprintf("WARN: %s: criterion %s of its acceptance names a live URL of a served rig or says it is judged after the fix lands, "+
 		"which no Builder can run before landing; move it out of the acceptance and into the Mayor's after-landing check "+
 		"(a Verify strings: line, or mw verify)", id, strings.Join(numbers, ", "))
+}
+
+// sayRetry tells a try again of a wait on Err; a nil Err says nothing.
+func (s PathSet) sayRetry(format string, args ...any) {
+	if s.Err != nil {
+		fmt.Fprintf(s.Err, format, args...)
+	}
 }

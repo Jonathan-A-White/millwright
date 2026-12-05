@@ -126,9 +126,8 @@ Depth adds about 0.001 s a link (0.46 s at 2 to 0.49 s at 32 of the small epic; 
 children. The slowest link of either run was 0.78 s, over 12 times under the 10 s deadline, and a
 chain of 15 costs the same as a chain of 9. So the 9th link of the Clerk's chain did not fail for
 its depth or for the epic's size: it failed for the load and the served Dolt, the cause this page already
-gives (a link is slow when the server is, and the earlier 8 were answered inside 10 s). **No code changes for it**: `mw path set --after` does not retry, because a retry after a
-pause would not have helped here (the 7 tries ran over 20 minutes, all of them failed) and the
-recovery is the one this page names, to run the command again when the host is calmer.
+gives (a link is slow when the server is, and the earlier 8 were answered inside 10 s). The 7 tries of the Clerk's own run (over 20 minutes) all failed, so a retry would not have helped there;
+`mw path set --after` now retries a passing fault as `mw file` does (mw-gq6.1858), for the one that clears.
 
 What the measurement is not: it ran against bd's embedded Dolt, since no `dolt` binary is on this
 host to serve a scratch database, so it times the query and not the TCP read deadline. What it
@@ -163,6 +162,8 @@ Retried when the failure is a passing fault (a timeout, `invalid connection`):
 
 - `mw file` (`application/file.go`, `writeWaits`) and `mw tester file` (`application/testerfile.go`):
   4 tries, after 3 s, 6 s and 12 s, as above;
+- `mw path set --after` (`application/pathset.go`, `writeWaits`), before anything else is written:
+  the same 4 tries;
 - the close-out's wait of a landed finding's bug on main's fix (`application/mainred.go`) and on a
   story in flight (`application/foundatclose.go`): `writeRetrying`, the close-out's retries of a
   write.
@@ -170,7 +171,6 @@ Retried when the failure is a passing fault (a timeout, `invalid connection`):
 Left as they are, each returns the error (or notes it) and the command is run again when the host
 is calmer, as above:
 
-- `mw path set --after` (`application/pathset.go`, before anything else is written);
 - `mw hands add --after` (`application/hands.go`);
 - `mw fold supersede` moving a wait to the fold (`application/foldsupersede.go`);
 - `mw ice` rewiring a story's waits (`application/icerewire.go`);
