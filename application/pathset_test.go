@@ -2,9 +2,11 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -836,5 +838,61 @@ func TestPathSetFromRuleOfEveryKey(t *testing.T) {
 		if rule.got != rule.want {
 			t.Errorf("%s: got %q, want %q", key, rule.got, rule.want)
 		}
+	}
+}
+
+// onceTimedOutTracker is a tracker whose AddBlocker fails its first tries with
+// a passing fault, as bd's does when the cycle check's read times out
+// (mw-gq6.1858), and then works.
+type onceTimedOutTracker struct {
+	*apptest.FakeTracker
+	failures int
+	tries    int
+}
+
+func (s *onceTimedOutTracker) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	s.tries++
+	if s.tries <= s.failures {
+		return errors.New("invalid dependency: failed to check for dependency cycle: read tcp 10.0.0.2:3307: i/o timeout")
+	}
+	return s.FakeTracker.AddBlocker(ctx, blocked, blocker)
+}
+
+func TestPathSetAfterRetriesPassingFault(t *testing.T) {
+	base, rules := aReleasingRig(t)
+	tracker := &onceTimedOutTracker{FakeTracker: base, failures: 1}
+	var out strings.Builder
+	var pauses int
+
+	_, err := application.PathSet{Tracker: tracker, Rules: rules, Out: &out, After: []string{"mw-gq6.3"},
+		Pause: func(context.Context, time.Duration) error { pauses++; return nil }}.
+		Run(context.Background(), "mw-gq6.2", "mw-gq6.1", nil)
+	if err != nil {
+		t.Fatalf("expected the dependency written after a retry, got %v", err)
+	}
+	if pauses != 1 {
+		t.Errorf("expected one pause before the retry, got %d", pauses)
+	}
+	detail, _ := base.ShowStory(context.Background(), "mw-gq6.2")
+	if !slices.Contains(detail.Needs, "mw-gq6.3") {
+		t.Errorf("expected the story waiting on mw-gq6.3, got needs %v", detail.Needs)
+	}
+	if tracker.tries != 2 {
+		t.Errorf("expected 2 tries of the dependency, got %d", tracker.tries)
+	}
+}
+
+func TestPathSetAfterStillRefusesAPassingFaultThatNeverClears(t *testing.T) {
+	base, rules := aReleasingRig(t)
+	tracker := &onceTimedOutTracker{FakeTracker: base, failures: 1 << 30}
+
+	_, err := application.PathSet{Tracker: tracker, Rules: rules, After: []string{"mw-gq6.3"},
+		Pause: func(context.Context, time.Duration) error { return nil }}.
+		Run(context.Background(), "mw-gq6.2", "mw-gq6.1", nil)
+	if err == nil || !strings.Contains(err.Error(), "making mw-gq6.2 wait on mw-gq6.3") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("expected the wait refused naming the timeout, got %v", err)
+	}
+	if tracker.tries != application.WaitTries {
+		t.Errorf("expected %d tries, got %d", application.WaitTries, tracker.tries)
 	}
 }
