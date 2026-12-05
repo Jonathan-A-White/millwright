@@ -452,7 +452,9 @@ func (m Memory) Migrate(ctx context.Context, req MemoryMigrate) error {
 		fmt.Fprintf(m.Out, "not placed: %s\n", line)
 	}
 	fmt.Fprintf(m.Out, "migrated the rig %s: %s\n", req.Rig, counts)
-	return nil
+	// The current facts migrate wrote are the boot render now: say its size and
+	// WARN when it is over the budget, as add and promote do (mw-gq6.1863).
+	return m.sayRender(ctx, req.Rig)
 }
 
 func lines(n int) string {

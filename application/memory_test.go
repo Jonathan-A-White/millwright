@@ -2314,3 +2314,100 @@ func TestPromoteWithinBudgetHasNoWarning(t *testing.T) {
 		t.Errorf("a promote within the budget changed its way:\n%s", out)
 	}
 }
+
+// migrateFiles is a rig kept as one flat memory file, which migrate turns into
+// facts: it is the Files and the Legacy port both, so the render migrate reads
+// back is the one it wrote.
+type migrateFiles struct {
+	memory string
+	facts  map[string]string
+}
+
+func (f *migrateFiles) ReadRigFacts(context.Context, string, string) (string, map[string]string, bool, error) {
+	return "About.", f.facts, true, nil
+}
+func (f *migrateFiles) WriteRigFact(_ context.Context, _, _, slug, text string) (string, error) {
+	f.facts[slug+".md"] = text
+	return "/vault/" + slug + ".md", nil
+}
+func (f *migrateFiles) ReadRigEval(context.Context, string, string) (string, bool, error) {
+	return "", false, nil
+}
+func (f *migrateFiles) WriteRigEval(context.Context, string, string, string) (string, error) {
+	return "", nil
+}
+func (f *migrateFiles) ReadRigMemoryFiles(context.Context, string, string) (application.RigMemoryFiles, error) {
+	return application.RigMemoryFiles{Memory: f.memory, HasMemory: true}, nil
+}
+func (f *migrateFiles) WriteRigAbout(context.Context, string, string, string) (string, error) {
+	return "/vault/about.md", nil
+}
+func (f *migrateFiles) RemoveRigMemoryFiles(context.Context, string, string) error { return nil }
+
+func aMigratingRig(budget int) (application.Memory, *bytes.Buffer, *migrateFiles) {
+	files := &migrateFiles{
+		facts: map[string]string{},
+		memory: "# kiln\n\nAbout the kiln.\n\n## Gotchas\n\n" +
+			"- The alpha service restarts only after its socket file is removed by hand, noted 2026-01-02 (mw-1).\n" +
+			"- The bravo ledger keeps one line a landing and never rewrites an old line, noted 2026-01-03 (mw-2).\n",
+	}
+	var out bytes.Buffer
+	m := anEditableMemory(&editableFiles{}, &recordingVault{}, &out)
+	m.Files, m.Legacy, m.Vault, m.Budget = files, files, &recordingVault{}, budget
+	m.Head = func(context.Context) (string, error) { return "abcdef0123", nil }
+	return m, &out, files
+}
+
+// A migrate that writes current facts into the boot render says how big the
+// render is, and when it is over its budget says by how much and names the
+// make-room that mends it, as add and promote do (mw-gq6.1863).
+func TestMigrateOverBudgetSaysSo(t *testing.T) {
+	m, out, files := aMigratingRig(60)
+	if err := m.Migrate(context.Background(), application.MemoryMigrate{Rig: "kiln"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	list, _ := application.LoadRigFacts(files.facts)
+	size := len(application.RenderRigMemory("About.", list))
+	for _, want := range []string{
+		fmt.Sprintf("render %d/60 bytes", size),
+		fmt.Sprintf("over the budget by %d bytes", size-60),
+		"mw memory make-room kiln --bytes 0",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("migrate does not say %q:\n%s", want, out)
+		}
+	}
+}
+
+// Within its budget migrate prints the size and does not warn.
+func TestMigrateWithinBudgetPrintsTheRenderSizeAndNoWarn(t *testing.T) {
+	m, out, _ := aMigratingRig(100000)
+	if err := m.Migrate(context.Background(), application.MemoryMigrate{Rig: "kiln"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "/100000 bytes") {
+		t.Errorf("migrate does not print the render size:\n%s", out)
+	}
+	if strings.Contains(out.String(), "WARN") {
+		t.Errorf("migrate warns within the budget:\n%s", out)
+	}
+}
+
+// With nothing old enough to take, migrate's WARN says make-room frees nothing
+// and names the demote, rather than a make-room that cannot work.
+func TestMigrateOverBudgetWhenMakeRoomCanTakeNothingSaysSo(t *testing.T) {
+	m, out, files := aMigratingRig(60)
+	files.memory = strings.ReplaceAll(files.memory, ", noted 2026-01-02", "")
+	files.memory = strings.ReplaceAll(files.memory, ", noted 2026-01-03", "")
+	if err := m.Migrate(context.Background(), application.MemoryMigrate{Rig: "kiln"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"over the budget by", "make-room frees nothing", "mw memory demote kiln <slug>"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("migrate does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "run `mw memory make-room kiln --bytes 0`") {
+		t.Errorf("migrate points at a make-room that frees nothing:\n%s", out)
+	}
+}
