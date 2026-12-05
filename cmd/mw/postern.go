@@ -392,6 +392,7 @@ func newPosternInbox(out io.Writer) (application.PosternInbox, posternWiring, er
 		Memory:        gateway,
 		Tracker:       gateway,
 		Graph:         gateway,
+		Rules:         rigRulesIfKnown(),
 		Mailbox:       gateway,
 		Contacts:      contactBook(),
 		Events:        homeEventLog(),

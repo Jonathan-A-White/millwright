@@ -710,6 +710,11 @@ type PosternInbox struct {
 	// story, which the tracker's ready list leaves out (openTodoCards). A nil
 	// Graph reads the ready to-dos only.
 	Graph BeadGraph
+	// Rules, when set, is where a rig's file is read from, so the Release tap
+	// holds a story as mw release does: one on host=auto (or pinned with no
+	// host_why) that names a laptop_only_term of its rig, or whose acceptance no
+	// Builder can meet before landing (mw-gq6.1884). A nil Rules checks neither.
+	Rules EpicRules
 	// Events, when set, is the home's event log: the Governor's hold tap on a
 	// story a session has claimed appends a cancel event to it, which the
 	// follower acts on (mw-jrx0s.16). Nil leaves such a hold refused, as it
@@ -1454,7 +1459,7 @@ func (i PosternInbox) holdOnTap(ctx context.Context, m PosternInboxMessage, bead
 	return i.mail(ctx, fmt.Sprintf("Held: %s", bead), comment)
 }
 
-// releaseOnTap runs Release{Tracker: i.Tracker} against bead, exactly as `mw
+// releaseOnTap runs Release{Tracker: i.Tracker, Rules: i.Rules} against bead, exactly as `mw
 // release <bead>` would, once every guard holds: m's verified sender is this
 // host's configured GovernorKey, and noteValue shows the question it answers
 // offered Release. It appends a RELEASED comment naming the stories now
@@ -1466,7 +1471,7 @@ func (i PosternInbox) releaseOnTap(ctx context.Context, m PosternInboxMessage, b
 	if !posternQuestionOfferedRelease(noteValue) {
 		return i.mailReleaseOutcome(ctx, bead, false, fmt.Sprintf("%s: not released, its question never offered Release", bead))
 	}
-	found, err := Release{Tracker: i.Tracker}.Run(ctx, bead)
+	found, err := Release{Tracker: i.Tracker, Rules: i.Rules}.Run(ctx, bead)
 	if err != nil {
 		return i.mailReleaseOutcome(ctx, bead, false, fmt.Sprintf("%s: not released: %s", bead, err.Error()))
 	}
