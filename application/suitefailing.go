@@ -1,6 +1,9 @@
 package application
 
 import (
+	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -96,4 +99,87 @@ func errorOf(lines []string, file string) string {
 		return strings.Join(kept, "\n")
 	}
 	return ""
+}
+
+var (
+	// goFailLine is a top-level test go test says failed: `--- FAIL: TestX (0.00s)`.
+	goFailLine = regexp.MustCompile(`^--- FAIL: (\S+)`)
+	// goFileLine is the line a Go test failure names its file by: the base name of
+	// the test file and the line, `    x_test.go:12: boom`.
+	goFileLine = regexp.MustCompile(`^\s+([A-Za-z0-9_.\-]+_test\.go):\d+`)
+	// goPackageFail is the line that ends a failed package: `FAIL<tab>import/path<tab>0.1s`.
+	goPackageFail = regexp.MustCompile(`^FAIL\t(\S+)`)
+	// goModuleLine is the module line of a go.mod.
+	goModuleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
+)
+
+// goFailure is a failed Go test whose file and package are not yet both known.
+type goFailure struct {
+	test, file string
+	errLines   []string
+}
+
+// FailingFilesIn is FailingFiles, and the Go test files a go test run says failed
+// too, as paths of the tree at dir. go test names no file in the line of a failed
+// test: the file is the base name of the first `x_test.go:12:` line after it, and
+// its directory is the package of the `FAIL <import path>` line that ends the
+// package, less the module path of dir's go.mod. A failure whose file or package
+// cannot be found there is no file, as before (mw-gq6.1872).
+func FailingFilesIn(dir, output string) []FailedFile {
+	files := FailingFiles(output)
+	module := ""
+	if body, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
+		if found := goModuleLine.FindSubmatch(body); found != nil {
+			module = string(found[1])
+		}
+	}
+	if module == "" {
+		return files
+	}
+	seen := map[string]bool{}
+	for _, file := range files {
+		seen[file.File] = true
+	}
+	lines := strings.Split(strings.ReplaceAll(domain.StripANSI(output), "\r\n", "\n"), "\n")
+	var pending []*goFailure
+	var current *goFailure
+	for _, line := range lines {
+		if found := goFailLine.FindStringSubmatch(line); found != nil {
+			current = &goFailure{test: found[1]}
+			pending = append(pending, current)
+			continue
+		}
+		if found := goPackageFail.FindStringSubmatch(line); found != nil {
+			pkg, ok := strings.CutPrefix(found[1], module)
+			if ok && (pkg == "" || strings.HasPrefix(pkg, "/")) {
+				pkg = strings.TrimPrefix(pkg, "/")
+				for _, failure := range pending {
+					if failure.file == "" {
+						continue
+					}
+					name := path.Join(pkg, failure.file)
+					if seen[name] {
+						continue
+					}
+					seen[name] = true
+					files = append(files, FailedFile{File: name, Test: failure.test, Error: strings.Join(failure.errLines, "\n")})
+				}
+			}
+			pending, current = nil, nil
+			continue
+		}
+		if current == nil {
+			continue
+		}
+		if found := goFileLine.FindStringSubmatch(line); found != nil && current.file == "" {
+			current.file = found[1]
+		}
+		if text := strings.TrimSpace(line); text != "" && !strings.HasPrefix(text, "--- FAIL") && text != "FAIL" && len(current.errLines) < SuiteErrorLines {
+			if len(text) > SuiteErrorWidth {
+				text = strings.ToValidUTF8(text[:SuiteErrorWidth], "") + "..."
+			}
+			current.errLines = append(current.errLines, text)
+		}
+	}
+	return files
 }
