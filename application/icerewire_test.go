@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -194,5 +195,58 @@ func TestIcingABeadNotYetIcedStillNeedsAReason(t *testing.T) {
 	tracker := chainFixture()
 	if _, err := iceRewiring(tracker).Do(context.Background(), "mw-c.2", " "); err == nil {
 		t.Error("expected a bead not yet iced to need a reason")
+	}
+}
+
+// onceTimedOutWires is a tracker whose AddBlocker fails its first tries with a
+// passing fault, as bd's does when the cycle check's read times out, and then
+// works (mw-gq6.1862).
+type onceTimedOutWires struct {
+	*apptest.FakeTracker
+	failures int
+	tries    int
+}
+
+func (s *onceTimedOutWires) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	s.tries++
+	if s.tries <= s.failures {
+		return errors.New("invalid dependency: failed to check for dependency cycle: read tcp 10.0.0.2:3307: i/o timeout")
+	}
+	return s.FakeTracker.AddBlocker(ctx, blocked, blocker)
+}
+
+func TestIceRewireRetriesPassingFault(t *testing.T) {
+	tracker := &onceTimedOutWires{FakeTracker: chainFixture(), failures: 1}
+	var pauses int
+	ice := application.Ice{Tracker: tracker, Notes: tracker, Graph: tracker, Wires: tracker, Now: func() time.Time { return iceNow },
+		Pause: func(context.Context, time.Duration) error { pauses++; return nil }}
+
+	if _, err := ice.Do(context.Background(), "mw-c.1", "not yet"); err != nil {
+		t.Fatalf("expected the rewiring to complete after a retry, got %v", err)
+	}
+	if pauses != 1 {
+		t.Errorf("expected one pause before the retry, got %d", pauses)
+	}
+	for _, x := range []string{"mw-c.2", "mw-c.3"} {
+		if got := blockersNow(t, tracker.FakeTracker, x); !slices.Equal(got, []string{"mw-c.0"}) {
+			t.Errorf("%s waits on %v, want only mw-c.0", x, got)
+		}
+	}
+	if got := blockersNow(t, tracker.FakeTracker, "mw-c.1"); !slices.Contains(got, "mw-c.2") || !slices.Contains(got, "mw-c.3") {
+		t.Errorf("mw-c.1 waits on %v, want it behind mw-c.2 and mw-c.3", got)
+	}
+}
+
+func TestIceRewireStillStopsOnAPassingFaultThatNeverClears(t *testing.T) {
+	tracker := &onceTimedOutWires{FakeTracker: chainFixture(), failures: 1 << 30}
+	ice := application.Ice{Tracker: tracker, Notes: tracker, Graph: tracker, Wires: tracker, Now: func() time.Time { return iceNow },
+		Pause: func(context.Context, time.Duration) error { return nil }}
+
+	_, err := ice.Do(context.Background(), "mw-c.1", "not yet")
+	if err == nil || !strings.Contains(err.Error(), "making mw-c.2 wait on mw-c.0") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("expected the rewiring to stop naming the timeout, got %v", err)
+	}
+	if tracker.tries != application.WaitTries {
+		t.Errorf("expected %d tries, got %d", application.WaitTries, tracker.tries)
 	}
 }

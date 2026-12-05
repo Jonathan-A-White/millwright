@@ -31,7 +31,7 @@ func newIceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			moved, err := (application.Ice{Tracker: gateway, Notes: gateway, Graph: gateway, Wires: gateway}).Do(cmd.Context(), args[0], reason)
+			moved, err := (application.Ice{Tracker: gateway, Notes: gateway, Graph: gateway, Wires: gateway, Err: cmd.ErrOrStderr()}).Do(cmd.Context(), args[0], reason)
 			if moved.Iced == "" {
 				return err // the icing itself failed: nothing was written
 			}

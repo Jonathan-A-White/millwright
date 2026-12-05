@@ -2160,6 +2160,36 @@ func TestSupersedeOverBudgetWhenMakeRoomCanTakeNothingSaysSo(t *testing.T) {
 	}
 }
 
+// A plain supersede that takes the render over its budget on a rig where
+// make-room can take nothing names the demote of the new fact itself, with the
+// question a supersede with --make-room would have given it, not a `<slug>`
+// placeholder (mw-gq6.1860).
+func TestSupersedeOverBudgetWhenMakeRoomCanTakeNothingNamesTheDemote(t *testing.T) {
+	files, m, out := aFreshRig()
+	err := m.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "alpha", Slug: "alpha-new", Source: "mw-2",
+		Sentence: "The alpha service restarts only after its socket file is removed by hand and its pid file too.",
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if demoted(files, "alpha-new") {
+		t.Fatalf("a plain supersede wrote the fact demoted:\n%s", out)
+	}
+	for _, want := range []string{
+		"make-room frees nothing",
+		"mw memory demote kiln alpha-new --question 'The alpha service restarts only after its socket'",
+		"supersede with --make-room",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the supersede does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "<slug>") {
+		t.Errorf("the supersede names a placeholder, not the fact:\n%s", out)
+	}
+}
+
 // A supersede whose new sentence is longer than the old one's grows the boot
 // render. With MakeRoom, on a rig where nothing can be taken, it writes the new
 // fact demoted with its question and leaves the render as it was (mw-gq6.1855).

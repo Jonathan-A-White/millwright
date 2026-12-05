@@ -19,6 +19,16 @@ SENTENCE = [
     ("on", ["AA", "N"]), ("the", ["DH", "AH"]), ("mat", ["M", "AE", "T"]),
 ]
 SECONDS_PER_PHONE = 0.108      # 300 s of speech is about 2800 phones
+# The long reading compared with the whole table: the whole table is filled twice, so its
+# time grows with the square of the reading. 1100 words (300 s, about 2750 phones, 7.5
+# million cells) took 24 s idle and was killed at the 5 minute deadline on a loaded host.
+# 500 words (about 1250 phones, 1.6 million cells, about 5 s) is still over 6 times
+# ANCHOR_FROM and about 20 times the band (BAND each side), so the banded table, its
+# widening and the cut after the last anchor are all exercised; the 1100-word reading's
+# growth in cells is kept by TheTableIsNotWholeOnALongReading, which runs no reference.
+LONG_READING_WORDS = 500
+LONG_READING_PHONES_AT_LEAST = 1000
+LONG_READING_CELLS_AT_MOST = 2_000_000
 
 
 def vocabulary(rng, size=400):
@@ -117,12 +127,22 @@ class SameWordsAsTheWholeTable(unittest.TestCase):
         self.assertSame(text, [], 1.0)
         self.assertSame([("a", []), ("b", [])], read(random.Random(1), text)[0], 1.0)
 
-    def test_300_seconds_of_one_sentence_read_over_and_over(self):
+    def test_a_long_reading_of_one_sentence_read_over_and_over(self):
         rng = random.Random(13)
-        text = periodic_text(1100)
+        text = periodic_text(LONG_READING_WORDS)
         produced, seconds = read(rng, text, 0.08)
-        self.assertGreater(len(produced), 2500)
+        self.assertGreater(len(produced), LONG_READING_PHONES_AT_LEAST)
         self.assertSame(text, produced, seconds)
+
+    def test_the_long_reading_is_short_enough_to_run_loaded(self):
+        # The whole-table reference fills expected x produced cells twice, so it is the
+        # cost of the case above (24 s of the 35 s of test.sh --pure at 1100 words, over
+        # the 5 minute deadline of contrib/scorer_test.go on a loaded host, mw-gq6.1866).
+        rng = random.Random(13)
+        text = periodic_text(LONG_READING_WORDS)
+        produced, _ = read(rng, text, 0.08)
+        cells = sum(len(p) for _, p in text) * len(produced)
+        self.assertLess(cells, LONG_READING_CELLS_AT_MOST)
 
 
 class TheTableIsNotWholeOnALongReading(unittest.TestCase):
