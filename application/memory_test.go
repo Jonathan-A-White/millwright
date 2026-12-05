@@ -392,7 +392,7 @@ func TestTheOtherVerbsSayWhatTheyDid(t *testing.T) {
 	demoted := demotable()
 	demoted.files["gate.md"] = strings.Replace(demoted.files["gate.md"], "status: current", "status: current\nboot: no", 1)
 	var out bytes.Buffer
-	if err := anEditableMemory(demoted, &recordingVault{}, &out).Promote(ctx, "kiln", "gate"); err != nil {
+	if err := anEditableMemory(demoted, &recordingVault{}, &out).Promote(ctx, "kiln", "gate", false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(out.String(), "promoted gate into the boot render\n") {
@@ -2206,5 +2206,111 @@ func TestSupersedeWithoutMakeRoomOverBudgetStillWarns(t *testing.T) {
 	}
 	if demoted(files, "alpha-socket") || !strings.Contains(out.String(), "WARN: the render is over the budget") {
 		t.Errorf("a plain supersede changed its way:\n%s", out)
+	}
+}
+
+// withADemotedFact adds to a rig's files a current fact kept out of the boot
+// render (boot: no); the render and the budget, set before, do not count it.
+func withADemotedFact(files *editableFiles) {
+	files.files["zulu.md"] = strings.Replace(
+		roomFact("zulu", "gotcha", "2026-10-17", "The zulu relay forwards a frame only after its header is checked twice."),
+		"status: current", "status: current\nboot: no", 1)
+}
+
+// A promote that takes the render over its budget on a rig where make-room can
+// take nothing says so, and names the demote that mends it, rather than only
+// printing the size (mw-gq6.1859).
+func TestPromoteOverBudgetSaysSoAndNamesTheRoomWhenMakeRoomCanTakeNothing(t *testing.T) {
+	files, m, out := aFreshRig()
+	withADemotedFact(files)
+	if err := m.Promote(context.Background(), "kiln", "zulu", false); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if demoted(files, "zulu") {
+		t.Fatalf("the fact is still demoted:\n%s", out)
+	}
+	over := renderSize(files) - m.Budget
+	if over <= 0 {
+		t.Fatalf("the promote did not take the render over its budget (%d)", over)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("over the budget by %d bytes", over),
+		"make-room frees nothing",
+		"mw memory demote kiln zulu",
+		"promoted zulu into the boot render",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the promote does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "run `mw memory make-room kiln --bytes 0`") {
+		t.Errorf("the promote points at a make-room that frees nothing:\n%s", out)
+	}
+}
+
+// With room to be made, a plain promote warns and names make-room; with
+// --make-room it demotes the oldest eligible gotchas first and leaves the
+// render within its budget.
+func TestPromoteOverBudgetSaysSoAndNamesTheRoomWhenMakeRoomCanFreeIt(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	withADemotedFact(files)
+	if err := m.Promote(context.Background(), "kiln", "zulu", false); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"over the budget by", "mw memory make-room kiln --bytes 0", "promote with --make-room"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the promote does not say %q:\n%s", want, out)
+		}
+	}
+
+	files, m, out, _ = aFullRig()
+	withADemotedFact(files)
+	if err := m.Promote(context.Background(), "kiln", "zulu", true); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if demoted(files, "zulu") {
+		t.Errorf("the fact is still demoted:\n%s", out)
+	}
+	if got := renderSize(files); got > m.Budget {
+		t.Errorf("the render is %d, over the budget %d:\n%s", got, m.Budget, out)
+	}
+	if !demoted(files, "alpha") {
+		t.Errorf("make-room took nothing:\n%s", out)
+	}
+	if strings.Contains(out.String(), "WARN") {
+		t.Errorf("the promote warns after making room:\n%s", out)
+	}
+}
+
+// With --make-room on a rig where nothing can be taken, the promote refuses and
+// changes nothing: the fact stays demoted.
+func TestPromoteOverBudgetSaysSoAndNamesTheRoomRefusesWhenNothingCanBeTaken(t *testing.T) {
+	files, m, out := aFreshRig()
+	withADemotedFact(files)
+	err := m.Promote(context.Background(), "kiln", "zulu", true)
+	if err == nil {
+		t.Fatalf("the promote went through:\n%s", out)
+	}
+	if !demoted(files, "zulu") {
+		t.Errorf("the fact was promoted:\n%s", out)
+	}
+	if !strings.Contains(out.String(), "not promoted") || !strings.Contains(out.String(), "nothing was changed") {
+		t.Errorf("the promote does not say it changed nothing:\n%s", out)
+	}
+	if len(files.wrote) != 0 {
+		t.Errorf("the refusal wrote something: %v", files.wrote)
+	}
+}
+
+// A promote that stays within the budget says nothing of it.
+func TestPromoteWithinBudgetHasNoWarning(t *testing.T) {
+	files, m, out := aFreshRig()
+	withADemotedFact(files)
+	m.Budget += 1000
+	if err := m.Promote(context.Background(), "kiln", "zulu", true); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if demoted(files, "zulu") || strings.Contains(out.String(), "WARN") {
+		t.Errorf("a promote within the budget changed its way:\n%s", out)
 	}
 }

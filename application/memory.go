@@ -403,7 +403,7 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	if err := m.warnPushedOutByAdd(ctx, req.Rig, fact); err != nil {
 		return err
 	}
-	return m.warnOverBudget(ctx, req.Rig, fact)
+	return m.warnOverBudget(ctx, req.Rig, fact, "add")
 }
 
 // demoteNew makes fact a demoted one (boot: no) with the question make-room would
@@ -453,8 +453,9 @@ func (m Memory) warnPushedOutByAdd(ctx context.Context, rig string, added RigFac
 // which command makes the room: the oldest eligible gotchas, chosen by mw. When
 // make-room would take nothing (every boot fact too new, or none a question
 // finds), it says so and names the demote of the fact just added, with the
-// question an add with --make-room would have given it (mw-gq6.1854).
-func (m Memory) warnOverBudget(ctx context.Context, rig string, added RigFact) error {
+// question an add with --make-room would have given it (mw-gq6.1854). verb is
+// the command that grew the render, "add" or "promote" (mw-gq6.1859).
+func (m Memory) warnOverBudget(ctx context.Context, rig string, added RigFact, verb string) error {
 	about, files, facts, err := m.load(ctx, rig)
 	if err != nil {
 		return err
@@ -465,15 +466,19 @@ func (m Memory) warnOverBudget(ctx context.Context, rig string, added RigFact) e
 		return nil
 	}
 	if _, _, _, after := m.planRoom(ctx, rig, about, all, facts, nil, 0); after <= m.Budget {
-		fmt.Fprintf(m.Out, "WARN: the render is %d/%d bytes, over the budget by %d bytes: run `mw memory make-room %s --bytes 0` (or add with --make-room)\n",
-			size, m.Budget, size-m.Budget, rig)
+		fmt.Fprintf(m.Out, "WARN: the render is %d/%d bytes, over the budget by %d bytes: run `mw memory make-room %s --bytes 0` (or %s with --make-room)\n",
+			size, m.Budget, size-m.Budget, rig, verb)
 		return nil
 	}
 	demote := fmt.Sprintf("mw memory demote %s %s --auto-question", rig, added.Slug)
 	if question := roomQuestion(added, orderedFacts(facts), roomGotcha); question != "" {
 		demote = fmt.Sprintf("mw memory demote %s %s --question %s", rig, added.Slug, shellQuoted(question))
 	}
-	fmt.Fprintf(m.Out, "WARN: the render is %d/%d bytes, over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Demote the new fact: `%s` (an add with --make-room writes it demoted itself)\n",
+	remedy := "Demote the new fact: `%s` (an add with --make-room writes it demoted itself)"
+	if verb == "promote" {
+		remedy = "Demote the fact again: `%s` (a promote with --make-room refuses and changes nothing)"
+	}
+	fmt.Fprintf(m.Out, "WARN: the render is %d/%d bytes, over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. "+remedy+"\n",
 		size, m.Budget, size-m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, demote)
 	return nil
 }
@@ -1149,8 +1154,12 @@ func appendEvalQuestion(text, question, slug string) string {
 	return text + "Q: " + question + "\nexpect: " + slug + "\n"
 }
 
-// Promote puts a demoted fact back into the boot render.
-func (m Memory) Promote(ctx context.Context, rig, slug string) error {
+// Promote puts a demoted fact back into the boot render. It grows the render by
+// the fact's line: when that takes it over the budget, a plain promote says so
+// as add does (warnOverBudget); with makeRoom it first makes room as add
+// --make-room does, and when nothing can be taken it refuses and changes
+// nothing, the fact staying demoted (mw-gq6.1859).
+func (m Memory) Promote(ctx context.Context, rig, slug string, makeRoom bool) error {
 	_, files, facts, err := m.load(ctx, rig)
 	if err != nil {
 		return err
@@ -1163,11 +1172,26 @@ func (m Memory) Promote(ctx context.Context, rig, slug string) error {
 		return fmt.Errorf("the fact %q of the rig %s is not demoted", slug, rig)
 	}
 	fact.Unbooted = false
+	if makeRoom && m.Budget > 0 {
+		cost, free, err := m.renderCost(ctx, rig, fact)
+		if err != nil {
+			return err
+		}
+		if cost > free {
+			if err := m.makeRoom(ctx, rig, cost, &fact, false); err != nil {
+				var noRoom errNoRoom
+				if errors.As(err, &noRoom) {
+					fmt.Fprintf(m.Out, "not promoted: %v\n", err)
+				}
+				return err
+			}
+		}
+	}
 	if err := m.putAndRecord(ctx, rig, fact, "promote "+rig+" "+slug); err != nil {
 		return err
 	}
 	fmt.Fprintf(m.Out, "promoted %s into the boot render\n", slug)
-	return nil
+	return m.warnOverBudget(ctx, rig, fact, "promote")
 }
 
 // NearFullPercent is how full, of its budget, a rig's boot render is called

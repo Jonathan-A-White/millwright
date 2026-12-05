@@ -3833,7 +3833,7 @@ mw memory migrate <rig> [--dry-run]
 mw memory query <rig> <term>...   # one term per argument
 mw memory eval <rig> [--fix]
 mw memory demote <rig> <slug> [--question "<terms>" | --auto-question]
-mw memory promote <rig> <slug>
+mw memory promote <rig> <slug> [--make-room]
 mw memory make-room <rig> --bytes N [--dry-run]
 ```
 
@@ -3876,7 +3876,10 @@ add line a Landed mail prints carries `--make-room` for that reason. `supersede 
 the same for a new sentence longer than the old one's (the growth is its cost): it makes the room, or,
 when nothing can be taken, writes the new fact demoted with its question and says `superseded <old>
 with <new> demoted: no room in the boot render`; the supersede line a Landed mail prints carries it
-too (mw-gq6.1855).
+too (mw-gq6.1855). `promote` puts a demoted fact's line back in the render, so it can grow it too: a
+plain `promote` that takes the render over its budget prints the overage and names `make-room` (or, when
+make-room could take nothing, the demote of that fact again); `promote --make-room` makes the room first,
+or says `not promoted`, changes nothing and exits 1 when none can be taken (mw-gq6.1859).
 
 `demote --auto-question` makes the question itself, as `make-room` does: the fact's slug's
 words, else the first eight words of its sentence, else its subject with them, the first that

@@ -427,20 +427,27 @@ func newMemoryDemoteCmd() *cobra.Command {
 }
 
 func newMemoryPromoteCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "promote <rig> <slug>",
+	var makeRoom bool
+	cmd := &cobra.Command{
+		Use:   "promote <rig> <slug> [--make-room]",
 		Short: "Put a demoted fact back into the boot render",
 		Long: "promote removes boot: no from a fact that demote kept out of boot. It refuses a slug that\n" +
-			"is unknown or not demoted.",
+			"is unknown or not demoted. The fact's line grows the boot render: when that takes it over\n" +
+			"its budget, promote WARNs as add does, naming make-room, or, when make-room can take\n" +
+			"nothing, the demote that mends it. --make-room first makes room for the fact as add\n" +
+			"--make-room does; when nothing can be taken it says 'not promoted', changes nothing and\n" +
+			"exits 1, the fact staying demoted.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			memory, err := memoryFor(cmd)
 			if err != nil {
 				return err
 			}
-			return memory.Promote(cmd.Context(), args[0], args[1])
+			return memory.Promote(cmd.Context(), args[0], args[1], makeRoom)
 		},
 	}
+	cmd.Flags().BoolVar(&makeRoom, "make-room", false, "first demote old facts to make room in the boot render for the fact, or refuse when none can be taken")
+	return cmd
 }
 
 func newMemoryStatsCmd() *cobra.Command {

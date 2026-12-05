@@ -93,7 +93,7 @@ func InitializeMemoryScenario(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.When(`^the Mayor promotes the fact "([^"]*)" of the rig "([^"]*)"$`, func(slug, rig string) error {
-		c.err = c.memory().Promote(context.Background(), rig, slug)
+		c.err = c.memory().Promote(context.Background(), rig, slug, false)
 		return nil
 	})
 	ctx.When(`^mw status reads the host for memory$`, c.statusReads)
