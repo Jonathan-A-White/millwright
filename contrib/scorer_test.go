@@ -26,7 +26,7 @@ func TestScorerTestsThatNeedNoModel(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not installed")
 	}
-	// About 40 s on an idle host, so the 60 s default killed it on a loaded one.
+	// About 15 s on an idle host (40 s before mw-gq6.1866 cut the long reading), so the 60 s default killed it on a loaded one.
 	runScorerTests(t, scorerPureDeadline, "--pure")
 }
 
@@ -48,7 +48,7 @@ func TestScorerScoresTheFixtureClips(t *testing.T) {
 }
 
 const (
-	// scorerPureDeadline is for the tests that need no model: about 25 to 40 s
+	// scorerPureDeadline is for the tests that need no model: about 15 s
 	// on an idle host.
 	scorerPureDeadline = 5 * time.Minute
 	// scorerFullDeadline is for the one run that loads the real model: about
