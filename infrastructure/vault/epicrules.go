@@ -48,6 +48,7 @@ const (
 	DataHostsKey           = "data_hosts"
 	DataFilesKey           = "data_files"
 	LaptopOnlyTermsKey     = "laptop_only_terms"
+	NamedTestsLinkKey      = "named_tests_link"
 
 	// The capacity keys: what a deployed rig records of its limits before an
 	// event, each a whole number above zero (mw-gq6.761).
@@ -108,6 +109,7 @@ var beadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 //	builder_call           = "55m"   # one Bash call for a Builder, 10m to 55m
 //	data_hosts             = ["laptop", "desktop"]  # with data_files: only these hosts start a story whose files key covers one
 //	data_files             = ["docs/lxx-report.md", "docs/lxx-align/**"]
+//	named_tests_link       = "npm run lxx:link"  # run in a landing before the named tests of a main-alone run, to make the data link a bare landing lacks
 //	laptop_only_terms      = ["lxx:rechoose", "data/raw"]  # words that, in a story's acceptance or description, keep mw path set from leaving it host=auto
 //	capacity_viewers       = 300     # expected concurrent viewers
 //	capacity_sse_cap       = 500     # the cap on server-sent-event connections
@@ -164,7 +166,7 @@ func (v *Vault) readRigFile(_ context.Context, rig string, lenient bool) (domain
 // knownKeys are the keys a rig's file has.
 var knownKeys = map[string]bool{
 	EpicSectionsKey: true, EpicLastStoryLabelsKey: true, GuestKey: true, VersionFilesKey: true, ChangelogFilesKey: true, ChangelogCheckKey: true, UnionMergeFilesKey: true, RegeneratedFilesKey: true, TimingTestsKey: true,
-	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, LaptopOnlyTermsKey: true,
+	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, LaptopOnlyTermsKey: true, NamedTestsLinkKey: true,
 	LandingKey: true, BatchEveryKey: true, BatchMinKey: true, BatchMaxKey: true,
 	BatchFixerModelKey: true, BatchFixerEffortKey: true, BatchFixerTurnsKey: true,
 	CapacityViewersKey: true, CapacitySSECapKey: true, CapacityNginxConnectionsKey: true, CapacityMemoryFreeKey: true,
@@ -362,6 +364,14 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 			requirements.SuiteHost = host[0]
 			continue
 		}
+		if found && key == NamedTestsLinkKey {
+			command, err := quotedStrings(value)
+			if err != nil || len(command) != 1 || strings.TrimSpace(command[0]) == "" {
+				return requirements, nil, fmt.Errorf("line %d: expected `%s = \"<command line>\"`, got %q", i+1, NamedTestsLinkKey, lines[i])
+			}
+			requirements.NamedTestsLink = command[0]
+			continue
+		}
 		if found && key == ChangelogCheckKey {
 			command, err := quotedStrings(value)
 			if err != nil || len(command) != 1 {
@@ -452,8 +462,8 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 				requirements.VersionFiles = names
 			}
 		default:
-			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
-				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, LaptopOnlyTermsKey,
+			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
+				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, LaptopOnlyTermsKey, NamedTestsLinkKey,
 				CapacityViewersKey, CapacitySSECapKey, CapacityNginxConnectionsKey, CapacityMemoryFreeKey, RegeneratedFilesKey,
 				FeatureShareKey, FeatureShareMinKey, FeatureShareMaxKey, FeatureFloorKey,
 				LandingKey, BatchEveryKey, BatchMinKey, BatchMaxKey, BatchFixerModelKey, BatchFixerEffortKey, BatchFixerTurnsKey)
@@ -629,6 +639,32 @@ func (v *Vault) TimingTests(ctx context.Context) map[string][]string {
 		timing[rig] = requirements.TimingTests
 	}
 	return timing
+}
+
+// NamedTestsLinks reads the named_tests_link of every rig that has a file in the
+// vault's rigs directory, by rig name; a rig that names none is left out. It is
+// how a main-alone run of a rig's named tests learns the line that makes the
+// landing's data link (mw-ocvmnyc). A file that cannot be read is left out, so
+// that one rig's bad file cannot stop another rig's run: that rig's own landing
+// refuses the file.
+func (v *Vault) NamedTestsLinks(ctx context.Context) map[string]string {
+	links := map[string]string{}
+	entries, err := os.ReadDir(filepath.Join(v.dir, application.RigsDir))
+	if err != nil {
+		return links
+	}
+	for _, entry := range entries {
+		rig, isRigFile := strings.CutSuffix(entry.Name(), RigFileExt)
+		if !isRigFile || entry.IsDir() {
+			continue
+		}
+		requirements, _, err := v.LandingRequirements(ctx, rig)
+		if err != nil || requirements.NamedTestsLink == "" {
+			continue
+		}
+		links[rig] = requirements.NamedTestsLink
+	}
+	return links
 }
 
 // BuilderCalls reads the builder_call of every rig that has a file in the vault's

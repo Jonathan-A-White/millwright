@@ -306,7 +306,7 @@ func (c *Checks) RunNamed(ctx context.Context, rig, dir string, tests []string) 
 	if !named || len(tests) == 0 {
 		return application.NamedRun{}, nil
 	}
-	checked, err := c.RunLine(ctx, rig, dir, strings.ReplaceAll(template, TestsPlaceholder, shellWords(tests)))
+	checked, err := c.RunLine(ctx, rig, dir, c.withLink(rig, strings.ReplaceAll(template, TestsPlaceholder, shellWords(tests))))
 	if err != nil {
 		return application.NamedRun{}, err
 	}

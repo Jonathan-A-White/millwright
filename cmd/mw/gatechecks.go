@@ -92,7 +92,7 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 	if err != nil {
 		return nil, err
 	}
-	options := []rig.CheckOption{rig.WithCommands(tests), rig.WithSpecCommands(changedSpecs), rig.WithNamedCommands(named), rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(vault.New(vaultDir).TimingTests(context.Background()))}
+	options := []rig.CheckOption{rig.WithCommands(tests), rig.WithSpecCommands(changedSpecs), rig.WithNamedCommands(named), rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(vault.New(vaultDir).TimingTests(context.Background())), rig.WithNamedLinks(vault.New(vaultDir).NamedTestsLinks(context.Background()))}
 	if which.related {
 		related, err := config.RelatedTests()
 		if err != nil {
