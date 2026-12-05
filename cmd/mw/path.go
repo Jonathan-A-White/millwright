@@ -56,7 +56,10 @@ func newPathSetCmd() *cobra.Command {
 			"callers_ok=\"<why>\" is the story's own reason the callers are fine (say, the change is additive): the count\n" +
 			"line still prints for it, the WARN does not, and --from does not copy it. On a rig whose file says\n" +
 			"release_on_path = true, a story over its size's callers with no callers_ok is not released by --after: it stays held with a\n" +
-			"HELD: comment naming the count and the limit, and 'NOT released' is printed; size it up or give callers_ok, and run it again.\n\n" +
+			"HELD: comment naming the count and the limit, and 'NOT released' is printed; size it up or give callers_ok, and run it again.\n" +
+			"Likewise a fix that would take its rig's ready fixes past the [dampers] ready_fixes_per_rig limit is not released by\n" +
+			"--after: one 'held: <id>: fix queue · <rig>: N of limit L: release refused' line says so; release it with\n" +
+			"mw release <id> --over-damper \"<why>\" (mw-gq6.1871).\n\n" +
 			"Writing a size L or XL on a story whose acceptance criteria ask for more than one of a new\n" +
 			"setting, a new component and a removal says so on stderr, naming the criteria (mw-gq6.852).\n" +
 			"The size is also the story's turn cap: XS 60, S 90, M 120, L 160, XL 200, unless max_turns is set.\n\n" +
@@ -149,7 +152,10 @@ func newPathSetCmd() *cobra.Command {
 			}
 			// A config that cannot be read costs the warning of a pin only its number of minutes.
 			repathNoRoom, _ := config.RepathNoRoom()
-			_, err = application.PathSet{Tracker: gateway, RepathNoRoom: repathNoRoom, Retired: retired, CloudBook: cloudBook, CloudPlan: cloudPlan, Readings: readings, UsageLine: usageLine, MaxAtOnce: maxAtOnce, Rigs: rigs, HeavyNet: heavy, RigFiles: rig.Files{}, Rules: rigRulesIfKnown(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(),
+			// Limits that cannot be read leave the fix queue its default limit.
+			dampers, _ := config.Dampers()
+			fixLimit := dampers.ReadyFixesPerRig
+			_, err = application.PathSet{Tracker: gateway, RepathNoRoom: repathNoRoom, Retired: retired, CloudBook: cloudBook, CloudPlan: cloudPlan, Readings: readings, Graph: gateway, FixLimit: fixLimit, UsageLine: usageLine, MaxAtOnce: maxAtOnce, Rigs: rigs, HeavyNet: heavy, RigFiles: rig.Files{}, Rules: rigRulesIfKnown(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(),
 				After: afterIDs, Hold: hold, OverClaim: overClaim, Force: force}.
 				Run(cmd.Context(), args[0], from, args[1:])
 			return err
