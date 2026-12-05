@@ -714,7 +714,7 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if err := m.record(ctx, "supersede "+req.Rig+" "+old.Slug+" with "+slug, paths...); err != nil {
 		return err
 	}
-	if err := m.sayRender(ctx, req.Rig); err != nil {
+	if err := m.sayRender(ctx, req.Rig, successor); err != nil {
 		return err
 	}
 	said := fmt.Sprintf("superseded %s with %s", old.Slug, slug)
@@ -891,8 +891,11 @@ func withFact(facts map[string]RigFact, fact RigFact) map[string]RigFact {
 }
 
 // sayRender prints the size of the rig's boot render against its budget, and
-// WARNs when it is over: it is what every Builder pays on every story.
-func (m Memory) sayRender(ctx context.Context, rig string) error {
+// WARNs when it is over: it is what every Builder pays on every story. When
+// make-room can take nothing, the WARN names the demote of added, the fact the
+// command just wrote, with the question a --make-room would have given it
+// (mw-gq6.1860).
+func (m Memory) sayRender(ctx context.Context, rig string, added RigFact) error {
 	about, files, facts, err := m.load(ctx, rig)
 	if err != nil {
 		return err
@@ -904,8 +907,12 @@ func (m Memory) sayRender(ctx context.Context, rig string) error {
 		return nil
 	}
 	if _, _, _, after := m.planRoom(ctx, rig, about, all, facts, nil, 0); after > m.Budget {
-		fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Retire a fact by hand (seats/mayor/pruning.md), or demote one with `mw memory demote %s <slug> --auto-question`\n",
-			size-m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, rig)
+		demote := fmt.Sprintf("mw memory demote %s %s --auto-question", rig, added.Slug)
+		if question := roomQuestion(added, orderedFacts(facts), roomGotcha); question != "" {
+			demote = fmt.Sprintf("mw memory demote %s %s --question %s", rig, added.Slug, shellQuoted(question))
+		}
+		fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Retire a fact by hand (seats/mayor/pruning.md), or demote the new fact: `%s` (a supersede with --make-room writes it demoted itself)\n",
+			size-m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, demote)
 		return nil
 	}
 	fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes: run `mw memory make-room %s --bytes 0` to demote the oldest eligible gotchas, or retire a fact by hand (seats/mayor/pruning.md)\n", size-m.Budget, rig)
