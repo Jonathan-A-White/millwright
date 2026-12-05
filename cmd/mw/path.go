@@ -76,6 +76,10 @@ func newPathSetCmd() *cobra.Command {
 			"An acceptance criterion that names mw budget, the age key, gdrive or YNAB, on a story whose host is not a home\n" +
 			"host (laptop or desktop), gets a WARN on stderr, as mw release prints it: those secrets live on a home host alone,\n" +
 			"so pin the story there (mw-gq6.1578). Nothing is refused.\n\n" +
+			"On a rig whose file lists laptop_only_terms (lampas: lxx:rechoose, lxx:ship, lxx:twins, data/raw), a story whose\n" +
+			"acceptance or description names one is refused when the path would leave it host=auto, or pinned with no host_why\n" +
+			"(dispatch moves that to auto): a cloud host lacks the data and the Morpheus cache. Pin it with its reason, as\n" +
+			"mw path set <id> host=laptop host_why=\"<why>\"; nothing is written otherwise (mw-gq6.1877).\n\n" +
 			"After the write, a story that mw dispatch would pass over is named, before it is un-held: no files key on a\n" +
 			"rig whose file says files_expected = true, a bug with no Sweep: line, a Tester story with no Landed story:\n" +
 			"line. A warning only; nothing is refused for it.\n\n" +

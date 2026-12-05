@@ -104,6 +104,13 @@ type EpicRequirements struct {
 	// requirement of an epic either, so Any does not count them.
 	DataHosts []string
 	DataFiles []string
+	// LaptopOnlyTerms (laptop_only_terms) are words that, named in a story's
+	// acceptance or description, say the story runs something only the Laptop has
+	// (lampas: lxx:rechoose, lxx:ship, lxx:twins, data/raw): mw path set refuses
+	// such a story host=auto and asks for host=laptop with a host_why, since a
+	// cloud host lacks data/raw and the Morpheus cache (mw-gq6.1877). It is no
+	// requirement of an epic either, so Any does not count it.
+	LaptopOnlyTerms []string
 	// NightlySuite says the rig's whole test suite is run on its main each night
 	// (mw suite), and SuiteEpic is the epic the beads that run files are filed
 	// under. Neither is a requirement of an epic, so Any does not count them.
