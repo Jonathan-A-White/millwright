@@ -202,3 +202,41 @@ func TestATesterFindingNamingALaptopOnlyTermIsFiledWithANoteToPinIt(t *testing.T
 		t.Errorf("want a note naming lxx:rechoose and host=laptop host_why= for %s, got %q", filed.ID, filed.Notes)
 	}
 }
+
+// mw-gq6.1883: an approved plan releases each story it filed except one that is
+// host=auto (or pinned with no host_why) and names a laptop-only term of its rig,
+// which stays held and is named, as mw release and mw release-paced leave it. The
+// rig's file gains the term while the plan waits for its approval, so the filing
+// check passed and only the release can say it.
+func TestFileKeepsALaptopOnlyStoryOnHostAutoHeld(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	_, rules := aLaptopOnlyStory(t, "", "")
+	rules.Require("lampas", domain.EpicRequirements{})
+	plan := aLaptopOnlyPlan("1. npm run lxx:rechoose -- --book gen prints the table\nExpect: none, because a test plan", "auto", "")
+	var out strings.Builder
+
+	filed, err := application.File{
+		Tracker: tracker, Rules: rules, Out: &out,
+		Approve: func(context.Context, application.FiledPlan) (bool, error) {
+			rules.Require("lampas", domain.EpicRequirements{LaptopOnlyTerms: []string{"lxx:rechoose"}})
+			return true, nil
+		},
+	}.Run(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("filing the plan: %v", err)
+	}
+
+	id := filed.Stories[0].ID
+	if got := statusOf(t, tracker, id); got != application.StatusHeld {
+		t.Errorf("expected %s left held, it is %s", id, got)
+	}
+	if len(filed.Kept) != 1 || filed.Kept[0] != id {
+		t.Errorf("expected %s among the stories kept, got %v", id, filed.Kept)
+	}
+	for _, said := range []string{id, "lxx:rechoose", "host=laptop host_why=", "skipped"} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("expected the output to say %q, got:\n%s", said, out.String())
+		}
+	}
+}
