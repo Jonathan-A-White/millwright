@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // IdleHostAfter is how long a host may have had room, with nothing started, before
@@ -46,6 +48,12 @@ type idleCounts struct {
 	// repeats.
 	files   int
 	holders []string
+	// states say what each holder is doing, by the holder's text in holders; quiet
+	// holders are those whose wait needs nobody (running, landing, or queued with
+	// its batch not yet overdue), and allQuiet says every holder is one of them
+	// (mw-gq6.1885).
+	states   map[string]holderState
+	allQuiet bool
 	// onHim are the ready stories that wait on the Mayor or the Governor.
 	onHim int
 	// thawable are the held stories past their reason: StuckReport.PastReasonCount,
@@ -61,11 +69,74 @@ func (c idleCounts) state() string {
 
 func (c idleCounts) none() bool { return c.files+c.onHim+c.thawable == 0 }
 
+// holderState is what a story holding a file is doing: said after the holder in
+// the mail's line.
+type holderState struct {
+	// text is the state in words: running, landing, queued to land with the time
+	// its batch is due, handed back, or held.
+	text string
+	// quiet says the holder's wait needs nobody to do anything.
+	quiet bool
+}
+
+// holderStateOf reads what the holder of a file is doing from the stories this
+// pass found running here or elsewhere. A holder that is not among them is a held
+// story keeping its branch. A queued holder is landing when its rig's batch claim
+// is held, and otherwise waits for the batch due BatchEvery after the oldest
+// story its rig has queued; one that has waited past QueuedTooLongFactor times
+// BatchEvery with no batch landing is a stall, as mw status says (mw-gq6.604).
+func (d Dispatch) holderStateOf(ctx context.Context, id string, running []StoryDetail, every map[string]time.Duration) holderState {
+	var holder *StoryDetail
+	for i := range running {
+		if running[i].Story.ID == id {
+			holder = &running[i]
+			break
+		}
+	}
+	switch {
+	case holder == nil:
+		return holderState{text: "held"}
+	case CloseOutAgain(*holder):
+		return holderState{text: "handed back"}
+	case !QueuedForBatch(*holder):
+		return holderState{text: "running", quiet: true}
+	}
+	rig := holder.Merged().Rig
+	if _, landing := BatchLandsOn(ctx, d.Memory, rig, d.now()); landing {
+		return holderState{text: "landing", quiet: true}
+	}
+	if _, read := every[rig]; !read {
+		every[rig] = domain.DefaultBatchEvery
+		if d.Rules != nil {
+			if rules, err := d.Rules.EpicRequirements(ctx, rig); err == nil {
+				every[rig] = rules.LandingSettings().BatchEvery
+			}
+		}
+	}
+	// The batch is due BatchEvery after the oldest story its rig has queued.
+	oldest := holder.QueuedAt
+	for _, other := range running {
+		if QueuedForBatch(other) && other.Merged().Rig == rig && !other.QueuedAt.IsZero() && (oldest.IsZero() || other.QueuedAt.Before(oldest)) {
+			oldest = other.QueuedAt
+		}
+	}
+	if oldest.IsZero() {
+		return holderState{text: "queued to land, batch due", quiet: true}
+	}
+	due := oldest.Add(every[rig])
+	if d.now().Sub(oldest) > QueuedTooLongFactor*every[rig] {
+		return holderState{text: "queued to land, batch overdue since " + due.UTC().Format("15:04Z")}
+	}
+	return holderState{text: "queued to land, batch due " + due.UTC().Format("15:04Z"), quiet: true}
+}
+
 // idleCountsOf reads the counts off the pass: its Passed list for the gates, and
-// the pass's shared-files holds for the file and holder. It leaves thawable to
-// pastReason, which reads the tracker.
-func idleCountsOf(passed []Passed, held filesHeldPass) idleCounts {
+// the pass's shared-files holds for the file and holder, and what each holder is
+// doing from the stories running. It leaves thawable to pastReason, which reads
+// the tracker.
+func (d Dispatch) idleCountsOf(ctx context.Context, passed []Passed, held filesHeldPass, running []StoryDetail) idleCounts {
 	var c idleCounts
+	every := map[string]time.Duration{}
 	for _, p := range passed {
 		switch {
 		case p.Gate == "shared-files":
@@ -77,6 +148,10 @@ func idleCountsOf(passed []Passed, held filesHeldPass) idleCounts {
 				}
 				if !slices.Contains(c.holders, holder) {
 					c.holders = append(c.holders, holder)
+					if c.states == nil {
+						c.states = map[string]holderState{}
+					}
+					c.states[holder] = d.holderStateOf(ctx, share.With, running, every)
 				}
 			}
 		case slices.Contains(waitingOnHimGates, p.Gate):
@@ -84,7 +159,28 @@ func idleCountsOf(passed []Passed, held filesHeldPass) idleCounts {
 		}
 	}
 	slices.Sort(c.holders)
+	c.allQuiet = len(c.holders) > 0
+	for _, state := range c.states {
+		c.allQuiet = c.allQuiet && state.quiet
+	}
 	return c
+}
+
+// subject is the subject of the mail. When every holder of a file is running,
+// landing or queued for a batch not yet overdue, it says the host waits on them,
+// so the Mayor can tell a wait from a stall by the subject alone (mw-gq6.1885).
+func (c idleCounts) subject(host string, idle time.Duration) string {
+	if !c.allQuiet {
+		return fmt.Sprintf("%s: %s has had room for %s with nothing to start", MailIdle, host, elapsed(idle))
+	}
+	waits := fmt.Sprintf("%d landings", len(c.holders))
+	if len(c.holders) == 1 {
+		waits = "1 landing"
+	}
+	if c.onHim+c.thawable == 0 {
+		return fmt.Sprintf("%s: %s waits on %s, nothing to do", MailIdle, host, waits)
+	}
+	return fmt.Sprintf("%s: %s waits on %s, the rest is in the body", MailIdle, host, waits)
 }
 
 // pastReason is how many held stories are past their reason, counted by the
@@ -112,7 +208,10 @@ const idleHolderLines = 3
 func (c idleCounts) line(host string, idle time.Duration) string {
 	files := fmt.Sprintf("%d held on files", c.files)
 	if len(c.holders) > 0 {
-		named := c.holders
+		named := make([]string, len(c.holders))
+		for i, holder := range c.holders {
+			named[i] = holder + " (" + c.states[holder].text + ")"
+		}
 		more := ""
 		if len(named) > idleHolderLines {
 			named, more = named[:idleHolderLines], fmt.Sprintf("; +%d more", len(c.holders)-idleHolderLines)
@@ -132,7 +231,7 @@ func (c idleCounts) line(host string, idle time.Duration) string {
 // only when Mailbox and Memory are set and IdleHostMail is on; a dry run reads and writes
 // nothing. A note or mail that cannot be written is a note on the report, and
 // the next pass tries again.
-func (d Dispatch) tellIdleHost(ctx context.Context, held filesHeldPass, noRoom string, free int, report *DispatchReport) {
+func (d Dispatch) tellIdleHost(ctx context.Context, held filesHeldPass, running []StoryDetail, noRoom string, free int, report *DispatchReport) {
 	if !d.IdleHostMail || d.DryRun || d.Memory == nil || d.Mailbox == nil {
 		return
 	}
@@ -162,7 +261,7 @@ func (d Dispatch) tellIdleHost(ctx context.Context, held filesHeldPass, noRoom s
 	if told || d.now().Sub(since) < IdleHostAfter {
 		return
 	}
-	counts := idleCountsOf(report.Passed, held)
+	counts := d.idleCountsOf(ctx, report.Passed, held, running)
 	counts.thawable = d.pastReason(ctx, report)
 	if counts.none() {
 		return
@@ -177,7 +276,7 @@ func (d Dispatch) tellIdleHost(ctx context.Context, held filesHeldPass, noRoom s
 	if _, err := d.Mailbox.Send(ctx, NewMessage{
 		From:    SeatIdentity(MwSeat, d.Host),
 		To:      MayorMailbox,
-		Subject: fmt.Sprintf("%s: %s has had room for %s with nothing to start", MailIdle, d.Host, elapsed(idle)),
+		Subject: counts.subject(d.Host, idle),
 		Body:    counts.line(d.Host, idle) + "\n",
 	}); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the idle-host mail to %s could not be sent: %v", MayorMailbox, err))

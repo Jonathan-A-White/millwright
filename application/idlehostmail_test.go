@@ -214,3 +214,89 @@ func TestDispatchIdleHostMailWritesNothingOnADryRun(t *testing.T) {
 		t.Fatalf("a dry run kept a note of the idle spell: %v", notes)
 	}
 }
+
+// holderHeldMail runs the idle host until the Mayor has its one mail, with the
+// holder of src/Reader.tsx (mw-gq6.1) set by set, and gives the mail.
+func holderHeldMail(t *testing.T, set func(dispatch *application.Dispatch, tracker *apptest.FakeTracker, rules *apptest.FakeEpicRules, now time.Time)) application.Message {
+	t.Helper()
+	dispatch, tracker, mailbox, tick := anIdleHost(t, true)
+	rules := apptest.NewFakeEpicRules()
+	rules.Require("millwright", domain.EpicRequirements{Landing: domain.LandingSettings{Mode: domain.LandingBatch, BatchEvery: 30 * time.Minute}})
+	dispatch.Rules = rules
+	set(dispatch, tracker, rules, time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC))
+	tick(1 * time.Minute)
+	tick(16 * time.Minute)
+	inbox := mayorMail(t, mailbox)
+	if len(inbox) != 1 {
+		t.Fatalf("the Mayor was mailed %d times, want once: %+v", len(inbox), inbox)
+	}
+	return inbox[0]
+}
+
+func queueHolder(t *testing.T, tracker *apptest.FakeTracker, id string, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	mustDo(t, tracker.SetStoryState(ctx, id, application.RunState, application.RunQueued, "queued"))
+	mustDo(t, tracker.SetStoryMetadata(ctx, id, map[string]string{application.QueuedAtField: at.Format(time.RFC3339)}))
+}
+
+func TestDispatchIdleHostMailNamesARunningHolderAsRunning(t *testing.T) {
+	mail := holderHeldMail(t, func(*application.Dispatch, *apptest.FakeTracker, *apptest.FakeEpicRules, time.Time) {})
+	if !strings.Contains(mail.Body, "src/Reader.tsx held by mw-gq6.1 (running)") {
+		t.Errorf("the line does not say the holder is running: %q", mail.Body)
+	}
+	if strings.HasPrefix(mail.Subject, "Idle: vps waits on") != true {
+		t.Errorf("every holder running, the subject is %q, want it to begin %q", mail.Subject, "Idle: vps waits on")
+	}
+	if !strings.Contains(mail.Subject, "1 landing") {
+		t.Errorf("the subject %q does not name the count", mail.Subject)
+	}
+}
+
+func TestDispatchIdleHostMailNamesAQueuedHolderWithItsBatchDueTime(t *testing.T) {
+	mail := holderHeldMail(t, func(_ *application.Dispatch, tracker *apptest.FakeTracker, _ *apptest.FakeEpicRules, now time.Time) {
+		queueHolder(t, tracker, "mw-gq6.1", now.Add(2*time.Minute)) // 09:02Z, with batch_every=30m
+	})
+	if !strings.Contains(mail.Body, "mw-gq6.1 (queued to land, batch due 09:32Z)") {
+		t.Errorf("the line does not say the holder is queued with its batch due: %q", mail.Body)
+	}
+	if !strings.HasPrefix(mail.Subject, "Idle: vps waits on") {
+		t.Errorf("a queued holder with its batch due, the subject is %q", mail.Subject)
+	}
+}
+
+func TestDispatchIdleHostMailNamesAHolderWhoseBatchIsLandingAsLanding(t *testing.T) {
+	mail := holderHeldMail(t, func(dispatch *application.Dispatch, tracker *apptest.FakeTracker, _ *apptest.FakeEpicRules, now time.Time) {
+		queueHolder(t, tracker, "mw-gq6.1", now.Add(-2*time.Hour))
+		lease := application.CrossSlotLease{Holder: "batch 3 of millwright", Host: "vps", Token: "t", Taken: now, Expires: now.Add(24 * time.Hour)}
+		mustDo(t, tracker.SetNote(context.Background(), application.BatchClaimKey("millwright"), lease.Note()))
+	})
+	if !strings.Contains(mail.Body, "mw-gq6.1 (landing)") {
+		t.Errorf("the line does not say the holder is landing: %q", mail.Body)
+	}
+	if !strings.HasPrefix(mail.Subject, "Idle: vps waits on") {
+		t.Errorf("a landing holder, the subject is %q", mail.Subject)
+	}
+}
+
+func TestDispatchIdleHostMailKeepsItsSubjectWhenAHolderIsNeitherRunningNorLanding(t *testing.T) {
+	// A queued story that has waited past twice batch_every with no batch landing
+	// is a stall, not a wait.
+	stalled := holderHeldMail(t, func(_ *application.Dispatch, tracker *apptest.FakeTracker, _ *apptest.FakeEpicRules, now time.Time) {
+		queueHolder(t, tracker, "mw-gq6.1", now.Add(-3*time.Hour))
+	})
+	if !strings.Contains(stalled.Subject, "has had room for") || strings.Contains(stalled.Subject, "waits on") {
+		t.Errorf("a stalled queued holder, the subject is %q, want the usual subject", stalled.Subject)
+	}
+	if !strings.Contains(stalled.Body, "queued to land, batch overdue") {
+		t.Errorf("the line does not say the batch is overdue: %q", stalled.Body)
+	}
+
+	// A holder handed back to its close-out is no wait on a landing either.
+	handedBack := holderHeldMail(t, func(_ *application.Dispatch, tracker *apptest.FakeTracker, _ *apptest.FakeEpicRules, _ time.Time) {
+		mustDo(t, tracker.SetStoryState(context.Background(), "mw-gq6.1", application.RunState, application.RunCloseOutAgain, "handed back"))
+	})
+	if strings.Contains(handedBack.Subject, "waits on") {
+		t.Errorf("a handed-back holder, the subject is %q, want the usual subject", handedBack.Subject)
+	}
+}

@@ -1556,7 +1556,7 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 	d.keepFilesHeld(ctx, ready, held, &report)
 	d.keepHostPassed(ctx, ready, &report)
 	d.keepStarved(ctx, ready, shares.running, &report)
-	d.tellIdleHost(ctx, held, noRoom, free, &report)
+	d.tellIdleHost(ctx, held, shares.running, noRoom, free, &report)
 	report.Notes = append(report.Notes, shares.notes...)
 	d.print(report.String())
 	d.answerWaitingGrist(ctx, &report)
