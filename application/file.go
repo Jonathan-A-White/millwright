@@ -618,6 +618,7 @@ func (f File) refusals(ctx context.Context, plan domain.Plan, parent parentRead)
 	reasons = append(reasons, f.validateBranches(plan.Stories, plan.Epic.Defaults)...)
 	reasons = append(reasons, validateTesterStories(plan.Stories, plan.Epic.Defaults)...)
 	reasons = append(reasons, f.validateGristApps(plan.Stories)...)
+	reasons = append(reasons, f.validateLaptopOnly(ctx, plan)...)
 
 	guests, err := f.guestRigsOf(ctx, plan)
 	note(err)

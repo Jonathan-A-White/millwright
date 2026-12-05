@@ -113,3 +113,92 @@ func TestPathSetSaysNothingOfALaptopOnlyTermWhereNoneIsNamed(t *testing.T) {
 		}
 	}
 }
+
+// aLaptopOnlyPlan is a plan of one lampas story whose acceptance and host are
+// given, in an epic that pins no host (mw-gq6.1879).
+func aLaptopOnlyPlan(acceptance, host, hostWhy string) domain.Plan {
+	return domain.Plan{
+		Epic: domain.PlanEpic{
+			Key: "e", Title: "Lampas", Success: "It runs.",
+			Defaults: domain.Path{Rig: "lampas", Branch: "main", Harness: domain.HarnessClaude,
+				Model: domain.ModelSonnet, Effort: domain.EffortHigh, Formula: "tdd-feature"},
+		},
+		Stories: []domain.PlanStory{{Key: "s", Title: "the rechoose", Acceptance: acceptance, Estimate: 30,
+			Overrides: domain.Path{Host: host, HostWhy: hostWhy}}},
+	}
+}
+
+func TestFileRefusesHostAutoForALaptopOnlyTerm(t *testing.T) {
+	for name, host := range map[string]string{"no host": "", "host=auto": "auto"} {
+		tracker := apptest.NewFakeTracker()
+		tracker.AddFormula("tdd-feature")
+		_, rules := aLaptopOnlyStory(t, "", "")
+		plan := aLaptopOnlyPlan("1. npm run lxx:rechoose -- --book gen prints the table\nExpect: none, because a test plan", host, "")
+		_, err := application.File{Tracker: tracker, Rules: rules}.Run(context.Background(), plan)
+		if err == nil {
+			t.Fatalf("%s: a story naming lxx:rechoose was filed host=auto", name)
+		}
+		for _, want := range []string{"lxx:rechoose", "host=laptop host_why=", "story s"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal lacks %q: %v", name, want, err)
+			}
+		}
+		if tracker.Writes() != 0 {
+			t.Errorf("%s: a refused plan wrote %d things", name, tracker.Writes())
+		}
+	}
+}
+
+func TestFileRefusesALaptopPinWithNoWhyForALaptopOnlyTerm(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	_, rules := aLaptopOnlyStory(t, "", "")
+	plan := aLaptopOnlyPlan("1. lxx:ship passes\nExpect: none, because a test plan", "laptop", "")
+	_, err := application.File{Tracker: tracker, Rules: rules}.Run(context.Background(), plan)
+	if err == nil || !strings.Contains(err.Error(), "host_why") {
+		t.Fatalf("want a refusal naming host_why, got %v", err)
+	}
+}
+
+func TestFileFilesALaptopOnlyStoryPinnedWithItsWhy(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	_, rules := aLaptopOnlyStory(t, "", "")
+	plan := aLaptopOnlyPlan("1. lxx:ship passes\nExpect: none, because a test plan", "laptop", "the Morpheus cache")
+	if _, err := (application.File{Tracker: tracker, Rules: rules}).Run(context.Background(), plan); err != nil {
+		t.Fatalf("a story pinned with its why was refused: %v", err)
+	}
+}
+
+func TestFileSaysNothingOfALaptopOnlyTermWhereNoneIsNamed(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	_, rules := aLaptopOnlyStory(t, "", "")
+	plan := aLaptopOnlyPlan("1. go test ./... passes\nExpect: none, because a test plan", "", "")
+	if _, err := (application.File{Tracker: tracker, Rules: rules}).Run(context.Background(), plan); err != nil {
+		t.Fatalf("a story naming no term was refused: %v", err)
+	}
+}
+
+// A Tester's finding is filed held and is not lost to a refusal, so one that
+// names a laptop-only term and is filed host=auto is said to need its pin on the
+// note lines (mw-gq6.1879).
+func TestATesterFindingNamingALaptopOnlyTermIsFiledWithANoteToPinIt(t *testing.T) {
+	tracker, rules := testerFileEpic(t)
+	rules.Require("lampas", domain.EpicRequirements{LastStoryLabels: []string{"demo"}, LaptopOnlyTerms: []string{"lxx:rechoose"}})
+	finding := testerFinding()
+	finding.Acceptance = "npm run lxx:rechoose -- --book gen prints the table\nSweep: the other lxx scripts"
+	filed, err := application.TesterFiler{Tracker: tracker, Rules: rules}.File(context.Background(), "mw-e.2", finding)
+	if err != nil || filed.ID == "" {
+		t.Fatalf("the finding was not filed: %+v, %v", filed, err)
+	}
+	var said string
+	for _, note := range filed.Notes {
+		if strings.Contains(note, "lxx:rechoose") && strings.Contains(note, "host=laptop host_why=") && strings.Contains(note, filed.ID) {
+			said = note
+		}
+	}
+	if said == "" {
+		t.Errorf("want a note naming lxx:rechoose and host=laptop host_why= for %s, got %q", filed.ID, filed.Notes)
+	}
+}

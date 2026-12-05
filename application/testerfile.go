@@ -308,6 +308,14 @@ func (f TesterFiler) File(ctx context.Context, testerID string, finding TesterFi
 	if path.Files == "" {
 		filed.Notes = append(filed.Notes, fmt.Sprintf("%s has no files key: no wait on stories that name the same file was made", id))
 	}
+	// The story is held, so a finding that runs what only the Laptop has is filed
+	// and told of, not refused as mw file and mw path set refuse it: the finding
+	// is not lost, and its pin is the Mayor's to write before it is released
+	// (mw-gq6.1879).
+	pin := func(host string) string { return fmt.Sprintf("mw path set %s host=%s host_why=\"<why>\"", id, host) }
+	if why := laptopOnlyWhy(ctx, f.Rules, "the story "+id, landed.Defaults.Overlay(path), story.Acceptance, story.Description, pin); why != "" {
+		filed.Notes = append(filed.Notes, strings.Replace(why, "nothing was written; ", "it is filed held; ", 1))
+	}
 	filed.Notes = append(filed.Notes, HoldDemosForTester(ctx, f.Tracker, f.Rules, path.Rig, landed.EpicID, id)...)
 	for _, note := range filed.Notes {
 		f.say("  note: %s\n", note)
