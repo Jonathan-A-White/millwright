@@ -3,9 +3,12 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 )
@@ -200,5 +203,39 @@ func TestMemoryMakeRoomHelpNamesTheConfirmationException(t *testing.T) {
 		if !strings.Contains(flat, want) {
 			t.Errorf("make-room --help does not name %q:\n%s", want, help)
 		}
+	}
+}
+
+// The add line a Landed mail prints, pasted as it stands on a rig whose boot
+// render is full of facts placed today, writes the fact demoted with its
+// question and leaves the render under its budget (mw-gq6.1854).
+func TestTheMailsAddLinePastedOnAFullFreshRigWritesTheFactDemoted(t *testing.T) {
+	vaultDir := aTightRig(t)
+	rig := "seats/builder/rigs/tight"
+	today := time.Now().UTC().Format("2006-01-02")
+	for _, word := range []string{"alpha", "bravo", "charly"} {
+		sentence := fmt.Sprintf("The %s service keeps its state in a file that a restart must remove by hand first.", word)
+		putFile(t, vaultDir, fmt.Sprintf("%s/facts/%s.md", rig, word), tightFact(word, today, sentence))
+	}
+	p := application.FactProposal{Verb: application.ProposeGotcha, Subject: "clk", Sentence: tightSentence}
+	printed := p.MemoryCommand("tight", "mw-1")
+	words, err := exec.Command("sh", "-c", `for w in `+strings.TrimPrefix(printed, "mw ")+`; do printf '%s\n' "$w"; done`).Output()
+	if err != nil {
+		t.Fatalf("the printed line does not split as a shell line: %v\n%s", err, printed)
+	}
+	args := strings.Split(strings.TrimSuffix(string(words), "\n"), "\n")
+	if !slices.Contains(args, "--make-room") {
+		t.Fatalf("the printed line has no --make-room: %s", printed)
+	}
+	stdout, _ := runMW(t, args...)
+	if !strings.Contains(stdout, "added the-clock-fixture-starts-at demoted: no room in the boot render") {
+		t.Errorf("the pasted line did not write the fact demoted:\n%s", stdout)
+	}
+	if size := renderOf(t, vaultDir, rig); size > 8000 {
+		t.Errorf("the render is %d/8000 after the paste", size)
+	}
+	eval, err := os.ReadFile(filepath.Join(vaultDir, rig, "eval.md"))
+	if err != nil || !strings.Contains(string(eval), "the-clock-fixture-starts-at") {
+		t.Errorf("eval.md holds no question for the fact: %v\n%s", err, eval)
 	}
 }

@@ -1477,9 +1477,9 @@ Feature: Closing out a finished story and carrying on
     Then exactly one mail was sent, to "mayor" from "mw@vps"
     And that mail's subject is "Landed: The story mw-gq6.1"
     And that mail's body holds:
-      | For the rig memory (millwright):                                                                           |
-      | mw memory add millwright --kind gotcha --subject 'bd' --source mw-gq6.1 -- 'Point every bd call at the vault with -C.' |
-      | mw memory retire millwright old-note --reason 'The script it described is gone.'                           |
+      | For the rig memory (millwright):                                                                                                   |
+      | mw memory add millwright --kind gotcha --subject 'bd' --make-room --source mw-gq6.1 -- 'Point every bd call at the vault with -C.' |
+      | mw memory retire millwright old-note --reason 'The script it described is gone.'                                                   |
 
   Scenario: A Landed mail for a flat-file rig says to place the proposals by hand, not as mw memory lines
     Given the session of "mw-gq6.1" reported a plain success

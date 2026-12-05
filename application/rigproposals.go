@@ -166,16 +166,17 @@ const memoryCommandPrefix = "mw memory "
 var proposalSlugWord = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // memoryCommandShape is what each mw memory verb a proposal may use takes: how
-// many positional words (the rig first), which flags, and the flag that holds
-// the sentence of a retire or a recheck.
+// many positional words (the rig first), which flags take a value, and which
+// take none (an add's --make-room, which the printed line carries anyway).
 var memoryCommandShape = map[string]struct {
 	positionals int
 	flags       []string
+	switches    []string
 }{
-	"add":       {2, []string{"kind", "subject", "source", "slug"}},
-	"supersede": {3, []string{"source", "slug"}},
-	"retire":    {2, []string{"reason"}},
-	"recheck":   {2, []string{"why"}},
+	"add":       {2, []string{"kind", "subject", "source", "slug"}, []string{"make-room"}},
+	"supersede": {3, []string{"source", "slug"}, nil},
+	"retire":    {2, []string{"reason"}, nil},
+	"recheck":   {2, []string{"why"}, nil},
 }
 
 // parseMemoryCommand reads 'mw memory add|supersede|retire|recheck <rig> ...'
@@ -206,6 +207,9 @@ func parseMemoryCommand(text string) (FactProposal, bool) {
 			continue
 		}
 		name, value, joined := strings.Cut(strings.TrimPrefix(word, "--"), "=")
+		if contains(shape.switches, name) && !joined {
+			continue
+		}
 		if !contains(shape.flags, name) {
 			return FactProposal{}, false
 		}
@@ -308,11 +312,15 @@ func shellWords(line string) ([]string, bool) {
 // MemoryCommand is the mw memory line that carries the proposal out for the
 // rig, ready to paste. The source of a new fact is the story that proposed it.
 // An add or a supersede puts -- before the sentence, so that a sentence that
-// begins with - is not taken for a flag when it is pasted (mw-gq6.1370).
+// begins with - is not taken for a flag when it is pasted (mw-gq6.1370). An add
+// carries --make-room, so that pasted on a rig whose boot render is full it
+// makes the room, or writes the fact demoted with its question when nothing can
+// be taken, rather than leaving the render over its budget (mw-gq6.1854); a
+// supersede has no such flag.
 func (p FactProposal) MemoryCommand(rig, story string) string {
 	switch p.Verb {
 	case ProposeGotcha, ProposeDecision:
-		return fmt.Sprintf("mw memory add %s --kind %s --subject %s%s --source %s -- %s",
+		return fmt.Sprintf("mw memory add %s --kind %s --subject %s%s --make-room --source %s -- %s",
 			rig, p.Verb, shellQuoted(p.Subject), p.slugFlag(), story, shellQuoted(p.Sentence))
 	case ProposeSupersede:
 		return fmt.Sprintf("mw memory supersede %s %s%s --source %s -- %s", rig, p.Slug, p.slugFlag(), story, shellQuoted(p.Sentence))

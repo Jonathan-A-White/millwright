@@ -95,8 +95,8 @@ func aRigMemorySection() application.FactProposals {
 
 func TestRigMemoryBlockOfAFactsRigKeepsTheMwMemoryLines(t *testing.T) {
 	want := "For the rig memory (lampas):\n" +
-		"mw memory add lampas --kind gotcha --subject 'bd' --source mw-9 -- 'Point every bd call at the vault with -C.'\n" +
-		"mw memory add lampas --kind decision --subject 'tmux' --source mw-9 -- 'Tests use a private socket.'\n" +
+		"mw memory add lampas --kind gotcha --subject 'bd' --make-room --source mw-9 -- 'Point every bd call at the vault with -C.'\n" +
+		"mw memory add lampas --kind decision --subject 'tmux' --make-room --source mw-9 -- 'Tests use a private socket.'\n" +
 		"mw memory supersede lampas bd-dash-c --source mw-9 -- 'Use -C, as its own call.'\n" +
 		"mw memory retire lampas old-note --reason 'The script it described is gone.'\n" +
 		"mw memory recheck lampas some-fact --why 'bd 1.4 may have changed it.'\n" +
@@ -197,8 +197,8 @@ func TestAReadyMemoryCommandIsParsedToTheSameProposalAsTheTypedForm(t *testing.T
 	// and a slug the Builder chose kept.
 	block := got.RigMemoryBlock("millwright", "mw-gq6.771", "")
 	for _, wantLine := range []string{
-		"mw memory add millwright --kind gotcha --subject 'bd' --source mw-gq6.771 -- 'Point every bd call at the vault with -C.'",
-		"mw memory add millwright --kind decision --subject 'tmux' --slug private-socket --source mw-gq6.771 -- 'Tests use a builder'\\''s private socket.'",
+		"mw memory add millwright --kind gotcha --subject 'bd' --make-room --source mw-gq6.771 -- 'Point every bd call at the vault with -C.'",
+		"mw memory add millwright --kind decision --subject 'tmux' --slug private-socket --make-room --source mw-gq6.771 -- 'Tests use a builder'\\''s private socket.'",
 	} {
 		if !strings.Contains(block, wantLine) {
 			t.Errorf("the block lacks %q:\n%s", wantLine, block)
@@ -628,5 +628,41 @@ func TestParseFactProposalsReadsNothingWithItsReasonAsNothing(t *testing.T) {
 	got := application.ParseFactProposals("For the rig memory:\nNothing stops the clock when it is slow")
 	if len(got.Lines) != 1 || got.Lines[0].Malformed == "" {
 		t.Errorf("a sentence that starts with nothing is Malformed, got %+v", got.Lines)
+	}
+}
+
+// The add a Landed mail prints carries --make-room, so a paste on a rig whose
+// boot render is full makes the room, or writes the fact demoted with its
+// question when nothing can be taken, rather than leaving the render over its
+// budget (mw-gq6.1854). A supersede or a retire has no such flag.
+func TestTheMailsAddLineCarriesMakeRoomAndRoundTrips(t *testing.T) {
+	for _, p := range []application.FactProposal{
+		{Verb: application.ProposeGotcha, Subject: "bd", Sentence: "Point every bd call at the vault."},
+		{Verb: application.ProposeDecision, Subject: "tmux", NewSlug: "private-socket", Sentence: "Tests use a private socket."},
+	} {
+		cmd := p.MemoryCommand("spell-forge", "mw-1")
+		if !strings.HasPrefix(cmd, "mw memory add spell-forge ") || !strings.Contains(cmd, " --make-room ") {
+			t.Errorf("the mail's add line has no --make-room: %s", cmd)
+		}
+		got := application.ParseFactProposals("For the rig memory:\n" + cmd + "\n")
+		if len(got.Lines) != 1 || got.Lines[0].Malformed != "" || !reflect.DeepEqual(got.Lines[0].Proposal, p) {
+			t.Errorf("%s: round trip gave %+v, want %+v", cmd, got.Lines, p)
+		}
+	}
+	for _, p := range []application.FactProposal{
+		{Verb: application.ProposeSupersede, Slug: "old-fact", Sentence: "A plain sentence."},
+		{Verb: application.ProposeRetire, Slug: "old-fact", Sentence: "Gone."},
+		{Verb: application.ProposeRecheck, Slug: "old-fact", Sentence: "Maybe."},
+	} {
+		if cmd := p.MemoryCommand("spell-forge", "mw-1"); strings.Contains(cmd, "--make-room") {
+			t.Errorf("a command that takes no --make-room was given one: %s", cmd)
+		}
+	}
+	// A Builder who writes --make-room in a proposal is read too, the flag taking no value.
+	got := application.ParseFactProposals("For the rig memory:\n" +
+		"mw memory add millwright --kind gotcha --subject x --make-room --source mw-1 \"A fact.\"\n")
+	want := application.FactProposal{Verb: application.ProposeGotcha, Subject: "x", Sentence: "A fact."}
+	if len(got.Lines) != 1 || got.Lines[0].Malformed != "" || !reflect.DeepEqual(got.Lines[0].Proposal, want) {
+		t.Errorf("a proposal with --make-room: got %+v, want %+v", got.Lines, want)
 	}
 }
