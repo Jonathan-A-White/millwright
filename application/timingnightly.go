@@ -804,7 +804,7 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 		result.ChangedCovered = []string{}
 	}
 	if !checked.Passed {
-		for _, failed := range FailingFiles(checked.Output) {
+		for _, failed := range FailingFilesIn(dir, checked.Output) {
 			result.Failing = append(result.Failing, TimingFailure{File: failed.File, Test: failed.Test, Error: failed.Error})
 		}
 		if len(result.Failing) == 0 {
