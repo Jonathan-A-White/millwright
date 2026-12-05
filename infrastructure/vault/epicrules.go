@@ -47,6 +47,7 @@ const (
 	BuilderCallKey         = "builder_call"
 	DataHostsKey           = "data_hosts"
 	DataFilesKey           = "data_files"
+	LaptopOnlyTermsKey     = "laptop_only_terms"
 
 	// The capacity keys: what a deployed rig records of its limits before an
 	// event, each a whole number above zero (mw-gq6.761).
@@ -107,6 +108,7 @@ var beadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 //	builder_call           = "55m"   # one Bash call for a Builder, 10m to 55m
 //	data_hosts             = ["laptop", "desktop"]  # with data_files: only these hosts start a story whose files key covers one
 //	data_files             = ["docs/lxx-report.md", "docs/lxx-align/**"]
+//	laptop_only_terms      = ["lxx:rechoose", "data/raw"]  # words that, in a story's acceptance or description, keep mw path set from leaving it host=auto
 //	capacity_viewers       = 300     # expected concurrent viewers
 //	capacity_sse_cap       = 500     # the cap on server-sent-event connections
 //	capacity_nginx_worker_connections = 1024
@@ -162,7 +164,7 @@ func (v *Vault) readRigFile(_ context.Context, rig string, lenient bool) (domain
 // knownKeys are the keys a rig's file has.
 var knownKeys = map[string]bool{
 	EpicSectionsKey: true, EpicLastStoryLabelsKey: true, GuestKey: true, VersionFilesKey: true, ChangelogFilesKey: true, ChangelogCheckKey: true, UnionMergeFilesKey: true, RegeneratedFilesKey: true, TimingTestsKey: true,
-	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true,
+	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, LaptopOnlyTermsKey: true,
 	LandingKey: true, BatchEveryKey: true, BatchMinKey: true, BatchMaxKey: true,
 	BatchFixerModelKey: true, BatchFixerEffortKey: true, BatchFixerTurnsKey: true,
 	CapacityViewersKey: true, CapacitySSECapKey: true, CapacityNginxConnectionsKey: true, CapacityMemoryFreeKey: true,
@@ -406,6 +408,13 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 			requirements.Sections = names
 		case EpicLastStoryLabelsKey:
 			requirements.LastStoryLabels = names
+		case LaptopOnlyTermsKey:
+			for _, name := range names {
+				if strings.TrimSpace(name) == "" {
+					return requirements, nil, fmt.Errorf("the list for %s: a term may not be empty", key)
+				}
+			}
+			requirements.LaptopOnlyTerms = names
 		case DataHostsKey:
 			for _, name := range names {
 				if !beadID.MatchString(name) {
@@ -443,8 +452,8 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 				requirements.VersionFiles = names
 			}
 		default:
-			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
-				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey,
+			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
+				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, LaptopOnlyTermsKey,
 				CapacityViewersKey, CapacitySSECapKey, CapacityNginxConnectionsKey, CapacityMemoryFreeKey, RegeneratedFilesKey,
 				FeatureShareKey, FeatureShareMinKey, FeatureShareMaxKey, FeatureFloorKey,
 				LandingKey, BatchEveryKey, BatchMinKey, BatchMaxKey, BatchFixerModelKey, BatchFixerEffortKey, BatchFixerTurnsKey)

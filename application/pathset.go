@@ -209,6 +209,11 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	if err := hostWhyRefusal(id, story.Merged(), path, named); err != nil {
 		return domain.Path{}, err
 	}
+	// A story that runs what only the Laptop has is not left host=auto, where a cloud
+	// host takes it and cannot meet it (mw-gq6.1877).
+	if err := laptopOnlyRefusal(ctx, s.Rules, id, story.Merged().Overlay(path), story.Acceptance, story.Description); err != nil {
+		return domain.Path{}, err
+	}
 	// A formula the vault has not installed would park the story: dispatch
 	// leaves it unclaimed with one comment nobody reads (mw-gq6.497).
 	if path.Formula != "" {

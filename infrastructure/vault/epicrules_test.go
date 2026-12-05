@@ -841,3 +841,30 @@ func TestARigsFileNamesTheHostsThatHoldItsDataAndTheFilesTheyHold(t *testing.T) 
 		}
 	}
 }
+
+func TestARigsFileNamesTheTermsOfAStoryOnlyTheLaptopCanRun(t *testing.T) {
+	dir := aVault(t)
+	v := vault.New(dir)
+	writeRigFile(t, dir, "lampas", "laptop_only_terms = [\"lxx:rechoose\", \"lxx:ship\", \"data/raw\"]\n")
+	got, err := v.EpicRequirements(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("reading the rig's file: %v", err)
+	}
+	if want := []string{"lxx:rechoose", "lxx:ship", "data/raw"}; !reflect.DeepEqual(got.LaptopOnlyTerms, want) {
+		t.Errorf("laptop only terms = %v, want %v", got.LaptopOnlyTerms, want)
+	}
+	if got.Any() {
+		t.Errorf("laptop_only_terms is no requirement of an epic, but Any() = true")
+	}
+	landing, unknown, err := v.LandingRequirements(context.Background(), "lampas")
+	if err != nil || len(unknown) != 0 || !reflect.DeepEqual(landing.LaptopOnlyTerms, got.LaptopOnlyTerms) {
+		t.Errorf("a landing read %+v, unknown %v, %v", landing, unknown, err)
+	}
+
+	for _, bad := range []string{"laptop_only_terms = \"lxx:ship\"\n"} {
+		writeRigFile(t, dir, "lampas", bad)
+		if _, err := v.EpicRequirements(context.Background(), "lampas"); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
