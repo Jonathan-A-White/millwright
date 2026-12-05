@@ -446,6 +446,14 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 			filed.Kept = append(filed.Kept, story.ID)
 			continue
 		}
+		// A story on host=auto (or pinned with no host_why) that names one of its
+		// rig's laptop_only_terms stays held, as mw release refuses it: the rig's file
+		// may gain the key while the plan waits for its approval (mw-gq6.1883).
+		if err := laptopOnlyRefusal(ctx, f.Rules, story.ID, story.Path, acceptances[story.Key], descriptions[story.Key]); err != nil {
+			f.print(fmt.Sprintf("%s; skipped, left held\n", err))
+			filed.Kept = append(filed.Kept, story.ID)
+			continue
+		}
 		// A fix that would take its rig's ready fixes past the fix-queue limit stays
 		// held, as mw release refuses it (Release.fixQueueOver): each story is
 		// counted after the ones released before it (mw-gq6.1873).
