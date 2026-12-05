@@ -849,7 +849,6 @@ func (m Memory) sayRender(ctx context.Context, rig string) error {
 	return nil
 }
 
-
 // Retire keeps a fact's sentence and gives the reason it is no longer read.
 func (m Memory) Retire(ctx context.Context, rig, slug, reason string) error {
 	if err := factLine("the reason", reason); err != nil {
