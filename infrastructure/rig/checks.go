@@ -199,7 +199,13 @@ var _ application.DataScopes = (*Checks)(nil)
 func (c *Checks) Run(ctx context.Context, rig, dir string) (application.Checked, error) {
 	v := c.view()
 	command := c.testsOf(v, rig)
-	checked, err := c.RunLine(ctx, rig, dir, command)
+	// The rig's link line is run first, as RunNamed runs it (mw-98ly6eh): a landing
+	// is cut bare, and a real-data test of the rig skips itself without the link.
+	// The run names the rig's tests line, not the two together.
+	checked, err := c.RunLine(ctx, rig, dir, c.withLink(rig, command))
+	if checked.Command != "" {
+		checked.Command = command
+	}
 	checked.Read = c.readOf(v, "tests", command, c.testsOf(gateView{tests: c.commands}, rig))
 	return checked, err
 }

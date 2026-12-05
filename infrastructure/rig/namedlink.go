@@ -21,7 +21,7 @@ func WithNamedLinks(links map[string]string) CheckOption {
 	}
 }
 
-// withLink is the rig's named-tests line with its link line run first: the
+// withLink is the rig's named-tests line (or its whole-suite line, in Run) with its link line run first: the
 // tests are run only when the link made, in one command, so that the run takes
 // one test-runner slot and one bound, and a link that fails is a run that failed
 // and named no test.
