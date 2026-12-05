@@ -670,7 +670,7 @@ func (i PosternInbox) applyAction(ctx context.Context, m PosternInboxMessage, ac
 	switch action.Action {
 	case PosternActionRelease:
 		if bead.IsEpic {
-			plan, err := Release{Tracker: i.Tracker}.Run(ctx, action.Bead)
+			plan, err := Release{Tracker: i.Tracker, Rules: i.Rules}.Run(ctx, action.Bead)
 			if err != nil {
 				return refuse(err.Error())
 			}
@@ -686,6 +686,9 @@ func (i PosternInbox) applyAction(ctx context.Context, m PosternInboxMessage, ac
 		}
 		if !bead.Held() {
 			return refuse(fmt.Sprintf("it is %s, not held", bead.Status))
+		}
+		if err := i.checkStoryRelease(ctx, action.Bead); err != nil {
+			return refuse(err.Error())
 		}
 		if err := i.Tracker.ReleaseStory(ctx, action.Bead); err != nil {
 			return refuse(err.Error())
@@ -1216,4 +1219,25 @@ func (t *PosternTaps) Tap(ctx context.Context) error {
 	}
 	t.after = resume
 	return nil
+}
+
+// checkStoryRelease is the checks mw release makes of one held story before it
+// releases it, on its rig's rules: a story on host=auto (or pinned with no
+// host_why) that names a laptop_only_term of its rig, or whose acceptance no
+// Builder can meet before landing, is refused (mw-gq6.1884). Nil Rules checks
+// neither. The tap has no --force, so the second is refused outright.
+func (i PosternInbox) checkStoryRelease(ctx context.Context, id string) error {
+	if i.Rules == nil {
+		return nil
+	}
+	detail, err := i.Tracker.ShowStory(ctx, id)
+	if err != nil {
+		return fmt.Errorf("reading the story %s: %w", id, err)
+	}
+	r := Release{Tracker: i.Tracker, Rules: i.Rules}
+	stories := []StoryDetail{detail}
+	if err := r.checkLaptopOnly(ctx, stories); err != nil {
+		return err
+	}
+	return r.checkRunnable(ctx, stories)
 }

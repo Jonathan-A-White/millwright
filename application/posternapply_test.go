@@ -1344,3 +1344,69 @@ func TestATapCloseThatFailsEveryTryMailsOnceWithTheTryCount(t *testing.T) {
 		})
 	}
 }
+
+// The Governor's release tap is held to the same laptop-only check as mw release
+// (mw-gq6.1880): a story on host=auto whose acceptance names one of its rig's
+// laptop_only_terms stays held, for a story and for an epic, and the Mayor is told
+// why (mw-gq6.1884).
+func TestPosternReleaseTapRefusesALaptopOnlyStoryOnHostAuto(t *testing.T) {
+	ctx := context.Background()
+	rig := func(t *testing.T, tap map[string]any) *applyFixture {
+		t.Helper()
+		f := newApplyFixture(t)
+		// A story takes its epic's defaults as it is filed, so the two held ones are filed again.
+		f.tracker.AddEpic("mw-e", domain.Path{Rig: "millwright", Branch: "main", Host: domain.HostAuto})
+		for _, id := range []string{"mw-e.1", "mw-e.2"} {
+			f.tracker.AddStory("mw-e", domain.Story{ID: id, Title: "Story " + id})
+			mustDo(t, f.tracker.SetStatus(id, apptest.StatusDeferred))
+		}
+		mustDo(t, f.tracker.SetAcceptance("mw-e.1", "1. npm run lxx:rechoose -- --book gen prints the table"))
+		f.action(t, "tx-rel", tap)
+		return f
+	}
+	apply := func(t *testing.T, f *applyFixture) {
+		t.Helper()
+		rules := apptest.NewFakeEpicRules()
+		rules.Require("millwright", domain.EpicRequirements{LaptopOnlyTerms: []string{"lxx:rechoose", "data/raw"}})
+		inbox := f.inbox()
+		inbox.Rules = rules
+		if _, err := inbox.Apply(ctx); err != nil {
+			t.Fatalf("applying: %v", err)
+		}
+	}
+
+	t.Run("a story tap leaves it held and says why", func(t *testing.T) {
+		f := rig(t, map[string]any{"action": "release", "bead": "mw-e.1"})
+		apply(t, f)
+		if got := f.status(t, "mw-e.1"); got != apptest.StatusDeferred {
+			t.Fatalf("a laptop-only story on host=auto was released by the tap: %s", got)
+		}
+		if got := f.subjects(t); len(got) != 1 || got[0] != "Not applied: release mw-e.1" {
+			t.Fatalf("expected the Mayor told of the refusal, got %v", got)
+		}
+		mail, _ := f.mailbox.Inbox(ctx, application.MayorMailbox)
+		if !strings.Contains(mail[0].Body, "lxx:rechoose") || !strings.Contains(mail[0].Body, "host=laptop host_why=") {
+			t.Errorf("the mail lacks the term and the remedy: %q", mail[0].Body)
+		}
+	})
+
+	t.Run("an epic tap leaves every story held", func(t *testing.T) {
+		f := rig(t, map[string]any{"action": "release", "bead": "mw-e"})
+		apply(t, f)
+		for _, id := range []string{"mw-e.1", "mw-e.2"} {
+			if got := f.status(t, id); got != apptest.StatusDeferred {
+				t.Fatalf("%s was released by an epic tap over a laptop-only story: %s", id, got)
+			}
+		}
+	})
+
+	t.Run("a story pinned to the laptop with its why is released", func(t *testing.T) {
+		f := rig(t, map[string]any{"action": "release", "bead": "mw-e.1"})
+		_, err := application.PathSet{Tracker: f.tracker}.Run(ctx, "mw-e.1", "", []string{"host=laptop", "host_why=data/raw"})
+		mustDo(t, err)
+		apply(t, f)
+		if got := f.status(t, "mw-e.1"); got != apptest.StatusOpen {
+			t.Fatalf("expected the pinned story released, got %s", got)
+		}
+	})
+}
