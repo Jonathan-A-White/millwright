@@ -3870,7 +3870,9 @@ bytes it changes nothing and exits 1. `--dry-run` prints `would demote <slug>` f
 the render before and after, and writes nothing. `add --make-room` makes room for the new
 line's own render cost first, then adds; an `add` without it that takes the render over the
 budget still writes the fact, then prints the overage and `mw memory make-room <rig> --bytes 0`
-(mw-gq6.738).
+(mw-gq6.738), or, when make-room could take nothing, says `make-room frees nothing` and prints
+`mw memory demote <rig> <slug> --question '<terms>'` for the fact just added (mw-gq6.1854). The
+add line a Landed mail prints carries `--make-room` for that reason.
 
 `demote --auto-question` makes the question itself, as `make-room` does: the fact's slug's
 words, else the first eight words of its sentence, else its subject with them, the first that

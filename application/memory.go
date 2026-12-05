@@ -398,7 +398,7 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	if err := m.warnPushedOutByAdd(ctx, req.Rig, fact); err != nil {
 		return err
 	}
-	return m.warnOverBudget(ctx, req.Rig)
+	return m.warnOverBudget(ctx, req.Rig, fact)
 }
 
 // demoteNew makes fact a demoted one (boot: no) with the question make-room would
@@ -445,17 +445,31 @@ func (m Memory) warnPushedOutByAdd(ctx context.Context, rig string, added RigFac
 }
 
 // warnOverBudget says, after an add, that the render is over its budget and
-// which command makes the room: the oldest eligible gotchas, chosen by mw.
-func (m Memory) warnOverBudget(ctx context.Context, rig string) error {
-	about, files, _, err := m.load(ctx, rig)
+// which command makes the room: the oldest eligible gotchas, chosen by mw. When
+// make-room would take nothing (every boot fact too new, or none a question
+// finds), it says so and names the demote of the fact just added, with the
+// question an add with --make-room would have given it (mw-gq6.1854).
+func (m Memory) warnOverBudget(ctx context.Context, rig string, added RigFact) error {
+	about, files, facts, err := m.load(ctx, rig)
 	if err != nil {
 		return err
 	}
 	all, _ := LoadRigFacts(files)
-	if size := len(RenderRigMemory(about, all)); m.Budget > 0 && size > m.Budget {
+	size := len(RenderRigMemory(about, all))
+	if m.Budget <= 0 || size <= m.Budget {
+		return nil
+	}
+	if _, _, _, after := m.planRoom(ctx, rig, about, all, facts, nil, 0); after <= m.Budget {
 		fmt.Fprintf(m.Out, "WARN: the render is %d/%d bytes, over the budget by %d bytes: run `mw memory make-room %s --bytes 0` (or add with --make-room)\n",
 			size, m.Budget, size-m.Budget, rig)
+		return nil
 	}
+	demote := fmt.Sprintf("mw memory demote %s %s --auto-question", rig, added.Slug)
+	if question := roomQuestion(added, orderedFacts(facts), roomGotcha); question != "" {
+		demote = fmt.Sprintf("mw memory demote %s %s --question %s", rig, added.Slug, shellQuoted(question))
+	}
+	fmt.Fprintf(m.Out, "WARN: the render is %d/%d bytes, over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Demote the new fact: `%s` (an add with --make-room writes it demoted itself)\n",
+		size, m.Budget, size-m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, demote)
 	return nil
 }
 

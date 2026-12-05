@@ -101,7 +101,9 @@ func newMemoryAddCmd() *cobra.Command {
 			"a rig the config does not name and has no folder, a slug that already has a file\n" +
 			"(one flagged recheck is to be superseded or retired), a sentence with a newline and a kind\n" +
 			"that is not gotcha or decision. An add that takes the boot render over its budget still writes the\n" +
-			"fact, then WARNs with the overage and the command `mw memory make-room <rig> --bytes 0`;\n" +
+			"fact, then WARNs with the overage and the command `mw memory make-room <rig> --bytes 0`, or, when make-room\n" +
+			"could take nothing, says 'make-room frees nothing' and gives `mw memory demote <rig> <slug> --question '<terms>'`\n" +
+			"for the fact just added (the add line a Landed mail prints carries --make-room for this);\n" +
 			"--make-room runs that first, for the new line's own size (see make-room). When it cannot free the bytes\n" +
 			"(every boot fact placed within 2 days, so none may be taken), it writes the new fact demoted (boot: no) with\n" +
 			"the eval question make-room would give it (its first eight words; a decision's second question is its subject\n" +

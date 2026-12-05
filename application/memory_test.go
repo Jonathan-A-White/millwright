@@ -2094,3 +2094,38 @@ func TestAddWithMakeRoomAddsNothingWhenNoQuestionRanksTheDemotedFactTop3(t *test
 		t.Errorf("a fact was added or 'not added' not said (%d files, was %d):\n%s", len(files.files), before, out)
 	}
 }
+
+// A plain add (no --make-room) that takes the render over its budget on a rig
+// where make-room can take nothing says so, and names the demote that mends it,
+// rather than only pointing at a make-room that will refuse (mw-gq6.1854).
+func TestAddOverBudgetWhenMakeRoomCanTakeNothingSaysSoAndNamesTheDemote(t *testing.T) {
+	files, m, out := aFreshRig()
+	err := m.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "clk", Source: "mw-1", Kind: application.FactGotcha,
+		Sentence: "The clock fixture starts at midnight UTC of the day.",
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	slug := "the-clock-fixture-starts-at"
+	if demoted(files, slug) {
+		t.Fatalf("a plain add wrote the fact demoted:\n%s", out)
+	}
+	over := renderSize(files) - m.Budget
+	for _, want := range []string{
+		fmt.Sprintf("over the budget by %d bytes", over),
+		"make-room frees nothing",
+		"mw memory demote kiln " + slug + " --question 'The clock fixture starts at midnight UTC of'",
+		"--make-room",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the add does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "run `mw memory make-room kiln --bytes 0`") {
+		t.Errorf("the add points at a make-room that frees nothing:\n%s", out)
+	}
+	if len(files.wrote) != 1 {
+		t.Errorf("the warning wrote something: %v", files.wrote)
+	}
+}
