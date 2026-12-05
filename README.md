@@ -1198,7 +1198,10 @@ directory (`src/`, `src/**`) or a glob ending in a wildcard (`dir/*.ext`,
 When a host has had room (the same room its no-room and cap gates read) for 15
 minutes and has started nothing, dispatch mails the Mayor one line of counts
 (`Idle: <host> has had room for <time> with nothing to start`): how many ready
-stories are held on a files key, with each file and its holder, how many wait on
+stories are held on a files key, with each file and its holder and what the holder
+is doing (`running`, `landing`, or `queued to land, batch due HH:MMZ`; a queued one past
+twice its rig's batch_every is `batch overdue`), and when every holder is one of those
+the subject says so (`Idle: <host> waits on N landings, nothing to do`); how many wait on
 him (`hitl`, `needs-files-key`, `handed-back`, `attempts-exhausted`, `no-sweep`,
 `tester-no-landed-story`), and how many are thawable (held stories past their
 reason: the number `mw stuck` prints as "past their reason", whose newest
