@@ -2,10 +2,12 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/domain"
 )
@@ -89,7 +91,21 @@ func blockedOn(b domain.GraphBead) []string {
 
 // IceRewireOf applies the rule to the iced bead id, reading the graph as it is
 // now (the bead already iced or not) and writing through wires.
-func IceRewireOf(ctx context.Context, graph BeadGraph, wires BlockerWires, id string) (IceRewire, error) {
+//
+// A wait the tracker fails to write on a passing fault (a cycle check whose read
+// timed out) is tried again after a pause, as mw file does, so a fault that
+// clears does not leave the rewiring half done (mw-gq6.1862). A nil pause waits
+// for real, and say tells each try again; either may be nil.
+func IceRewireOf(ctx context.Context, graph BeadGraph, wires BlockerWires, id string, pause func(context.Context, time.Duration) error, say func(string, ...any)) (IceRewire, error) {
+	if say == nil {
+		say = func(string, ...any) {}
+	}
+	addBlocker := func(blocked, blocker string) error {
+		if _, unwritten := writeWaits(ctx, addOnly{wires}, pause, say, blocked, []string{blocker}); len(unwritten) > 0 {
+			return errors.New(strings.TrimPrefix(unwritten[0], blocker+": "))
+		}
+		return nil
+	}
 	beads, err := graph.BeadGraph(ctx)
 	if err != nil {
 		return IceRewire{}, fmt.Errorf("reading the beads to move %s behind its dependents: %w", id, err)
@@ -127,7 +143,7 @@ func IceRewireOf(ctx context.Context, graph BeadGraph, wires BlockerWires, id st
 			if blocker == x || slices.Contains(waits[x], blocker) {
 				continue
 			}
-			if err := wires.AddBlocker(ctx, x, blocker); err != nil {
+			if err := addBlocker(x, blocker); err != nil {
 				return report, fmt.Errorf("making %s wait on %s, a blocker of the iced %s: %w", x, blocker, id, err)
 			}
 			waits[x] = append(waits[x], blocker)
@@ -144,11 +160,18 @@ func IceRewireOf(ctx context.Context, graph BeadGraph, wires BlockerWires, id st
 		if reaches(waits, x, id) {
 			continue
 		}
-		if err := wires.AddBlocker(ctx, id, x); err != nil {
+		if err := addBlocker(id, x); err != nil {
 			return report, fmt.Errorf("making the iced %s wait on %s: %w", id, x, err)
 		}
 		waits[id] = append(waits[id], x)
 		report.Moves[n].Waits = true
 	}
 	return report, nil
+}
+
+// addOnly is the wires narrowed to the one write writeWaits makes.
+type addOnly struct{ wires BlockerWires }
+
+func (a addOnly) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	return a.wires.AddBlocker(ctx, blocked, blocker)
 }
