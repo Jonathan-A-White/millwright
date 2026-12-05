@@ -190,6 +190,10 @@ type HandsAdd struct {
 	// bead only.
 	Err io.Writer
 
+	// Pause waits between the tries of a wait the tracker could not write for a
+	// passing fault; nil waits for real.
+	Pause func(context.Context, time.Duration) error
+
 	// Here is this host's name and Finds whether a user step here would find
 	// a program on its PATH: a user step for Here that names mw, when Finds
 	// says no, is kept with a warning on Err. A nil Finds checks nothing.
@@ -270,8 +274,10 @@ func (h HandsAdd) Run(ctx context.Context, req HandsAddRequest) (HandsStepRecord
 		steps = append(steps, record)
 	}
 	for _, blocker := range req.After {
-		if err := h.Tracker.AddBlocker(ctx, req.Bead, blocker); err != nil {
-			return HandsStepRecord{}, fmt.Errorf("mw hands add: making %s block %s: %w", blocker, req.Bead, err)
+		// A wait the tracker failed on a passing fault (a cycle check whose read
+		// timed out) is tried again after a pause, as mw file does (mw-gq6.1861).
+		if _, unwritten := writeWaits(ctx, h.Tracker, h.Pause, h.sayRetry, req.Bead, []string{blocker}); len(unwritten) > 0 {
+			return HandsStepRecord{}, fmt.Errorf("mw hands add: making %s block %s: %s", blocker, req.Bead, strings.TrimPrefix(unwritten[0], blocker+": "))
 		}
 	}
 	encoded, err := json.Marshal(steps)
@@ -1017,4 +1023,11 @@ func (l HandsList) now() time.Time {
 		return l.Now()
 	}
 	return time.Now() //mw:realclock the default of the injected Now, used where none is set
+}
+
+// sayRetry tells a try again of a wait on Err; a nil Err says nothing.
+func (h HandsAdd) sayRetry(format string, args ...any) {
+	if h.Err != nil {
+		fmt.Fprintf(h.Err, format, args...)
+	}
 }
