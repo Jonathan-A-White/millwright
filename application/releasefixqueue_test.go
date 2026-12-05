@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -161,5 +162,69 @@ func TestFileReleasesAFixUnderTheFixQueueLimit(t *testing.T) {
 	}
 	if heldNow(t, tracker, filed.Stories[0].ID) || !filed.Released {
 		t.Error("expected the fix released with room in the queue")
+	}
+}
+
+// mw release-paced counts the fix queue as mw release does (mw-gq6.1874): a rig
+// at its limit keeps a fix-lane story held, names the fix queue, and a feature
+// of the same list goes through.
+func TestReleasePacedStaysWithinFixQueueLimit(t *testing.T) {
+	ctx := context.Background()
+	tracker := fixQueueRig(t, 2)
+	reading := application.UsageReading{Percent: 10, At: pacedNow.Add(-10 * time.Minute), Resets: pacedNow.Add(72 * time.Hour)}
+	if err := (application.UsageReadings{Notes: tracker}).Add(ctx, reading); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	paced := application.ReleasePaced{
+		Tracker:  tracker,
+		Graph:    tracker,
+		FixLimit: 2,
+		Readings: application.UsageReadings{Notes: tracker},
+		Now:      func() time.Time { return pacedNow },
+		Out:      &out,
+	}
+	released, err := paced.Run(ctx, []string{"lp-1.fix", "lp-1.feat"})
+	if err != nil {
+		t.Fatalf("releasing the list: %v\n%s", err, out.String())
+	}
+	if len(released) != 1 || released[0] != "lp-1.feat" {
+		t.Errorf("expected only the feature released at the fix limit, got %v:\n%s", released, out.String())
+	}
+	if !heldNow(t, tracker, "lp-1.fix") {
+		t.Error("expected the fix to stay held")
+	}
+	if !strings.Contains(out.String(), "fix queue · lampas: 2 of limit 2") {
+		t.Errorf("expected the output to name the fix queue, got:\n%s", out.String())
+	}
+}
+
+// Two fixes of one list at one slot under the limit: the first counts against the
+// second within the same run.
+func TestReleasePacedCountsWhatItReleasedAgainstTheFixQueue(t *testing.T) {
+	ctx := context.Background()
+	tracker := fixQueueRig(t, 1)
+	tracker.AddStory("lp-1", domain.Story{ID: "lp-1.fix2", Title: "[friction] a second fix"})
+	if err := tracker.SetStatus("lp-1.fix2", application.StatusHeld); err != nil {
+		t.Fatal(err)
+	}
+	reading := application.UsageReading{Percent: 10, At: pacedNow.Add(-10 * time.Minute), Resets: pacedNow.Add(72 * time.Hour)}
+	if err := (application.UsageReadings{Notes: tracker}).Add(ctx, reading); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	released, err := application.ReleasePaced{
+		Tracker: tracker, Graph: tracker, FixLimit: 2,
+		Readings: application.UsageReadings{Notes: tracker},
+		Now:      func() time.Time { return pacedNow }, Out: &out,
+	}.Run(ctx, []string{"lp-1.fix", "lp-1.fix2"})
+	if err != nil {
+		t.Fatalf("releasing the list: %v\n%s", err, out.String())
+	}
+	if len(released) != 1 || released[0] != "lp-1.fix" {
+		t.Errorf("expected only the first fix released, got %v:\n%s", released, out.String())
+	}
+	if !heldNow(t, tracker, "lp-1.fix2") {
+		t.Error("expected the second fix to stay held")
 	}
 }
