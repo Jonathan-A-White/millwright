@@ -830,18 +830,25 @@ func withFact(facts map[string]RigFact, fact RigFact) map[string]RigFact {
 // sayRender prints the size of the rig's boot render against its budget, and
 // WARNs when it is over: it is what every Builder pays on every story.
 func (m Memory) sayRender(ctx context.Context, rig string) error {
-	about, files, _, err := m.load(ctx, rig)
+	about, files, facts, err := m.load(ctx, rig)
 	if err != nil {
 		return err
 	}
 	all, _ := LoadRigFacts(files)
 	size := len(RenderRigMemory(about, all))
 	fmt.Fprintf(m.Out, "render %d/%d bytes\n", size, m.Budget)
-	if m.Budget > 0 && size > m.Budget {
-		fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes: run `mw memory make-room %s --bytes 0` to demote the oldest eligible gotchas, or retire a fact by hand (seats/mayor/pruning.md)\n", size-m.Budget, rig)
+	if m.Budget <= 0 || size <= m.Budget {
+		return nil
 	}
+	if _, _, _, after := m.planRoom(ctx, rig, about, all, facts, nil, 0); after > m.Budget {
+		fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Retire a fact by hand (seats/mayor/pruning.md), or demote one with `mw memory demote %s <slug> --auto-question`\n",
+			size-m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, rig)
+		return nil
+	}
+	fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes: run `mw memory make-room %s --bytes 0` to demote the oldest eligible gotchas, or retire a fact by hand (seats/mayor/pruning.md)\n", size-m.Budget, rig)
 	return nil
 }
+
 
 // Retire keeps a fact's sentence and gives the reason it is no longer read.
 func (m Memory) Retire(ctx context.Context, rig, slug, reason string) error {

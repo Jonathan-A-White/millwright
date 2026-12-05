@@ -2129,3 +2129,33 @@ func TestAddOverBudgetWhenMakeRoomCanTakeNothingSaysSoAndNamesTheDemote(t *testi
 		t.Errorf("the warning wrote something: %v", files.wrote)
 	}
 }
+
+// A supersede that takes the render over its budget on a rig where make-room can
+// take nothing says so, rather than only pointing at a make-room that will refuse
+// (mw-gq6.1856).
+func TestSupersedeOverBudgetWhenMakeRoomCanTakeNothingSaysSo(t *testing.T) {
+	files, m, out := aFreshRig()
+	err := m.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "alpha", Slug: "alpha-new", Source: "mw-2",
+		Sentence: "The alpha service restarts only after its socket file is removed by hand and its pid file too.",
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	over := renderSize(files) - m.Budget
+	if over <= 0 {
+		t.Fatalf("the supersede did not take the render over its budget (%d)", over)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("over the budget by %d bytes", over),
+		"make-room frees nothing",
+		"Retire a fact by hand",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the supersede does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "run `mw memory make-room kiln --bytes 0`") {
+		t.Errorf("the supersede points at a make-room that frees nothing:\n%s", out)
+	}
+}
