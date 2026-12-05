@@ -656,8 +656,10 @@ blank lines are left out). It un-holds the next held ones of the list unless
 `mw usage show` reads over 60% of the week (`[pace] usage_line` in the config moves the 60), and never leaves more than 3 of the
 list running or open (`[pace] max_at_once` in the vault's `pace.toml`, or on one host in its config with `mw config set pace.max_at_once 5`, moves the 3): an open or running one counts against the count and is left
 as it is, a closed, missing, iced or Governor's-word-held one is skipped and
-named, and when it releases none it says why (the reading, the count, or a
-missing or stale reading). Each story released gets a `RELEASED by mw
+named, a fix that would take its rig's ready fixes past the `[dampers]`
+`ready_fixes_per_rig` limit stays held and is named (`fix queue · <rig>: N of
+limit L`, counting those released in the same run; mw-gq6.1874), and when it
+releases none it says why (the reading, the count, or a missing or stale reading). Each story released gets a `RELEASED by mw
 release-paced` comment quoting the reading and the count; `--dry-run` writes
 nothing and prints what it would release. The 3 and the 60 are the
 defaults (`ReleasePacedMax`, `ReleasePacedUsageLine`) of the `[pace]` keys `max_at_once` and `usage_line`. See

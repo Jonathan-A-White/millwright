@@ -115,7 +115,9 @@ func newReleasePacedCmd() *cobra.Command {
 			"(mw config set pace.usage_line 85 moves the 60). A story of the list that is open or\n" +
 			"running counts against the count (3 unless pace.max_at_once says otherwise) is left as it is; one that is closed, not in the tracker,\n" +
 			"iced, held on the Governor's word, or whose acceptance holds a criterion that needs its own landing\n" +
-			"(a live URL of a served rig, or judged after the fix lands) is skipped and named. When it releases none it says why:\n" +
+			"(a live URL of a served rig, or judged after the fix lands) is skipped and named, as is a fix that would take\n" +
+			"its rig's ready fixes past the [dampers] ready_fixes_per_rig limit (counting those it released in this run):\n" +
+			"it stays held, the line naming 'fix queue · <rig>: N of limit L' (mw release --over-damper releases it). When it releases none it says why:\n" +
 			"the usage reading, the count, or that the reading is missing or stale (mw usage read).\n\n" +
 			"Each story released gets a comment quoting the usage reading and the count it acted on.\n" +
 			"--dry-run releases nothing, writes nothing, and prints what it would.",
@@ -155,8 +157,12 @@ func newReleasePacedCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Limits that cannot be read leave the fix queue its default limit.
+			dampers, _ := config.Dampers()
 			_, err = application.ReleasePaced{
 				Tracker:   gateway,
+				Graph:     gateway,
+				FixLimit:  dampers.ReadyFixesPerRig,
 				Readings:  application.UsageReadings{Notes: mwGateway(dir, host)},
 				UsageLine: line,
 				MaxAtOnce: maxAtOnce,

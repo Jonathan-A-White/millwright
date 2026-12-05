@@ -543,6 +543,12 @@ type ReleasePaced struct {
 	// MaxAtOnce is how many stories of the list may run or be open at once (the
 	// config's [pace] max_at_once); zero is ReleasePacedMax.
 	MaxAtOnce int
+	// Graph and FixLimit are the dependency graph and the [dampers]
+	// ready_fixes_per_rig limit of the fix-queue count a release makes (zero
+	// reads DefaultDamperReadyFixesPerRig); a fix-lane story that would take its
+	// rig's ready fixes past the limit stays held (mw-gq6.1874).
+	Graph    BeadGraph
+	FixLimit int
 	// Rules is where a rig's site_url is read from, to know a live URL of a served
 	// rig in a story's acceptance (mw-gq6.1691). A nil Rules knows the other live
 	// URLs and the words 'after the fix lands' only.
@@ -710,6 +716,7 @@ func checkPace(ctx context.Context, readings UsageReadings, line float64, max in
 // comments only for as many stories as it needs.
 func (r ReleasePaced) choose(ctx context.Context, held []string, details map[string]StoryDetail, room int) ([]string, error) {
 	var chosen []string
+	var chosenDetails []StoryDetail
 	for from := 0; from < len(held) && len(chosen) < room; {
 		to := min(from+room-len(chosen), len(held))
 		batch := held[from:to]
@@ -737,10 +744,24 @@ func (r ReleasePaced) choose(ctx context.Context, held []string, details map[str
 				r.print(fmt.Sprintf("%s is held on the Governor's word, skipped (mw release --over-hold \"<why>\" %s to release it)\n", id, id))
 				continue
 			}
+			// A fix that would take its rig's ready fixes past the fix-queue limit,
+			// counting those already chosen in this run, stays held (mw-gq6.1874).
+			counted := append(append([]StoryDetail(nil), chosenDetails...), story)
+			if lines, _ := r.release().fixQueueOver(ctx, counted); len(lines) > 0 {
+				r.print(fmt.Sprintf("%s, skipped (mw release %s --over-damper \"<why>\" to release it anyway)\n", lines[0], id))
+				continue
+			}
 			chosen = append(chosen, id)
+			chosenDetails = append(chosenDetails, story)
 		}
 	}
 	return chosen, nil
+}
+
+// release is the Release whose fix-queue count a paced release makes, with the
+// limit and the graph the paced release was given.
+func (r ReleasePaced) release() Release {
+	return Release{Tracker: r.Tracker, Graph: r.Graph, FixLimit: r.FixLimit, Out: r.Out}
 }
 
 func (r ReleasePaced) printSkipped(what string, ids []string) {

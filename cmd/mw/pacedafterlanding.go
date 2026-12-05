@@ -17,6 +17,7 @@ import (
 func pacedAfterLanding(dir string, gateway interface {
 	application.WorkTracker
 	application.SweepNotes
+	application.BeadGraph
 }) application.PacedReleaser {
 	line, err := config.PaceUsageLineIn(dir)
 	if err != nil {
@@ -26,10 +27,14 @@ func pacedAfterLanding(dir string, gateway interface {
 	if err != nil {
 		return pacedUnreadable{err: err}
 	}
+	// Limits that cannot be read leave the fix queue its default limit.
+	dampers, _ := config.Dampers()
 	return application.PacedAfterLanding{
 		Lists: vaultPacedLists{dir: dir},
 		Release: application.ReleasePaced{
 			Tracker:   gateway,
+			Graph:     gateway,
+			FixLimit:  dampers.ReadyFixesPerRig,
 			Readings:  application.UsageReadings{Notes: gateway},
 			UsageLine: line,
 			MaxAtOnce: maxAtOnce,
