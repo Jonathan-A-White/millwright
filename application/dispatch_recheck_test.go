@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -744,5 +746,50 @@ func TestADispatchStillClosesASuiteBugWhenMainHasMovedFromTheShaItNames(t *testi
 	}
 	if len(report.FixedOnMain) != 1 {
 		t.Errorf("the report should name the story closed, got %+v", report.FixedOnMain)
+	}
+}
+
+// TestSpecRecheckRunsGoTestFile: a Go test file is re-run on main with go test
+// of its package and the Test functions it holds, whatever the rig's [tests]
+// line is (mw-gq6.1869).
+func TestSpecRecheckRunsGoTestFile(t *testing.T) {
+	rigs := t.TempDir()
+	rigDir := filepath.Join(rigs, "millwright")
+	tree := application.WorktreeDir(rigDir, application.RecheckTreePrefix+"millwright")
+	if err := os.MkdirAll(filepath.Join(tree, "application"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"foo_test.go":   "package application\n\nfunc TestFoo(t *testing.T) {}\n\nfunc helper() {}\n\nfunc TestBar_Baz(t *testing.T) {}\n",
+		"bare_test.go":  "package application\n\nfunc helper() {}\n",
+		"other_test.go": "package application\n\nfunc TestOnly(t *testing.T) {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tree, "application", name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct{ spec, want string }{
+		"one test":         {"application/other_test.go", "go test ./application -run '^(TestOnly)$' -count=1"},
+		"several tests":    {"application/foo_test.go", "go test ./application -run '^(TestFoo|TestBar_Baz)$' -count=1"},
+		"no test named":    {"application/bare_test.go", "go test ./application -count=1"},
+		"file not in tree": {"application/gone_test.go", "go test ./application -count=1"},
+		"top-level file":   {"x_test.go", "go test . -count=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs := &apptest.FakeSuiteRunner{}
+			suite, _ := recheckSuite(runs)
+			suite.Rigs = map[string]string{"millwright": rigDir}
+			suite.Tests = map[string]string{"millwright": "make test && scripts/check-codemap.sh"}
+			suite.ChangedSpecs = nil
+			heads := apptest.NewFakeRigHeads()
+			heads.SetHead(rigDir, "9f3c2ab41d0e")
+			suite.Heads = heads
+			if _, err := suite.Recheck(context.Background(), "millwright", c.spec); err != nil {
+				t.Fatalf("a Go test file is re-run whatever the [tests] line is: %v", err)
+			}
+			if ran := runs.Ran(); len(ran) != 1 || ran[0].Command != c.want {
+				t.Errorf("ran %+v, want %q", ran, c.want)
+			}
+		})
 	}
 }

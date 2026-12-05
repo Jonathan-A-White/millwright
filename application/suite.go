@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -604,6 +606,9 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	// by no other step: the file added to the whole line lands on its last step and
 	// runs every file again (Lampas, 2026-11-03: 828 files, four times). The tree
 	// is the one the whole run installed in, so the install step is not run again.
+	// A Go test file gets no go test form here, unlike Recheck's: go test output
+	// names no file for FailingFiles, so a re-run of one could not be read as the
+	// file failing again (voidRecheck) and every such file would be called void.
 	phases := []suitePhase{{name: "tests", command: tests, alone: func(file string) (string, string) {
 		step := unitStepFor(tests, file)
 		if step == "" {
@@ -1000,6 +1005,31 @@ func unitStepFor(tests, file string) string {
 	return ""
 }
 
+// goTestFunc is a Test function of a Go test file, at the start of a line.
+var goTestFunc = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]*)\(`)
+
+// goTestCommand is the command that runs the Go test file spec alone in the tree
+// at dir: go test of the file's package, limited to the Test functions the file
+// holds, or the whole package when the file cannot be read there or holds none.
+// -count=1 keeps a cached pass from answering for main (mw-gq6.1869).
+func goTestCommand(dir, spec string) string {
+	pkg := "."
+	if d := path.Dir(spec); d != "." {
+		pkg = "./" + d
+	}
+	command := "go test " + shellWord(pkg)
+	if body, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(spec))); err == nil {
+		var names []string
+		for _, found := range goTestFunc.FindAllSubmatch(body, -1) {
+			names = append(names, string(found[1]))
+		}
+		if len(names) > 0 {
+			command += " -run '^(" + strings.Join(names, "|") + ")$'"
+		}
+	}
+	return command + " -count=1"
+}
+
 // Head is the commit at the head of rig's origin's default branch now, read
 // after a fetch: what a filer compares the run's sha with to see whether main
 // has moved on (mw-gq6.1654).
@@ -1058,7 +1088,8 @@ var passedCount = regexp.MustCompile(`(\d+) passed`)
 // Recheck runs one spec alone on the head of rig's origin, in a worktree of its
 // own, with the command the suite runs a file alone with: a *.spec.* file with
 // the rig's [changed_specs] command when it has one, any other file with the
-// [tests] command and the file added. A spec that fails is an answer; an error
+// [tests] command and the file added, and a Go test file with go test of its
+// package whatever the [tests] command is. A spec that fails is an answer; an error
 // is a run that could not be made.
 func (s Suite) Recheck(ctx context.Context, rig, spec string) (SpecRecheck, error) {
 	return s.RecheckBetween(ctx, rig, spec, nil)
@@ -1084,7 +1115,12 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 		return SpecRecheck{}, fmt.Errorf("%s is no rig of this host: the config file's [rigs] table does not name it", rig)
 	}
 	var command string
-	if specs := strings.TrimSpace(s.ChangedSpecs[rig]); specs != "" && strings.Contains(path.Base(spec), ".spec.") {
+	goFile := strings.HasSuffix(spec, "_test.go")
+	if goFile {
+		// A Go test file needs no rig step to run it alone: go test of its package
+		// does, whatever the [tests] line is. The command is made once the tree is
+		// cut, for it names the Test functions the file holds there (mw-gq6.1869).
+	} else if specs := strings.TrimSpace(s.ChangedSpecs[rig]); specs != "" && strings.Contains(path.Base(spec), ".spec.") {
 		command = strings.ReplaceAll(specs, SpecsPlaceholder, shellWord(spec))
 		// The tree is cut from main and has no dependencies; the whole gate installs
 		// them before it runs the specs, and this re-run has to as well (mw-gq6.638).
@@ -1108,6 +1144,9 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 		return SpecRecheck{}, err
 	}
 	defer release()
+	if goFile {
+		command = goTestCommand(dir, spec)
+	}
 
 	checked, err := s.Runner.RunLine(ctx, rig, dir, command)
 	if err != nil {
