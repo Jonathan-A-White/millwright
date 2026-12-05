@@ -80,3 +80,22 @@ func (f File) validateLaptopOnly(ctx context.Context, plan domain.Plan) []string
 	}
 	return reasons
 }
+
+// checkLaptopOnly refuses the release of any of these held stories that is host=auto
+// (or pinned with no host_why, which dispatch moves to auto) and names one of its
+// rig's laptop_only_terms, as mw path set refuses to write such a path: a story
+// set auto before the key existed would otherwise go to a cloud host that cannot
+// meet it (mw-gq6.1880). There is no override: pin it with its why. Nothing has
+// been released when it refuses.
+func (r Release) checkLaptopOnly(ctx context.Context, stories []StoryDetail) error {
+	var refusals []string
+	for _, story := range stories {
+		if err := laptopOnlyRefusal(ctx, r.Rules, story.Story.ID, story.Merged(), story.Acceptance, story.Description); err != nil {
+			refusals = append(refusals, err.Error())
+		}
+	}
+	if len(refusals) == 0 {
+		return nil
+	}
+	return fmt.Errorf("releasing refused, nothing released: %s", strings.Join(refusals, "\n"))
+}
