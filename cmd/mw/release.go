@@ -19,7 +19,7 @@ import (
 // holds everything it files, so this is the other half of filing — and the only
 // way to approve a plan without filing a second copy of it.
 func newReleaseCmd() *cobra.Command {
-	var overHold, force string
+	var overHold, force, overDamper string
 	cmd := &cobra.Command{
 		Use:   "release <epic-id|story-id>",
 		Short: "Release the held stories of a plan filed earlier, or one held story",
@@ -48,6 +48,11 @@ func newReleaseCmd() *cobra.Command {
 			"not released either: no Builder can meet it before landing. The release is refused, naming the criterion, and\n" +
 			"nothing in the epic is released; move it to a 'Verify strings:' line or to mw verify. --force \"<why>\" releases\n" +
 			"it anyway and writes the why on the story (mw-gq6.1686).\n\n" +
+			"A held story below P1 that the DAMPERS count as a fix (not a feature or one a feature waits on) is not\n" +
+			"released when that would take its rig's ready fixes past the [dampers] ready_fixes_per_rig limit (10): the\n" +
+			"alarm rings only over the limit, so a queue AT it looks like room. The release is refused with\n" +
+			"'fix queue · <rig>: N of limit L: release refused' and nothing in the epic is released. --over-damper \"<why>\"\n" +
+			"releases it anyway and writes the why on the story (mw-gq6.1868).\n\n" +
 			"A story pinned to a named host with no host_why (its own or its epic's) gets a WARN: mw dispatch moves it to\n" +
 			"host=auto once that host has had no room for repath_no_room_minutes; add host_why=\"<why>\" with mw path set\n" +
 			"to keep it. It is released all the same (mw-gq6.1702).",
@@ -61,7 +66,12 @@ func newReleaseCmd() *cobra.Command {
 			rigs, _ := config.Rigs()
 			// A config that cannot be read costs the warning of a pin only its number of minutes.
 			repathNoRoom, _ := config.RepathNoRoom()
+			// Limits that cannot be read leave the fix queue its default limit.
+			dampers, _ := config.Dampers()
 			_, err = application.Release{
+				FixLimit:     dampers.ReadyFixesPerRig,
+				Graph:        gateway,
+				OverDamper:   overDamper,
 				RepathNoRoom: repathNoRoom,
 				Tracker:      gateway,
 				Rules:        rigRulesIfKnown(),
@@ -75,6 +85,7 @@ func newReleaseCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&overHold, "over-hold", "", "release a story held on the Governor's word anyway, for this reason (written on the story)")
+	cmd.Flags().StringVar(&overDamper, "over-damper", "", "release a fix that takes its rig's fix queue past its limit anyway, for this reason (written on the story)")
 	cmd.Flags().StringVar(&force, "force", "", "release a story with a criterion no Builder can meet before landing anyway, for this reason (written on the story)")
 	return cmd
 }

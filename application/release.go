@@ -62,6 +62,20 @@ type Release struct {
 	// warning of such a pin (mw-gq6.1702). Zero is DefaultRepathNoRoom.
 	RepathNoRoom time.Duration
 
+	// Graph is read for the stories a feature waits on, which are no fix-lane
+	// stories, when the fix queue is checked. A nil Graph counts no waits.
+	Graph BeadGraph
+
+	// FixLimit is how many fix-lane stories below P1 may be ready on one rig
+	// (the [dampers] ready_fixes_per_rig limit); a release that would take a rig
+	// past it is refused (mw-gq6.1868). Zero reads DefaultDamperReadyFixesPerRig.
+	FixLimit int
+
+	// OverDamper is why a story is released past its rig's fix-queue limit
+	// anyway. Empty releases none of them: the release is refused, naming the
+	// queue. It is written on each story it lets through.
+	OverDamper string
+
 	// Out is where the tree is printed. A nil Out prints nothing.
 	Out io.Writer
 }
@@ -114,6 +128,9 @@ func (r Release) Run(ctx context.Context, epicID string) (FiledPlan, error) {
 		refs = append(refs, heldRef{ID: story.ID, Parent: epic.ID})
 	}
 	if err := r.checkWordHolds(ctx, refs); err != nil {
+		return found, err
+	}
+	if err := r.checkFixQueue(ctx, heldDetails); err != nil {
 		return found, err
 	}
 	for _, story := range held {
@@ -185,6 +202,9 @@ func (r Release) story(ctx context.Context, id string) (FiledPlan, error) {
 		return found, err
 	}
 	if err := r.checkWordHolds(ctx, []heldRef{{ID: id, Parent: detail.EpicID}}); err != nil {
+		return found, err
+	}
+	if err := r.checkFixQueue(ctx, []StoryDetail{detail}); err != nil {
 		return found, err
 	}
 	if err := r.Tracker.ReleaseStory(ctx, id); err != nil {
