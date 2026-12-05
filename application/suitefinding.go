@@ -67,7 +67,7 @@ func (s Suite) recheckFinding(ctx context.Context, rig, rigDir, rev, command str
 	if err != nil {
 		return FindingAnswer{}, err
 	}
-	checked, err := s.Runner.RunLine(ctx, rig, dir, command)
+	checked, err := runTestsLine(ctx, s.Runner, rig, dir, command)
 	if err != nil {
 		return FindingAnswer{}, fmt.Errorf("running `%s` in %s: %w", command, dir, err)
 	}

@@ -212,3 +212,42 @@ func TestRunRelatedRunsTheRigsLinkLineBeforeItsTests(t *testing.T) {
 		}
 	})
 }
+
+// A part of a rig's gate, or a line of its suite, is a line of its tests: RunTestsLine
+// runs the rig's link line before it where RunLine runs it as it is (mw-q5j0ooe).
+func TestRunTestsLineRunsTheRigsLinkLineBeforeTheLineAndRunLineDoesNot(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "order.txt")
+	checks := rig.NewChecks(rig.WithNamedLinks(map[string]string{"lampas": "echo link >> " + log}))
+
+	bare, err := checks.RunLine(context.Background(), "lampas", dir, "echo part >> "+log)
+	if err != nil || !bare.Passed {
+		t.Fatalf("RunLine = %+v, %v; want a passed run", bare, err)
+	}
+	linked, err := checks.RunTestsLine(context.Background(), "lampas", dir, "echo part >> "+log)
+	if err != nil || !linked.Passed {
+		t.Fatalf("RunTestsLine = %+v, %v; want a passed run", linked, err)
+	}
+	if linked.Command != "echo part >> "+log {
+		t.Errorf("the run names %q, not the part's own line", linked.Command)
+	}
+	order, _ := os.ReadFile(log)
+	if want := "part\nlink\npart\n"; string(order) != want {
+		t.Errorf("the lines ran in the order %q, want %q", order, want)
+	}
+}
+
+// A link that fails leaves the part unrun, and the run is a failed one.
+func TestRunTestsLineDoesNotRunTheLineWhenTheLinkLineFails(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "order.txt")
+	checks := rig.NewChecks(rig.WithNamedLinks(map[string]string{"lampas": "echo no data/raw; exit 3"}))
+
+	run, err := checks.RunTestsLine(context.Background(), "lampas", dir, "echo part >> "+log)
+	if err != nil || run.Passed || !strings.Contains(run.Output, "no data/raw") {
+		t.Errorf("RunTestsLine = %+v, %v; want a failed run saying the link's words", run, err)
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Errorf("the part ran after the link line failed")
+	}
+}

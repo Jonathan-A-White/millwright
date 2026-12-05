@@ -433,7 +433,7 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 			ctx = WithRunProgress(ctx, progress)
 		}
 	}
-	checked, err := k.Parts.RunLine(WithTestRunFor(ctx, c.id), c.path.Rig, c.worktree, part.Command)
+	checked, err := runTestsLine(WithTestRunFor(ctx, c.id), k.Parts, c.path.Rig, c.worktree, part.Command)
 	if err != nil {
 		return report, fmt.Errorf("checking %s: %s could not be run: %w", c.id, label, err)
 	}

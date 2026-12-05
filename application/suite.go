@@ -672,7 +672,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		defer giveBack()
 		ran = append(ran, command)
 		began := s.now()
-		checked, err := s.Runner.RunLine(ctx, rig, dir, command)
+		checked, err := runTestsLine(ctx, s.Runner, rig, dir, command)
 		lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
 		return checked, err
 	}
@@ -1151,7 +1151,7 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 		command = goTestCommand(dir, spec)
 	}
 
-	checked, err := s.Runner.RunLine(ctx, rig, dir, command)
+	checked, err := runTestsLine(ctx, s.Runner, rig, dir, command)
 	if err != nil {
 		return SpecRecheck{}, fmt.Errorf("running `%s` in %s: %w", command, dir, err)
 	}
@@ -1180,7 +1180,7 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 					return SpecRecheck{}, err
 				}
 			}
-			if checked, err = s.Runner.RunLine(ctx, rig, dir, command); err != nil {
+			if checked, err = runTestsLine(ctx, s.Runner, rig, dir, command); err != nil {
 				return SpecRecheck{}, fmt.Errorf("running `%s` in %s: %w", command, dir, err)
 			}
 			if checked.NotRun {

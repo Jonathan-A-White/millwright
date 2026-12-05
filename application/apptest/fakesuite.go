@@ -113,11 +113,29 @@ type FakeSuiteRunner struct {
 	// Respond answers a command line run in dir. Nil is a pass that printed
 	// nothing.
 	Respond func(dir, command string) (application.Checked, error)
+	// Links names, by rig, the line a rig's tests are run after, as the rig's
+	// named_tests_link has it: RunTestsLine asks the runner for that line first.
+	Links map[string]string
 
 	ran []SuiteRan
 }
 
 var _ application.SuiteRunner = (*FakeSuiteRunner)(nil)
+
+var _ application.TestsLineRunner = (*FakeSuiteRunner)(nil)
+
+// RunTestsLine implements application.TestsLineRunner: the rig's link line, when
+// Links names one, is run first and remembered as a line of its own, and the run
+// is the command's alone when the link passed, else the link's.
+func (f *FakeSuiteRunner) RunTestsLine(ctx context.Context, rig, dir, command string) (application.Checked, error) {
+	if link := f.Links[rig]; link != "" {
+		linked, err := f.RunLine(ctx, rig, dir, link)
+		if err != nil || !linked.Passed {
+			return linked, err
+		}
+	}
+	return f.RunLine(ctx, rig, dir, command)
+}
 
 // RunLine implements application.SuiteRunner.
 func (f *FakeSuiteRunner) RunLine(_ context.Context, rig, dir, command string) (application.Checked, error) {
