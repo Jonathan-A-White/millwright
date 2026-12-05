@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -69,6 +70,11 @@ type Ice struct {
 	// that waited on it (IceRewire); either nil leaves the waits as they are.
 	Graph BeadGraph
 	Wires BlockerWires
+	// Pause waits between the tries of a wait the tracker could not write for a
+	// passing fault; nil waits for real.
+	Pause func(context.Context, time.Duration) error
+	// Err is where a try again is said; nil says nothing.
+	Err io.Writer
 }
 
 // Run ices the bead for the reason.
@@ -95,7 +101,7 @@ func (i Ice) Do(ctx context.Context, id, reason string) (IceRewire, error) {
 	if i.Graph == nil || i.Wires == nil {
 		return IceRewire{Iced: id, Already: already}, nil
 	}
-	report, err := IceRewireOf(ctx, i.Graph, i.Wires, id)
+	report, err := IceRewireOf(ctx, i.Graph, i.Wires, id, i.Pause, i.sayRetry)
 	report.Iced = id // the bead is iced whether or not its dependents were moved
 	report.Already = already
 	return report, err
@@ -283,4 +289,11 @@ func (r IceboxReader) now() time.Time {
 		return r.Now()
 	}
 	return time.Now() //mw:realclock the default of the injected Now, used where none is set
+}
+
+// sayRetry tells a try again of a wait on Err; a nil Err says nothing.
+func (i Ice) sayRetry(format string, args ...any) {
+	if i.Err != nil {
+		fmt.Fprintf(i.Err, format, args...)
+	}
 }
