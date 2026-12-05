@@ -70,6 +70,13 @@ type PathSet struct {
 	// Pause waits between the tries of a wait the tracker could not write for a
 	// passing fault; nil waits for real.
 	Pause func(context.Context, time.Duration) error
+	// Graph is read for the stories a feature waits on, which are no fix-lane
+	// stories, when the fix queue is checked on release. A nil Graph counts none.
+	Graph BeadGraph
+	// FixLimit is the [dampers] ready_fixes_per_rig limit a story released on path
+	// set may not take its rig's ready fix-lane stories past (mw-gq6.1871). Zero
+	// reads DefaultDamperReadyFixesPerRig.
+	FixLimit int
 	// Hold is --hold: why the story stays held. It is written as a HELD: comment
 	// and the story is not released.
 	Hold string

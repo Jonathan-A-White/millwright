@@ -399,3 +399,50 @@ func TestPathSetReleasesAModelStoryWhenFourAreOpenAndMaxAtOnceIsFive(t *testing.
 		}
 	}
 }
+
+// aRigAtItsFixQueueLimit is a releasing rig whose epic holds `ready` open
+// fix-lane stories and one held fix, mw-gq6.9, to be pathed and released.
+func aRigAtItsFixQueueLimit(t *testing.T, ready int) (*apptest.FakeTracker, *apptest.FakeEpicRules) {
+	t.Helper()
+	tracker, rules := aReleasingRig(t)
+	for i := 0; i < ready; i++ {
+		tracker.AddStory("mw-gq6", domain.Story{ID: fmt.Sprintf("mw-gq6.r%d", i), Title: "[friction] ready fix"})
+	}
+	tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.9", Title: "[bug] one more fix"})
+	if err := tracker.SetStatus("mw-gq6.9", application.StatusHeld); err != nil {
+		t.Fatal(err)
+	}
+	return tracker, rules
+}
+
+func TestPathSetStaysHeldPastFixQueueLimit(t *testing.T) {
+	tracker, rules := aRigAtItsFixQueueLimit(t, 2)
+	var out strings.Builder
+	_, err := application.PathSet{Tracker: tracker, Graph: tracker, Rules: rules, Out: &out, After: []string{"mw-gq6.3"}, FixLimit: 2}.
+		Run(context.Background(), "mw-gq6.9", "mw-gq6.1", nil)
+	if err != nil {
+		t.Fatalf("setting the path: %v", err)
+	}
+	if got := statusOf(t, tracker, "mw-gq6.9"); got != application.StatusHeld {
+		t.Errorf("expected the fix held at 2 ready fixes with the limit 2, got %s", got)
+	}
+	if !strings.Contains(out.String(), "held: mw-gq6.9: fix queue · millwright: 2 of limit 2") ||
+		!strings.Contains(out.String(), "--over-damper") {
+		t.Errorf("expected a held line naming the fix queue and the way out, got:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), application.ReleasedOnPathSet) {
+		t.Errorf("expected no release, got:\n%s", out.String())
+	}
+}
+
+func TestPathSetReleasesAFixUnderTheFixQueueLimit(t *testing.T) {
+	tracker, rules := aRigAtItsFixQueueLimit(t, 1)
+	_, err := application.PathSet{Tracker: tracker, Graph: tracker, Rules: rules, After: []string{"mw-gq6.3"}, FixLimit: 2}.
+		Run(context.Background(), "mw-gq6.9", "mw-gq6.1", nil)
+	if err != nil {
+		t.Fatalf("setting the path: %v", err)
+	}
+	if got := statusOf(t, tracker, "mw-gq6.9"); got == application.StatusHeld {
+		t.Errorf("expected the fix released with room in the queue, got %s", got)
+	}
+}

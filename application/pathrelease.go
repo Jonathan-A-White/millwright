@@ -90,7 +90,7 @@ func (s PathSet) releaseOnPathSet(ctx context.Context, id string, story StoryDet
 	}
 	// The release of `mw release <id>`, which reads the story as the write left
 	// it and looks once more for a hold on the Governor's word.
-	if _, err := (Release{Tracker: s.Tracker, Rules: s.Rules, Rigs: s.Rigs, RigFiles: s.RigFiles, Force: s.Force}).story(ctx, id); err != nil {
+	if _, err := (s.release()).story(ctx, id); err != nil {
 		return fmt.Errorf("releasing %s after its path was set: %w", id, err)
 	}
 	if err := s.Tracker.CommentOnStory(ctx, id, ReleasedOnPathSet); err != nil {
@@ -207,7 +207,27 @@ func (s PathSet) whyStayHeld(ctx context.Context, id string, story, written Stor
 			return line + "; or run mw path set " + id + " again with --force \"<why>\" to release it anyway", nil
 		}
 	}
+	if line, err := s.whyOverTheFixQueue(ctx, id, written); err != nil || line != "" {
+		return line, err
+	}
 	return s.whyOverThePace(ctx, id, story)
+}
+
+// release is the Release whose one-story release and fix-queue count mw path set
+// uses, with the limit and the graph the path set was given.
+func (s PathSet) release() Release {
+	return Release{Tracker: s.Tracker, Rules: s.Rules, Rigs: s.Rigs, RigFiles: s.RigFiles, Force: s.Force, Graph: s.Graph, FixLimit: s.FixLimit}
+}
+
+// whyOverTheFixQueue is why a fix-lane story is not released now: its rig's ready
+// fixes, with this one, would pass the fix-queue limit (the check of mw release,
+// Release.fixQueueOver). A story that is not a fix, or has room, gives "".
+func (s PathSet) whyOverTheFixQueue(ctx context.Context, id string, written StoryDetail) (string, error) {
+	lines, _ := s.release().fixQueueOver(ctx, []StoryDetail{written})
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return lines[0] + "; release it with: mw release " + id + " --over-damper \"<why>\"", nil
 }
 
 // whyOverThePace is why a story labelled model-story is not released now, by the
