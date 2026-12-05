@@ -229,3 +229,65 @@ func TestAMainRedBugNamesTheCommitItFailedAt(t *testing.T) {
 		t.Errorf("expected the bug to name the commit it failed at (%q), got:\n%s", want, filed[0].Description)
 	}
 }
+
+// mw-gq6.1878: a run on main alone that passed because a test skipped itself
+// (lampas's real-data tests skip where data/raw is not linked) did not pass it.
+func TestSkippedTestsAreThoseTheRunOnMainReportsSkipped(t *testing.T) {
+	cases := map[string]struct {
+		output string
+		tests  []string
+		want   []string
+	}{
+		"go test names the test it skipped": {
+			"=== RUN   TestA\n--- SKIP: TestA (0.00s)\n    a_test.go:9: no data/raw\n--- PASS: TestB (0.00s)\nPASS\n",
+			[]string{"TestA", "TestB"}, []string{"TestA"},
+		},
+		"go test, a skipped subtest skips its parent's name too": {
+			"    --- SKIP: TestA/clip_1 (0.00s)\n--- PASS: TestA (0.00s)\n",
+			[]string{"TestA"}, []string{"TestA"},
+		},
+		"nothing skipped": {
+			"--- PASS: TestA (0.00s)\nPASS\nok  \tgithub.com/x/y\t0.1s\n",
+			[]string{"TestA"}, nil,
+		},
+		"vitest file line that counts a skipped test": {
+			" ✓ tests/unit/lxx-rechoose.test.ts (16 tests | 1 skipped) 55ms\n ✓ tests/unit/b.test.ts (2 tests) 5ms\n\n Test Files  2 passed (2)\n      Tests  17 passed | 1 skipped (18)\n",
+			[]string{"tests/unit/lxx-rechoose.test.ts", "tests/unit/b.test.ts"}, []string{"tests/unit/lxx-rechoose.test.ts"},
+		},
+		"vitest file skipped whole": {
+			" ↓ tests/unit/a.test.ts (3 tests | 3 skipped)\n",
+			[]string{"tests/unit/a.test.ts"}, []string{"tests/unit/a.test.ts"},
+		},
+		"vitest summary alone, no line names the file": {
+			" Test Files  1 passed (1)\n      Tests  15 passed | 1 skipped (16)\n",
+			[]string{"tests/unit/a.test.ts"}, []string{"tests/unit/a.test.ts"},
+		},
+		"vitest summary with no skip": {
+			" Test Files  1 passed (1)\n      Tests  16 passed (16)\n",
+			[]string{"tests/unit/a.test.ts"}, nil,
+		},
+		"vitest json status": {
+			`{"numPendingTests":1,"testResults":[{"name":"/w/tests/unit/a.test.ts","assertionResults":[{"status":"skipped"}]}]}`,
+			[]string{"tests/unit/a.test.ts"}, []string{"tests/unit/a.test.ts"},
+		},
+		"vitest json with none pending": {
+			`{"numPendingTests":0,"testResults":[{"name":"/w/tests/unit/a.test.ts","assertionResults":[{"status":"passed"}]}]}`,
+			[]string{"tests/unit/a.test.ts"}, nil,
+		},
+		"playwright skipped line names the test by file and line": {
+			"  -  1 [shots] › tests/e2e/a.spec.ts:12:5 › one\n  ✓  2 [shots] › tests/e2e/b.spec.ts:7:3 › two (1.0s)\n  1 skipped\n  1 passed (2.0s)\n",
+			[]string{"tests/e2e/a.spec.ts:12", "tests/e2e/b.spec.ts:7"}, []string{"tests/e2e/a.spec.ts:12"},
+		},
+		"a test whose title says skipped is not skipped": {
+			" ✓ prints one “Morpheus skipped:” line 570ms\n",
+			[]string{"tests/unit/a.test.ts"}, nil,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := application.SkippedTests(c.output, c.tests); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("SkippedTests = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

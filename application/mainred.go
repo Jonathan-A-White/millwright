@@ -658,6 +658,22 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	case run.NotRun:
 		labelNotRun(report, tests, n.namedWhy(ctx, "the command to run them by name did not start", c, report, run.Output))
 		return nil
+	case run.Passed && len(SkippedTests(run.Output, asked)) > 0:
+		// A test that skipped itself has not passed: main alone cannot say whose the
+		// failure is, and the refusal opens with main's unchecked word (mw-gq6.1878).
+		skippedOnMain := skippedAmong(tests, onTarget, SkippedTests(run.Output, asked))
+		why := "skipped itself on main"
+		report.Notes = append(report.Notes, fmt.Sprintf("main alone skipped %s: cannot tell whose the failure is (checked in %s)", strings.Join(skippedOnMain, ", "), took.Round(time.Second)))
+		report.MainNotChecked = fmt.Sprintf("%s %s", strings.Join(skippedOnMain, ", "), why)
+		labelMain(report, labelNote(tests, at, func(test string) string {
+			for _, s := range skippedOnMain {
+				if s == test {
+					return NotRunPrefix + why
+				}
+			}
+			return label(test, BranchOnly)
+		}))
+		return nil
 	case run.Passed:
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), whose()))
 		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, BranchOnly) }))
@@ -719,6 +735,22 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	return red
 }
 
+// skippedAmong is the tests of tests that main was asked for by a name in
+// skipped (onTarget gives the name main is asked for each).
+func skippedAmong(tests []string, onTarget map[string]string, skipped []string) []string {
+	asked := map[string]bool{}
+	for _, name := range skipped {
+		asked[name] = true
+	}
+	var found []string
+	for _, test := range tests {
+		if asked[onTarget[test]] {
+			found = append(found, test)
+		}
+	}
+	return found
+}
+
 // hostGap asks the home to run the tests main fails on this host by name, when
 // this host is not the home and the port is given, and returns the gap when the
 // home passes them: the failure is this host's. A home that fails them too, or
@@ -746,6 +778,8 @@ func (n Next) hostGap(ctx context.Context, report *NextReport, rigName, base str
 		why = "the rig names no command to run tests by name there"
 	case far.NotRun:
 		why = "the command to run them by name did not start: " + LastMeaningfulLines(far.Output, notRunLines, notRunLineLong)
+	case far.Passed && len(SkippedTests(far.Output, tests)) > 0:
+		why = "it skipped " + strings.Join(SkippedTests(far.Output, tests), ", ") + " itself, which is no pass"
 	case !far.Passed:
 		report.Notes = append(report.Notes, fmt.Sprintf("%s fails %s by name too: main is red, not the gap of %s", home, strings.Join(tests, ", "), n.Host))
 		return nil
@@ -1088,4 +1122,53 @@ func (n Next) holdBatchOnMainRed(ctx context.Context, bc *closeOut, nr *NextRepo
 	}
 	nr.MainRed = red
 	return true
+}
+
+var (
+	goSkipLine      = regexp.MustCompile(`^\s*--- SKIP: (\S+)`)
+	fileSkipCount   = regexp.MustCompile(`\(\d+ tests?[^)]*\b[1-9]\d* skipped`)
+	summarySkipLine = regexp.MustCompile(`^\s*(?:Tests\s.*\b[1-9]\d* skipped|[1-9]\d* skipped\s*$)`)
+	jsonSkipped     = regexp.MustCompile(`"status"\s*:\s*"(?:skipped|pending|todo)"|"numPendingTests"\s*:\s*[1-9]`)
+)
+
+// SkippedTests is the tests of tests the output of a run reports skipped: a test
+// that skipped itself, for want of data/raw that is not linked in the checkout it
+// ran in, has not passed, and a run of it alone says nothing of whose a failure
+// is (mw-gq6.1878). go test's `--- SKIP:` lines name a test (a subtest by its
+// parent); a vitest file line that counts skipped tests, or a `↓` line, and a
+// Playwright `-` line name the file or file:line they hold. Where no line names
+// one of tests but the run's summary, or its JSON, counts a skipped test, every
+// one of tests is returned, as the run cannot say which it was.
+func SkippedTests(output string, tests []string) []string {
+	skipped := map[string]bool{}
+	summary := false
+	for _, line := range strings.Split(strings.ReplaceAll(domain.StripANSI(output), "\r\n", "\n"), "\n") {
+		if m := goSkipLine.FindStringSubmatch(line); m != nil {
+			parent, _, _ := strings.Cut(m[1], "/")
+			skipped[parent] = true
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		counted := fileSkipCount.MatchString(line)
+		arrow := strings.HasPrefix(trimmed, "\u2193 ")
+		dash := strings.HasPrefix(trimmed, "- ")
+		if counted || arrow || dash {
+			for _, test := range tests {
+				if strings.Contains(line, test) && (counted || arrow || strings.Contains(line, test+":")) {
+					skipped[test] = true
+				}
+			}
+		}
+		summary = summary || summarySkipLine.MatchString(line) || jsonSkipped.MatchString(line)
+	}
+	var found []string
+	for _, test := range tests {
+		if skipped[test] {
+			found = append(found, test)
+		}
+	}
+	if len(found) == 0 && summary {
+		return append([]string(nil), tests...)
+	}
+	return found
 }
