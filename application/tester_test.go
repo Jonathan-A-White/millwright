@@ -307,3 +307,55 @@ func TestTheTesterFormulaStopsTheServerBeforeRemovingTheWorktree(t *testing.T) {
 		}
 	}
 }
+
+// timedOutLastStoryTracker is a tracker whose AddBlocker fails its first tries
+// with a passing fault, as bd's does when the cycle check's read times out
+// (mw-gq6.1865), and then works.
+type timedOutLastStoryTracker struct {
+	*apptest.FakeTracker
+	failures int
+	tries    int
+}
+
+func (s *timedOutLastStoryTracker) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	s.tries++
+	if s.tries <= s.failures {
+		return errors.New("invalid dependency: failed to check for dependency cycle: read tcp 10.0.0.2:3307: i/o timeout")
+	}
+	return s.FakeTracker.AddBlocker(ctx, blocked, blocker)
+}
+
+func TestTesterLastStoryWaitRetriesPassingFault(t *testing.T) {
+	base, rules := testerEpic(t)
+	tracker := &timedOutLastStoryTracker{FakeTracker: base, failures: 1}
+	var pauses int
+
+	line, notes := application.KeepDemoLastPausing(context.Background(), tracker, rules, "lampas", "mw-e", "mw-e.3",
+		func(context.Context, time.Duration) error { pauses++; return nil })
+	if len(notes) != 0 {
+		t.Errorf("expected no notes after the retry, got %q", notes)
+	}
+	if !strings.Contains(line, "mw-e.2") || !strings.Contains(line, "mw-e.3") {
+		t.Errorf("expected the line to say the demo now waits on the Tester, got %q", line)
+	}
+	if pauses != 1 || tracker.tries != 2 {
+		t.Errorf("expected one pause and 2 tries, got %d pauses and %d tries", pauses, tracker.tries)
+	}
+	if needs := needsOf(t, base, "mw-e.2"); !slices.Contains(needs, "mw-e.3") {
+		t.Errorf("expected the demo waiting on mw-e.3, got %q", needs)
+	}
+}
+
+func TestTesterLastStoryWaitStillNotesAPassingFaultThatNeverClears(t *testing.T) {
+	base, rules := testerEpic(t)
+	tracker := &timedOutLastStoryTracker{FakeTracker: base, failures: 1 << 30}
+
+	_, notes := application.KeepDemoLastPausing(context.Background(), tracker, rules, "lampas", "mw-e", "mw-e.3",
+		func(context.Context, time.Duration) error { return nil })
+	if len(notes) != 1 || !strings.Contains(notes[0], "mw-e.2") || !strings.Contains(notes[0], "i/o timeout") {
+		t.Errorf("expected one note naming the demo and the timeout, got %q", notes)
+	}
+	if tracker.tries != application.WaitTries {
+		t.Errorf("expected %d tries, got %d", application.WaitTries, tracker.tries)
+	}
+}

@@ -442,6 +442,12 @@ func HoldDemosForTester(ctx context.Context, tracker WorkTracker, rules EpicRule
 // An epic with no such story, or with two, a rig that names no such label and
 // a nil rules all give nothing.
 func KeepDemoLast(ctx context.Context, tracker WorkTracker, rules EpicRules, rig, epicID, newID string) (line string, notes []string) {
+	return KeepDemoLastPausing(ctx, tracker, rules, rig, epicID, newID, nil)
+}
+
+// KeepDemoLastPausing is KeepDemoLast with the pause between the tries of the
+// wait it writes: a nil pause waits for the real clock.
+func KeepDemoLastPausing(ctx context.Context, tracker WorkTracker, rules EpicRules, rig, epicID, newID string, pause func(context.Context, time.Duration) error) (line string, notes []string) {
 	if rules == nil || epicID == "" {
 		return "", nil
 	}
@@ -483,8 +489,9 @@ func KeepDemoLast(ctx context.Context, tracker WorkTracker, rules EpicRules, rig
 	if waitsThrough(epic.Stories, newID, last) {
 		return fmt.Sprintf("%s waits on the epic's last story %s, so %s was not made to wait on it (that would be a cycle)", newID, last, last), nil
 	}
-	if err := tracker.AddBlocker(ctx, last, newID); err != nil {
-		return "", []string{fmt.Sprintf("the last story %s could not be made to wait on %s: %v", last, newID, err)}
+	// A cycle check that timed out is tried again after a pause, as mw file does.
+	if _, unwritten := writeWaits(ctx, tracker, pause, func(string, ...any) {}, last, []string{newID}); len(unwritten) > 0 {
+		return "", []string{fmt.Sprintf("the last story %s could not be made to wait on %s: %s", last, newID, strings.TrimPrefix(unwritten[0], newID+": "))}
 	}
 	return fmt.Sprintf("The epic's last story %s now waits on %s, so it stays the epic's last story.", last, newID), nil
 }
