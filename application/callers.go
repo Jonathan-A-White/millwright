@@ -43,7 +43,7 @@ func (t TestCallers) Line() string {
 
 // Warning is what is said of a story over its size's allowance.
 func (t TestCallers) Warning() string {
-	return fmt.Sprintf("WARN: %d test callers for size %s; split (a first story moving the callers onto one helper) or size up, for %s",
+	return fmt.Sprintf("WARN: %d test callers for size %s; split (a first story moving the callers onto one helper) or size up; or, where no signature changes, callers_ok=\"<why>\", for %s",
 		t.Count, t.Size, t.Label)
 }
 

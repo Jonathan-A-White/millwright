@@ -54,3 +54,10 @@ func TestAStoryWithNoSizeOrNoRigHereCountsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestCallersWarnNamesCallersOk(t *testing.T) {
+	warning := application.TestCallers{Label: "B", Count: 25, Size: domain.Size("S")}.Warning()
+	if !strings.Contains(warning, "callers_ok=") {
+		t.Errorf("the warning does not name the callers_ok waiver: %q", warning)
+	}
+}

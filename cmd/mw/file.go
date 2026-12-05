@@ -61,7 +61,7 @@ func newFileCmd() *cobra.Command {
 			"A story that names files and a size is told 'test callers: N for size S (allows M)': N is the\n" +
 			"rig's test files (features/, tests/, *_test.go) that call something its files declare (a Go\n" +
 			"file's exported names, a TS or JS file's import path), counted in the checkout on this host. XS allows 5, S 10, M 20, L 35, XL 50.\n" +
-			"Over that, 'WARN: N test callers for size S; split ... or size up' goes to stderr, and --check\n" +
+			"Over that, 'WARN: N test callers for size S; split ... or size up; or, where no signature changes, callers_ok=\"<why>\"' goes to stderr, and --check\n" +
 			"fails, unless the story says why not as \"callers_ok\": \"<why>\", which is also written to the filed\n" +
 			"story's metadata, so that mw path set on it is quiet too.\n\n" +
 			"A story of size L or XL whose acceptance criteria ask for more than one of a new setting, a new\n" +

@@ -52,7 +52,7 @@ func newPathSetCmd() *cobra.Command {
 			"OVER-CLAIM: comment; a closed story is refused whatever it says.\n\n" +
 			"A story with files and a size is told 'test callers: N for size S (allows M)': the rig's test\n" +
 			"files (features/, tests/, *_test.go) calling what its files declare, against XS 5, S 10, M 20,\n" +
-			"L 35, XL 50. Over that, a WARN on stderr says to split the story or size it up; nothing is refused.\n" +
+			"L 35, XL 50. Over that, a WARN on stderr says to split the story or size it up, or, where no signature changes, to give callers_ok; nothing is refused.\n" +
 			"callers_ok=\"<why>\" is the story's own reason the callers are fine (say, the change is additive): the count\n" +
 			"line still prints for it, the WARN does not, and --from does not copy it. On a rig whose file says\n" +
 			"release_on_path = true, a story over its size's callers with no callers_ok is not released by --after: it stays held with a\n" +
