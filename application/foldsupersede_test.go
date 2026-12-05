@@ -359,3 +359,66 @@ func TestFoldSupersedeRefusesAClosedFoldThatDidNotLand(t *testing.T) {
 		t.Errorf("a bug was superseded by a fold that did not land")
 	}
 }
+
+// flakyFoldTracker fails the first fault tries of a wait on the fold with the
+// message fault, as bd does when its cycle check times out, then writes.
+type flakyFoldTracker struct {
+	*apptest.FakeTracker
+	fault string
+	left  int
+	tries int
+}
+
+func (f *flakyFoldTracker) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	if blocked == "mw-d.1" && blocker == "mw-f" {
+		f.tries++
+		if f.left > 0 {
+			f.left--
+			return fmt.Errorf("%s", f.fault)
+		}
+	}
+	return f.FakeTracker.AddBlocker(ctx, blocked, blocker)
+}
+
+func TestFoldSupersedeRetriesPassingFault(t *testing.T) {
+	tracker := &flakyFoldTracker{FakeTracker: supersedeTracker(t), fault: "dolt: i/o timeout", left: 1}
+	pauses := 0
+	var out bytes.Buffer
+	report, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &out,
+		Pause: func(context.Context, time.Duration) error { pauses++; return nil }}.Run(context.Background())
+	if err != nil {
+		t.Fatalf("a passing fault stopped the supersede: %v\n%s", err, out.String())
+	}
+	if tracker.tries != 2 || pauses != 1 {
+		t.Errorf("tries %d, pauses %d, want 2 and 1\n%s", tracker.tries, pauses, out.String())
+	}
+	var moved []string
+	for _, bug := range report.Bugs {
+		if bug.ID == "mw-b.2" {
+			moved = bug.Moved
+		}
+	}
+	if len(moved) != 1 || moved[0] != "mw-d.1" {
+		t.Errorf("mw-d.1 was not moved to the fold: %v\n%s", moved, out.String())
+	}
+	if status(t, tracker.FakeTracker, "mw-b.2") != apptest.StatusClosed {
+		t.Errorf("mw-b.2 was not superseded\n%s", out.String())
+	}
+}
+
+func TestFoldSupersedeStopsOnAPassingFaultThatLastsAndNamesIt(t *testing.T) {
+	// the fault holds the word cycle, as bd's cycle check failure does; it is not a cycle
+	tracker := &flakyFoldTracker{FakeTracker: supersedeTracker(t), fault: "failed to check for dependency cycle: invalid connection", left: 100}
+	var out bytes.Buffer
+	_, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &out,
+		Pause: func(context.Context, time.Duration) error { return nil }}.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "invalid connection") {
+		t.Fatalf("a lasting passing fault was not an error: %v\n%s", err, out.String())
+	}
+	if tracker.tries != application.WaitTries {
+		t.Errorf("tries %d, want %d", tracker.tries, application.WaitTries)
+	}
+	if status(t, tracker.FakeTracker, "mw-b.2") == apptest.StatusClosed {
+		t.Errorf("mw-b.2 was superseded with its dependent's wait unmoved")
+	}
+}

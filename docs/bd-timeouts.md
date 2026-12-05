@@ -166,6 +166,8 @@ Retried when the failure is a passing fault (a timeout, `invalid connection`):
   the same 4 tries;
 - `mw ice` rewiring a story's waits (`application/icerewire.go`, `writeWaits`): the same 4 tries of each
   `bd dep add` (the `bd dep remove` is not retried);
+- `mw fold supersede` moving a wait to the fold (`application/foldsupersede.go`, `writeWaits`): the same
+  4 tries; a fault still passing after them stops the supersede, and is not read as a cycle;
 - the close-out's wait of a landed finding's bug on main's fix (`application/mainred.go`) and on a
   story in flight (`application/foundatclose.go`): `writeRetrying`, the close-out's retries of a
   write.
@@ -174,7 +176,6 @@ Left as they are, each returns the error (or notes it) and the command is run ag
 is calmer, as above:
 
 - `mw hands add --after` (`application/hands.go`);
-- `mw fold supersede` moving a wait to the fold (`application/foldsupersede.go`);
 - keeping an epic's last story last when a story is filed into it (`application/tester.go`, a note
   in the report);
 - a bare `mw bd dep add`, which is bd itself.

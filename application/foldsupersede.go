@@ -49,6 +49,9 @@ type FoldSupersede struct {
 	Fold     string
 	DryRun   bool
 	Out      io.Writer
+	// Pause waits between the tries of a wait the tracker could not write for a
+	// passing fault; nil waits for real.
+	Pause func(context.Context, time.Duration) error
 }
 
 // FoldSupersedeBug is what became of one folded bug.
@@ -291,19 +294,42 @@ func (f FoldSupersede) moveToFold(ctx context.Context, id string, d StoryDetail)
 			return false, fmt.Errorf("holding %s to move its wait to %s: %w", id, f.Fold, err)
 		}
 	}
-	addErr := f.Tracker.AddBlocker(ctx, id, f.Fold)
+	// A passing fault is tried again after a pause, as mw file does (mw-gq6.1864);
+	// the error kept is the last the tracker gave, whole, so a fault that holds
+	// the word cycle is not read as a cycle.
+	var addErr error
+	writeWaits(ctx, lastWaitError{tracker: f.Tracker, err: &addErr}, f.Pause, f.sayRetry, id, []string{f.Fold})
 	if held {
 		if err := f.Tracker.ReleaseStory(ctx, id); err != nil {
 			return false, fmt.Errorf("releasing %s after moving its wait to %s: %w", id, f.Fold, err)
 		}
 	}
 	if addErr != nil {
-		if strings.Contains(addErr.Error(), "cycle") {
+		if !passingDepFault(addErr) && strings.Contains(addErr.Error(), "cycle") {
 			return true, nil
 		}
 		return false, fmt.Errorf("making %s wait on %s: %w", id, f.Fold, addErr)
 	}
 	return false, nil
+}
+
+// lastWaitError is the tracker narrowed to the one write writeWaits makes,
+// keeping the last error that write gave.
+type lastWaitError struct {
+	tracker FoldWriter
+	err     *error
+}
+
+func (l lastWaitError) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	*l.err = l.tracker.AddBlocker(ctx, blocked, blocker)
+	return *l.err
+}
+
+// sayRetry tells a try again of a wait; it goes to Out, if there is one.
+func (f FoldSupersede) sayRetry(format string, args ...any) {
+	if f.Out != nil {
+		fmt.Fprintf(f.Out, format, args...)
+	}
 }
 
 func (f FoldSupersede) printBug(bug FoldSupersedeBug, failure error) {
