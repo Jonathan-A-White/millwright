@@ -185,7 +185,7 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 			label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), c.id, n)
 	}
 	from := k.callNow()
-	second, err := k.Parts.RunLine(ctx, c.path.Rig, c.worktree, part.Command)
+	second, err := runTestsLine(ctx, k.Parts, c.path.Rig, c.worktree, part.Command)
 	if err != nil {
 		return partAgain{}, fmt.Errorf("checking %s: %s could not be run again: %w", c.id, label, err)
 	}

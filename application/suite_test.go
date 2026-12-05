@@ -659,3 +659,27 @@ func TestFailingFilesInReadsGoTestFailuresAsPathsOfTheModule(t *testing.T) {
 		t.Errorf("with no go.mod the go test failures name no file, got %+v", got)
 	}
 }
+
+// mw-q5j0ooe: the suite's tests line is run in a tree cut bare, so the rig's
+// named_tests_link line is run before it and before each test file run alone.
+func TestTheSuiteRunsTheRigsLinkLineBeforeItsTestsLine(t *testing.T) {
+	suite, _, _, _ := lampasSuite(t, map[string]application.Checked{
+		"npm run lxx:link":     {Passed: true},
+		"npm test":             {Passed: true, Output: "ok\n"},
+		"npx playwright test ": {Passed: true, Output: "ok\n"},
+	})
+	runner := suite.Runner.(*apptest.FakeSuiteRunner)
+	runner.Links = map[string]string{"lampas": "npm run lxx:link"}
+
+	if _, err := suite.Run(context.Background(), "lampas"); err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	var got []string
+	for _, ran := range runner.Ran() {
+		got = append(got, ran.Command)
+	}
+	want := []string{"npm run lxx:link", "npm test", "npm run lxx:link", "npx playwright test "}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the suite ran %q, want %q", got, want)
+	}
+}

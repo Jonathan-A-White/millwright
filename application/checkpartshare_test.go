@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -575,5 +576,42 @@ func TestAForegroundPartThatTakesTheSlotAndNoWayToDetachEndsInOneLine(t *testing
 				t.Errorf("expected no place kept in the queue, it holds %d", got)
 			}
 		})
+	}
+}
+
+// linkedNamedParts is namedParts whose runner runs the rig's link line before a
+// line of its tests, as the rig's own does (mw-q5j0ooe).
+type linkedNamedParts struct{ *namedParts }
+
+func (l linkedNamedParts) RunTestsLine(ctx context.Context, rig, dir, command string) (application.Checked, error) {
+	if _, err := l.RunLine(ctx, rig, dir, "npm run lxx:link"); err != nil {
+		return application.Checked{}, err
+	}
+	return l.RunLine(ctx, rig, dir, command)
+}
+
+func TestAPartOfMwCheckPartRunsTheRigsLinkLineFirst(t *testing.T) {
+	parts := lampasParts()
+	close(parts.release)
+	_, slots, rigDir := twoStoriesOnOneRig(t, parts.heldParts, 10*time.Second)
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "One"})
+	_, err := application.Check{
+		Tracker: tracker, Landing: &fakeRetryLanding{AheadCount: 1}, Checks: &scriptedChecks{passes: []bool{true}},
+		Slot: slots, Parts: linkedNamedParts{parts}, Records: &mapRecords{}, Part: 3, PartSlotWait: 10 * time.Second,
+		Host: "laptop", Remote: "origin", Rigs: map[string]string{"millwright": rigDir}, Out: io.Discard,
+	}.Run(context.Background(), "mw-x.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts.mu.Lock()
+	defer parts.mu.Unlock()
+	var commands []string
+	for _, ran := range parts.ran {
+		commands = append(commands, ran[strings.Index(ran, " ")+1:])
+	}
+	if want := []string{"npm run lxx:link", "npm run typecheck"}; !reflect.DeepEqual(commands, want) {
+		t.Errorf("expected the link line before part 3, got %q", commands)
 	}
 }

@@ -220,6 +220,21 @@ func (c *Checks) RunLine(ctx context.Context, rig, dir, command string) (applica
 	return c.runLineWith(ctx, rig, dir, command, nil)
 }
 
+// Checks satisfies the port a line of the rig's tests is run through with the
+// rig's link line first.
+var _ application.TestsLineRunner = (*Checks)(nil)
+
+// RunTestsLine implements application.TestsLineRunner: RunLine with the rig's
+// named_tests_link line run first, as Run runs it for the whole tests line
+// (mw-q5j0ooe). The run names the command, not the link and the command together.
+func (c *Checks) RunTestsLine(ctx context.Context, rig, dir, command string) (application.Checked, error) {
+	checked, err := c.RunLine(ctx, rig, dir, c.withLink(rig, command))
+	if checked.Command != "" {
+		checked.Command = command
+	}
+	return checked, err
+}
+
 // Checks satisfies the port a nightly timing run's command line is run through.
 var _ application.TimingRunner = (*Checks)(nil)
 

@@ -100,7 +100,7 @@ func (n Next) partsTakingTurns(ctx context.Context, c *closeOut, report *NextRep
 			}
 		}
 		last = i
-		run, err := n.GateParts.RunLine(ctx, c.path.Rig, dir, part.Command)
+		run, err := runTestsLine(ctx, n.GateParts, c.path.Rig, dir, part.Command)
 		if err != nil {
 			return Checked{}, fmt.Errorf("part %d of %d of the rig's gate (%s) could not be run: %w", i+1, len(parts), part.Name, err)
 		}
