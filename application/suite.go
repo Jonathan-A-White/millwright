@@ -549,7 +549,7 @@ type suiteAttempt struct {
 // no re-run (mw-gq6.924).
 type suitePhase struct {
 	name, command string
-	alone         func(file string) (command, void string)
+	alone         func(dir, file string) (command, void string)
 }
 
 // cutTree cuts the throwaway worktree a run is made in: detached at the head of
@@ -606,10 +606,13 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	// by no other step: the file added to the whole line lands on its last step and
 	// runs every file again (Lampas, 2026-11-03: 828 files, four times). The tree
 	// is the one the whole run installed in, so the install step is not run again.
-	// A Go test file gets no go test form here, unlike Recheck's: go test output
-	// names no file for FailingFiles, so a re-run of one could not be read as the
-	// file failing again (voidRecheck) and every such file would be called void.
-	phases := []suitePhase{{name: "tests", command: tests, alone: func(file string) (string, string) {
+	// A Go test file gets Recheck's go test form (goTestCommand), whatever the line
+	// is: FailingFilesIn reads go test's output, so its re-run reads as the file
+	// failing again (voidRecheck).
+	phases := []suitePhase{{name: "tests", command: tests, alone: func(dir, file string) (string, string) {
+		if strings.HasSuffix(file, "_test.go") {
+			return goTestCommand(dir, file), ""
+		}
 		step := unitStepFor(tests, file)
 		if step == "" {
 			return "", "the rig's [tests] command has no unit runner step (npm test, vitest, jest) to run " + file + " alone with, so it was not run again"
@@ -620,7 +623,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		phases = append(phases, suitePhase{
 			name:    "changed_specs",
 			command: strings.ReplaceAll(specs, SpecsPlaceholder, ""),
-			alone: func(file string) (string, string) {
+			alone: func(dir, file string) (string, string) {
 				return strings.ReplaceAll(specs, SpecsPlaceholder, shellWord(file)), ""
 			},
 		})
@@ -814,7 +817,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		if checked.Passed {
 			continue
 		}
-		files := FailingFiles(checked.Output)
+		files := FailingFilesIn(dir, checked.Output)
 		if whole.Skipped {
 			// The host never calmed: the failure is the host's as far as is known, so
 			// no file of it is run alone and none is filed.
@@ -835,7 +838,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		}
 		for _, failed := range files {
 			file := SuiteFile{File: failed.File, Phase: phase.name, Test: failed.Test, Error: failed.Error}
-			again, noWay := phase.alone(failed.File)
+			again, noWay := phase.alone(dir, failed.File)
 			if noWay != "" {
 				file.Alone, file.Void = "recheck void: "+noWay, true
 				result.Failing = append(result.Failing, file)
@@ -862,7 +865,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 					file.Alone, file.Void = fmt.Sprintf("recheck void: the runner ran %d test files, not %s alone", n, failed.File), true
 				} else if alone.Passed {
 					file.Alone, file.Flaky = "passed", true
-				} else if why := voidRecheck(failed.File, alone); why != "" {
+				} else if why := voidRecheck(dir, failed.File, alone); why != "" {
 					file.Alone, file.Void = "recheck void: "+why, true
 				}
 			}
@@ -938,14 +941,14 @@ func testFilesRun(output string) int {
 // voidRecheck says why a run of file alone that failed says nothing of the file,
 // or "" when it is the file failing again: a run whose server could not start,
 // or one whose output names no failing test of the file, ran none of it.
-func voidRecheck(file string, alone Checked) string {
+func voidRecheck(dir, file string, alone Checked) string {
 	output := domain.StripANSI(alone.Output)
 	for _, line := range strings.Split(output, "\n") {
 		if portInUse.MatchString(line) {
 			return "its server could not start: " + strings.TrimSpace(line)
 		}
 	}
-	for _, failed := range FailingFiles(output) {
+	for _, failed := range FailingFilesIn(dir, output) {
 		if failed.File == file {
 			return ""
 		}

@@ -3,6 +3,8 @@ package application_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -246,7 +248,7 @@ func TestARerunThatRanMoreThanTheFileIsVoidAndNotCalledAlone(t *testing.T) {
 // and filed as no bug that 'failed twice' (mw-gq6.924).
 func TestARigWithNoUnitRunnerStepHasItsFailingFileMarkedVoidAndRunsNoChainAgain(t *testing.T) {
 	const makeLine = "make test && scripts/check-codemap.sh"
-	whole := "--- FAIL: TestX (0.00s)\nFAIL\tgithub.com/x/y/application\n FAIL  application/x_test.go > TestX\nError: boom\n"
+	whole := "--- FAIL: TestX (0.00s)\nFAIL\tgithub.com/x/y/application\n FAIL  src/x.test.ts > TestX\nError: boom\n"
 	suite, _, tracker, mailbox := lampasSuite(t, map[string]application.Checked{
 		makeLine: {Output: whole},
 	})
@@ -584,5 +586,76 @@ func TestARecheckThatPassesReadsNoLoad(t *testing.T) {
 	}
 	if load.Reads != 0 {
 		t.Errorf("a pass needs no look at the load, it was read %d times", load.Reads)
+	}
+}
+
+// TestSuiteRunReRunsAFailingGoTestFileAlone: a rig whose [tests] is go test got
+// no failing file from FailingFiles, which read no go test output, so a failed
+// run was filed as Unnamed and no file was re-run (mw-gq6.1872). The file go
+// names in the failure's own line (`x_test.go:12:`) and the package of the
+// `FAIL <import path>` line that follows are one file of the module, and it is
+// re-run alone with go test of its package, filed as failing, not as unnamed.
+func TestSuiteRunReRunsAFailingGoTestFileAlone(t *testing.T) {
+	rigDir := t.TempDir()
+	dir := application.WorktreeDir(rigDir, application.SuiteTreePrefix+"millwright")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/mill\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	whole := "--- FAIL: TestX (0.00s)\n    x_test.go:12: boom\nFAIL\nFAIL\texample.com/mill/application\t0.012s\nok  \texample.com/mill/domain\t0.003s\nFAIL\n"
+	alone := "--- FAIL: TestX (0.00s)\n    x_test.go:12: boom\nFAIL\nFAIL\texample.com/mill/application\t0.010s\nFAIL\n"
+	const again = "go test ./application -count=1"
+	suite, _, tracker, _ := lampasSuite(t, map[string]application.Checked{
+		"go test ./...": {Output: whole},
+		again:           {Output: alone},
+	})
+	heads := apptest.NewFakeRigHeads()
+	heads.SetHead(rigDir, "11541bc0d")
+	suite.Heads = heads
+	suite.Rigs = map[string]string{"millwright": rigDir}
+	suite.Tests = map[string]string{"millwright": "go test ./..."}
+	suite.ChangedSpecs = nil
+	rules := apptest.NewFakeEpicRules()
+	rules.Require("millwright", domain.EpicRequirements{NightlySuite: true, SuiteEpic: "mw-suite"})
+	tracker.AddEpic("mw-suite", domain.Path{Rig: "millwright", Branch: "main"})
+	suite.Filer = &application.SuiteFiler{Tracker: tracker, Rules: rules, Mailbox: apptest.NewFakeMailbox(), Host: "laptop"}
+
+	report, err := suite.Run(context.Background(), "millwright")
+	if err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	if len(report.Result.Unnamed) != 0 {
+		t.Errorf("the go test failure was filed as unnamed: %v", report.Result.Unnamed)
+	}
+	if len(report.Result.Failing) != 1 {
+		t.Fatalf("expected one failing file, got %+v", report.Result.Failing)
+	}
+	got := report.Result.Failing[0]
+	if got.File != "application/x_test.go" || got.Alone != "failed" || got.Void || got.Flaky {
+		t.Errorf("expected application/x_test.go failed alone and not void, got %+v", got)
+	}
+}
+
+// TestFailingFilesInReadsGoTestFailuresAsPathsOfTheModule: two packages fail and
+// one failure names no file; each file comes out once, as a path of the module.
+func TestFailingFilesInReadsGoTestFailuresAsPathsOfTheModule(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/mill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := "--- FAIL: TestA (0.00s)\n    a_test.go:3: no\n    --- FAIL: TestA/sub (0.00s)\n    a_test.go:4: no again\nFAIL\nFAIL\texample.com/mill/domain\t0.1s\n" +
+		"--- FAIL: TestB (0.00s)\n    b_test.go:9: bad\nFAIL\nFAIL\texample.com/mill\t0.1s\n" +
+		"--- FAIL: TestC (0.00s)\nFAIL\nFAIL\texample.com/mill/infra\t0.1s\n"
+	var got []string
+	for _, file := range application.FailingFilesIn(dir, output) {
+		got = append(got, file.File+" "+file.Test)
+	}
+	if want := []string{"domain/a_test.go TestA", "b_test.go TestB"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := application.FailingFilesIn(t.TempDir(), output); len(got) != 0 {
+		t.Errorf("with no go.mod the go test failures name no file, got %+v", got)
 	}
 }
