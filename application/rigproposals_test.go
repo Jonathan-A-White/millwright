@@ -97,7 +97,7 @@ func TestRigMemoryBlockOfAFactsRigKeepsTheMwMemoryLines(t *testing.T) {
 	want := "For the rig memory (lampas):\n" +
 		"mw memory add lampas --kind gotcha --subject 'bd' --make-room --source mw-9 -- 'Point every bd call at the vault with -C.'\n" +
 		"mw memory add lampas --kind decision --subject 'tmux' --make-room --source mw-9 -- 'Tests use a private socket.'\n" +
-		"mw memory supersede lampas bd-dash-c --source mw-9 -- 'Use -C, as its own call.'\n" +
+		"mw memory supersede lampas bd-dash-c --make-room --source mw-9 -- 'Use -C, as its own call.'\n" +
 		"mw memory retire lampas old-note --reason 'The script it described is gone.'\n" +
 		"mw memory recheck lampas some-fact --why 'bd 1.4 may have changed it.'\n" +
 		"nothing"
@@ -634,7 +634,7 @@ func TestParseFactProposalsReadsNothingWithItsReasonAsNothing(t *testing.T) {
 // The add a Landed mail prints carries --make-room, so a paste on a rig whose
 // boot render is full makes the room, or writes the fact demoted with its
 // question when nothing can be taken, rather than leaving the render over its
-// budget (mw-gq6.1854). A supersede or a retire has no such flag.
+// budget (mw-gq6.1854). A supersede carries it too (mw-gq6.1855); a retire has no such flag.
 func TestTheMailsAddLineCarriesMakeRoomAndRoundTrips(t *testing.T) {
 	for _, p := range []application.FactProposal{
 		{Verb: application.ProposeGotcha, Subject: "bd", Sentence: "Point every bd call at the vault."},
@@ -650,13 +650,20 @@ func TestTheMailsAddLineCarriesMakeRoomAndRoundTrips(t *testing.T) {
 		}
 	}
 	for _, p := range []application.FactProposal{
-		{Verb: application.ProposeSupersede, Slug: "old-fact", Sentence: "A plain sentence."},
 		{Verb: application.ProposeRetire, Slug: "old-fact", Sentence: "Gone."},
 		{Verb: application.ProposeRecheck, Slug: "old-fact", Sentence: "Maybe."},
 	} {
 		if cmd := p.MemoryCommand("spell-forge", "mw-1"); strings.Contains(cmd, "--make-room") {
 			t.Errorf("a command that takes no --make-room was given one: %s", cmd)
 		}
+	}
+	sup := application.FactProposal{Verb: application.ProposeSupersede, Slug: "old-fact", NewSlug: "new-fact", Sentence: "A plain sentence."}
+	cmd := sup.MemoryCommand("spell-forge", "mw-1")
+	if !strings.HasPrefix(cmd, "mw memory supersede spell-forge old-fact ") || !strings.Contains(cmd, " --make-room ") {
+		t.Errorf("the mail's supersede line has no --make-room: %s", cmd)
+	}
+	if got := application.ParseFactProposals("For the rig memory:\n" + cmd + "\n"); len(got.Lines) != 1 || got.Lines[0].Malformed != "" || !reflect.DeepEqual(got.Lines[0].Proposal, sup) {
+		t.Errorf("%s: round trip gave %+v, want %+v", cmd, got.Lines, sup)
 	}
 	// A Builder who writes --make-room in a proposal is read too, the flag taking no value.
 	got := application.ParseFactProposals("For the rig memory:\n" +

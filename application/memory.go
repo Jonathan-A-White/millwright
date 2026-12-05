@@ -120,6 +120,11 @@ type MemoryAdd struct {
 // must be empty.
 type MemorySupersede struct {
 	Rig, Old, Slug, Source, Sentence, By string
+	// MakeRoom demotes old facts first (MakeRoom, below) when the new sentence
+	// is longer than the old one's and takes the boot render over its budget;
+	// when nothing can be taken it writes the new fact demoted, with its
+	// question (mw-gq6.1855).
+	MakeRoom bool
 }
 
 // MemoryList is the request mw memory list makes. An empty Status lists every
@@ -624,7 +629,7 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if err := checkSlug(slug); err != nil {
 		return err
 	}
-	_, files, facts, err := m.load(ctx, req.Rig)
+	about, files, facts, err := m.load(ctx, req.Rig)
 	if err != nil {
 		return err
 	}
@@ -653,6 +658,38 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if err := successor.validate(); err != nil {
 		return err
 	}
+	var roomPaths []string
+	demotedNew := false
+	if req.MakeRoom && m.Budget > 0 && !successor.Unbooted {
+		cost, free := m.supersedeCost(about, files, old, successor)
+		if cost > free {
+			err := m.makeRoom(ctx, req.Rig, cost, &successor, false)
+			var noRoom errNoRoom
+			switch {
+			case errors.As(err, &noRoom):
+				// Nothing can be taken: write the new fact demoted, found by its question.
+				paths, derr := m.demoteNew(ctx, req.Rig, &successor)
+				if derr != nil {
+					return fmt.Errorf("%w; the new fact could not be written demoted either: %v", err, derr)
+				}
+				roomPaths = paths
+				demotedNew = true
+			case err != nil:
+				return err
+			default:
+				// make-room may have demoted the old fact itself: read it again.
+				_, files, facts, err = m.load(ctx, req.Rig)
+				if err != nil {
+					return err
+				}
+				if old, err = existing(req.Rig, req.Old, files, facts); err != nil {
+					return err
+				}
+				successor.Unbooted = old.Unbooted
+				old.Status, old.SupersededBy = FactSuperseded, slug
+			}
+		}
+	}
 	written, err := m.put(ctx, req.Rig, successor)
 	if err != nil {
 		return err
@@ -661,7 +698,7 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if err != nil {
 		return err
 	}
-	paths := []string{written, retired}
+	paths := append(roomPaths, written, retired)
 	evalPath, err := m.carryEvalQuestions(ctx, req.Rig, old, successor, facts)
 	if err != nil {
 		return err
@@ -675,16 +712,37 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if err := m.sayRender(ctx, req.Rig); err != nil {
 		return err
 	}
-	fmt.Fprintf(m.Out, "superseded %s with %s\n", old.Slug, slug)
+	said := fmt.Sprintf("superseded %s with %s", old.Slug, slug)
+	if demotedNew {
+		said += " demoted: no room in the boot render"
+	}
+	fmt.Fprintln(m.Out, said)
 	return nil
+}
+
+// supersedeCost is how many bytes a supersede adds to the rig's boot render (the
+// old fact leaves it, the successor joins it), and how many the render has free
+// under the budget now.
+func (m Memory) supersedeCost(about string, files map[string]string, old, successor RigFact) (cost, free int) {
+	all, _ := LoadRigFacts(files)
+	after := make([]RigFact, 0, len(all)+1)
+	for _, fact := range all {
+		if fact.Slug == old.Slug {
+			fact = old
+		}
+		after = append(after, fact)
+	}
+	after = append(after, successor)
+	before := len(RenderRigMemory(about, all))
+	return len(RenderRigMemory(about, after)) - before, m.Budget - before
 }
 
 // supersedeBy retires a fact as superseded by a fact that already exists, as
 // `mw memory retire` with the reason 'superseded by <slug>' does, and writes no
 // new fact. The fact it names must be current and another fact.
 func (m Memory) supersedeBy(ctx context.Context, req MemorySupersede) error {
-	if req.Slug != "" || req.Source != "" || req.Sentence != "" {
-		return fmt.Errorf("--by supersedes with a fact that already exists: give no sentence, --slug or --source with it")
+	if req.Slug != "" || req.Source != "" || req.Sentence != "" || req.MakeRoom {
+		return fmt.Errorf("--by supersedes with a fact that already exists: give no sentence, --slug, --source or --make-room with it")
 	}
 	if req.By == req.Old {
 		return fmt.Errorf("the fact %q cannot be superseded by itself", req.Old)

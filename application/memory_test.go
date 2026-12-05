@@ -2159,3 +2159,52 @@ func TestSupersedeOverBudgetWhenMakeRoomCanTakeNothingSaysSo(t *testing.T) {
 		t.Errorf("the supersede points at a make-room that frees nothing:\n%s", out)
 	}
 }
+
+// A supersede whose new sentence is longer than the old one's grows the boot
+// render. With MakeRoom, on a rig where nothing can be taken, it writes the new
+// fact demoted with its question and leaves the render as it was (mw-gq6.1855).
+func TestSupersedeWithMakeRoomOverBudgetWritesTheNewFactDemoted(t *testing.T) {
+	files, m, out := aFreshRig()
+	before := renderSize(files)
+	err := m.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "alpha", Slug: "alpha-socket", Source: "mw-1", MakeRoom: true,
+		Sentence: "The alpha service restarts only after its socket file is removed by hand, and then its pid file too, which the unit never cleans.",
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !demoted(files, "alpha-socket") {
+		t.Fatalf("the new fact is missing or not demoted:\n%s\n%s", files.files["alpha-socket.md"], out)
+	}
+	if !strings.Contains(files.files["alpha.md"], "superseded") {
+		t.Errorf("the old fact is not superseded:\n%s", files.files["alpha.md"])
+	}
+	if !strings.Contains(out.String(), "superseded alpha with alpha-socket demoted: no room in the boot render") {
+		t.Errorf("the supersede does not say it was demoted:\n%s", out)
+	}
+	if !strings.Contains(files.eval, "alpha-socket") {
+		t.Errorf("eval.md holds no question for the fact:\n%s", files.eval)
+	}
+	if got := renderSize(files); got > before {
+		t.Errorf("the render grew from %d to %d", before, got)
+	}
+	if demoted(files, "bravo") {
+		t.Errorf("a fresh fact was demoted")
+	}
+}
+
+// Without MakeRoom the supersede still writes the fact in the boot render and
+// warns, as before.
+func TestSupersedeWithoutMakeRoomOverBudgetStillWarns(t *testing.T) {
+	files, m, out := aFreshRig()
+	err := m.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "alpha", Slug: "alpha-socket", Source: "mw-1",
+		Sentence: "The alpha service restarts only after its socket file is removed by hand, and then its pid file too, which the unit never cleans.",
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if demoted(files, "alpha-socket") || !strings.Contains(out.String(), "WARN: the render is over the budget") {
+		t.Errorf("a plain supersede changed its way:\n%s", out)
+	}
+}

@@ -148,8 +148,9 @@ func newMemoryAddCmd() *cobra.Command {
 
 func newMemorySupersedeCmd() *cobra.Command {
 	var source, slug, by string
+	var makeRoom bool
 	cmd := &cobra.Command{
-		Use:   "supersede <rig> <slug> (--source <src> [--slug <new>] \"<sentence>\" | --by <existing-slug>)",
+		Use:   "supersede <rig> <slug> (--source <src> [--slug <new>] [--make-room] \"<sentence>\" | --by <existing-slug>)",
 		Short: "Replace a fact with a new current one, linking the two",
 		Long: "supersede writes a new current fact (with supersedes: <old>, the old one's subject and kind)\n" +
 			"and marks the old one superseded, with superseded-by: <new>. It refuses a slug that is\n" +
@@ -158,12 +159,15 @@ func newMemorySupersedeCmd() *cobra.Command {
 			"ranks after every current fact): one that finds the new one expects it too, and when it no\n" +
 			"longer finds the old one the new one replaces it; one that does not find the new one is\n" +
 			"named in a 'WARN: eval question at line N' line, since it fails until an expect is added.\n" +
-			"It prints the render size against the budget, and WARNs when it is over. A slug made\n" +
+			"It prints the render size against the budget, and WARNs when it is over (a longer new sentence can grow\n" +
+			"it). --make-room first makes room for that growth as add --make-room does (the line a Landed mail prints\n" +
+			"carries it); when nothing can be taken it writes the new fact demoted (boot: no) with the eval question\n" +
+			"make-room would give it and says 'superseded <old> with <new> demoted: no room in the boot render'. A slug made\n" +
 			"from the sentence that is taken is refused, saying to pass --slug <new>.\n" +
 			"With --by <existing-slug> and no sentence, supersede adds no fact: it retires <slug> with the\n" +
 			"reason 'superseded by <existing-slug>' (as retire does, carrying eval.md questions to it) and\n" +
 			"refuses a --by slug that is unknown, not current or the same fact. --by cannot be combined\n" +
-			"with a sentence, --slug or --source. A sentence that begins with - follows a bare --.",
+			"with a sentence, --slug, --source or --make-room. A sentence that begins with - follows a bare --.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if by != "" {
 				return cobra.ExactArgs(2)(cmd, args)
@@ -178,7 +182,7 @@ func newMemorySupersedeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := application.MemorySupersede{Rig: args[0], Old: args[1], Slug: slug, Source: source, By: by}
+			req := application.MemorySupersede{Rig: args[0], Old: args[1], Slug: slug, Source: source, By: by, MakeRoom: makeRoom}
 			if len(args) > 2 {
 				req.Sentence = args[2]
 			}
@@ -187,6 +191,7 @@ func newMemorySupersedeCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&source, "source", "", "a bead, rig@sha or mayor:<date>")
 	cmd.Flags().StringVar(&slug, "slug", "", "the new fact's file name; default its sentence's first five words")
+	cmd.Flags().BoolVar(&makeRoom, "make-room", false, "first demote old facts to make room in the boot render for a longer new sentence, or write the new fact demoted when none can be taken (see add)")
 	cmd.Flags().StringVar(&by, "by", "", "an existing current fact that replaces this one: retire it with the reason 'superseded by <slug>', adding no fact")
 	return cmd
 }

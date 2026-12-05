@@ -3825,7 +3825,7 @@ Builder:
 
 ```sh
 mw memory add <rig> --kind gotcha|decision --subject <s> --source <bead|rig@sha|mayor:<date>> [--slug <slug>] [--make-room] [--boot no --question "<terms>"] "<sentence>"
-mw memory supersede <rig> <slug> --source <...> [--slug <new>] "<sentence>"
+mw memory supersede <rig> <slug> --source <...> [--slug <new>] [--make-room] "<sentence>"
 mw memory retire <rig> <slug> --reason "<why>"
 mw memory recheck <rig> <slug> [--why "<text>"]
 mw memory list <rig> [--current | --status current|recheck|superseded|retired] [--oldest]
@@ -3872,7 +3872,11 @@ line's own render cost first, then adds; an `add` without it that takes the rend
 budget still writes the fact, then prints the overage and `mw memory make-room <rig> --bytes 0`
 (mw-gq6.738), or, when make-room could take nothing, says `make-room frees nothing` and prints
 `mw memory demote <rig> <slug> --question '<terms>'` for the fact just added (mw-gq6.1854). The
-add line a Landed mail prints carries `--make-room` for that reason.
+add line a Landed mail prints carries `--make-room` for that reason. `supersede --make-room` does
+the same for a new sentence longer than the old one's (the growth is its cost): it makes the room, or,
+when nothing can be taken, writes the new fact demoted with its question and says `superseded <old>
+with <new> demoted: no room in the boot render`; the supersede line a Landed mail prints carries it
+too (mw-gq6.1855).
 
 `demote --auto-question` makes the question itself, as `make-room` does: the fact's slug's
 words, else the first eight words of its sentence, else its subject with them, the first that
