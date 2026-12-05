@@ -91,6 +91,16 @@ type File struct {
 	// Pause waits between the tries of a wait the tracker could not write for a
 	// passing fault; nil waits for real.
 	Pause func(context.Context, time.Duration) error
+
+	// Graph is read for the stories a feature waits on, which are no fix-lane
+	// stories, when the fix queue is checked on an approved release. A nil Graph
+	// counts none.
+	Graph BeadGraph
+
+	// FixLimit is the [dampers] ready_fixes_per_rig limit an approved release may
+	// not take its rig's ready fix-lane stories past (mw-gq6.1873). Zero reads
+	// DefaultDamperReadyFixesPerRig.
+	FixLimit int
 }
 
 // FiledPlan is what came of filing a plan: the ids the tracker gave the epic
@@ -436,6 +446,16 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 			filed.Kept = append(filed.Kept, story.ID)
 			continue
 		}
+		// A fix that would take its rig's ready fixes past the fix-queue limit stays
+		// held, as mw release refuses it (Release.fixQueueOver): each story is
+		// counted after the ones released before it (mw-gq6.1873).
+		if line, err := f.overTheFixQueue(ctx, story.ID); err != nil {
+			return filed, err
+		} else if line != "" {
+			f.print(fmt.Sprintf("%s, skipped (mw release %s --over-damper \"<why>\" to release it anyway)\n", line, story.ID))
+			filed.Kept = append(filed.Kept, story.ID)
+			continue
+		}
 		if err := f.Tracker.ReleaseStory(ctx, story.ID); err != nil {
 			return filed, fmt.Errorf("releasing story %s of %s: %w", story.ID, epicID, err)
 		}
@@ -444,6 +464,21 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 	f.print(filed.releases())
 	f.print(sizeWarnings(filed.Stories, false, true))
 	return filed, nil
+}
+
+// overTheFixQueue is the line saying a filed story is a fix that would take its
+// rig's ready fix-lane stories past the fix-queue limit, or "" when it has room
+// or is no fix. It reads the story as the tracker holds it.
+func (f File) overTheFixQueue(ctx context.Context, id string) (string, error) {
+	detail, err := f.Tracker.ShowStory(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("reading the story %s to count the fix queue: %w", id, err)
+	}
+	lines, _ := (Release{Tracker: f.Tracker, Graph: f.Graph, FixLimit: f.FixLimit, Out: f.Err}).fixQueueOver(ctx, []StoryDetail{detail})
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return lines[0], nil
 }
 
 // Check reads a plan as Run does and files none of it: it says every reason

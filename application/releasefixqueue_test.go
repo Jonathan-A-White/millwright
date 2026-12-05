@@ -112,3 +112,54 @@ func TestReleaseUnderFixQueueLimit(t *testing.T) {
 		}
 	}
 }
+
+// aFixPlan is a plan of the rig lampas with one fix-lane story, a [friction].
+func aFixPlan() domain.Plan {
+	plan := twoStoryPlan()
+	plan.Epic.Defaults.Rig = "lampas"
+	plan.Epic.Defaults.Host = "laptop"
+	plan.Epic.Priority = nil
+	plan.Stories = plan.Stories[:1]
+	plan.Stories[0].Title = "[friction] a fix"
+	return plan
+}
+
+func TestFileReleaseStaysHeldPastFixQueueLimit(t *testing.T) {
+	ctx := context.Background()
+	tracker := fixQueueRig(t, 2)
+	tracker.AddFormula("tdd-feature")
+	out := &strings.Builder{}
+	approve := func(context.Context, application.FiledPlan) (bool, error) { return true, nil }
+
+	filed, err := application.File{Tracker: tracker, Graph: tracker, FixLimit: 2, Out: out, Approve: approve}.
+		Run(ctx, aFixPlan())
+	if err != nil {
+		t.Fatalf("filing the plan: %v", err)
+	}
+	id := filed.Stories[0].ID
+	if !heldNow(t, tracker, id) {
+		t.Errorf("expected the fix to stay held with 2 ready fixes and the limit 2")
+	}
+	if filed.Released {
+		t.Error("expected nothing released")
+	}
+	if !strings.Contains(out.String(), "fix queue · lampas: 2 of limit 2") || !strings.Contains(out.String(), "--over-damper") {
+		t.Errorf("expected a line naming the fix queue and the way out, got:\n%s", out.String())
+	}
+}
+
+func TestFileReleasesAFixUnderTheFixQueueLimit(t *testing.T) {
+	ctx := context.Background()
+	tracker := fixQueueRig(t, 1)
+	tracker.AddFormula("tdd-feature")
+	approve := func(context.Context, application.FiledPlan) (bool, error) { return true, nil }
+
+	filed, err := application.File{Tracker: tracker, Graph: tracker, FixLimit: 2, Out: &strings.Builder{}, Approve: approve}.
+		Run(ctx, aFixPlan())
+	if err != nil {
+		t.Fatalf("filing the plan: %v", err)
+	}
+	if heldNow(t, tracker, filed.Stories[0].ID) || !filed.Released {
+		t.Error("expected the fix released with room in the queue")
+	}
+}

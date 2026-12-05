@@ -114,7 +114,11 @@ func newFileCmd() *cobra.Command {
 			}
 			host, _ := config.Host() // only names the vault checkout the book is read from
 			cloudBook, cloudPlan := cloudStatus(dir, host)
+			// Limits that cannot be read leave the fix queue its default limit.
+			dampers, _ := config.Dampers()
 			filing := application.File{
+				Graph:     gateway,
+				FixLimit:  dampers.ReadyFixesPerRig,
 				Retired:   retired,
 				CloudBook: cloudBook,
 				CloudPlan: cloudPlan,
