@@ -248,7 +248,7 @@ func TestARerunThatRanMoreThanTheFileIsVoidAndNotCalledAlone(t *testing.T) {
 // and filed as no bug that 'failed twice' (mw-gq6.924).
 func TestARigWithNoUnitRunnerStepHasItsFailingFileMarkedVoidAndRunsNoChainAgain(t *testing.T) {
 	const makeLine = "make test && scripts/check-codemap.sh"
-	whole := "--- FAIL: TestX (0.00s)\nFAIL\tgithub.com/x/y/application\n FAIL  application/x_test.go > TestX\nError: boom\n"
+	whole := "--- FAIL: TestX (0.00s)\nFAIL\tgithub.com/x/y/application\n FAIL  src/x.test.ts > TestX\nError: boom\n"
 	suite, _, tracker, mailbox := lampasSuite(t, map[string]application.Checked{
 		makeLine: {Output: whole},
 	})
