@@ -894,7 +894,8 @@ func withFact(facts map[string]RigFact, fact RigFact) map[string]RigFact {
 // WARNs when it is over: it is what every Builder pays on every story. When
 // make-room can take nothing, the WARN names the demote of added, the fact the
 // command just wrote, with the question a --make-room would have given it
-// (mw-gq6.1860).
+// (mw-gq6.1860). An empty added (migrate wrote many facts) names the demote with
+// a <slug> placeholder (mw-gq6.1863).
 func (m Memory) sayRender(ctx context.Context, rig string, added RigFact) error {
 	about, files, facts, err := m.load(ctx, rig)
 	if err != nil {
@@ -907,6 +908,12 @@ func (m Memory) sayRender(ctx context.Context, rig string, added RigFact) error 
 		return nil
 	}
 	if _, _, _, after := m.planRoom(ctx, rig, about, all, facts, nil, 0); after > m.Budget {
+		if added.Slug == "" {
+			// A command that wrote no one new fact (migrate) names no fact to demote.
+			fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Retire a fact by hand (seats/mayor/pruning.md), or demote one with `mw memory demote %s <slug> --auto-question`\n",
+				size-m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, rig)
+			return nil
+		}
 		demote := fmt.Sprintf("mw memory demote %s %s --auto-question", rig, added.Slug)
 		if question := roomQuestion(added, orderedFacts(facts), roomGotcha); question != "" {
 			demote = fmt.Sprintf("mw memory demote %s %s --question %s", rig, added.Slug, shellQuoted(question))
