@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 )
 
@@ -128,4 +129,86 @@ func TestRunWithNoLinkLineRunsTheTestsAlone(t *testing.T) {
 	if err != nil || !checked.Passed {
 		t.Errorf("Run = %+v, %v; want a passed run", checked, err)
 	}
+}
+
+// The rig's related-tests line and its changed-specs line are run in a landing
+// as the named tests and the whole suite are, so each runs the rig's link line
+// first: a real-data test of the rig would otherwise skip itself there for want
+// of the data (mw-8sc7igh).
+func TestRunRelatedRunsTheRigsLinkLineBeforeItsTests(t *testing.T) {
+	t.Run("related tests", func(t *testing.T) {
+		dir := specsRepo(t, "src/x.ts")
+		log := filepath.Join(t.TempDir(), "order.txt")
+		checks := rig.NewChecks(
+			rig.WithRelatedCommands(map[string]string{"lampas": "echo tests {files} >> " + log}),
+			rig.WithNamedLinks(map[string]string{"lampas": "echo link >> " + log}),
+		)
+
+		run, err := checks.RunRelated(context.Background(), "lampas", dir, application.RelatedSpan{Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !run.Ran || !run.Passed {
+			t.Errorf("expected a passed run of the line, got %+v", run)
+		}
+		order, _ := os.ReadFile(log)
+		if want := "link\ntests src/x.ts\n"; string(order) != want {
+			t.Errorf("the lines ran in the order %q, want %q", order, want)
+		}
+		if want := "echo tests src/x.ts >> " + log; run.Command != want {
+			t.Errorf("the run names its command %q, want the rig's tests line %q", run.Command, want)
+		}
+	})
+
+	t.Run("changed specs", func(t *testing.T) {
+		dir := specsRepo(t, "tests/e2e/talk-fit.spec.ts")
+		log := filepath.Join(t.TempDir(), "order.txt")
+		checks := rig.NewChecks(
+			rig.WithSpecCommands(map[string]string{"lampas": "echo tests {specs} >> " + log}),
+			rig.WithNamedLinks(map[string]string{"lampas": "echo link >> " + log}),
+		)
+
+		run, err := checks.RunSpecs(context.Background(), "lampas", dir, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !run.Passed {
+			t.Errorf("expected a passed run, got %+v", run)
+		}
+		order, _ := os.ReadFile(log)
+		if want := "link\ntests tests/e2e/talk-fit.spec.ts\n"; string(order) != want {
+			t.Errorf("the lines ran in the order %q, want %q", order, want)
+		}
+		if want := "echo tests tests/e2e/talk-fit.spec.ts >> " + log; run.Command != want {
+			t.Errorf("the run names its command %q, want the rig's specs line %q", run.Command, want)
+		}
+	})
+
+	t.Run("a failed link leaves the tests unrun", func(t *testing.T) {
+		dir := specsRepo(t, "src/x.ts", "tests/e2e/talk-fit.spec.ts")
+		log := filepath.Join(t.TempDir(), "order.txt")
+		checks := rig.NewChecks(
+			rig.WithRelatedCommands(map[string]string{"lampas": "echo tests >> " + log + " # {files}"}),
+			rig.WithSpecCommands(map[string]string{"lampas": "echo tests >> " + log + " # {specs}"}),
+			rig.WithNamedLinks(map[string]string{"lampas": "echo no data/raw to link; exit 3"}),
+		)
+
+		related, err := checks.RunRelated(context.Background(), "lampas", dir, application.RelatedSpan{Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if related.Passed || !strings.Contains(related.Output, "no data/raw to link") {
+			t.Errorf("expected a failed related run, saying the link's words, got %+v", related)
+		}
+		specs, err := checks.RunSpecs(context.Background(), "lampas", dir, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if specs.Passed || !strings.Contains(specs.Output, "no data/raw to link") {
+			t.Errorf("expected a failed specs run, saying the link's words, got %+v", specs)
+		}
+		if _, err := os.Stat(log); err == nil {
+			t.Errorf("the tests ran after the link line failed")
+		}
+	})
 }

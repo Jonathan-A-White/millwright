@@ -62,12 +62,15 @@ func (c *Checks) RunSpecs(ctx context.Context, rig, dir, base string) (applicati
 		return application.SpecsChecked{LeftOut: leftOut}, nil
 	}
 	command := strings.ReplaceAll(template, SpecsPlaceholder, shellWords(specs))
+	// The rig's link line is run first, as RunNamed runs it (mw-8sc7igh); the run
+	// names the changed-specs line, not the two together.
+	toRun := c.withLink(rig, command)
 
 	release, err := c.runs.Take(ctx, application.TestRunHolder(ctx, "changed specs of "+rig))
 	if err != nil {
 		return application.SpecsChecked{}, fmt.Errorf("running `%s`: %w", command, err)
 	}
-	output, err := runLine(ctx, c.shell, command, dir, c.nice, c.commandEnv(rig))
+	output, err := runLine(ctx, c.shell, toRun, dir, c.nice, c.commandEnv(rig))
 	release()
 	run := application.SpecsChecked{Checked: application.Checked{Command: command, Output: output, Passed: err == nil, Read: c.readOf(v, "changed_specs", template, c.specs[rig])}, Specs: specs, LeftOut: leftOut}
 	if err == nil {
@@ -137,10 +140,14 @@ func (c *Checks) RunRelated(ctx context.Context, rig, dir string, span applicati
 		return application.RelatedRun{NoFiles: true}, nil
 	}
 	files = c.withAlwaysRun(rig, dir, files)
-	checked, err := c.RunLine(ctx, rig, dir, strings.ReplaceAll(template, FilesPlaceholder, shellWords(files)))
+	// The rig's link line is run first, as RunNamed runs it (mw-8sc7igh); the run
+	// names the related-tests line, not the two together.
+	command := strings.ReplaceAll(template, FilesPlaceholder, shellWords(files))
+	checked, err := c.RunLine(ctx, rig, dir, c.withLink(rig, command))
 	if err != nil {
 		return application.RelatedRun{}, err
 	}
+	checked.Command = command
 	checked.Read = c.readOf(v, "related_tests", template, c.related[rig])
 	return application.RelatedRun{Checked: checked, Files: files, Ran: true}, nil
 }
