@@ -120,6 +120,9 @@ func (r Release) Run(ctx context.Context, epicID string) (FiledPlan, error) {
 	if err := r.checkTerms(ctx, heldDetails); err != nil {
 		return found, err
 	}
+	if err := r.checkLaptopOnly(ctx, heldDetails); err != nil {
+		return found, err
+	}
 	if err := r.checkRunnable(ctx, heldDetails); err != nil {
 		return found, err
 	}
@@ -196,6 +199,9 @@ func (r Release) story(ctx context.Context, id string) (FiledPlan, error) {
 	warnHomeSecret(r.Out, detail)
 	warnPinNoWhy(ctx, r.Out, r.Rules, r.RepathNoRoom, detail)
 	if err := r.checkTerms(ctx, []StoryDetail{detail}); err != nil {
+		return found, err
+	}
+	if err := r.checkLaptopOnly(ctx, []StoryDetail{detail}); err != nil {
 		return found, err
 	}
 	if err := r.checkRunnable(ctx, []StoryDetail{detail}); err != nil {
@@ -734,6 +740,12 @@ func (r ReleasePaced) choose(ctx context.Context, held []string, details map[str
 			}
 			if line != "" {
 				r.print(fmt.Sprintf("%s, skipped (put a line beginning %s in a comment on %s, then release it)\n", line, TermsLinePrefix, id))
+				continue
+			}
+			// A story naming a laptop-only term of its rig that is on host=auto (or pinned
+			// with no host_why) stays held: a cloud host would take it (mw-gq6.1880).
+			if err := laptopOnlyRefusal(ctx, r.Rules, id, story.Merged(), story.Acceptance, story.Description); err != nil {
+				r.print(fmt.Sprintf("%v, skipped\n", err))
 				continue
 			}
 			if line := notRunnableRefusal(ctx, r.Rules, id, story.Merged().Rig, story.Acceptance); line != "" {

@@ -742,3 +742,106 @@ func TestReleasePacedWithMaxAtOnceUnsetKeepsThreeAtOnce(t *testing.T) {
 		t.Errorf("expected none released and 'at most 3 at once', got %v, %v:\n%s", released, err, out.String())
 	}
 }
+
+// A story already host=auto (or pinned with no host_why, which dispatch moves to
+// auto) whose acceptance names one of its rig's laptop_only_terms is not released:
+// a cloud host would take it and cannot meet it (mw-gq6.1880, after mw-gq6.1877).
+func TestReleaseHoldsALaptopOnlyStoryOnHostAuto(t *testing.T) {
+	ctx := context.Background()
+	const acceptance = "1. npm run lxx:rechoose -- --book gen prints the table"
+	rulesFor := func(rig string) *apptest.FakeEpicRules {
+		rules := apptest.NewFakeEpicRules()
+		rules.Require(rig, domain.EpicRequirements{LaptopOnlyTerms: []string{"lxx:rechoose", "data/raw"}})
+		return rules
+	}
+
+	t.Run("a story on host=auto is refused, and left held", func(t *testing.T) {
+		tracker := aHeldStoryWithAcceptance(t, acceptance)
+		_, err := application.Release{Tracker: tracker, Rules: rulesFor("millwright")}.Run(ctx, "mw-gq6.2")
+		if err == nil {
+			t.Fatal("a story naming lxx:rechoose on host=auto was released")
+		}
+		for _, want := range []string{"mw-gq6.2", "lxx:rechoose", "host=laptop host_why=", "nothing"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal lacks %q: %v", want, err)
+			}
+		}
+		if got := statusOf(t, tracker, "mw-gq6.2"); got != application.StatusHeld {
+			t.Errorf("expected the story left held, got %s", got)
+		}
+	})
+
+	t.Run("the term in the description counts too", func(t *testing.T) {
+		tracker := aHeldStoryWithAcceptance(t, runnableAC)
+		if err := tracker.SetDescription("mw-gq6.2", "Reads data/raw on the Laptop."); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (application.Release{Tracker: tracker, Rules: rulesFor("millwright")}).Run(ctx, "mw-gq6.2"); err == nil {
+			t.Fatal("a story naming data/raw in its description was released host=auto")
+		}
+	})
+
+	t.Run("an epic's release refuses the whole release and writes nothing", func(t *testing.T) {
+		tracker := aHeldStoryWithAcceptance(t, acceptance)
+		if _, err := (application.Release{Tracker: tracker, Rules: rulesFor("millwright")}).Run(ctx, "mw-gq6"); err == nil {
+			t.Fatal("an epic holding a laptop-only story on host=auto was released")
+		}
+		if got := statusOf(t, tracker, "mw-gq6.2"); got != application.StatusHeld {
+			t.Errorf("expected the story left held, got %s", got)
+		}
+	})
+
+	t.Run("a story pinned to the laptop with its why is released", func(t *testing.T) {
+		tracker := aHeldStoryWithAcceptance(t, acceptance)
+		if _, err := (application.PathSet{Tracker: tracker, Rules: rulesFor("millwright")}).Run(ctx, "mw-gq6.2", "",
+			[]string{"host=laptop", "host_why=data/raw"}); err != nil {
+			t.Fatalf("pinning it: %v", err)
+		}
+		if _, err := (application.Release{Tracker: tracker, Rules: rulesFor("millwright")}).Run(ctx, "mw-gq6.2"); err != nil {
+			t.Fatalf("a pinned story with its why was refused: %v", err)
+		}
+	})
+
+	t.Run("a rig with no such terms, or no rules, releases as before", func(t *testing.T) {
+		for name, rules := range map[string]application.EpicRules{
+			"other rig":  rulesFor("lampas"),
+			"nil rules":  nil,
+			"empty file": apptest.NewFakeEpicRules(),
+		} {
+			tracker := aHeldStoryWithAcceptance(t, acceptance)
+			if _, err := (application.Release{Tracker: tracker, Rules: rules}).Run(ctx, "mw-gq6.2"); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+
+	t.Run("a paced release skips it and takes the next", func(t *testing.T) {
+		held := application.StatusHeld
+		tracker, ids := pacedList(t, 30, held, held)
+		if err := tracker.SetAcceptance("p-1", acceptance); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		released, err := application.ReleasePaced{
+			Tracker:  tracker,
+			Readings: application.UsageReadings{Notes: tracker},
+			Now:      func() time.Time { return pacedNow },
+			Rules:    rulesFor("septuagint"),
+			Out:      &out,
+		}.Run(ctx, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(released, ",") != "p-2" {
+			t.Errorf("expected only p-2 released, got %v", released)
+		}
+		if got := statusOf(t, tracker, "p-1"); got != application.StatusHeld {
+			t.Errorf("expected p-1 left held, got %s", got)
+		}
+		for _, said := range []string{"p-1", "lxx:rechoose", "host=laptop host_why=", "skipped"} {
+			if !strings.Contains(out.String(), said) {
+				t.Errorf("expected the output to say %q, got:\n%s", said, out.String())
+			}
+		}
+	})
+}
