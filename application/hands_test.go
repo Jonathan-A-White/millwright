@@ -467,3 +467,74 @@ func TestHandsAddSaysTheHeldWarningAfterTheOthers(t *testing.T) {
 		t.Fatalf("expected the route warning then the held one, got %q", errs.String())
 	}
 }
+
+// onceTimedOutHandsTracker is a tracker whose AddBlocker fails its first tries
+// with a passing fault, as bd's does when the cycle check's read times out
+// (mw-gq6.1861), and then works.
+type onceTimedOutHandsTracker struct {
+	*apptest.FakeTracker
+	failures int
+	tries    int
+}
+
+func (s *onceTimedOutHandsTracker) AddBlocker(ctx context.Context, blocked, blocker string) error {
+	s.tries++
+	if s.tries <= s.failures {
+		return errors.New("invalid dependency: failed to check for dependency cycle: read tcp 10.0.0.2:3307: i/o timeout")
+	}
+	return s.FakeTracker.AddBlocker(ctx, blocked, blocker)
+}
+
+func handsAfterRig() *apptest.FakeTracker {
+	tracker := handsTracker()
+	tracker.AddStory("mw-f758y", domain.Story{ID: "mw-f758y.7", Title: "Build the thing first"})
+	return tracker
+}
+
+func TestHandsAddAfterRetriesPassingFault(t *testing.T) {
+	base := handsAfterRig()
+	tracker := &onceTimedOutHandsTracker{FakeTracker: base, failures: 1}
+	var pauses int
+
+	_, err := application.HandsAdd{Tracker: tracker, Notes: tracker, Now: func() time.Time { return handsNow },
+		Pause: func(context.Context, time.Duration) error { pauses++; return nil }}.
+		Run(context.Background(), application.HandsAddRequest{Bead: "mw-f758y.8", Step: lingerStep(), After: []string{"mw-f758y.7"}})
+	if err != nil {
+		t.Fatalf("expected the dependency written after a retry, got %v", err)
+	}
+	if pauses != 1 {
+		t.Errorf("expected one pause before the retry, got %d", pauses)
+	}
+	if tracker.tries != 2 {
+		t.Errorf("expected 2 tries of the dependency, got %d", tracker.tries)
+	}
+	detail, _ := base.ShowStory(context.Background(), "mw-f758y.8")
+	found := false
+	for _, need := range detail.Needs {
+		found = found || need == "mw-f758y.7"
+	}
+	if !found {
+		t.Errorf("expected the bead waiting on mw-f758y.7, got needs %v", detail.Needs)
+	}
+	if steps := handsSteps(t, base, "mw-f758y.8"); len(steps) != 1 {
+		t.Errorf("expected the step kept, got %+v", steps)
+	}
+}
+
+func TestHandsAddAfterStillRefusesAPassingFaultThatNeverClears(t *testing.T) {
+	base := handsAfterRig()
+	tracker := &onceTimedOutHandsTracker{FakeTracker: base, failures: 1 << 30}
+
+	_, err := application.HandsAdd{Tracker: tracker, Notes: tracker, Now: func() time.Time { return handsNow },
+		Pause: func(context.Context, time.Duration) error { return nil }}.
+		Run(context.Background(), application.HandsAddRequest{Bead: "mw-f758y.8", Step: lingerStep(), After: []string{"mw-f758y.7"}})
+	if err == nil || !strings.Contains(err.Error(), "making mw-f758y.7 block mw-f758y.8") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("expected the wait refused naming the timeout, got %v", err)
+	}
+	if tracker.tries != application.WaitTries {
+		t.Errorf("expected %d tries, got %d", application.WaitTries, tracker.tries)
+	}
+	if steps := handsSteps(t, base, "mw-f758y.8"); len(steps) != 0 {
+		t.Errorf("expected no step kept, got %+v", steps)
+	}
+}
