@@ -868,3 +868,34 @@ func TestARigsFileNamesTheTermsOfAStoryOnlyTheLaptopCanRun(t *testing.T) {
 		}
 	}
 }
+
+func TestARigsFileNamesTheLinkLineRunBeforeItsNamedTests(t *testing.T) {
+	dir := aVault(t)
+	v := vault.New(dir)
+	writeRigFile(t, dir, "lampas", "named_tests_link = \"npm run lxx:link\"\n")
+	writeRigFile(t, dir, "another", "guest = \"Luke\"\n")
+	got, err := v.EpicRequirements(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("reading the rig's file: %v", err)
+	}
+	if got.NamedTestsLink != "npm run lxx:link" {
+		t.Errorf("named tests link = %q, want %q", got.NamedTestsLink, "npm run lxx:link")
+	}
+	if got.Any() {
+		t.Errorf("named_tests_link is no requirement of an epic, but Any() = true")
+	}
+	landing, unknown, err := v.LandingRequirements(context.Background(), "lampas")
+	if err != nil || len(unknown) != 0 || landing.NamedTestsLink != got.NamedTestsLink {
+		t.Errorf("a landing read %+v, unknown %v, %v", landing, unknown, err)
+	}
+	if links, want := v.NamedTestsLinks(context.Background()), map[string]string{"lampas": "npm run lxx:link"}; !reflect.DeepEqual(links, want) {
+		t.Errorf("the links of the rigs = %v, want %v", links, want)
+	}
+
+	for _, bad := range []string{"named_tests_link = [\"npm run lxx:link\"]\n", "named_tests_link = \"\"\n", "named_tests_link = npm\n"} {
+		writeRigFile(t, dir, "lampas", bad)
+		if _, err := v.EpicRequirements(context.Background(), "lampas"); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

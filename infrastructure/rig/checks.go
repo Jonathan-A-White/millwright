@@ -48,14 +48,16 @@ type Checks struct {
 	related map[string]string
 	always  map[string][]string
 	named   map[string]string
-	timing  map[string][]string
-	git     string
-	shell   string
-	nice    int
-	jobs    int
-	runs    *TestRuns
-	read    func() (GateLines, error)
-	now     func() time.Time
+	// namedLink is each rig's link line, run before its named tests (WithNamedLinks).
+	namedLink map[string]string
+	timing    map[string][]string
+	git       string
+	shell     string
+	nice      int
+	jobs      int
+	runs      *TestRuns
+	read      func() (GateLines, error)
+	now       func() time.Time
 }
 
 // Checks satisfies the port.

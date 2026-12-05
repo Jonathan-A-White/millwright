@@ -111,6 +111,12 @@ type EpicRequirements struct {
 	// cloud host lacks data/raw and the Morpheus cache (mw-gq6.1877). It is no
 	// requirement of an epic either, so Any does not count it.
 	LaptopOnlyTerms []string
+	// NamedTestsLink (named_tests_link) is the command line run in a landing
+	// before the rig's named tests, to make what a landing cut bare lacks (lampas:
+	// npm run lxx:link, which makes data/raw): without it a real-data test skips
+	// itself on main alone and the run can only be undecided (mw-ocvmnyc). It is
+	// no requirement of an epic either, so Any does not count it.
+	NamedTestsLink string
 	// NightlySuite says the rig's whole test suite is run on its main each night
 	// (mw suite), and SuiteEpic is the epic the beads that run files are filed
 	// under. Neither is a requirement of an epic, so Any does not count them.
