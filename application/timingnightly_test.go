@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -555,5 +557,51 @@ func TestATimingRunThatFailsFarOverAndTheHostNeverCalmsIsSkippedAndFilesNothing(
 	}
 	if got := f.records.Paths(); len(got) != 0 {
 		t.Errorf("a load-skipped run kept %v", got)
+	}
+}
+
+// TestNightlyTimingNamesAGoTestFailure: a rig whose timing tests are go test files
+// got no failing file from FailingFiles, which read no go test output, so its
+// failed run was kept as Unnamed and nothing was filed (mw-gq6.1875). The file go
+// names in the failure's own line and the package of the `FAIL <import path>`
+// line, less the module of the cut tree's go.mod, are the file that failed.
+func TestNightlyTimingNamesAGoTestFailure(t *testing.T) {
+	f := newTimingNight(t)
+	rigDir := t.TempDir()
+	dir := application.WorktreeDir(rigDir, application.TimingTreePrefix+"lampas")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/mill\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	heads := apptest.NewFakeRigHeads()
+	heads.SetHead(rigDir, "bbb")
+	f.night.Heads = heads
+	f.night.Rigs = map[string]string{"lampas": rigDir}
+	f.night.Tests = map[string]string{"lampas": "go test ./..."}
+	f.rig.Tests = map[string][]application.TaggedTest{rigDir: {{File: "application/x_test.go"}}}
+	f.runner.Respond = func(string, string, map[string]string) (application.Checked, error) {
+		return application.Checked{Output: "--- FAIL: TestX (0.00s)\n    x_test.go:12: boom\nFAIL\nFAIL\texample.com/mill/application\t0.012s\nFAIL\n"}, nil
+	}
+	if err := f.night.Job().Run(context.Background()); err != nil {
+		t.Fatalf("running the night: %v", err)
+	}
+	kept, ok := f.records.File("runs/timing/lampas/2026-10-21.json")
+	if !ok {
+		t.Fatal("the run was not kept")
+	}
+	var result application.TimingResult
+	if err := json.Unmarshal([]byte(kept), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Unnamed != "" {
+		t.Errorf("the go test failure was kept as unnamed: %s", result.Unnamed)
+	}
+	if len(result.Failing) != 1 || result.Failing[0].File != "application/x_test.go" || result.Failing[0].Test != "TestX" {
+		t.Errorf("Failing = %+v, want application/x_test.go's TestX", result.Failing)
+	}
+	if epic, _ := f.tracker.ShowEpic(context.Background(), "mw-suite"); len(epic.Stories) != 1 {
+		t.Errorf("filed %d bugs, want one", len(epic.Stories))
 	}
 }
