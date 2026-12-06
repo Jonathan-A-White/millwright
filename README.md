@@ -7005,7 +7005,26 @@ run   = "npm run lxx:align-expect -- --book {1}"
 A merge that conflicts in `docs/lxx-align/1sa.txt` runs `npm run lxx:align-expect -- --book 1sa`;
 conflicts in two books run it once for each, and the two files of one book run it once. Every
 `paths` of an entry whose `run` holds `{1}` must have a `*`, or the rig's file is refused. An
-entry with no `{1}` runs as before. When the
+entry with no `{1}` runs as before.
+
+An entry may also name paths it does *not* cover, with `except` (paths inside the rig or
+`path.Match` globs, in the table or on one line). A file an `except` path matches is no file of
+the entry, though a `paths` glob lists it: it is settled as if no entry listed it, so a conflict
+in it sets the story aside as before. This lets one glob serve a directory that holds
+hand-written files too. In lampas, `docs/lxx-align/*.txt` also lists the hand-written
+`docs/lxx-align/<book>-notes.txt`, whose `{1}` would be `job-notes`, so the entry leaves them out:
+
+```toml
+[[regenerated_files]]
+paths  = ["docs/lxx-align/*.txt", "data/lxx/align/*.expect.json"]
+except = ["docs/lxx-align/*-notes.txt"]       # hand-written: not regenerated
+run    = "npm run lxx:align-expect -- --book {1}"
+```
+
+`docs/lxx-align/eze.txt` runs `npm run lxx:align-expect -- --book eze`; `docs/lxx-align/job-notes.txt`
+is not matched. An entry with no `except` matches as before. An `mw` older than the one that
+added `except` refuses the rig's file at the line, so write it only once no older `mw` runs on
+any host. When the
 merge of `mw next` or of `mw land` conflicts *only* in files that some entry's `paths` match,
 alone or together with `union_merge_files`, `mw` takes the target branch's side of each such
 file, runs each matching entry's `run` once (once for each `{1}` it takes) in the landing worktree (the merged tree), stages
