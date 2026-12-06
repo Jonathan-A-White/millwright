@@ -286,6 +286,10 @@ type BatchReport struct {
 	// tests too (the bug that carries it named in Held): the batch's line then
 	// holds Base as main's head (mw-gq6.1704).
 	HeldOnMainRed bool
+	// mergeRules are the rig's files' rules the batch merged its queue by, read
+	// as the batch began (mergeAll): the hand-back reads the rig's file again and
+	// tries a story afresh when it says otherwise by then (retryOnNewRules).
+	mergeRules domain.MergeRules
 	// mainTests and mainBug are the tests main fails alone, by main's names, and
 	// the bug that carries them, of a batch held on main's red: its line keeps
 	// them for the rig's next batch to run them again first (mw-gq6.1706).
@@ -492,6 +496,7 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 	}
 
 	b.tryOnLandedMain(ctx, rigDir, rules.MergeRules(), &report)
+	b.retryOnNewRules(ctx, rigDir, &report)
 	b.handBackRepeaters(ctx, &report)
 	b.handBackRedAlone(ctx, &report)
 	if report.Landed {
@@ -892,6 +897,7 @@ func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *Batc
 func (b BatchLand) mergeAll(ctx context.Context, dir, rigDir string, rules domain.EpicRequirements, report *BatchReport, nr *NextReport) {
 	n := b.Next
 	union := rules.MergeRules()
+	report.mergeRules = union
 	for _, s := range report.Queue {
 		if _, err := n.Landing.RefHead(ctx, rigDir, s.Branch); err != nil {
 			s.Why = fmt.Sprintf("its branch %s is not at the rig's origin", s.Branch)
