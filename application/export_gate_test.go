@@ -131,6 +131,22 @@ func (b BatchLand) LandTheBatchUnder(ctx context.Context, dir string, rules doma
 	report.Notes = append(report.Notes, nr.Notes...)
 }
 
+// LandTheBatchUnderAndHandBack is LandTheBatchUnder followed by what Run does
+// with the stories the batch set aside for a conflict: the trial of each on the
+// landed main, and the hand-back of the ones no later batch can merge. The rig's
+// file is read again, through Next.Rules, when the hand-back is made.
+func (b BatchLand) LandTheBatchUnderAndHandBack(ctx context.Context, dir string, rules domain.EpicRequirements, report *BatchReport) {
+	var nr NextReport
+	b.landIn(ctx, dir, dir, rules, report, &nr)
+	b.tryOnLandedMain(ctx, dir, rules.MergeRules(), report)
+	b.retryOnNewRules(ctx, dir, report)
+	b.handBackRepeaters(ctx, report)
+	if report.Landed {
+		b.noteSetAside(ctx, report)
+	}
+	report.Notes = append(report.Notes, nr.Notes...)
+}
+
 // MailTheBatch lets the tests of package application_test send the one mail a
 // batch that did not land whole sends the Mayor (BatchLand.mailTheMayor).
 func (b BatchLand) MailTheBatch(ctx context.Context, report *BatchReport) {
