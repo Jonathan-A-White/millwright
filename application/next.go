@@ -2402,7 +2402,7 @@ func (n Next) batchRunOnTheMerge(ctx context.Context, c *closeOut, report *NextR
 			report.Notes = append(report.Notes, fmt.Sprintf("the landing worktree %s could not be taken away: %v", dir, closeErr))
 		}
 	}()
-	if _, err := n.Landing.Merge(ctx, dir, c.branch); err != nil {
+	if _, err := n.mergeForTheTrial(ctx, c, report, dir); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s could not be merged into %s to test the merged code: %v%s", c.branch, c.target, err, conflictedSuffix(err)))
 		return gated{}, "", false
 	}
