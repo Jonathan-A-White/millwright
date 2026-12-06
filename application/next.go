@@ -1984,7 +1984,7 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 	if n.givesWayBeforeASendBack(ctx, c) {
 		return c.heldWhy() + ", so no Builder session is started to fix the merged tests"
 	}
-	if _, err := n.Landing.Merge(ctx, c.worktree, onto); err != nil {
+	if _, err := n.mergeByTheRigsRules(ctx, c, report, c.worktree, onto, "the merge to send it back"); err != nil {
 		return fmt.Sprintf("%s could not be merged into the worktree to send it back: %v%s", onto, err, conflictedSuffix(err))
 	}
 	spec, err := n.Boot.MergeFix(ctx, c.detail, c.worktree, onto)
