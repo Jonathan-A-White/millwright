@@ -3,6 +3,8 @@ package application
 import (
 	"context"
 	"testing"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 func TestAReadyTesterStoryWithNoFilesKeyWaitsForNoRunningStory(t *testing.T) {
@@ -235,5 +237,93 @@ func TestAReadyCarrierIsNotHeldOrFoldedForAFileAQueuedStoryNamesInTheCloudDemand
 	waiting, held, folded := readyDemand(context.Background(), []StoryDetail{queuedStory("mw-t.1", "a.go")}, ready)
 	if waiting != 1 || held != 0 || folded != 0 {
 		t.Fatalf("expected the carrier to wait for a box, got waiting %d, held %d, folded %d", waiting, held, folded)
+	}
+}
+
+// settledRules is a rig whose file lists docs/lxx-report.md as regenerated and
+// docs/credits.md as a union file (mw-gq6.1886).
+type settledRules struct{ filesRulesStub }
+
+func (settledRules) EpicRequirements(context.Context, string) (domain.EpicRequirements, error) {
+	return domain.EpicRequirements{
+		FilesExpected:    true,
+		UnionMergeFiles:  []string{"docs/credits.md"},
+		RegeneratedFiles: []domain.RegeneratedFiles{{Paths: []string{"docs/lxx-*.md"}, Run: "make report"}},
+	}, nil
+}
+
+// A landing settles a conflict in a regenerated file by its generator, so two
+// stories that share only that file do not wait for each other (mw-gq6.1886).
+func TestAReadyStoryIsNotHeldOnAFileTheRigRegeneratesButIsOnAnotherItShares(t *testing.T) {
+	shares := &fileShares{rules: settledRules{}}
+	shares.add(openStory("mw-t.1", "feature", "src/a.go,docs/lxx-report.md"))
+	if got, waits := shares.shared(context.Background(), openStory("mw-t.2", "feature", "src/b.go,docs/lxx-report.md")); waits {
+		t.Fatalf("a regenerated file is no share, yet the story waits: %+v", got)
+	}
+	got, waits := shares.shared(context.Background(), openStory("mw-t.3", "feature", "docs/lxx-report.md,src/a.go"))
+	if !waits || got.File != "src/a.go" || got.With != "mw-t.1" {
+		t.Fatalf("expected the story to wait on src/a.go, got %+v, %v", got, waits)
+	}
+}
+
+func TestAReadyStoryIsNotHeldOnAUnionFileButIsOnAnotherItShares(t *testing.T) {
+	shares := &fileShares{rules: settledRules{}}
+	shares.add(openStory("mw-t.1", "feature", "src/a.go,docs/credits.md"))
+	if got, waits := shares.shared(context.Background(), openStory("mw-t.2", "feature", "docs/credits.md")); waits {
+		t.Fatalf("a union file is no share, yet the story waits: %+v", got)
+	}
+	got, waits := shares.shared(context.Background(), openStory("mw-t.3", "feature", "docs/credits.md,src/a.go"))
+	if !waits || got.File != "src/a.go" {
+		t.Fatalf("expected the story to wait on src/a.go, got %+v, %v", got, waits)
+	}
+}
+
+func TestARegeneratedFileTheRunningBranchChangedOrRecordedIsNoShare(t *testing.T) {
+	shares := &fileShares{
+		rules:   settledRules{},
+		changes: branchChangesStub{"docs/lxx-report.md", "docs/credits.md"},
+		rigs:    map[string]string{"lampas": "/rig"},
+	}
+	running := openStory("mw-t.1", "feature", "")
+	running.FilesChanged = []string{"docs/lxx-report.md"}
+	shares.add(running)
+	if got, waits := shares.shared(context.Background(), openStory("mw-t.2", "feature", "docs/lxx-report.md,docs/credits.md")); waits {
+		t.Fatalf("settled files changed on the branch hold a story back: %+v", got)
+	}
+}
+
+func TestAHeldStoryKeepsNoRegeneratedFileFromAReadyOne(t *testing.T) {
+	shares := &fileShares{
+		rules:   settledRules{},
+		changes: branchChangesStub{"docs/lxx-report.md"},
+		rigs:    map[string]string{"lampas": "/rig"},
+	}
+	shares.addKept(openStory("mw-t.1", "feature", "docs/lxx-report.md"))
+	if got, waits := shares.shared(context.Background(), openStory("mw-t.2", "feature", "docs/lxx-report.md")); waits {
+		t.Fatalf("a held story keeps a regenerated file: %+v", got)
+	}
+}
+
+// A story that names only settled files is keyed: it needs no files key, and
+// waits for nobody.
+func TestAStoryNamingOnlyARegeneratedFileIsNotTakenForUnkeyed(t *testing.T) {
+	shares := &fileShares{rules: settledRules{}}
+	if got, waits := shares.shared(context.Background(), openStory("mw-t.2", "feature", "docs/lxx-report.md")); waits {
+		t.Fatalf("expected no wait, got %+v", got)
+	}
+}
+
+// The Tester's filer waits a finding on the stories that name its files; a file
+// the rig regenerates is no share there either (mw-gq6.1886).
+func TestAFindingWaitsOnNoStoryForARegeneratedFileButDoesForAnother(t *testing.T) {
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/lxx-report.md"}, Run: "make report"}}}
+	stories := []StoryDetail{openStory("mw-t.1", "feature", "docs/lxx-report.md"), openStory("mw-t.2", "feature", "src/a.go,docs/lxx-report.md")}
+	finding := openStory("mw-t.9", "feature", "docs/lxx-report.md").Merged()
+	if got := sameFileStories(stories, finding, rules); len(got) != 0 {
+		t.Fatalf("a regenerated file is no share, got %v", got)
+	}
+	finding.Files = "docs/lxx-report.md,src/a.go"
+	if got := sameFileStories(stories, finding, rules); len(got) != 1 || got[0] != "mw-t.2" {
+		t.Fatalf("expected the finding to wait on mw-t.2 only, got %v", got)
 	}
 }

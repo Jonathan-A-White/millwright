@@ -256,9 +256,12 @@ func (f TesterFiler) File(ctx context.Context, testerID string, finding TesterFi
 	if files := domain.FileList(finding.Files); len(files) > 0 {
 		path.Files = strings.Join(files, ",")
 	}
-	shared := sameFileStories(stories, path)
+	// A file the rig regenerates or keeps as a union is settled by the landing and
+	// is no share, as dispatch reads it (mw-gq6.1886).
+	settled := f.settledFiles(ctx, path.Rig)
+	shared := sameFileStories(stories, path, settled)
 	filed.Waits = shared
-	filed.Chained = heldFindingsNamingSameFile(stories, path, landedID)
+	filed.Chained = heldFindingsNamingSameFile(stories, path, landedID, settled)
 
 	story := NewStory{
 		EpicID:      landed.EpicID,
@@ -545,10 +548,23 @@ func openTwin(stories []StoryDetail, rig, finding string) (StoryDetail, bool) {
 	return StoryDetail{}, false
 }
 
+// settledFiles is what the rig's file lists as regenerated or union files; a
+// rig whose file cannot be read lists none.
+func (f TesterFiler) settledFiles(ctx context.Context, rig string) domain.MergeRules {
+	if f.Rules == nil || rig == "" {
+		return domain.MergeRules{}
+	}
+	required, err := f.Rules.EpicRequirements(ctx, rig)
+	if err != nil {
+		return domain.MergeRules{}
+	}
+	return required.MergeRules()
+}
+
 // sameFileStories are the ids of the stories on path's rig that are running or
 // open (a held story is neither) and name a file path's files key does.
-func sameFileStories(stories []StoryDetail, path domain.Path) []string {
-	ours := domain.FileList(path.Files)
+func sameFileStories(stories []StoryDetail, path domain.Path, settled domain.MergeRules) []string {
+	ours := withoutSettled(settled, domain.FileList(path.Files))
 	if len(ours) == 0 {
 		return nil
 	}
@@ -559,7 +575,7 @@ func sameFileStories(stories []StoryDetail, path domain.Path) []string {
 		if d.IsEpic || theirs.Rig != path.Rig || IsTesterStory(d) || (status != StatusOpen && status != StatusInProgress) {
 			continue
 		}
-		if _, shared := domain.SharedFile(ours, domain.FileList(theirs.Files)); shared {
+		if _, shared := domain.SharedFile(ours, withoutSettled(settled, domain.FileList(theirs.Files))); shared {
 			ids = append(ids, d.Story.ID)
 		}
 	}
@@ -578,8 +594,8 @@ func testerFindingPriority(kind string) int {
 // heldFindingsNamingSameFile are the ids of the findings still held that a
 // Tester filed for the landed story, in filing order, and that name a file
 // path's files key does.
-func heldFindingsNamingSameFile(stories []StoryDetail, path domain.Path, landedID string) []string {
-	ours := domain.FileList(path.Files)
+func heldFindingsNamingSameFile(stories []StoryDetail, path domain.Path, landedID string, settled domain.MergeRules) []string {
+	ours := withoutSettled(settled, domain.FileList(path.Files))
 	if len(ours) == 0 {
 		return nil
 	}
@@ -591,7 +607,7 @@ func heldFindingsNamingSameFile(stories []StoryDetail, path domain.Path, landedI
 			!strings.Contains(d.Description, TesterFindingMarker) || !strings.Contains(d.Description, source) {
 			continue
 		}
-		if _, shared := domain.SharedFile(ours, domain.FileList(theirs.Files)); shared {
+		if _, shared := domain.SharedFile(ours, withoutSettled(settled, domain.FileList(theirs.Files))); shared {
 			ids = append(ids, d.Story.ID)
 		}
 	}

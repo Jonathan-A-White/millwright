@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/domain"
@@ -113,8 +114,13 @@ func (s FileShare) String() string {
 type fileShares struct {
 	changes BranchChanges
 	// rules say which rigs expect a files key; nil expects none.
-	rules   EpicRules
-	expects map[string]bool
+	rules EpicRules
+	// required is each rig's file as read, once a pass.
+	required map[string]domain.EpicRequirements
+	// settled are each rig's files a landing settles a conflict in by itself
+	// (regenerated_files and union_merge_files), read once a pass: two stories
+	// that share only such a file do not wait for each other (mw-gq6.1886).
+	settled map[string]domain.MergeRules
 	rigs    map[string]string
 	remote  string
 	running []StoryDetail
@@ -164,6 +170,7 @@ func (f *fileShares) shared(ctx context.Context, ready StoryDetail) (FileShare, 
 	ours := domain.FileList(path.Files)
 	carrier := IsRedMainCarrier(ready)
 	expects := f.filesExpected(ctx, path.Rig)
+	settled := f.requirements(ctx, path.Rig).MergeRules()
 	if len(ours) == 0 {
 		if !expects {
 			return FileShare{}, false
@@ -186,17 +193,17 @@ func (f *fileShares) shared(ctx context.Context, ready StoryDetail) (FileShare, 
 		}
 		// What the story has really changed, as mw next recorded it where any host
 		// reads it, counts with its files key (mw-gq6.406).
-		if file, ok := domain.SharedFile(ours, append(domain.FileList(theirs.Files), running.FilesChanged...)); ok {
+		if file, ok := domain.SharedFile(ours, withoutSettled(settled, append(domain.FileList(theirs.Files), running.FilesChanged...))); ok {
 			return FileShare{File: file, With: running.Story.ID, Host: f.away[running.Story.ID]}, true
 		}
 		if _, elsewhere := f.away[running.Story.ID]; elsewhere {
 			continue
 		}
-		if file, ok := domain.SharedFile(ours, f.branchChanged(ctx, running)); ok {
+		if file, ok := domain.SharedFile(ours, withoutSettled(settled, f.branchChanged(ctx, running))); ok {
 			return FileShare{File: file, With: running.Story.ID}, true
 		}
 	}
-	return f.sharedWithKept(ctx, ours, ready)
+	return f.sharedWithKept(ctx, ours, settled, ready)
 }
 
 // sharedWithKept is the first held story on the rig whose kept branch is ahead
@@ -204,7 +211,7 @@ func (f *fileShares) shared(ctx context.Context, ready StoryDetail) (FileShare, 
 // story whose branch is not there, has been merged or has no commits beyond its
 // target has nothing to lose, and holds nothing back. A story held on another
 // host has its branch there, which this host cannot read: it holds nothing back.
-func (f *fileShares) sharedWithKept(ctx context.Context, ours []string, ready StoryDetail) (FileShare, bool) {
+func (f *fileShares) sharedWithKept(ctx context.Context, ours []string, settled domain.MergeRules, ready StoryDetail) (FileShare, bool) {
 	rig, readyID, carrier := ready.Merged().Rig, ready.Story.ID, IsRedMainCarrier(ready)
 	for _, held := range f.kept {
 		theirs := held.Merged()
@@ -218,7 +225,7 @@ func (f *fileShares) sharedWithKept(ctx context.Context, ours []string, ready St
 		if len(branch) == 0 {
 			continue
 		}
-		if file, ok := domain.SharedFile(ours, append(append(domain.FileList(theirs.Files), held.FilesChanged...), branch...)); ok {
+		if file, ok := domain.SharedFile(ours, withoutSettled(settled, append(append(domain.FileList(theirs.Files), held.FilesChanged...), branch...))); ok {
 			return FileShare{File: file, With: held.Story.ID, Kept: true}, true
 		}
 	}
@@ -253,23 +260,64 @@ func (f *fileShares) branchChanged(ctx context.Context, running StoryDetail) []s
 	return files
 }
 
-// filesExpected is whether the rig's file in the vault says files_expected =
-// true, read once a pass. A rig whose file cannot be read expects nothing, and
-// the pass says so.
-func (f *fileShares) filesExpected(ctx context.Context, rig string) bool {
+// requirements is the rig's file in the vault as the pass reads it, once a pass.
+// A rig whose file cannot be read asks nothing, and the pass says so.
+func (f *fileShares) requirements(ctx context.Context, rig string) domain.EpicRequirements {
 	if f.rules == nil || rig == "" {
-		return false
+		return domain.EpicRequirements{}
 	}
-	if expects, read := f.expects[rig]; read {
-		return expects
+	if required, read := f.required[rig]; read {
+		return required
 	}
-	if f.expects == nil {
-		f.expects = map[string]bool{}
+	if f.required == nil {
+		f.required = map[string]domain.EpicRequirements{}
 	}
 	required, err := f.rules.EpicRequirements(ctx, rig)
 	if err != nil {
-		f.notes = append(f.notes, fmt.Sprintf("whether the rig %s expects a files key could not be read, so a story with none holds nothing back: %v", rig, err))
+		f.notes = append(f.notes, fmt.Sprintf("the file of the rig %s could not be read, so a story with no files key and a regenerated or union file hold nothing back: %v", rig, err))
 	}
-	f.expects[rig] = required.FilesExpected
-	return required.FilesExpected
+	f.required[rig] = required
+	return required
+}
+
+// filesExpected is whether the rig's file in the vault says files_expected =
+// true.
+func (f *fileShares) filesExpected(ctx context.Context, rig string) bool {
+	return f.requirements(ctx, rig).FilesExpected
+}
+
+// withoutSettled is files less the ones the rig lists as regenerated or union
+// files, named as written or by a glob of the rig's file: a landing settles a
+// conflict in either on the merged tree, so two stories that share only such a
+// file need not wait for each other. A directory or a glob of a story's own is
+// kept, for it covers files that are no settled one.
+func withoutSettled(rules domain.MergeRules, files []string) []string {
+	if rules.None() {
+		return files
+	}
+	var kept []string
+	for _, file := range files {
+		if !settledFile(rules, file) {
+			kept = append(kept, file)
+		}
+	}
+	return kept
+}
+
+// settledFile says the rig lists file as a regenerated or a union file.
+func settledFile(rules domain.MergeRules, file string) bool {
+	for _, entry := range rules.Regenerated {
+		if entry.Matches(file) {
+			return true
+		}
+	}
+	for _, pattern := range rules.Union {
+		if pattern == file {
+			return true
+		}
+		if ok, err := path.Match(pattern, file); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
