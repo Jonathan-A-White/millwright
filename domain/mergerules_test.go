@@ -57,3 +57,40 @@ func TestTheFirstStarOfAGlobWithTwoIsTheFirstWord(t *testing.T) {
 		t.Errorf("RunFor = %q", got)
 	}
 }
+
+// mw-gq6.1888: lampas's docs/lxx-align/*.txt also lists the hand-written
+// docs/lxx-align/<book>-notes.txt; an entry's except globs name paths it does not cover.
+func lxxEntryExceptingNotes() domain.RegeneratedFiles {
+	return domain.RegeneratedFiles{
+		Paths:  []string{"docs/lxx-align/*.txt"},
+		Except: []string{"docs/lxx-align/*-notes.txt"},
+		Run:    "npm run lxx:align-expect -- --book {1}",
+	}
+}
+
+func TestAnEntryDoesNotMatchAFileItsExceptGlobMatches(t *testing.T) {
+	entry := lxxEntryExceptingNotes()
+	if !entry.Matches("docs/lxx-align/eze.txt") {
+		t.Errorf("docs/lxx-align/eze.txt should match the entry")
+	}
+	if got, want := entry.RunFor("docs/lxx-align/eze.txt"), "npm run lxx:align-expect -- --book eze"; got != want {
+		t.Errorf("RunFor(eze.txt) = %q, want %q", got, want)
+	}
+	if entry.Matches("docs/lxx-align/job-notes.txt") {
+		t.Errorf("docs/lxx-align/job-notes.txt is an except path and should not match the entry")
+	}
+}
+
+func TestAnExceptNamingAFileExactlyLeavesItOut(t *testing.T) {
+	entry := domain.RegeneratedFiles{Paths: []string{"docs/*.md"}, Except: []string{"docs/keep.md"}, Run: "make docs"}
+	if entry.Matches("docs/keep.md") || !entry.Matches("docs/other.md") {
+		t.Errorf("Matches(keep.md) = %v, Matches(other.md) = %v", entry.Matches("docs/keep.md"), entry.Matches("docs/other.md"))
+	}
+}
+
+func TestAnEntryWithNoExceptMatchesAsItDid(t *testing.T) {
+	entry := lxxEntry()
+	if !entry.Matches("docs/lxx-align/job-notes.txt") {
+		t.Errorf("with no except, docs/lxx-align/job-notes.txt matches the glob")
+	}
+}

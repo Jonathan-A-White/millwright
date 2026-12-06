@@ -14,13 +14,23 @@ import (
 // that holds {1} takes there what the first `*` of the glob that listed the
 // file matched, so one entry serves every file a glob lists (RunFor).
 type RegeneratedFiles struct {
-	Paths []string
-	Run   string
+	Paths  []string
+	Except []string
+	Run    string
 }
 
-// Matches reports whether file is one of the entry's paths or globs.
+// Matches reports whether file is one of the entry's paths or globs and none of
+// its Except paths or globs.
 func (r RegeneratedFiles) Matches(file string) bool {
-	for _, pattern := range r.Paths {
+	if matchesAny(r.Except, file) {
+		return false
+	}
+	return matchesAny(r.Paths, file)
+}
+
+// matchesAny reports whether file is one of patterns, as a path or a glob.
+func matchesAny(patterns []string, file string) bool {
+	for _, pattern := range patterns {
 		if pattern == file {
 			return true
 		}

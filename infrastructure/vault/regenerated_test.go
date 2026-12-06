@@ -75,6 +75,48 @@ func TestARigsFileTakesAGlobEntryWhoseRunHoldsTheMatch(t *testing.T) {
 	}
 }
 
+// mw-gq6.1888: an entry may name paths it does not cover with `except`, in a table or inline.
+func TestARigsFileTakesAnEntryWithExceptGlobs(t *testing.T) {
+	want := []domain.RegeneratedFiles{{
+		Paths:  []string{"docs/lxx-align/*.txt"},
+		Except: []string{"docs/lxx-align/*-notes.txt", "docs/lxx-align/draft.txt"},
+		Run:    "npm run lxx:align-expect -- --book {1}",
+	}}
+	for name, file := range map[string]string{
+		"table":  "[[regenerated_files]]\npaths = [\"docs/lxx-align/*.txt\"]\nexcept = [\n  \"docs/lxx-align/*-notes.txt\", # hand-written\n  \"docs/lxx-align/draft.txt\",\n]\nrun = \"npm run lxx:align-expect -- --book {1}\"\n",
+		"inline": "regenerated_files = [{ paths = [\"docs/lxx-align/*.txt\"], except = [\"docs/lxx-align/*-notes.txt\", \"docs/lxx-align/draft.txt\"], run = \"npm run lxx:align-expect -- --book {1}\" }]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := aVault(t)
+			writeRigFile(t, dir, "lampas", file)
+			got, err := vault.New(dir).EpicRequirements(context.Background(), "lampas")
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if !reflect.DeepEqual(got.RegeneratedFiles, want) {
+				t.Errorf("RegeneratedFiles = %+v, want %+v", got.RegeneratedFiles, want)
+			}
+		})
+	}
+}
+
+func TestARigsFileRefusesAnExceptThatIsNoPath(t *testing.T) {
+	for name, file := range map[string]string{
+		"a path outside": "[[regenerated_files]]\npaths = [\"a/*.txt\"]\nexcept = [\"../a.txt\"]\nrun = \"make\"\n",
+		"a bad glob":     "[[regenerated_files]]\npaths = [\"a/*.txt\"]\nexcept = [\"a/[.txt\"]\nrun = \"make\"\n",
+		"not a list":     "[[regenerated_files]]\npaths = [\"a/*.txt\"]\nexcept = \"a/b.txt\"\nrun = \"make\"\n",
+		"twice":          "[[regenerated_files]]\npaths = [\"a/*.txt\"]\nexcept = [\"a/b.txt\"]\nexcept = [\"a/c.txt\"]\nrun = \"make\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := aVault(t)
+			writeRigFile(t, dir, "lampas", file)
+			if _, err := vault.New(dir).EpicRequirements(context.Background(), "lampas"); err == nil {
+				t.Errorf("read %q without complaint", file)
+			}
+		})
+	}
+}
+
 func TestARigsFileRefusesAGeneratedFilesEntryThatIsNoEntry(t *testing.T) {
 	for name, file := range map[string]string{
 		"no run":              "[[regenerated_files]]\npaths = [\"a.txt\"]\n",
