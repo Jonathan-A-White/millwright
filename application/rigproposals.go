@@ -419,7 +419,7 @@ func ParseDocsReading(comment string) DocsReading {
 			continue
 		}
 		rest = strings.Join(strings.Fields(strings.TrimRight(rest, "*_ \t")), " ")
-		if rest == "" {
+		if rest == "" || domain.PointsBack(rest) {
 			continue
 		}
 		reading = DocsReading{Found: true, Unread: rest}

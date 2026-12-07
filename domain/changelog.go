@@ -52,6 +52,11 @@ func ParseWhatsNew(comment string) (WhatsNew, bool) {
 		if rest == "" {
 			continue
 		}
+		if PointsBack(rest) {
+			// A later comment that says it adds nothing beyond the closing
+			// comment is no note of its own (mw-gq6.1897).
+			continue
+		}
 		if strings.EqualFold(strings.Trim(rest, " .*_`"), "none") {
 			found, ok = WhatsNew{None: true}, true
 			continue
