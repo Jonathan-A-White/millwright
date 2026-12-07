@@ -311,6 +311,9 @@ type BatchReport struct {
 	// landing is then the worktree the batch was made again in.
 	leftOutRed bool
 	landing    string
+	// green records the stories landed by the first push before the fixer is
+	// given a story set aside (batchgreenfirst.go); nil when none was made.
+	green *greenRecord
 
 	Landed bool
 	// Held is why nothing of the batch landed, empty when it landed.
@@ -483,6 +486,7 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 	if err != nil {
 		report.Held = fmt.Sprintf("a landing of %s at %s could not be opened: %v", rig, shortCommit(report.Base), err)
 	} else {
+		report.green = b.greenRecorder(rigDir, &nr)
 		b.landIn(ctx, dir, rigDir, rules, &report, &nr)
 		// A batch made again without a story that was red is in a worktree of its
 		// own: the first was taken away when it was made.
@@ -990,12 +994,16 @@ func (b BatchLand) say(format string, args ...any) {
 // slot through the rig's checkout, its after-landing command and the Landed
 // mails, and calls release to let it go before the grist smoke.
 func (b BatchLand) recordLanded(ctx context.Context, rigDir string, report *BatchReport, nr *NextReport, release func()) {
-	b.say("landed %s on %s at %s, %d stories", report.Label(), report.Target, shortCommit(report.Commit), len(report.Merged))
-	together := make([]string, len(report.Merged))
-	for i, s := range report.Merged {
-		together[i] = s.ID
+	t := &tail{n: b.Next, ctx: ctx, batch: &batchTail{land: b, report: report, nr: nr, rigDir: rigDir, release: release}}
+	if g := report.green; g != nil && g.tail != nil {
+		// The green part was recorded before the fixer ran (greenRecord): the
+		// walk goes on from there, over the stories the fixer merged.
+		t = g.tail
+		t.ctx, t.batch.release = ctx, release
+	} else {
+		b.say("landed %s on %s at %s, %d stories", report.Label(), report.Target, shortCommit(report.Commit), len(report.Merged))
 	}
-	t := &tail{n: b.Next, ctx: ctx, batch: &batchTail{land: b, report: report, nr: nr, rigDir: rigDir, together: together, release: release}}
+	t.batch.together = mergedIDs(report.Merged)
 	t.walkBatch()
 }
 

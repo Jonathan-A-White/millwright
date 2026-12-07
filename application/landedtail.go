@@ -486,6 +486,10 @@ type batchTail struct {
 	together []string
 	release  func()
 	stories  []*tailStory
+	// recorded is how many of the batch's merged stories have had the first
+	// group of batchOrder taken: the green part's are taken before the batch's
+	// fixer runs (greenRecord), the rest when the tail is walked.
+	recorded int
 
 	smokeApps []string
 	// unhosted says some story changed grist this host cannot smoke, because it
@@ -532,7 +536,8 @@ func (t *tail) walkFinish(s *tailStory) (NextReport, error) {
 // walkBatch takes the batch's groups in order.
 func (t *tail) walkBatch() {
 	b := t.batch
-	for _, group := range batchOrder {
+	t.walkRecords()
+	for _, group := range batchOrder[1:] {
 		if landedTailStep(group[0]).scope == onceForBatch {
 			t.onceForBatch()
 			for _, name := range group {

@@ -124,6 +124,16 @@ func (b BatchLand) LandTheBatchIn(ctx context.Context, dir string, report *Batch
 	report.Notes = append(report.Notes, nr.Notes...)
 }
 
+// LandTheBatchRecording is LandTheBatchIn as Run makes it: the stories the first
+// push landed are recorded (the first group of the landed tail) before a fixer
+// given a story set aside beside them is started.
+func (b BatchLand) LandTheBatchRecording(ctx context.Context, dir, rigDir string, report *BatchReport) {
+	var nr NextReport
+	report.green = b.greenRecorder(rigDir, &nr)
+	b.landIn(ctx, dir, rigDir, domain.EpicRequirements{}, report, &nr)
+	report.Notes = append(report.Notes, nr.Notes...)
+}
+
 // LandTheBatchUnder is LandTheBatchIn for a rig whose file says rules.
 func (b BatchLand) LandTheBatchUnder(ctx context.Context, dir string, rules domain.EpicRequirements, report *BatchReport) {
 	var nr NextReport

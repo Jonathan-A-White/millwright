@@ -42,6 +42,9 @@ func (b BatchLand) fixAfterPush(ctx context.Context, dir, rigDir string, rules d
 		return
 	}
 	n := b.Next
+	// The green part is on the target: it is recorded before the fixer, which
+	// may take a session's time, is waited for (mw-qqxlwm3.10).
+	report.green.record(ctx, report)
 	merged, aside := slices.Clone(report.Merged), slices.Clone(report.SetAside)
 	tested, gate, gateLog, redAt, commit := report.Tested, report.Gate, report.GateLog, report.RedAt, report.Commit
 	restore := func(why string) {
