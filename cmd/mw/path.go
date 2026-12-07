@@ -104,7 +104,10 @@ func newPathSetCmd() *cobra.Command {
 			"or running. With no --after nothing is released, and on a release_on_path rig one 'held:' line on stderr says so; on a rig\n" +
 			"without the key --after only adds the dependencies.\n" +
 			"--hold \"<why>\" keeps a held story held and writes HELD: <why> on it, so a hold always has a\n" +
-			"written reason; it releases nothing, with or without --after.",
+			"written reason; it releases nothing, with or without --after.\n" +
+			"--hold or --after given alone, with no key=value and no --from, does its own job on a story that has a path: it\n" +
+			"writes no path key, only the HELD: comment or the waits (and the release, on a release_on_path rig). With none of\n" +
+			"--from, key=value, --hold and --after, nothing is set and the command says so (mw-gq6.1901).",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			gateway, err := beads.FromConfig()

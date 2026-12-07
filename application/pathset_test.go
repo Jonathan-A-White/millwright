@@ -896,3 +896,68 @@ func TestPathSetAfterStillRefusesAPassingFaultThatNeverClears(t *testing.T) {
 		t.Errorf("expected %d tries, got %d", application.WaitTries, tracker.tries)
 	}
 }
+
+func TestPathSetHoldAlone(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	before, _ := tracker.ShowStory(context.Background(), "mw-gq6.2")
+	var out strings.Builder
+
+	if _, err := (application.PathSet{Tracker: tracker, Rules: rules, Out: &out, Hold: "waits for the demo"}).Run(context.Background(), "mw-gq6.2", "", nil); err != nil {
+		t.Fatalf("--hold alone: %v", err)
+	}
+	detail, _ := tracker.ShowStory(context.Background(), "mw-gq6.2")
+	comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2")
+	if !detail.Held() || len(comments) != 1 || comments[0].Text != "HELD: waits for the demo" {
+		t.Errorf("expected the story held with the one comment HELD: waits for the demo, got %s, %+v", detail.Status, comments)
+	}
+	if detail.Story.Overrides != before.Story.Overrides {
+		t.Errorf("expected no path key changed, got %+v for %+v", detail.Story.Overrides, before.Story.Overrides)
+	}
+	if len(detail.Needs) != 0 {
+		t.Errorf("expected no wait written, got %v", detail.Needs)
+	}
+}
+
+func TestPathSetAfterAlone(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	before, _ := tracker.ShowStory(context.Background(), "mw-gq6.2")
+
+	if _, err := (application.PathSet{Tracker: tracker, Rules: rules, After: []string{"mw-gq6.3"}}).Run(context.Background(), "mw-gq6.2", "", nil); err != nil {
+		t.Fatalf("--after alone: %v", err)
+	}
+	detail, _ := tracker.ShowStory(context.Background(), "mw-gq6.2")
+	if !slices.Contains(detail.Needs, "mw-gq6.3") {
+		t.Errorf("expected the story to wait on mw-gq6.3, got %v", detail.Needs)
+	}
+	if detail.Held() {
+		t.Errorf("expected the story released on a release_on_path rig, got %s", detail.Status)
+	}
+	if detail.Story.Overrides != before.Story.Overrides {
+		t.Errorf("expected no path key changed, got %+v for %+v", detail.Story.Overrides, before.Story.Overrides)
+	}
+	comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2")
+	if len(comments) != 1 || comments[0].Text != application.ReleasedOnPathSet {
+		t.Errorf("expected the one comment %q, got %+v", application.ReleasedOnPathSet, comments)
+	}
+
+	// On a rig without the key it only adds the wait.
+	tracker, _ = aReleasingRig(t)
+	if _, err := (application.PathSet{Tracker: tracker, After: []string{"mw-gq6.3"}}).Run(context.Background(), "mw-gq6.2", "", nil); err != nil {
+		t.Fatalf("--after alone, no rules: %v", err)
+	}
+	if detail, _ := tracker.ShowStory(context.Background(), "mw-gq6.2"); !detail.Held() || !slices.Contains(detail.Needs, "mw-gq6.3") {
+		t.Errorf("expected held and waiting on mw-gq6.3, got %s, %v", detail.Status, detail.Needs)
+	}
+}
+
+func TestPathSetWithNoFromKeysHoldOrAfterStillRefuses(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	writes := tracker.Writes()
+	_, err := application.PathSet{Tracker: tracker, Rules: rules}.Run(context.Background(), "mw-gq6.2", "", nil)
+	if err == nil || !strings.Contains(err.Error(), "name a story to copy with --from, or keys to set as key=value") {
+		t.Fatalf("expected today's refusal, got %v", err)
+	}
+	if tracker.Writes() != writes {
+		t.Errorf("expected nothing written, got %d writes", tracker.Writes()-writes)
+	}
+}

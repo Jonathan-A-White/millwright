@@ -127,7 +127,10 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	if id == "" {
 		return domain.Path{}, fmt.Errorf("setting a path: which story?")
 	}
-	if from == "" && len(pairs) == 0 {
+	// --hold and --after each do their own job on a story that already has a path,
+	// so either one given alone needs no key=value and no --from (mw-gq6.1901).
+	writesPath := from != "" || len(pairs) > 0
+	if !writesPath && s.Hold == "" && s.After == nil {
 		return domain.Path{}, fmt.Errorf("setting a path: name a story to copy with --from, or keys to set as key=value (keys: %s)", settableKeys)
 	}
 
@@ -211,8 +214,11 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	}
 	// A story that runs what only the Laptop has is not left host=auto, where a cloud
 	// host takes it and cannot meet it (mw-gq6.1877).
-	if err := laptopOnlyRefusal(ctx, s.Rules, id, story.Merged().Overlay(path), story.Acceptance, story.Description); err != nil {
-		return domain.Path{}, err
+	// A path set with no keys writes no host, so it has none to refuse.
+	if writesPath {
+		if err := laptopOnlyRefusal(ctx, s.Rules, id, story.Merged().Overlay(path), story.Acceptance, story.Description); err != nil {
+			return domain.Path{}, err
+		}
 	}
 	// A formula the vault has not installed would park the story: dispatch
 	// leaves it unclaimed with one comment nobody reads (mw-gq6.497).
@@ -237,7 +243,11 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	// its worktree, so it is refused here (mw-gq6.1416); one that cannot be
 	// judged is a warning, said for a branch the command names.
 	judged := story.Merged().Overlay(path)
-	refused, branchWarn := branchOnOrigin(s.Rigs, s.RigFiles, judged)
+	var refused error
+	var branchWarn string
+	if writesPath {
+		refused, branchWarn = branchOnOrigin(s.Rigs, s.RigFiles, judged)
+	}
 	if refused != nil {
 		return domain.Path{}, fmt.Errorf("%w: nothing was written", refused)
 	}
@@ -265,9 +275,12 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 		}
 	}
 
-	fields := path.Metadata()
-	if err := s.Tracker.SetStoryMetadata(ctx, id, fields); err != nil {
-		return domain.Path{}, fmt.Errorf("setting the path of %s: %w", id, err)
+	// --hold or --after alone changes no path key: there is no write to make.
+	if writesPath {
+		fields := path.Metadata()
+		if err := s.Tracker.SetStoryMetadata(ctx, id, fields); err != nil {
+			return domain.Path{}, fmt.Errorf("setting the path of %s: %w", id, err)
+		}
 	}
 	if claimedBy != "" {
 		if err := s.Tracker.CommentOnStory(ctx, id, fmt.Sprintf("%s path set over the claim of %s: %s", OverClaimPrefix, claimedBy, overClaim)); err != nil {
@@ -279,7 +292,9 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 		// the story already held, and its epic's defaults, under the ones just
 		// set (mw-gq6.371).
 		now := story.Merged().Overlay(path)
-		fmt.Fprintf(s.Out, "Set the path of %s:\n%s", id, pathLines(now))
+		if writesPath {
+			fmt.Fprintf(s.Out, "Set the path of %s:\n%s", id, pathLines(now))
+		}
 		if copiedNote != "" {
 			fmt.Fprintln(s.Out, copiedNote)
 		}
@@ -365,7 +380,11 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	}
 	// A story filed by hand into an epic is made a need of the epic's last
 	// story, as the Tester's is (mw-gq6.498).
-	line, notes := KeepDemoLast(ctx, s.Tracker, s.Rules, story.Merged().Overlay(path).Rig, story.EpicID, id)
+	var line string
+	var notes []string
+	if writesPath {
+		line, notes = KeepDemoLast(ctx, s.Tracker, s.Rules, story.Merged().Overlay(path).Rig, story.EpicID, id)
+	}
 	if s.Out != nil {
 		if line != "" {
 			fmt.Fprintln(s.Out, line)
