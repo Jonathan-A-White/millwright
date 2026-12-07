@@ -71,6 +71,7 @@ var holdSites = map[string]string{
 	"application/posternapply.go:HoldStory":        "reason",
 	"application/eventcontrol.go:HoldStory":        "reason",
 	"application/foldsupersede.go:HoldStory":       "transient",
+	"application/pathrelease.go:HoldStory":         "reason",
 	"application/closefixed.go:HoldClaimHeldBy":    "transient",
 	"infrastructure/beads/beads.go:StatusDeferred": "filed",
 }
