@@ -304,6 +304,8 @@ type BatchReport struct {
 	// refused or empty, so a batch made again neither runs it twice nor merges
 	// a story it refused.
 	changelogChecked map[string]string
+	// changelogRead is each story's What's new entry read before it was merged.
+	changelogRead changelogReads
 	// leftOutRed says a story was left out of the batch for the tests it failed
 	// and the rest made again without it (leaveRedStoryOut), which is done once;
 	// landing is then the worktree the batch was made again in.
@@ -519,7 +521,7 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 	gather()
 	n.print(report.String())
 	if report.Held != "" {
-		return report, fmt.Errorf("%s was held: %s", report.Label(), firstLine(report.Held))
+		return report, fmt.Errorf("%s was held: %s", report.Label(), firstLine(report.heldWhy()))
 	}
 	return report, nil
 }
@@ -845,6 +847,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	// Outside the landed tail, and why (outsideTheTail, landedtail.go).
 	report.tags = n.publishTags(ctx, nr, dir, report.Base, named)
 	report.Commit, report.Landed = commit, true
+	b.fixAfterPush(ctx, dir, rigDir, rules, report, nr)
 }
 
 // allOnTarget says every story the batch merged was on the target already.
@@ -889,7 +892,7 @@ func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *Batc
 
 // mergeAll merges the queue into the batch in order. A story whose branch is
 // not at the origin, whose commits are signed as a machine's, whose What's new
-// line the rig's changelog check refuses, or that does not
+// line the rig's changelog check refuses or cannot be read, or that does not
 // merge, is set aside and counted on the story, whatever the reason, so that one
 // the batches set aside again and again is handed back and not queued for ever
 // (mw-gq6.1631, mw-gq6.1632); the merge of the next is made on the batch as it
@@ -1234,7 +1237,7 @@ func (r BatchReport) gateLog() string {
 // keepRecords writes the batch's three records. One that cannot be written is
 // a note: the batch is landed, or held, as it is.
 func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
-	gateLog := "not run: " + report.Held + "\n"
+	gateLog := "not run: " + report.heldWhy() + "\n"
 	if report.Tested {
 		gateLog = report.gateLog()
 	}
@@ -1244,7 +1247,7 @@ func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
 	}
 	outcome := fmt.Sprintf("landed %s on %s, %d stories: %s\n", report.Commit, report.Target, len(report.Merged), strings.Join(storyIDs(report.Merged), ", "))
 	if !report.Landed {
-		outcome = fmt.Sprintf("held: %s\nnothing was pushed; %s stays at %s, and every story in the batch stays queued unless named below as handed back\n", report.Held, report.Target, report.Base)
+		outcome = fmt.Sprintf("held: %s\nnothing was pushed; %s stays at %s, and every story in the batch stays queued unless named below as handed back\n", report.heldWhy(), report.Target, report.Base)
 	}
 	if !report.Landed {
 		outcome += report.fixerBundleLines()
@@ -1569,7 +1572,7 @@ func (r BatchReport) String() string {
 			fmt.Fprintf(&b, "  open    %s: %s\n", strings.Join(r.DemoHeld, ", "), DemoLeftOpen)
 		}
 	} else {
-		fmt.Fprintf(&b, "  HELD    %s\n", firstLine(r.Held))
+		fmt.Fprintf(&b, "  HELD    %s\n", firstLine(r.heldWhy()))
 		fmt.Fprintf(&b, "          nothing was pushed; every story in the batch not handed back stays queued\n")
 	}
 	switch {

@@ -303,9 +303,9 @@ func (b BatchLand) handBack(ctx context.Context, s BatchStory, report *BatchRepo
 			report.Label(), s.ConflictSetAsides, firstLine(s.Why), StartPoint(n.remote(), StoryBranch(s.ID)), RunState+":"+RunQueued)
 	default:
 		comment = fmt.Sprintf("Handed back by %s to a Builder to rebase on its target branch: this story was set aside for a merge conflict by %d batches (%s)\n%s\n"+
-			"Its branch %s did not merge into the batch made on %s, and a batch's fixer is given a batch only when every branch in it conflicts, so none was given this story beside branches that merged. "+
+			"Its branch %s did not merge into the batch made on %s, and %s"+
 			"Rebase %s onto %s, resolve the conflicts above, run the suite and commit. Its run state %s is cleared and its claim given back, so the next dispatch tick takes it as a new attempt, and once its work is committed `mw next` queues it for the next batch again.",
-			report.Label(), s.ConflictSetAsides, firstLine(s.Why), conflictedFilesOrNone(s), StoryBranch(s.ID), report.Target, StoryBranch(s.ID), StartPoint(n.remote(), report.Target), RunState+":"+RunQueued)
+			report.Label(), s.ConflictSetAsides, firstLine(s.Why), conflictedFilesOrNone(s), StoryBranch(s.ID), report.Target, report.fixerWord(), StoryBranch(s.ID), StartPoint(n.remote(), report.Target), RunState+":"+RunQueued)
 	}
 	if err := writeRetrying(ctx, n, nil, "the hand-back note", func() error { return n.Tracker.CommentOnStory(ctx, s.ID, comment) }); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s was handed back, but the comment naming the conflicted files could not be written on it: %v", s.ID, err))

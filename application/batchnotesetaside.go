@@ -22,7 +22,7 @@ func (b BatchLand) noteSetAside(ctx context.Context, report *BatchReport) {
 			s.ID, report.Label(), firstLine(s.Why), countStories(len(report.Merged)), report.Target, shortCommit(report.Commit))
 		next := "This story stays queued."
 		if len(s.Conflicts) > 0 {
-			next = fmt.Sprintf("This story stays queued; if the next batch sets it aside for a conflict too, it is handed back to a Builder to rebase it on %s.", report.Target)
+			next = fmt.Sprintf("This story stays queued; if the next batch sets it aside for a conflict too, it is handed back to a Builder to rebase it on %s, unless the fixer that batch gives it once the rest has landed merges it.", report.Target)
 		} else if s.ConflictSetAsides > 0 {
 			next = "This story stays queued; if the next batch sets it aside too, it is handed back to a Builder."
 		}

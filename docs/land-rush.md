@@ -110,6 +110,17 @@ story, and nothing is pushed that has not passed the whole gate as merged. No
 fixer is started for the ones set aside before the push (batch 595 of lampas
 once held five clean stories about 13 hours for one fixer).
 
+A story set aside for a conflict with its batch mates for the second time (the
+next set-aside would hand it back) is given the batch's one fixer once the green
+part has pushed (mw-qqxlwm3.4): a steady arrival of green stories kept every
+batch mixed, and the story was handed back without the fixer ever seeing it. The
+fixer merges the story into the batch as it landed; what it merges is given its
+What's new line, tested again, and pushed after the first push. A fixer that
+cannot start, fails, merges nothing, or leaves a red batch changes nothing that
+landed: a note says so, and the story is handed back as before. One story whose
+comments cannot be read for its What's new line is set aside too, queued with a
+note, and holds none of the others (mw-qqxlwm3.5).
+
 A story that conflicts only with its batch mates stays queued (`run=queued`,
 open and claimed, its branch untouched and never pushed untested). A note says
 why, on the story itself ("Set aside by batch N of the rig: ...", with the
@@ -215,7 +226,7 @@ story's unreadable changelog entry holds the batch.
 
 | Case | Who is held | What frees it |
 |---|---|---|
-| Some branches merged, others set aside for conflicts or AI attribution | No one: the merged ones land; one that conflicts with main alone is handed back, the others stay queued with a note | The next batch takes the queued ones; a second set-aside hands a story back |
+| Some branches merged, others set aside for conflicts, AI attribution or unreadable comments | No one: the merged ones land; one that conflicts with main alone is handed back, the others stay queued with a note | The next batch takes the queued ones; a second set-aside gives a conflicting story the fixer once the rest has landed, and hands back what it does not merge |
 | Every branch set aside for conflicts, and no fixer is started (host gives way, no room, harness hold) | The stories set aside, which are all of that batch | The host calm again; the next batch, after `batch_every`; one set aside a second time is handed back |
 | Every branch set aside for conflicts, and the fixer fails (out of turns, error, killed, stopped by the harness) | The stories set aside, all of that batch; the fixer's uncommitted files are kept as `fixer-uncommitted.diff` | After a failure: the next batch gives them a fixer afresh, after `batch_every`; after a harness stop, once its hold has passed; one set aside a second time is handed back |
 | The rig's tests are red on the merged part, and one story's branch alone changed the failing tests' files | That story only: it is left out with a note naming its failing tests, and the green rest is tested as merged without it and lands in the same batch | The story is taken by the next batch; queued alone and red again it is held red alone |

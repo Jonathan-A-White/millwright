@@ -30,7 +30,7 @@ func (b BatchLand) raiseVersion(ctx context.Context, dir, rigDir string, rules d
 					report.Notes = append(report.Notes, fmt.Sprintf("%s was on %s already, so its What's new line is not written again", s.ID, report.Target))
 					continue
 				}
-				entry, err := n.changelogEntry(ctx, b.storyCloseOut(s, rigDir), nr)
+				entry, err := b.changelogEntryOf(ctx, rigDir, s, report, nr)
 				if err != nil {
 					report.Held = fmt.Sprintf("the changelog entry of %s could not be read: %v", s.ID, err)
 					return false
