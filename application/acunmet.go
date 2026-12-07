@@ -89,10 +89,8 @@ func ReadACNotMet(text string) ACNotMet {
 // closingACNotMet reads the story's closing comment: the newest that has a 'For
 // the rig memory:' section, else every comment, newest first.
 func closingACNotMet(comments []Comment) ACNotMet {
-	for i := len(comments) - 1; i >= 0; i-- {
-		if ParseFactProposals(comments[i].Text).Found {
-			return ReadACNotMet(comments[i].Text)
-		}
+	if at := closingCommentAt(comments); at >= 0 {
+		return ReadACNotMet(comments[at].Text)
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
 		if found := ReadACNotMet(comments[i].Text); found.Found() {

@@ -340,11 +340,16 @@ func MetRecipe(id string) string {
 
 // closingCommentAt is where the newest comment with a 'For the rig memory:'
 // section stands among the comments, -1 when none does: the closing comment
-// the landing's verdict reads.
+// the landing's verdict reads. A later comment whose rig memory line says it
+// adds nothing beyond the closing comment (a gate update) is passed over for the
+// comment it points to; when no other comment has the section, it stands
+// (mw-gq6.1899).
 func closingCommentAt(comments []Comment) int {
-	for i := len(comments) - 1; i >= 0; i-- {
-		if ParseFactProposals(comments[i].Text).Found {
-			return i
+	for _, skipPointingBack := range []bool{true, false} {
+		for i := len(comments) - 1; i >= 0; i-- {
+			if ParseFactProposals(comments[i].Text).Found && !(skipPointingBack && memoryPointsBack(comments[i].Text)) {
+				return i
+			}
 		}
 	}
 	return -1

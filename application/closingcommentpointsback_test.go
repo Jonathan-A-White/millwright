@@ -44,3 +44,29 @@ func TestAGateUpdateThatPointsBackIsNotTheCommentTheGiveBackNamesOrTheRescopeAns
 		t.Errorf("expected the closing comment at 0, got %d", at)
 	}
 }
+
+func TestAGateUpdateThatPointsBackIsNotTheCommentMetByMayorAnswers(t *testing.T) {
+	at := time.Now()
+	closing := "Built it.\n\nAC 2 NOT met: the test does not pass yet.\n\nInternal: nothing for the Governor to look at\n\nFor the rig memory:\nnothing"
+	comments := []Comment{
+		{Text: closing, Created: at},
+		{Text: aGateUpdateThatRepeatsTheHeadings, Created: at.Add(time.Minute)},
+		{Author: "mayor", Text: MetByMayorMark + " ran AC 2: it passes", Created: at.Add(2 * time.Minute)},
+	}
+	if got := closingCommentAt(comments); got != 0 {
+		t.Errorf("expected the closing comment at 0, got %d", got)
+	}
+	if answer := metByMayorAnswer(comments, closingCommentAt(comments)); answer == "" {
+		t.Errorf("expected the Mayor's word to answer the closing comment")
+	}
+	if found := closingACNotMet(comments); !found.Found() || len(found.ACs) != 1 || found.ACs[0] != 2 {
+		t.Errorf("expected AC 2 read as unmet from the closing comment, got %+v", found)
+	}
+}
+
+func TestACommentThatPointsBackIsTheClosingCommentAtWhenNoOtherIs(t *testing.T) {
+	comments := []Comment{{Text: "plain"}, {Text: aGateUpdateThatRepeatsTheHeadings}}
+	if got := closingCommentAt(comments); got != 1 {
+		t.Errorf("expected the only comment with the section at 1, got %d", got)
+	}
+}
