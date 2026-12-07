@@ -2,6 +2,7 @@ package apptest
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/Jonathan-A-White/millwright/application"
@@ -15,6 +16,11 @@ type FakePosternSender struct {
 
 	// Err, when set, is what every Run returns, the request not kept.
 	Err error
+
+	// RecordMax, when above zero, is the most bytes of text one request may
+	// carry, as the real send refuses a message over one record
+	// (application.PosternPlaintextMax): a longer one fails with that refusal.
+	RecordMax int
 }
 
 // FakePosternSender satisfies the port.
@@ -26,6 +32,9 @@ func (f *FakePosternSender) Run(_ context.Context, req application.PosternSendRe
 	defer f.mu.Unlock()
 	if f.Err != nil {
 		return "", f.Err
+	}
+	if f.RecordMax > 0 && len(req.Text) > f.RecordMax {
+		return "", fmt.Errorf("mw postern send: the message is too long for one record (%d bytes of the %d a record carries): send it in shorter messages", len(req.Text), f.RecordMax)
 	}
 	f.sent = append(f.sent, req)
 	return "fake-push-txid", nil

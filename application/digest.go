@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -139,27 +140,43 @@ func (d Digest) Run(ctx context.Context) (DigestReport, error) {
 		return report, nil
 	}
 
-	card := d.card(report.Listed, report.Held, section)
 	if d.DryRun {
+		card, _ := d.card(report.Listed, report.Held, section, "")
 		d.say("dry run: would file %q under %s and send:\n%s\noptions: %s (recommended), %s\n",
 			d.title(len(report.Listed)), d.parent(), card.Text, card.Options[0], card.Options[1])
 		return report, nil
 	}
-	id, err := d.Tracker.CreateStory(ctx, NewStory{
-		EpicID: d.parent(), Title: d.title(len(report.Listed)), Description: digestDescription(report.Listed, section.seen),
-	})
+	id, reused, err := d.unsentToday(ctx)
 	if err != nil {
-		return report, fmt.Errorf("filing the weekly digest: %w", err)
+		return report, err
 	}
-	report.Bead = id
-	// CreateStory files held; the digest is open the moment it is filed.
-	if err := d.Tracker.ReleaseStory(ctx, id); err != nil {
-		return report, fmt.Errorf("filed %s but opening it failed: %w", id, err)
+	if !reused {
+		if id, err = d.Tracker.CreateStory(ctx, NewStory{
+			EpicID: d.parent(), Title: d.title(len(report.Listed)), Description: digestDescription(report.Listed, section.seen),
+		}); err != nil {
+			return report, fmt.Errorf("filing the weekly digest: %w", err)
+		}
+		report.Bead = id
+		// CreateStory files held; the digest is open the moment it is filed.
+		if err := d.Tracker.ReleaseStory(ctx, id); err != nil {
+			return report, fmt.Errorf("filed %s but opening it failed: %w", id, err)
+		}
+		d.say("filed %s: %s\n", id, d.title(len(report.Listed)))
+	} else {
+		report.Bead = id
+		d.say("the card of %s was not sent: sending it on that bead, not filing another\n", id)
 	}
-	d.say("filed %s: %s\n", id, d.title(len(report.Listed)))
-	card.Bead = id
+	card, cut := d.card(report.Listed, report.Held, section, id)
+	if cut {
+		// The card holds less of the questions than there are; the bead holds all.
+		if err := d.Tracker.CommentOnStory(ctx, id, digestFullHeld(report.Held)); err != nil {
+			return report, fmt.Errorf("filed %s but writing the full list of held questions on it failed: %w", id, err)
+		}
+	}
 	txid, err := d.Sender.Run(ctx, card)
 	if err != nil {
+		// Said on the bead, so a rerun the same day sends the card on it.
+		_ = d.Tracker.CommentOnStory(ctx, id, DigestUnsentPrefix+" "+firstLine(err.Error()))
 		return report, fmt.Errorf("filed %s but sending its card failed: %w", id, err)
 	}
 	report.Txid = txid
@@ -204,11 +221,100 @@ func (d Digest) labelled(ctx context.Context) ([]StoryDetail, error) {
 	return ready, nil
 }
 
+// DigestCardMax is the most bytes the digest card's text may take once it is
+// written as JSON, which is how a decision card carries it: a record holds
+// PosternPlaintextMax, and the rest is room for the card's options, bead and
+// recommendation.
+const DigestCardMax = PosternPlaintextMax - 700
+
+// DigestHeldLineClip is how many characters of a held question the card quotes
+// when the questions in full would not fit one record.
+const DigestHeldLineClip = 160
+
+// DigestUnsentPrefix begins the comment a digest send leaves on its bead when
+// the card could not be sent: a rerun the same day sends the card on that bead
+// instead of filing a second one.
+const DigestUnsentPrefix = "DIGEST CARD NOT SENT:"
+
+// digestMoreLine is the line that ends a list cut short: how many are not
+// listed, and where the whole list is.
+func digestMoreLine(more int, bead string) string {
+	if bead == "" {
+		bead = "the digest bead"
+	}
+	return fmt.Sprintf("and %d more: listed on %s", more, bead)
+}
+
+// jsonBytes is how many bytes text takes inside a JSON string, quotes left out.
+func jsonBytes(text string) int {
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		return len(text)
+	}
+	return len(encoded) - 2
+}
+
+// fitLines is the lines that fit in room bytes (as JSON) with their separators,
+// whole lines from the first, and how many were left out; when some are, the
+// last of what is returned is the more line for them, which fits too.
+func fitLines(lines []string, room int, bead string) []string {
+	size := 0
+	for _, l := range lines {
+		size += jsonBytes(l) + 2 // the newline between lines, as JSON
+	}
+	if size <= room {
+		return lines
+	}
+	reserve := jsonBytes(digestMoreLine(len(lines), bead)) + 2
+	var kept []string
+	used := 0
+	for _, l := range lines {
+		next := used + jsonBytes(l) + 2
+		if next+reserve > room {
+			break
+		}
+		kept = append(kept, l)
+		used = next
+	}
+	return append(kept, digestMoreLine(len(lines)-len(kept), bead))
+}
+
+// heldLines are the held questions, a line each; short is each question cut to
+// DigestHeldLineClip characters.
+func heldLines(held []HeldQuestion, short bool) []string {
+	lines := make([]string, 0, len(held))
+	for _, h := range held {
+		q := h.Question
+		if short {
+			if r := []rune(q); len(r) > DigestHeldLineClip {
+				q = string(r[:DigestHeldLineClip]) + "…"
+			}
+		}
+		lines = append(lines, fmt.Sprintf("- %s: %s", h.Bead, q))
+	}
+	return lines
+}
+
+// digestFullHeld is the comment that holds every held question in full, for the
+// digest bead when its card could not.
+func digestFullHeld(held []HeldQuestion) string {
+	return fmt.Sprintf("Questions held for Monday (%d), in full:\n%s", len(held), strings.Join(heldLines(held, false), "\n"))
+}
+
 // card is the decision card naming each listed demo by its full id, so each
-// shows as a chip, then the Factory loop section; its Bead is set once the
-// digest is filed.
-func (d Digest) card(listed []DigestEntry, held []HeldQuestion, section digestLoop) PosternSendRequest {
+// shows as a chip, then the Factory loop section; its Bead is set to bead. The
+// card is kept under one record (DigestCardMax): when the held questions in
+// full would not fit they are cut to one short line each, and when they still
+// would not, only as many as fit are listed, ending with how many are not and
+// the digest bead that lists them. cut says the card holds less of them than
+// the bead should.
+func (d Digest) card(listed []DigestEntry, held []HeldQuestion, section digestLoop, bead string) (req PosternSendRequest, cut bool) {
 	var text string
+	loop := section.text()
+	loopCost := 0
+	if loop != "" {
+		loopCost = jsonBytes("\n\n" + loop)
+	}
 	if len(listed) == 0 {
 		text = "Weekly digest: no factory demos this week.\nA closes this digest; B holds it and I ask."
 	} else {
@@ -216,23 +322,80 @@ func (d Digest) card(listed []DigestEntry, held []HeldQuestion, section digestLo
 		for _, e := range listed {
 			lines = append(lines, fmt.Sprintf("- %s: %s", e.ID, e.Title))
 		}
-		text = fmt.Sprintf("Weekly digest: %d factory demos I verified myself.\n%s\nA closes them all; B holds them and I ask which.",
-			len(listed), strings.Join(lines, "\n"))
+		head := fmt.Sprintf("Weekly digest: %d factory demos I verified myself.\n", len(listed))
+		tail := "\nA closes them all; B holds them and I ask which."
+		// The demos may take half of what the card has; the bead lists them all.
+		lines = fitLines(lines, (DigestCardMax-loopCost)/2-jsonBytes(head+tail), bead)
+		text = head + strings.Join(lines, "\n") + tail
 	}
 	if len(held) > 0 {
-		lines := make([]string, 0, len(held))
-		for _, h := range held {
-			lines = append(lines, fmt.Sprintf("- %s: %s", h.Bead, h.Question))
+		head := fmt.Sprintf("\n\nQuestions held for Monday (%d):\n", len(held))
+		room := DigestCardMax - loopCost - jsonBytes(text) - jsonBytes(head)
+		lines := heldLines(held, false)
+		if fitLinesSize(lines) > room {
+			cut = true
+			lines = heldLines(held, true)
 		}
-		text += fmt.Sprintf("\n\nQuestions held for Monday (%d):\n%s", len(held), strings.Join(lines, "\n"))
+		kept := fitLines(lines, room, bead)
+		if len(kept) != len(lines) || kept[len(kept)-1] != lines[len(lines)-1] {
+			cut = true
+		}
+		text += head + strings.Join(kept, "\n")
 	}
-	if loop := section.text(); loop != "" {
+	if loop != "" {
 		text += "\n\n" + loop
 	}
 	looksGood := DigestLooksGoodOption(len(listed))
 	return PosternSendRequest{
-		Class: "decision-needed", Text: text, Recommend: looksGood, Options: []string{looksGood, DigestHoldOption},
+		Class: "decision-needed", Text: text, Recommend: looksGood, Options: []string{looksGood, DigestHoldOption}, Bead: bead,
+	}, cut
+}
+
+func fitLinesSize(lines []string) int {
+	size := 0
+	for _, l := range lines {
+		size += jsonBytes(l) + 2
 	}
+	return size
+}
+
+// unsentToday is the open digest bead of today under the parent whose card was
+// not sent (a DigestUnsentPrefix comment and no card asked after it), when
+// there is one: the failed send's bead.
+func (d Digest) unsentToday(ctx context.Context) (string, bool, error) {
+	page, found, err := d.Tracker.ShowBeadPage(ctx, d.parent())
+	if err != nil || !found {
+		return "", false, nil
+	}
+	day := DigestTitlePrefix + " " + d.now().UTC().Format(time.DateOnly) + ":"
+	var ids []string
+	for _, bead := range page.Children {
+		if !bead.IsEpic && !bead.Closed() && strings.HasPrefix(strings.TrimSpace(bead.Story.Title), day) {
+			ids = append(ids, bead.Story.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return "", false, nil
+	}
+	comments, err := d.Tracker.StoriesComments(ctx, ids)
+	if err != nil {
+		return "", false, fmt.Errorf("reading the comments of today's digest beads: %w", err)
+	}
+	for i := len(ids) - 1; i >= 0; i-- {
+		unsent := false
+		for _, c := range comments[ids[i]] {
+			switch {
+			case strings.HasPrefix(c.Text, DigestUnsentPrefix):
+				unsent = true
+			case isCardAskedComment(c.Text):
+				unsent = false
+			}
+		}
+		if unsent {
+			return ids[i], true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // heldQuestions are the open beads whose newest QUESTION for Monday comment has

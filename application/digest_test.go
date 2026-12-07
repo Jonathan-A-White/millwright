@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -635,5 +636,171 @@ func TestDigestHandSendWithNothingToDigestOrADryRunMarksNothing(t *testing.T) {
 	}
 	if day, err := f.tracker.Note(ctx, application.DigestLastKey); err != nil || day != "" {
 		t.Fatalf("a send that sent nothing left %s = %q (%v), want nothing marked", application.DigestLastKey, day, err)
+	}
+}
+
+// heldMonday adds n open beads, each with a QUESTION for Monday of about 200
+// characters, and gives the sender a record of the real size.
+func (f *digestFixture) heldMonday(t *testing.T, n int) {
+	t.Helper()
+	f.sender.RecordMax = application.PosternPlaintextMax
+	for i := 1; i <= n; i++ {
+		id := fmt.Sprintf("mw-e.q%02d", i)
+		question := fmt.Sprintf("Question %02d: ", i) + strings.Repeat("which way, a or b? ", 12)
+		f.tracker.AddStory("mw-e", domain.Story{ID: id, Title: "Held " + id})
+		mustDo(t, f.tracker.CommentOnStory(context.Background(), id, application.QuestionForMondayPrefix+" "+question))
+	}
+}
+
+func digestBeads(t *testing.T, f *digestFixture) []application.StoryDetail {
+	t.Helper()
+	page, _, err := f.tracker.ShowBeadPage(context.Background(), "mw-6ww.119")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beads []application.StoryDetail
+	for _, child := range page.Children {
+		if strings.HasPrefix(child.Story.Title, application.DigestTitlePrefix) {
+			beads = append(beads, child)
+		}
+	}
+	return beads
+}
+
+func TestDigestCardWithManyHeldQuestionsFitsOneRecordAndTheBeadHoldsTheFullList(t *testing.T) {
+	ctx := context.Background()
+	f := newDigestFixture()
+	f.heldMonday(t, 39)
+
+	report := f.run(t, false)
+
+	sent := f.sender.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d cards, want one", len(sent))
+	}
+	text := sent[0].Text
+	if len(text) > application.PosternPlaintextMax {
+		t.Fatalf("the card is %d bytes, want at most %d", len(text), application.PosternPlaintextMax)
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	last := lines[len(lines)-1]
+	listed := strings.Count(text, "- mw-e.q")
+	if listed == 0 || listed >= 39 {
+		t.Fatalf("the card lists %d of 39 questions, want some but not all:\n%s", listed, text)
+	}
+	if want := fmt.Sprintf("and %d more: listed on %s", 39-listed, report.Bead); last != want {
+		t.Fatalf("the card ends with %q, want %q", last, want)
+	}
+	comments, err := f.tracker.StoryComments(ctx, report.Bead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var full string
+	for _, c := range comments {
+		if strings.Contains(c.Text, "Questions held for Monday") {
+			full = c.Text
+		}
+	}
+	for i := 1; i <= 39; i++ {
+		if want := fmt.Sprintf("mw-e.q%02d: Question %02d: which way", i, i); !strings.Contains(full, want) {
+			t.Fatalf("the comment on the digest bead does not hold %q:\n%s", want, full)
+		}
+	}
+}
+
+func TestDigestCardKeepsEveryHeldQuestionWhenTheyFit(t *testing.T) {
+	f := newDigestFixture()
+	f.heldMonday(t, 3)
+
+	report := f.run(t, false)
+
+	text := f.sender.Sent()[0].Text
+	if strings.Count(text, "- mw-e.q") != 3 || strings.Contains(text, "more: listed on") {
+		t.Fatalf("a card that fits should list all three and no 'more' line:\n%s", text)
+	}
+	if comments, _ := f.tracker.StoryComments(context.Background(), report.Bead); len(comments) != 0 {
+		t.Fatalf("a card that fits left comments on the digest bead: %v", comments)
+	}
+}
+
+func TestDigestSendRunAgainTheSameDayAfterAFailedSendSendsOnTheSameBead(t *testing.T) {
+	f := newDigestFixture()
+	f.heldMonday(t, 5)
+	f.sender.Err = errors.New("postern is down")
+	first := application.Digest{
+		Tracker: f.tracker, Sender: f.sender, Parent: "mw-6ww.119",
+		Now: func() time.Time { return time.Date(2026, 12, 7, 0, 20, 0, 0, time.UTC) }, Out: &f.out,
+	}
+	if _, err := first.Run(context.Background()); err == nil {
+		t.Fatal("the send with a failing sender returned no error")
+	}
+	f.sender.Err = nil
+	again := first
+	again.Now = func() time.Time { return time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC) }
+
+	report, err := again.Run(context.Background())
+	if err != nil {
+		t.Fatalf("mw digest send, run again: %v", err)
+	}
+
+	beads := digestBeads(t, f)
+	if len(beads) != 1 {
+		t.Fatalf("%d digest beads after the rerun, want one", len(beads))
+	}
+	sent := f.sender.Sent()
+	if len(sent) != 1 || sent[0].Bead != beads[0].Story.ID || report.Bead != beads[0].Story.ID {
+		t.Fatalf("the rerun sent %d cards (%v), report %q, want one on %s", len(sent), sent, report.Bead, beads[0].Story.ID)
+	}
+	if beads[0].Status != application.StatusOpen {
+		t.Fatalf("the digest bead is %q, want open", beads[0].Status)
+	}
+}
+
+func TestDigestSendFilesANewBeadTheNextDayAndAfterACardWasSent(t *testing.T) {
+	f := newDigestFixture()
+	f.heldMonday(t, 2)
+	at := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)
+	send := func() {
+		t.Helper()
+		if _, err := (application.Digest{Tracker: f.tracker, Sender: f.sender, Parent: "mw-6ww.119",
+			Now: func() time.Time { return at }, Out: &f.out}).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send()
+	send()
+	if n := len(digestBeads(t, f)); n != 2 {
+		t.Fatalf("%d digest beads after two sends that both went out, want two", n)
+	}
+	f.sender.Err = errors.New("postern is down")
+	at = at.Add(24 * time.Hour)
+	if _, err := (application.Digest{Tracker: f.tracker, Sender: f.sender, Parent: "mw-6ww.119",
+		Now: func() time.Time { return at }, Out: &f.out}).Run(context.Background()); err == nil {
+		t.Fatal("no error from a failing send")
+	}
+	f.sender.Err = nil
+	at = at.Add(24 * time.Hour)
+	send()
+	if n := len(digestBeads(t, f)); n != 4 {
+		t.Fatalf("%d digest beads, want a new one on the day after a failed send", n)
+	}
+}
+
+func TestDigestCardShortensTheHeldQuestionsBeforeLeavingAnyOut(t *testing.T) {
+	f := newDigestFixture()
+	f.heldMonday(t, 30)
+
+	report := f.run(t, false)
+
+	text := f.sender.Sent()[0].Text
+	if strings.Count(text, "- mw-e.q") != 30 || strings.Contains(text, "more: listed on") {
+		t.Fatalf("the card should list all 30 questions, shortened, and no 'more' line:\n%s", text)
+	}
+	if !strings.Contains(text, "…") {
+		t.Fatalf("the card's questions were not shortened:\n%s", text)
+	}
+	comments, err := f.tracker.StoryComments(context.Background(), report.Bead)
+	if err != nil || len(comments) != 1 || strings.Count(comments[0].Text, "- mw-e.q") != 30 || strings.Contains(comments[0].Text, "…") {
+		t.Fatalf("the digest bead should hold the 30 questions in full in one comment: %v (%v)", comments, err)
 	}
 }
