@@ -21,6 +21,15 @@ subscription fields: the token alone. The token was loaded with
 Reference reading at the time (`mw usage show`, from the /usage screen under
 the ordinary login): 21.0% used at 13:34:36Z, week resets 2026-12-11T13:00:00Z.
 
+<!-- toc -->
+
+- [Route (a): rate-limit headers on a direct API reply](#route-a-rate-limit-headers-on-a-direct-api-reply)
+- [Route (b): headless `claude -p` under the token](#route-b-headless-claude--p-under-the-token)
+- [Route (c): Claude Code docs on usage and rate limits for setup-token tokens](#route-c-claude-code-docs-on-usage-and-rate-limits-for-setup-token-tokens)
+- [What this means for `mw usage read`](#what-this-means-for-mw-usage-read)
+
+<!-- /toc -->
+
 ## Route (a): rate-limit headers on a direct API reply
 
 ```
