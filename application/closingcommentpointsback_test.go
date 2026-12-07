@@ -70,3 +70,22 @@ func TestACommentThatPointsBackIsTheClosingCommentAtWhenNoOtherIs(t *testing.T) 
 		t.Errorf("expected the only comment with the section at 1, got %d", got)
 	}
 }
+
+func TestARescopeAnswerIgnoresACommentThatPointsBack(t *testing.T) {
+	n, c, _ := rescopedStory(func(committed time.Time) []Comment {
+		return []Comment{
+			rescopeComment("why", "1. One.\n2. Two, reworded.", committed.Add(10*time.Minute)),
+			{Author: "Mayor", Created: committed.Add(20 * time.Minute), Text: aGateUpdateThatRepeatsTheHeadings},
+		}
+	})
+	answer, err := n.rescopeAnswer(context.Background(), c, &NextReport{}, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.answered {
+		t.Errorf("expected a comment that only points back not to answer the re-scope")
+	}
+	if len(answer.nearMisses) != 1 {
+		t.Errorf("expected the comment named among those that do not count, got %q", answer.nearMisses)
+	}
+}

@@ -274,6 +274,12 @@ func (n Next) rescopeAnswer(ctx context.Context, c *closeOut, report *NextReport
 			continue
 		}
 		if isClosingComment(comment.Text) {
+			// A comment that repeats the headings only to say it adds nothing
+			// beyond the closing comment answers nothing (mw-gq6.1900).
+			if memoryPointsBack(comment.Text) {
+				answer.nearMisses = append(answer.nearMisses, fmt.Sprintf("written %s, says it adds nothing beyond the closing comment", comment.Created.UTC().Format(time.RFC3339)))
+				continue
+			}
 			answer.answered = true
 			return answer, nil
 		}
