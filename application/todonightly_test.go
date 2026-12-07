@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -234,5 +235,46 @@ func TestWeeklyLetGoHeldAfterTheDigestIsCarriedByTheNextMondaysDigest(t *testing
 	held := heldLetGoComments(l)
 	if len(held) != 1 || !strings.Contains(held[0], "carried by the digest of 2026-11-16") {
 		t.Fatalf("expected the next Monday's digest named, got %q", held)
+	}
+}
+
+// TestTodoLetGoCardFitsOneRecord: sixty cards that look ready to go make a card
+// over one record, so the card lists as many as fit and ends with how many it
+// did not list (mw-gq6.1893).
+func TestTodoLetGoCardFitsOneRecord(t *testing.T) {
+	ctx := context.Background()
+	l := newLetGoNightly(t, fixedQueue{size: 1, limit: 8})
+	l.sender.RecordMax = application.PosternPlaintextMax
+	for i := 3; i <= 60; i++ {
+		id := fmt.Sprintf("mw-e.%d", i)
+		l.tracker.AddStory("mw-e", domain.Story{ID: id, Title: fmt.Sprintf("Card %d: ", i) + strings.Repeat("a long title ", 9)})
+		mustDo(t, l.tracker.SetStatus(id, application.StatusOpen))
+		mustDo(t, l.tracker.SetLabels(id, application.LabelHitl, application.LabelHitlTodo))
+		mustDo(t, l.tracker.SetStoryMetadata(ctx, id, map[string]string{application.TodoRowField: application.TodoRowLetGo}))
+	}
+	l.pass(t, l.now)
+
+	sent := l.sender.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d cards, want one", len(sent))
+	}
+	text := sent[0].Text
+	if len(text) > application.PosternPlaintextMax-700 {
+		t.Fatalf("the card is %d bytes, want at most %d", len(text), application.PosternPlaintextMax-700)
+	}
+	lines := strings.Split(text, "\n")
+	last := lines[len(lines)-1]
+	listed := strings.Count(text, "\n- mw-e.")
+	if listed == 0 || listed >= 60 {
+		t.Fatalf("the card lists %d of 60 cards, want some but not all:\n%s", listed, text)
+	}
+	if want := fmt.Sprintf("and %d more", 60-listed); !strings.HasPrefix(last, want) {
+		t.Errorf("the last line is %q, want it to begin %q", last, want)
+	}
+	if !strings.Contains(text, "Let go: 60 cards look ready to go") {
+		t.Errorf("the card does not give the count of 60:\n%s", text)
+	}
+	if kept, _ := l.tracker.Note(ctx, application.TodoLetGoKey("mw-e")); strings.Count(kept, "mw-e.") != 60 {
+		t.Errorf("the note keeps %q, want all 60 cards for an answer to find", kept)
 	}
 }
