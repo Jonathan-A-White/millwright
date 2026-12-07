@@ -640,6 +640,87 @@ func TestPacedReleaseLeavesAStoryHeldOnTheGovernorsWord(t *testing.T) {
 	}
 }
 
+// mw-gq6.1904: the .141 shape. A story the pace list filed held, then held again
+// by the Mayor with a reason of his own, is not released by the list.
+func TestPacedReleaseSkipsAStoryHeldAgainWithALaterReason(t *testing.T) {
+	held := application.StatusHeld
+	tracker, ids := pacedList(t, 30, held, held)
+	ctx := context.Background()
+	for _, text := range []string{
+		"HELD: held as before (the model-story pace, PACE on p-epic)",
+		"HELD: no work as filed; close as superseded by p-9",
+	} {
+		if err := tracker.CommentOnStory(ctx, "p-1", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	released, out := pacedRelease(t, tracker, ids, false)
+
+	if strings.Join(released, ",") != "p-2" {
+		t.Errorf("expected only p-2 released, got %v", released)
+	}
+	if got := statusOf(t, tracker, "p-1"); got != held {
+		t.Errorf("expected p-1 to stay held, it is %s", got)
+	}
+	for _, want := range []string{"p-1", "no work as filed", "mw release p-1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected the output to say %q, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestPacedReleaseReleasesAStoryWithOnlyThePacesOwnHold(t *testing.T) {
+	held := application.StatusHeld
+	tracker, ids := pacedList(t, 30, held, held)
+	if err := tracker.CommentOnStory(context.Background(), "p-1", "HELD: held as before (the model-story pace, PACE on p-epic)"); err != nil {
+		t.Fatal(err)
+	}
+
+	released, out := pacedRelease(t, tracker, ids, false)
+
+	if strings.Join(released, ",") != "p-1,p-2" {
+		t.Errorf("expected both released, got %v\n%s", released, out)
+	}
+}
+
+func TestPacedReleaseReleasesAStoryWhoseHoldWasReleasedSince(t *testing.T) {
+	held := application.StatusHeld
+	tracker, ids := pacedList(t, 30, held)
+	ctx := context.Background()
+	for _, text := range []string{"HELD: waits for a test", "RELEASED by mw release-paced: usage 20.0% of the week"} {
+		if err := tracker.CommentOnStory(ctx, "p-1", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	released, out := pacedRelease(t, tracker, ids, false)
+
+	if strings.Join(released, ",") != "p-1" {
+		t.Errorf("expected p-1 released, got %v\n%s", released, out)
+	}
+}
+
+func TestPacedReleaseSkipsAStoryWithAHoldLabel(t *testing.T) {
+	for _, label := range []string{"grilling", application.LabelHitl, application.LabelDemo, application.LabelIcebox, application.LabelHitlKindPrefix + "colour"} {
+		held := application.StatusHeld
+		tracker, ids := pacedList(t, 30, held, held)
+		if err := tracker.AddLabel(context.Background(), "p-1", label); err != nil {
+			t.Fatal(err)
+		}
+
+		released, out := pacedRelease(t, tracker, ids, false)
+
+		if strings.Join(released, ",") != "p-2" {
+			t.Errorf("%s: expected only p-2 released, got %v\n%s", label, released, out)
+		}
+		// An icebox label is read as iced and named so, before the pace chooses.
+		if !strings.Contains(out, "p-1") || (label != application.LabelIcebox && !strings.Contains(out, label)) {
+			t.Errorf("%s: expected the output to name p-1 and the label, got:\n%s", label, out)
+		}
+	}
+}
+
 func TestPacedReleaseDryRunReleasesNothingAndPrintsWhatItWould(t *testing.T) {
 	held := application.StatusHeld
 	tracker, ids := pacedList(t, 30, held, held, held, held)

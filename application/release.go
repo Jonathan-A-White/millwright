@@ -756,6 +756,12 @@ func (r ReleasePaced) choose(ctx context.Context, held []string, details map[str
 				r.print(fmt.Sprintf("%s is held on the Governor's word, skipped (mw release --over-hold \"<why>\" %s to release it)\n", id, id))
 				continue
 			}
+			// A hold the pace list did not write itself, a label or a later HELD:
+			// reason, is a person's: the list does not open it (mw-gq6.1904).
+			if why := heldAfterThePace(story.Labels, comments[id]); why != "" {
+				r.print(fmt.Sprintf("%s, skipped (%s; mw release %s to release it)\n", id, why, id))
+				continue
+			}
 			// A fix that would take its rig's ready fixes past the fix-queue limit,
 			// counting those already chosen in this run, stays held (mw-gq6.1874).
 			counted := append(append([]StoryDetail(nil), chosenDetails...), story)
@@ -768,6 +774,37 @@ func (r ReleasePaced) choose(ctx context.Context, held []string, details map[str
 		}
 	}
 	return chosen, nil
+}
+
+// paceWord is the word a hold of the pace list's own carries in its reason, as in
+// 'HELD: held as before (the model-story pace, PACE on <epic>)'.
+var paceWord = regexp.MustCompile(`(?i)\bpace\b`)
+
+// heldAfterThePace is why a story of a paced list is held by something other
+// than the pace: a hold label (HoldReasonLabels), or a HELD: comment that does
+// not name the pace and that no later RELEASED comment has answered. The newest
+// of the two kinds of comment decides, so a story the pace held and a person held
+// again with a reason of his own is kept, and one released and held by the pace
+// since is not. "" when the pace is the only thing holding it.
+func heldAfterThePace(labels []string, comments []Comment) string {
+	for _, label := range labels {
+		if hasHoldLabel([]string{label}) {
+			return "it has the label " + label
+		}
+	}
+	for i := len(comments) - 1; i >= 0; i-- {
+		text := strings.TrimSpace(comments[i].Text)
+		switch {
+		case strings.HasPrefix(text, "RELEASED"):
+			return ""
+		case IsHoldComment(text):
+			if paceWord.MatchString(text) {
+				return ""
+			}
+			return "held with this reason: " + heldLine(text)
+		}
+	}
+	return ""
 }
 
 // release is the Release whose fix-queue count a paced release makes, with the
