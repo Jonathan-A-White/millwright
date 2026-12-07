@@ -162,3 +162,10 @@ func (b BatchLand) ClaimTheRig(ctx context.Context, rig string, report *BatchRep
 // CommitTheRecords lets the tests of package application_test run the last
 // step of a landing, which commits the batch's records in the vault.
 func (b BatchLand) CommitTheRecords(ctx context.Context, report *BatchReport) { b.commit(ctx, report) }
+
+// QueuedStoryWithAcceptance is a story of a batch's queue with the acceptance
+// criteria the batch read of it, for the tests of package application_test.
+func QueuedStoryWithAcceptance(id, title, acceptance string) BatchStory {
+	detail := StoryDetail{Story: domain.Story{ID: id, Title: title}, Acceptance: acceptance}
+	return BatchStory{ID: id, Title: title, Branch: "origin/" + StoryBranch(id), detail: detail}
+}

@@ -97,9 +97,32 @@ func (b BatchLand) fixAfterPush(ctx context.Context, dir, rigDir string, rules d
 		b.bundleFixer(ctx, dir, report)
 		return
 	}
+	// The tags the fixer's stories name are published as the first push's were,
+	// and added to what that one published (mw-qqxlwm3.9).
+	var byFixer []BatchStory
+	for _, s := range report.Merged {
+		if s.ByFixer {
+			byFixer = append(byFixer, s)
+		}
+	}
+	report.tags = report.tags.With(n.publishTags(ctx, nr, dir, report.Base, versionTagsOf(byFixer)))
 	report.Commit = head
 	report.Notes = append(report.Notes, fmt.Sprintf("%s: its fixer %s merged %s after the rest of the batch had landed, and %s now stands at %s",
 		report.Label(), f.Name, strings.Join(f.Merged, ", "), report.Target, shortCommit(head)))
+}
+
+// versionTagsOf are the version tags the acceptance criteria of stories name,
+// each once, in the order they are named.
+func versionTagsOf(stories []BatchStory) []string {
+	var named []string
+	for _, s := range stories {
+		for _, tag := range ACVersionTags(s.detail.Acceptance) {
+			if !containsString(named, tag) {
+				named = append(named, tag)
+			}
+		}
+	}
+	return named
 }
 
 // fixerWord is the sentence of a hand-back comment, after "did not merge into the
