@@ -437,7 +437,7 @@ func (h HandsAdd) push(ctx context.Context, bead, title string, waits []string, 
 		text = fmt.Sprintf("Changed hands step on %s: %s (your approval of the old step no longer counts; approve again)", bead, title)
 	}
 	if len(waits) > 0 {
-		text += " (waits on " + strings.Join(waits, ", ") + ")"
+		text += " (waits on " + handsWaitsSaid(waits, HandsWaitsRoom-jsonBytes(text)) + ")"
 	}
 	summary := "Step ready: " + bead
 	if title = titleOrID(title, ""); title != "" {
@@ -458,6 +458,43 @@ func (h HandsAdd) push(ctx context.Context, bead, title string, waits []string, 
 	if err := h.Tracker.CommentOnStory(ctx, bead, comment); err != nil {
 		h.report("commenting the failed push on %s failed: %v", bead, err)
 	}
+}
+
+// HandsWaitsRoom is the most bytes, as JSON, the push of a new hands step may
+// take: a record holds PosternPlaintextMax, and the rest is room for the
+// thread's envelope and the summary.
+const HandsWaitsRoom = PosternPlaintextMax - 700
+
+// handsWaitsSaid names the beads a step waits on, comma-separated: every one
+// when they fit room bytes (as JSON) with the words around them, otherwise as
+// many from the first as fit, ending with how many more there are, so that one
+// step waiting on very many beads is still one record (mw-gq6.1894). The
+// step's comment on the bead names no wait; the bead's own needs list them all.
+func handsWaitsSaid(waits []string, room int) string {
+	room -= jsonBytes(" (waits on )")
+	all := strings.Join(waits, ", ")
+	if jsonBytes(all) <= room {
+		return all
+	}
+	more := func(n int) string { return fmt.Sprintf(", and %d more: see the bead's needs", n) }
+	reserve := jsonBytes(more(len(waits)))
+	var kept []string
+	used := 0
+	for _, w := range waits {
+		next := used + jsonBytes(w)
+		if len(kept) > 0 {
+			next += 2
+		}
+		if next+reserve > room {
+			break
+		}
+		kept = append(kept, w)
+		used = next
+	}
+	if len(kept) == 0 {
+		return strings.TrimPrefix(more(len(waits)), ", ")
+	}
+	return strings.Join(kept, ", ") + more(len(waits)-len(kept))
 }
 
 func (h HandsAdd) report(format string, args ...any) {

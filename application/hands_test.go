@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -536,5 +537,59 @@ func TestHandsAddAfterStillRefusesAPassingFaultThatNeverClears(t *testing.T) {
 	}
 	if steps := handsSteps(t, base, "mw-f758y.8"); len(steps) != 0 {
 		t.Errorf("expected no step kept, got %+v", steps)
+	}
+}
+
+// A step waiting on very many beads is pushed as one card that fits one
+// record: the waits it names are cut to as many as fit, ending with how many
+// more there are, and the step's own comment on the bead is untouched
+// (mw-gq6.1894).
+func TestHandsAddCardFitsOneRecord(t *testing.T) {
+	tracker := handsTracker()
+	var after []string
+	for i := 0; i < 400; i++ {
+		id := fmt.Sprintf("mw-f758y.%d", 100+i)
+		tracker.AddStory("mw-f758y", domain.Story{ID: id, Title: fmt.Sprintf("Wait number %d that has a title of some length to it", i)})
+		after = append(after, id)
+	}
+	push := &apptest.FakePosternSender{RecordMax: application.PosternPlaintextMax}
+	var errs bytes.Buffer
+	_, err := application.HandsAdd{Tracker: tracker, Notes: tracker, Push: push, Err: &errs, Now: func() time.Time { return handsNow },
+		Pause: func(context.Context, time.Duration) error { return nil }}.
+		Run(context.Background(), application.HandsAddRequest{Bead: "mw-f758y.8", Step: lingerStep(), After: after})
+	if err != nil {
+		t.Fatalf("adding the step: %v", err)
+	}
+	if strings.Contains(errs.String(), "push to the Governor failed") {
+		t.Fatalf("the push failed: %s", errs.String())
+	}
+	sent := push.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("expected one push, got %d", len(sent))
+	}
+	text := sent[0].Text
+	if len(text) > application.PosternPlaintextMax {
+		t.Errorf("the card is %d bytes, want at most %d", len(text), application.PosternPlaintextMax)
+	}
+	if !strings.HasPrefix(text, "New hands step on mw-f758y.8: Enable lingering (waits on Wait number 0 ") {
+		t.Errorf("expected the first waits listed, got %q", text[:min(len(text), 120)])
+	}
+	if !strings.Contains(text, ", and ") || !strings.Contains(text, " more: see the bead's needs)") {
+		t.Errorf("expected the card to end with how many waits are not named, got ...%q", text[max(0, len(text)-80):])
+	}
+}
+
+// A few waits are all named, as they always were.
+func TestHandsAddCardNamesEveryWaitWhenTheyFit(t *testing.T) {
+	tracker := handsAfterRig()
+	push := &apptest.FakePosternSender{RecordMax: application.PosternPlaintextMax}
+	_, err := application.HandsAdd{Tracker: tracker, Notes: tracker, Push: push, Now: func() time.Time { return handsNow }}.
+		Run(context.Background(), application.HandsAddRequest{Bead: "mw-f758y.8", Step: lingerStep(), After: []string{"mw-f758y.7"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "New hands step on mw-f758y.8: Enable lingering (waits on Build the thing first)"
+	if sent := push.Sent(); len(sent) != 1 || sent[0].Text != want {
+		t.Fatalf("expected %q, got %+v", want, sent)
 	}
 }
