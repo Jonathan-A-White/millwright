@@ -281,8 +281,19 @@ func (n *TodoNightly) weeklyLetGo(ctx context.Context) error {
 	if err := n.Notes.SetNote(ctx, TodoLetGoKey(epic), string(listed)); err != nil {
 		return fmt.Errorf("keeping the cards of the Let go card: %w", err)
 	}
-	text := fmt.Sprintf("Let go: %d cards look ready to go.\n%s\nA tap on a card's own Keep or Drop is finer; these two answer for all of them.",
-		len(letGo), strings.Join(lines, "\n"))
+	head := fmt.Sprintf("Let go: %d cards look ready to go.\n", len(letGo))
+	tail := "A tap on a card's own Keep or Drop is finer; these two answer for all of them."
+	text := head + strings.Join(lines, "\n") + "\n" + tail
+	// One record carries the card (DigestCardMax as JSON): over it, the lines
+	// that fit and a last line saying how many are not listed, the tap's note
+	// ahead of them. The two answers still cover every card, kept in the note.
+	if jsonBytes(text) > DigestCardMax {
+		room := DigestCardMax - jsonBytes(head+tail+"\n")
+		kept := fitLinesMore(lines, room, func(more int) string {
+			return fmt.Sprintf("and %d more not listed here; Keep them all and Drop them all answer for them too", more)
+		})
+		text = head + tail + "\n" + strings.Join(kept, "\n")
+	}
 	card := PosternSendRequest{
 		Class: "decision-needed", Text: text, Bead: epic, Options: []string{TodoKeepAllOption, TodoDropAllOption},
 	}

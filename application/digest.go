@@ -258,6 +258,12 @@ func jsonBytes(text string) int {
 // whole lines from the first, and how many were left out; when some are, the
 // last of what is returned is the more line for them, which fits too.
 func fitLines(lines []string, room int, bead string) []string {
+	return fitLinesMore(lines, room, func(more int) string { return digestMoreLine(more, bead) })
+}
+
+// fitLinesMore is fitLines with the more line worded by more, given how many
+// lines were left out.
+func fitLinesMore(lines []string, room int, more func(int) string) []string {
 	size := 0
 	for _, l := range lines {
 		size += jsonBytes(l) + 2 // the newline between lines, as JSON
@@ -265,7 +271,7 @@ func fitLines(lines []string, room int, bead string) []string {
 	if size <= room {
 		return lines
 	}
-	reserve := jsonBytes(digestMoreLine(len(lines), bead)) + 2
+	reserve := jsonBytes(more(len(lines))) + 2
 	var kept []string
 	used := 0
 	for _, l := range lines {
@@ -276,7 +282,7 @@ func fitLines(lines []string, room int, bead string) []string {
 		kept = append(kept, l)
 		used = next
 	}
-	return append(kept, digestMoreLine(len(lines)-len(kept), bead))
+	return append(kept, more(len(lines)-len(kept)))
 }
 
 // heldLines are the held questions, a line each; short is each question cut to
