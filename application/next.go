@@ -2669,11 +2669,9 @@ func (n Next) closingCommentOnStory(ctx context.Context, c *closeOut, report *Ne
 	if err != nil {
 		return "", -1, nil, false, err
 	}
-	at = -1
-	for i, comment := range comments {
-		if comment.Created.After(newest) && isClosingComment(comment.Text) {
-			newest, text, written, at = comment.Created, comment.Text, true, i
-		}
+	at = newestClosingComment(comments, func(comment Comment) bool { return comment.Created.After(newest) })
+	if at >= 0 {
+		text, written = comments[at].Text, true
 	}
 	return text, at, comments, written, nil
 }

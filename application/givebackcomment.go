@@ -37,15 +37,11 @@ func (d Dispatch) givenBackClosingComment(ctx context.Context, detail StoryDetai
 	if err != nil {
 		return ""
 	}
-	var found time.Time
-	for _, comment := range comments {
-		if comment.Created.After(newest) && isClosingComment(comment.Text) {
-			found = comment.Created
-		}
-	}
-	if found.IsZero() {
+	at := newestClosingComment(comments, func(comment Comment) bool { return comment.Created.After(newest) })
+	if at < 0 {
 		return ""
 	}
+	found := comments[at].Created
 	return fmt.Sprintf(" Its closing comment, written %s after the newest commit of %s, is on the story: if the work is done it needs no fresh session. %s.",
 		found.UTC().Format(time.RFC3339), StoryBranch(id), OpenStepsWayOut(id))
 }
