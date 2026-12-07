@@ -169,6 +169,41 @@ type UsageReading struct {
 	// the reading for the Mayor's choice of model (mw-gq6.834); nil when the
 	// reading did not give one.
 	Fable *float64 `json:"fable,omitempty"`
+	// Source is where the reading came from: UsageSourceScreen, or
+	// UsageSourceTokenEvent when /usage showed no quota and the percent is the
+	// coarse one of a rate_limit_event; empty for one set by hand or kept before
+	// the field was (mw-gq6.1903).
+	Source string `json:"source,omitempty"`
+	// Event is what a claude -p run's rate_limit_event said of the week at the
+	// same read as a screen reading, kept beside it so the event's step can be
+	// learned from use; nil when there was none.
+	Event *UsageEventReading `json:"event,omitempty"`
+}
+
+// The sources of a reading.
+const (
+	UsageSourceScreen     = "screen"
+	UsageSourceTokenEvent = "token-event"
+)
+
+// UsageEventReading is the week as a rate_limit_event of a claude -p stream-json
+// run gave it: Percent a fraction of the week to a tenth, Resets exact.
+type UsageEventReading struct {
+	Percent float64   `json:"percent"`
+	Resets  time.Time `json:"resets"`
+}
+
+// Coarse says the reading's percent is the event's, to about a tenth of the
+// week, so a guard that wants a whole percent must not take it for one.
+func (r UsageReading) Coarse() bool { return r.Source == UsageSourceTokenEvent }
+
+// percentText is the reading's percent as it is printed: a whole-percent
+// reading to a tenth, a coarse one marked as such.
+func (r UsageReading) percentText() string {
+	if r.Coarse() {
+		return fmt.Sprintf("~%.0f%%, token event, step unknown", r.Percent)
+	}
+	return fmt.Sprintf("%.1f%%", r.Percent)
 }
 
 // Stale says why the reading is no longer the current usage at now, and is
@@ -258,8 +293,12 @@ type UsageSet struct {
 	Pause func(ctx context.Context, reason string) error
 	// Fable, when set, is the Fable's share of the week, kept with the reading.
 	Fable *float64
-	Now   func() time.Time
-	Out   io.Writer
+	// Source and Event are kept with the reading (UsageReading); empty and nil
+	// for a reading set by hand.
+	Source string
+	Event  *UsageEventReading
+	Now    func() time.Time
+	Out    io.Writer
 }
 
 // Run keeps a reading of percent; resets is when the week resets, the
@@ -280,11 +319,11 @@ func (u UsageSet) Run(ctx context.Context, percent float64, resets time.Time) er
 	if !resets.After(now) {
 		return fmt.Errorf("the reset %s is not in the future", resets.UTC().Format(time.RFC3339))
 	}
-	reading := UsageReading{Percent: percent, At: now, Resets: resets.UTC(), Fable: u.Fable}
+	reading := UsageReading{Percent: percent, At: now, Resets: resets.UTC(), Fable: u.Fable, Source: u.Source, Event: u.Event}
 	if err := u.Readings.Add(ctx, reading); err != nil {
 		return err
 	}
-	fmt.Fprintf(u.Out, "usage %.1f%% kept at %s; the week resets %s%s\n", percent, now.Format(time.RFC3339), reading.Resets.Format(time.RFC3339), fableNote(reading))
+	fmt.Fprintf(u.Out, "usage %s kept at %s; the week resets %s%s\n", reading.percentText(), now.Format(time.RFC3339), reading.Resets.Format(time.RFC3339), fableNote(reading))
 	floor, err := u.Floors.Get(ctx)
 	if err != nil {
 		return err
@@ -371,8 +410,11 @@ func (u UsageShow) Run(ctx context.Context) error {
 		return nil
 	}
 	last := all[len(all)-1]
-	fmt.Fprintf(u.Out, "last reading: %.1f%% at %s; the week resets %s%s\n",
-		last.Percent, last.At.UTC().Format(time.RFC3339), last.Resets.UTC().Format(time.RFC3339), fableNote(last))
+	fmt.Fprintf(u.Out, "last reading: %s at %s; the week resets %s%s\n",
+		last.percentText(), last.At.UTC().Format(time.RFC3339), last.Resets.UTC().Format(time.RFC3339), fableNote(last))
+	if last.Event != nil {
+		fmt.Fprintf(u.Out, "read beside it: token event %.1f%%, the week resets %s\n", last.Event.Percent, last.Event.Resets.UTC().Format(time.RFC3339))
+	}
 	if why := last.Stale(now); why != "" {
 		fmt.Fprintf(u.Out, "STALE: %s\n", why)
 	}

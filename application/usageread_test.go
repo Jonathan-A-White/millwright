@@ -496,3 +496,203 @@ func TestUsageReadGoesOnWhenTheSweepCannotListTheProbes(t *testing.T) {
 	}
 	requireProbeClosed(t, r)
 }
+
+// tokenEventStream is what `claude -p "say ok" --output-format stream-json
+// --verbose --max-turns 1` printed on the Laptop on 2026-12-07 under the year
+// token and an empty CLAUDE_CONFIG_DIR (docs/research/quota-with-token.md,
+// route b): the week at 0.2 of its quota, resetting 2026-12-11T13:00:00Z,
+// while /usage said 21%. The token is in no line of it.
+const tokenEventStream = `{"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796994000,"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.2,"resetsAt":1796994000,"status":"allowed"}}},"uuid":"u1","session_id":"s1","written_at":"2026-12-07T13:45:00Z"}
+{"type":"result","subtype":"success","is_error":false,"result":"ok"}
+`
+
+func TestTheRateLimitEventGivesTheWeekAsAPercentAndItsReset(t *testing.T) {
+	got, err := application.ParseRateLimitEvent(tokenEventStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Percent != 20 {
+		t.Errorf("percent = %v, want 20 (utilization 0.2 is a fraction of the week)", got.Percent)
+	}
+	if want := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC); !got.Resets.Equal(want) {
+		t.Errorf("reset = %s, want %s", got.Resets.UTC().Format(time.RFC3339), want.Format(time.RFC3339))
+	}
+}
+
+func TestAStreamWithNoSevenDayWindowIsNotRead(t *testing.T) {
+	for name, stream := range map[string]string{
+		"no event":            `{"type":"result","is_error":false,"result":"ok"}` + "\n",
+		"no seven_day window": `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.1,"resetsAt":1796994000}}}}` + "\n",
+		"no utilization":      `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"resetsAt":1796994000,"status":"allowed"}}}}` + "\n",
+		"not a fraction":      `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":21,"resetsAt":1796994000}}}}` + "\n",
+		"no reset":            `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":0.2}}}}` + "\n",
+	} {
+		if _, err := application.ParseRateLimitEvent(stream); err == nil {
+			t.Errorf("%s: was read", name)
+		}
+	}
+}
+
+// fakeUsageEvents is the claude -p run: it prints the stream it is given.
+type fakeUsageEvents struct {
+	stream string
+	err    error
+	runs   []string // the dir of each run
+}
+
+func (f *fakeUsageEvents) Stream(_ context.Context, dir string) (string, error) {
+	f.runs = append(f.runs, dir)
+	return f.stream, f.err
+}
+
+// withEventClock puts the rig's clocks at 2026-12-07T14:00Z, before the event's reset.
+func withEventClock(r *usageReadRig, events *fakeUsageEvents) {
+	now := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+	r.read.Now = func() time.Time { return now }
+	r.read.Set.Now = func() time.Time { return now }
+	r.read.Events = events
+}
+
+func TestUsageReadFallsBackToTheTokenEventWhenTheScreenShowsNoQuota(t *testing.T) {
+	r := newUsageReadRig(t, loggedOutScreen)
+	events := &fakeUsageEvents{stream: tokenEventStream}
+	withEventClock(r, events)
+	if err := r.read.Run(context.Background()); err != nil {
+		t.Fatalf("a logged-out screen with a token event failed: %v", err)
+	}
+	all, err := application.UsageReadings{Notes: r.notes}.All(context.Background())
+	if err != nil || len(all) != 1 {
+		t.Fatalf("readings %v, %v", all, err)
+	}
+	got := all[0]
+	if got.Percent != 20 || got.Source != application.UsageSourceTokenEvent ||
+		!got.Resets.Equal(time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)) {
+		t.Errorf("reading kept = %+v, want 20%% from the token event resetting 2026-12-11T13:00Z", got)
+	}
+	if len(events.runs) != 1 || events.runs[0] != "/vault" {
+		t.Errorf("claude -p ran in %v, want once in the vault", events.runs)
+	}
+	if len(r.term.closed) != 1 {
+		t.Errorf("the probe was closed %d times, want once", len(r.term.closed))
+	}
+	if !strings.Contains(r.out.String(), "token event") {
+		t.Errorf("the run did not say it used the token event:\n%s", r.out.String())
+	}
+}
+
+func TestUsageReadKeepsTheScreenAndLogsTheEventBesideIt(t *testing.T) {
+	r := newUsageReadRig(t, usageScreen)
+	events := &fakeUsageEvents{stream: tokenEventStream}
+	withEventClock(r, events)
+	// The screen's reset (Oct 30) is behind this clock; use the clock the screen was taken at.
+	now := time.Date(2026, 10, 29, 1, 2, 0, 0, time.UTC)
+	r.read.Now = func() time.Time { return now }
+	r.read.Set.Now = func() time.Time { return now }
+	if err := r.read.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := application.UsageReadings{Notes: r.notes}.All(context.Background())
+	if len(all) != 1 {
+		t.Fatalf("readings %v", all)
+	}
+	got := all[0]
+	if got.Percent != 90 || got.Source != application.UsageSourceScreen {
+		t.Errorf("reading = %+v, want the screen's 90%% with source screen", got)
+	}
+	if got.Event == nil || got.Event.Percent != 20 || !got.Event.Resets.Equal(time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)) {
+		t.Errorf("the event kept beside the reading = %+v, want 20%% resetting 2026-12-11T13:00Z", got.Event)
+	}
+	line := ""
+	for _, l := range strings.Split(r.out.String(), "\n") {
+		if strings.Contains(l, "token event") {
+			if line != "" {
+				t.Errorf("more than one line about the token event:\n%s", r.out.String())
+			}
+			line = l
+		}
+	}
+	for _, want := range []string{"screen 90.0%", "event 20.0%", "2026-12-11T13:00:00Z"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the side-by-side line %q does not say %q", line, want)
+		}
+	}
+	var out bytes.Buffer
+	show := application.UsageShow{Readings: r.read.Set.Readings, Floors: r.read.Set.Floors, Out: &out,
+		Now: func() time.Time { return now.Add(3 * time.Minute) }}
+	if err := show.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "token event 20.0%") {
+		t.Errorf("mw usage show does not print the event beside the reading:\n%s", out.String())
+	}
+}
+
+func TestUsageReadOnAGoodScreenGoesOnWhenTheEventCannotBeRead(t *testing.T) {
+	r := newUsageReadRig(t, usageScreen)
+	r.read.Events = &fakeUsageEvents{err: errors.New("claude: not found")}
+	if err := r.read.Run(context.Background()); err != nil {
+		t.Fatalf("a screen that read was failed by the event: %v", err)
+	}
+	all, _ := application.UsageReadings{Notes: r.notes}.All(context.Background())
+	if len(all) != 1 || all[0].Percent != 90 || all[0].Event != nil {
+		t.Errorf("readings %+v, want the screen's 90%% alone", all)
+	}
+	if !strings.Contains(r.out.String(), "claude: not found") {
+		t.Errorf("the run did not say why the event is missing:\n%s", r.out.String())
+	}
+}
+
+func TestUsageReadFailsNamingBothWhenNeitherScreenNorEventGivesTheQuota(t *testing.T) {
+	r := newUsageReadRig(t, loggedOutScreen)
+	r.read.Events = &fakeUsageEvents{err: errors.New("claude -p: exit status 1")}
+	err := r.read.Run(context.Background())
+	if err == nil {
+		t.Fatal("neither source read, and no error")
+	}
+	for _, want := range []string{"claude auth login", "exit status 1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error %q does not say %q", err, want)
+		}
+	}
+	if all, _ := (application.UsageReadings{Notes: r.notes}).All(context.Background()); len(all) != 0 {
+		t.Errorf("readings %v were kept", all)
+	}
+}
+
+func TestUsageShowCallsATokenEventReadingCoarse(t *testing.T) {
+	r := newUsageReadRig(t, loggedOutScreen)
+	withEventClock(r, &fakeUsageEvents{stream: tokenEventStream})
+	if err := r.read.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	show := application.UsageShow{Readings: r.read.Set.Readings, Floors: r.read.Set.Floors, Out: &out,
+		Now: func() time.Time { return time.Date(2026, 12, 7, 14, 5, 0, 0, time.UTC) }}
+	if err := show.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "~20%, token event, step unknown") {
+		t.Errorf("mw usage show does not call the reading coarse:\n%s", out.String())
+	}
+}
+
+func TestUsageReadNeverPrintsTheToken(t *testing.T) {
+	const token = "sk-ant-oat01-SECRETSECRET"
+	r := newUsageReadRig(t, loggedOutScreen)
+	events := &fakeUsageEvents{stream: tokenEventStream, err: nil}
+	withEventClock(r, events)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", token)
+	if err := r.read.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := application.UsageReadings{Notes: r.notes}.All(context.Background())
+	text, _ := r.notes.Note(context.Background(), application.UsageReadingsKey)
+	if strings.Contains(r.out.String(), token) || strings.Contains(text, token) || len(all) != 1 {
+		t.Errorf("the token reached the output or the readings:\n%s\n%s", r.out.String(), text)
+	}
+	if len(r.kept) == 1 && strings.Contains(r.kept[0], token) {
+		t.Errorf("the token reached the kept capture")
+	}
+}

@@ -140,10 +140,11 @@ func (aUsageProbe) Probes(context.Context) ([]application.UsageProbe, error) {
 }
 
 func TestKeptUsageReadSetsTheUsageOverTheKeptConnection(t *testing.T) {
-	was, wasWait := usageReadTerminal, usageReadWait
+	was, wasWait, wasEvents := usageReadTerminal, usageReadWait, usageReadEvents
 	usageReadTerminal = func() application.UsageTerminal { return aUsageProbe{} }
 	usageReadWait = func(context.Context, time.Duration) error { return nil }
-	t.Cleanup(func() { usageReadTerminal, usageReadWait = was, wasWait })
+	usageReadEvents = func() application.UsageEvents { return nil } // no claude -p in a test
+	t.Cleanup(func() { usageReadTerminal, usageReadWait, usageReadEvents = was, wasWait, wasEvents })
 
 	said, err, asked, server := aTimerRun(t, "laptop", "", "usage", "read")
 	if err != nil {

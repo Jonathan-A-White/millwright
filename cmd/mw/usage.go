@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 	"github.com/Jonathan-A-White/millwright/infrastructure/tmux"
@@ -156,6 +157,9 @@ const (
 var (
 	usageReadTerminal = func() application.UsageTerminal { return tmux.NewTerminal() }
 	usageReadWait     func(ctx context.Context, d time.Duration) error
+	// usageReadEvents is the claude -p run read for the week's rate_limit_event
+	// when /usage shows no quota (mw-gq6.1903): a test swaps it for a stand-in.
+	usageReadEvents = func() application.UsageEvents { return claude.NewUsageEvents(claudeEnvFile()) }
 )
 
 func newUsageReadCmd() *cobra.Command {
@@ -169,6 +173,9 @@ func newUsageReadCmd() *cobra.Command {
 			"'Current week (all models)' block it takes the percent used and when the week resets, and does what\n" +
 			"mw usage set <percent> --resets <time> does; it keeps the 'Current week (Fable)' percent beside\n" +
 			"the reading, and mw usage show prints it. /usage spends no tokens.\n" +
+			"It then runs claude -p \"say ok\" --output-format stream-json --verbose (one tiny request, the token from\n" +
+			"~/.config/mw/claude.env, never printed or kept) for the week's rate_limit_event: the reading when /usage\n" +
+			"shows no quota (source token-event, coarse), else logged in one line beside the screen's reading.\n" +
 			"On a screen it cannot read it changes nothing, says so, leaves non-zero and keeps the capture in\n" +
 			"~/.local/state/mw-usage/capture.txt. Two reads never run at once: a second says one is under way\n" +
 			"and does nothing. A user timer runs it every 30 minutes (docs/fuel-knobs.md). Run on the home.",

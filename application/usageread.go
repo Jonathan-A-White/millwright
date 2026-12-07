@@ -1,10 +1,13 @@
 package application
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -165,6 +168,66 @@ var usageMonths = map[string]time.Month{
 	"jul": time.July, "aug": time.August, "sep": time.September, "oct": time.October, "nov": time.November, "dec": time.December,
 }
 
+// UsageEvents is the claude -p run behind mw usage read's fallback: the port
+// that gives back the stream of a headless run, as the year token alone can
+// make it (docs/research/quota-with-token.md, route b).
+type UsageEvents interface {
+	// Stream runs claude -p "..." --output-format stream-json --verbose in dir
+	// and gives its standard output. The token is in the run's environment and
+	// in no argument, no output and no error.
+	Stream(ctx context.Context, dir string) (string, error)
+}
+
+// ParseRateLimitEvent reads the stream of a claude -p stream-json run for its
+// rate_limit_event and takes the seven_day window: the week's utilization,
+// a fraction, as a percent, and the week's reset. The utilization is shown to
+// a tenth, so the percent is coarse. The last such event in the stream is
+// read. It fails, saying what is missing, on a stream with none, or one whose
+// seven_day window has no utilization or no reset: the fields are unofficial
+// and may change between Claude Code versions.
+func ParseRateLimitEvent(stream string) (UsageEventReading, error) {
+	type window struct {
+		Utilization *float64 `json:"utilization"`
+		ResetsAt    *int64   `json:"resetsAt"`
+	}
+	type line struct {
+		Type string `json:"type"`
+		Info struct {
+			Windows map[string]window `json:"unifiedWindows"`
+		} `json:"rate_limit_info"`
+	}
+	var week *window
+	events := 0
+	scan := bufio.NewScanner(strings.NewReader(stream))
+	scan.Buffer(nil, 4<<20)
+	for scan.Scan() {
+		var l line
+		if json.Unmarshal(scan.Bytes(), &l) != nil || l.Type != "rate_limit_event" {
+			continue
+		}
+		events++
+		if w, ok := l.Info.Windows["seven_day"]; ok {
+			week = &w
+		}
+	}
+	switch {
+	case events == 0:
+		return UsageEventReading{}, errors.New("the claude -p stream has no rate_limit_event")
+	case week == nil:
+		return UsageEventReading{}, errors.New("the rate_limit_event has no seven_day window")
+	case week.Utilization == nil:
+		return UsageEventReading{}, errors.New("the seven_day window of the rate_limit_event has no utilization")
+	case *week.Utilization < 0 || *week.Utilization > 1:
+		return UsageEventReading{}, fmt.Errorf("the seven_day utilization %v is not a fraction of the week", *week.Utilization)
+	case week.ResetsAt == nil || *week.ResetsAt <= 0:
+		return UsageEventReading{}, errors.New("the seven_day window of the rate_limit_event has no resetsAt")
+	}
+	return UsageEventReading{
+		Percent: math.Round(*week.Utilization*100*1e6) / 1e6,
+		Resets:  time.Unix(*week.ResetsAt, 0).UTC(),
+	}, nil
+}
+
 // UsageTerminal is a terminal the factory types into and reads, apart from
 // every session a seat works in: the port behind mw usage read.
 type UsageTerminal interface {
@@ -203,6 +266,10 @@ type UsageRead struct {
 	Zone *time.Location
 	// Set keeps the reading; its Fable is filled in from the screen.
 	Set UsageSet
+	// Events, when set, is the claude -p run read for the week's
+	// rate_limit_event: the reading when /usage shows no quota, and logged
+	// beside the screen's when it does (mw-gq6.1903). Nil reads the screen alone.
+	Events UsageEvents
 	// Keep saves the capture for a look and says where.
 	Keep func(text string) (string, error)
 	// Wait sleeps; nil is time.After.
@@ -282,6 +349,31 @@ func (u UsageRead) Run(ctx context.Context) error {
 	// close below.
 	closeProbe()
 	where, keepErr := u.Keep(text)
+	var event *UsageEventReading
+	if u.Events != nil {
+		got, eventErr := u.readEvent(ctx)
+		switch {
+		case eventErr == nil:
+			event = &got
+		case err != nil:
+			// Neither source gave the quota.
+			return fmt.Errorf("the /usage screen could not be read and the token event neither, so the usage is unchanged (%s): %w; the token event: %v",
+				keptNote(where, keepErr), err, eventErr)
+		default:
+			fmt.Fprintf(u.Out, "the token event could not be read, so it is not kept beside the screen's reading: %v\n", eventErr)
+		}
+		if err != nil {
+			fmt.Fprintf(u.Out, "the /usage screen could not be read (%v); the reading is the token event's: %.1f%%, coarse (the capture is %s)\n",
+				err, event.Percent, keptNote(where, keepErr))
+			set := u.Set
+			set.Source, set.Fable = UsageSourceTokenEvent, nil
+			return set.Run(ctx, event.Percent, event.Resets)
+		}
+		if event != nil {
+			fmt.Fprintf(u.Out, "usage read: screen %.1f%% (resets %s), token event %.1f%% (resets %s, step unknown)\n",
+				screen.Percent, screen.Resets.UTC().Format(time.RFC3339), event.Percent, event.Resets.UTC().Format(time.RFC3339))
+		}
+	}
 	if err != nil {
 		note := "the capture is at " + where
 		if keepErr != nil {
@@ -291,7 +383,25 @@ func (u UsageRead) Run(ctx context.Context) error {
 	}
 	set := u.Set
 	set.Fable = screen.Fable
+	set.Source, set.Event = UsageSourceScreen, event
 	return set.Run(ctx, screen.Percent, screen.Resets)
+}
+
+// readEvent runs claude -p and reads its rate_limit_event.
+func (u UsageRead) readEvent(ctx context.Context) (UsageEventReading, error) {
+	stream, err := u.Events.Stream(ctx, u.Dir)
+	if err != nil {
+		return UsageEventReading{}, err
+	}
+	return ParseRateLimitEvent(stream)
+}
+
+// keptNote says where the capture of the screen is, or why it is not kept.
+func keptNote(where string, keepErr error) string {
+	if keepErr != nil {
+		return "the capture could not be kept: " + keepErr.Error()
+	}
+	return "the capture is at " + where
 }
 
 // UsageProbeStaleAfter is how old a probe terminal must be before a later read
