@@ -270,15 +270,15 @@ func TestPathSetHoldWritesTheReasonAndKeepsTheStoryHeldEvenWithAfter(t *testing.
 
 func TestPathSetRefusesBadAfterAndHoldBeforeWritingAnything(t *testing.T) {
 	for name, set := range map[string]application.PathSet{
-		"a missing story":   {After: []string{"mw-gq6.99"}},
-		"the story itself":  {After: []string{"mw-gq6.2"}},
-		"an empty id":       {After: []string{" "}},
-		"a blank hold":      {Hold: "  "},
-		"a hold on an open": {Hold: "why", After: []string{"mw-gq6.3"}},
+		"a missing story":    {After: []string{"mw-gq6.99"}},
+		"the story itself":   {After: []string{"mw-gq6.2"}},
+		"an empty id":        {After: []string{" "}},
+		"a blank hold":       {Hold: "  "},
+		"a hold on a closed": {Hold: "why", After: []string{"mw-gq6.3"}},
 	} {
 		tracker, rules := aReleasingRig(t)
-		if name == "a hold on an open" {
-			if err := tracker.SetStatus("mw-gq6.2", apptest.StatusOpen); err != nil {
+		if name == "a hold on a closed" {
+			if err := tracker.SetStatus("mw-gq6.2", apptest.StatusClosed); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -915,6 +915,24 @@ func TestPathSetHoldAlone(t *testing.T) {
 	}
 	if len(detail.Needs) != 0 {
 		t.Errorf("expected no wait written, got %v", detail.Needs)
+	}
+}
+
+// mw-gq6.1904: --hold on an open story holds it and writes the reason.
+func TestPathSetHoldHoldsAnOpenStory(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	if err := tracker.SetStatus("mw-gq6.2", apptest.StatusOpen); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+
+	if _, err := (application.PathSet{Tracker: tracker, Rules: rules, Out: &out, Hold: "no work as filed"}).Run(context.Background(), "mw-gq6.2", "", nil); err != nil {
+		t.Fatalf("--hold on an open story: %v", err)
+	}
+	detail, _ := tracker.ShowStory(context.Background(), "mw-gq6.2")
+	comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2")
+	if !detail.Held() || len(comments) != 1 || comments[0].Text != "HELD: no work as filed" {
+		t.Errorf("expected the story held with the one comment HELD: no work as filed, got %s, %+v", detail.Status, comments)
 	}
 }
 

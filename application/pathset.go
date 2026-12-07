@@ -258,8 +258,10 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 		return domain.Path{}, err
 	}
 	holding := strings.TrimSpace(s.Hold) != ""
-	if holding && !story.Held() {
-		return domain.Path{}, fmt.Errorf("the story %s is %s, and --hold keeps a held story held: nothing was written", id, strings.ToLower(strings.TrimSpace(story.Status)))
+	// --hold keeps a held story held, and holds an open one a release opened
+	// (mw-gq6.1904); a story in any other state is refused.
+	if holding && !story.Held() && status != StatusOpen {
+		return domain.Path{}, fmt.Errorf("the story %s is %s, and --hold holds a held or an open story: nothing was written", id, status)
 	}
 	releasing, err := s.releasesOnPath(ctx, story.Merged().Overlay(path).Rig)
 	if err != nil {
@@ -401,7 +403,7 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 		}
 	}
 	if holding {
-		if err := s.holdOnPathSet(ctx, id); err != nil {
+		if err := s.holdOnPathSet(ctx, id, story); err != nil {
 			return path, err
 		}
 	} else if releasing {

@@ -140,8 +140,13 @@ func (s PathSet) holdForCallers(ctx context.Context, id string, written StoryDet
 }
 
 // holdOnPathSet writes the reason --hold gives as a HELD: comment on the held
-// story, which stays held.
-func (s PathSet) holdOnPathSet(ctx context.Context, id string) error {
+// story, which stays held; an open story is held first (mw-gq6.1904).
+func (s PathSet) holdOnPathSet(ctx context.Context, id string, story StoryDetail) error {
+	if !story.Held() {
+		if err := s.Tracker.HoldStory(ctx, id); err != nil {
+			return fmt.Errorf("holding %s: %w", id, err)
+		}
+	}
 	why := strings.Join(strings.Fields(s.Hold), " ")
 	if err := s.Tracker.CommentOnStory(ctx, id, HeldCommentPrefix+" "+why); err != nil {
 		return fmt.Errorf("writing the reason %s is held: %w", id, err)
