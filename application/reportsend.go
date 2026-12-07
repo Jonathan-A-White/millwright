@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -76,7 +77,7 @@ func (s FactoryReportSend) Run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	summary := result.Summary()
+	summary := fitSummary(result.Summary(), PosternPlaintextMax)
 	if s.DryRun {
 		s.printf("%s", summary)
 		return "", nil
@@ -104,6 +105,33 @@ func (s FactoryReportSend) Run(ctx context.Context) (string, error) {
 		return txid, fmt.Errorf("mw report send: the report went out (%s) but the day could not be remembered, so the next run will send again: %w", txid, err)
 	}
 	return txid, nil
+}
+
+// fitSummary is summary when it fits room bytes, which one Postern record
+// carries (PosternPlaintextMax); else its first lines that fit, ending with a
+// line saying how many it left out and that mw report prints them all. The
+// summary is bounded by SummaryLines with two slow-making boxes, but each box
+// beyond adds lines, so a factory with many has no bound (mw-gq6.1895).
+func fitSummary(summary string, room int) string {
+	if len(summary) <= room {
+		return summary
+	}
+	lines := strings.Split(strings.TrimRight(summary, "\n"), "\n")
+	more := func(n int) string {
+		return fmt.Sprintf("... %d more lines not shown: mw report prints them all\n", n)
+	}
+	reserve := len(more(len(lines)))
+	var b strings.Builder
+	kept := 0
+	for _, line := range lines {
+		if b.Len()+len(line)+1+reserve > room {
+			break
+		}
+		b.WriteString(line + "\n")
+		kept++
+	}
+	b.WriteString(more(len(lines) - kept))
+	return b.String()
 }
 
 func (s FactoryReportSend) printf(format string, args ...any) {
