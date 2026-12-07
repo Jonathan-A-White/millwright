@@ -836,16 +836,8 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		}
 		return
 	}
-	var named []string
-	for _, s := range report.Merged {
-		for _, tag := range ACVersionTags(s.detail.Acceptance) {
-			if !containsString(named, tag) {
-				named = append(named, tag)
-			}
-		}
-	}
 	// Outside the landed tail, and why (outsideTheTail, landedtail.go).
-	report.tags = n.publishTags(ctx, nr, dir, report.Base, named)
+	report.tags = n.publishTags(ctx, nr, dir, report.Base, versionTagsOf(report.Merged))
 	report.Commit, report.Landed = commit, true
 	b.fixAfterPush(ctx, dir, rigDir, rules, report, nr)
 }

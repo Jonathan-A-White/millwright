@@ -52,6 +52,26 @@ func TagMissingLine(tag string) string {
 	return fmt.Sprintf("WARN: tag %s named in the AC is not on origin", tag)
 }
 
+// With is p with the tags of a later publication q added, each once: what a
+// batch published after its first push, and what it published after its second.
+func (p PublishedTags) With(q PublishedTags) PublishedTags {
+	add := func(list, more []string) []string {
+		out := append([]string(nil), list...)
+		for _, s := range more {
+			if !containsString(out, s) {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return PublishedTags{
+		Pushed:    add(p.Pushed, q.Pushed),
+		Elsewhere: add(p.Elsewhere, q.Elsewhere),
+		Missing:   add(p.Missing, q.Missing),
+		Failed:    add(p.Failed, q.Failed),
+	}
+}
+
 // ForStory is p for one story of a batch: the tags are the batch's, and only
 // the version tags that story's own criteria name can be missing for it.
 func (p PublishedTags) ForStory(acceptance string) PublishedTags {
