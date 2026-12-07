@@ -74,6 +74,10 @@ type FoundNotFixed struct {
 	// Lines are the findings, each once, in order; empty when the section says
 	// nothing.
 	Lines []string
+	// PointsBack is true when the section says it adds nothing to an earlier
+	// comment ('nothing beyond the two lines in my closing comment'); such a
+	// section does not stand in for the comment it points to (mw-gq6.1897).
+	PointsBack bool
 }
 
 // ParseFoundNotFixed reads the 'Found, not fixed:' section of one closing
@@ -104,6 +108,9 @@ func ParseFoundNotFixed(comment string) FoundNotFixed {
 			return
 		}
 		said = true
+		if domain.PointsBack(text) {
+			found.PointsBack = true
+		}
 		if saysNothing(text) || seen[text] {
 			return
 		}
@@ -130,9 +137,13 @@ func ParseFoundNotFixed(comment string) FoundNotFixed {
 // Builder saying there is no finding: the word nothing or none, in any case and
 // with emphasis marks round it, and then the end of the line or its reason after
 // '(', ':', ',', ';', ' -' or an em or en dash, as in 'nothing (the slots' draw
-// is by design).' (mw-gq6.1799). A line where the word starts a sentence
+// is by design).' (mw-gq6.1799), or says it adds nothing to an earlier comment
+// (domain.PointsBack, mw-gq6.1897). A line where the word starts a sentence
 // ('Nothing stops the clock when ...') is a finding.
 func saysNothing(text string) bool {
+	if domain.PointsBack(text) {
+		return true
+	}
 	rest := strings.TrimLeft(text, " *_`")
 	for _, word := range []string{"nothing", "none"} {
 		if len(rest) < len(word) || !strings.EqualFold(rest[:len(word)], word) {
@@ -199,19 +210,30 @@ func endsFoundSection(line string) bool {
 // Found section (the Mayor's re-scope) answers the acceptance and does not
 // withdraw the Builder's finds (mw-gq6.1547).
 func closingFoundNotFixed(comments []Comment) FoundNotFixed {
-	for i := len(comments) - 1; i >= 0; i-- {
-		if ParseFactProposals(comments[i].Text).Found {
-			if found := ParseFoundNotFixed(comments[i].Text); found.Found {
+	// A later comment that repeats the headings only to say it adds nothing
+	// beyond the closing comment is passed over for the comment it points to
+	// (mw-gq6.1897); when no older comment has the section, it stands.
+	for _, skipPointingBack := range []bool{true, false} {
+		for i := len(comments) - 1; i >= 0; i-- {
+			if ParseFactProposals(comments[i].Text).Found {
+				if found := ParseFoundNotFixed(comments[i].Text); found.Found && !(skipPointingBack && found.pointsBackOnly()) {
+					return found
+				}
+			}
+		}
+		for i := len(comments) - 1; i >= 0; i-- {
+			if found := ParseFoundNotFixed(comments[i].Text); found.Found && !(skipPointingBack && found.pointsBackOnly()) {
 				return found
 			}
 		}
 	}
-	for i := len(comments) - 1; i >= 0; i-- {
-		if found := ParseFoundNotFixed(comments[i].Text); found.Found {
-			return found
-		}
-	}
 	return FoundNotFixed{}
+}
+
+// pointsBackOnly is whether the section says it adds nothing to an earlier
+// comment and holds no finding of its own.
+func (f FoundNotFixed) pointsBackOnly() bool {
+	return f.PointsBack && len(f.Lines) == 0
 }
 
 // NoACReason is the reason a bug filed from a finding with no AC is held for
