@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -156,9 +157,9 @@ func homeBusyWhy(ctx context.Context, load HostLoad, gateHolder func() string) s
 
 // freeHost is the host a due batch of rig is landed on instead of the home's wait
 // (mw-gq6.1616): when the home is busy, the host of the book with room that has
-// the lowest load for its cores. None, and so the home's own landing as before,
-// when the home is not busy, the book is not there or cannot be read, or no host
-// has room.
+// the lowest load for its cores, among the rig's data_hosts when it names any.
+// None, and so the home's own landing as before, when the home is not busy, the
+// book is not there or cannot be read, or no host has room.
 func (b *BatchLandings) freeHost(ctx context.Context, d batchDue) (string, bool) {
 	rig := d.rig
 	if b.Elsewhere == nil || d.adopted || b.homeBusy(ctx) == "" {
@@ -168,7 +169,36 @@ func (b *BatchLandings) freeHost(ctx context.Context, d batchDue) (string, bool)
 	if err != nil {
 		return "", false
 	}
+	rooms, err = b.onDataHosts(ctx, rig, rooms)
+	if err != nil {
+		return "", false
+	}
 	return freestHost(rooms, b.Host)
+}
+
+// onDataHosts is the rooms of the hosts the rig's batch may be landed on: when
+// the rig's file names data_hosts, only those, since the other hosts hold none of
+// its data and its tests fail there (mw-gq6.1909); every room when it names none.
+// A rig whose file cannot be read is an error, so that the batch is not handed to
+// a host on a guess: the home lands it itself.
+func (b *BatchLandings) onDataHosts(ctx context.Context, rig string, rooms []BatchRoom) ([]BatchRoom, error) {
+	if b.Rules == nil {
+		return rooms, nil
+	}
+	required, err := b.requirements(ctx, rig)
+	if err != nil {
+		return nil, err
+	}
+	if len(required.DataHosts) == 0 {
+		return rooms, nil
+	}
+	var kept []BatchRoom
+	for _, r := range rooms {
+		if slices.Contains(required.DataHosts, r.Host) {
+			kept = append(kept, r)
+		}
+	}
+	return kept, nil
 }
 
 // freestHost is the host of rooms, but self, that has room and the lowest load

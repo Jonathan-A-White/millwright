@@ -24,6 +24,7 @@ type aBatchWithRoomElsewhere struct {
 	t         *testing.T
 	job       application.SpringJob
 	elsewhere *apptest.FakeBatchElsewhere
+	rules     *apptest.FakeEpicRules
 	load      *apptest.FakeHostLoad
 	holder    string
 	local     []string
@@ -52,6 +53,7 @@ func newBatchWithRoomElsewhere(t *testing.T) *aBatchWithRoomElsewhere {
 	a := &aBatchWithRoomElsewhere{
 		t:         t,
 		elsewhere: &apptest.FakeBatchElsewhere{},
+		rules:     rules,
 		load:      &apptest.FakeHostLoad{Reading: application.LoadReading{Load: 3, Cores: 20}},
 		tracker:   tracker,
 		now:       now,
@@ -340,5 +342,51 @@ func TestBatchRoomAHeldBatchInPartsOfABusyHomeWithNoFreeHostKeepsTodaysWaitOnThe
 	}
 	if want := []string{"lampas only=lp-1,lp-2,lp-4", "lampas only=lp-3"}; !reflect.DeepEqual(*home, want) {
 		t.Fatalf("expected the home to land the parts, got %v", *home)
+	}
+}
+
+// mw-gq6.1909: a rig that names data_hosts has its batch landed only on one of
+// them: cloud1 holds no data/raw, so the tests fail there and the batch is held.
+
+func lampasWithDataHosts(a *aBatchWithRoomElsewhere) {
+	a.rules.Require("lampas", domain.EpicRequirements{
+		Landing:   domain.LandingSettings{Mode: domain.LandingBatch},
+		DataHosts: []string{"laptop", "desktop"},
+		DataFiles: []string{"docs/lxx-report.md"},
+	})
+}
+
+func TestADueBatchOfARigWithDataHostsLandsOnADataHostNotOnTheFreestBox(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	lampasWithDataHosts(a)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("laptop", 5)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"laptop lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the batch landed on the data host with room, got %v", got)
+	}
+}
+
+func TestADueBatchOfARigWithDataHostsAndRoomOnlyOnABoxWithoutDataStaysOnTheHome(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	lampasWithDataHosts(a)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("cloud2", 1)}
+	a.run()
+	if got := a.elsewhere.Landed(); len(got) != 0 {
+		t.Fatalf("expected no landing on a host outside data_hosts, got %v", got)
+	}
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the home to land it itself, got %v", a.local)
+	}
+}
+
+func TestADueBatchOfARigWithNoDataHostsLandsOnTheFreestBoxAsBefore(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("laptop", 5)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud1 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the freest host, got %v", got)
 	}
 }
