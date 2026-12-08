@@ -32,6 +32,8 @@ func registerNextMergeFixSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^the rig has a named-tests command that fails on main alone, saying "([^"]*)"$`, c.theNamedTestsFailOnMain)
 	ctx.Given(`^the rig has a named-tests command that passes on main alone$`, c.theNamedTestsPassOnMain)
 	ctx.Given(`^an open bug "([^"]*)" names the failing test "([^"]*)"$`, c.anOpenBugNamesTheTest)
+	ctx.Given(`^a held bug "([^"]*)" names the failing test "([^"]*)"$`, c.aHeldBugNamesTheTest)
+	ctx.Then(`^the story "([^"]*)" is held on main's red, waiting on the open bug titled "([^"]*)" and no bug was filed$`, c.theStoryIsHeldOnTheTitledBug)
 	ctx.Then(`^the named-tests command was run once, given: (.+)$`, c.theNamedTestsRanOnce)
 	registerNextHostGapSteps(ctx, c)
 	ctx.Then(`^the named-tests command was not run$`, c.theNamedTestsDidNotRun)
@@ -201,6 +203,40 @@ func (c *nextContext) anOpenBugNamesTheTest(title, test string) error {
 	}
 	c.mainRedBug = id
 	return c.tracker.ReleaseStory(context.Background(), id)
+}
+
+// aHeldBugNamesTheTest files a bug that is never released, so it stays held
+// (deferred), and whose description names the test, as a note-like bug naming
+// the test file would (mw-gq6.1906).
+func (c *nextContext) aHeldBugNamesTheTest(title, test string) error {
+	_, err := c.tracker.CreateStory(context.Background(), application.NewStory{
+		Standalone: true, Title: title, Labels: []string{application.LabelBug},
+		Description: test + " is mentioned in this note.",
+	})
+	return err
+}
+
+// theStoryIsHeldOnTheTitledBug checks the story waits on the story with that
+// exact title, and that the bugs in the tracker are the ones the scenario made:
+// mw next filed none titled for main's red beyond a Given's own.
+func (c *nextContext) theStoryIsHeldOnTheTitledBug(id, title string) error {
+	all, err := c.tracker.StoriesSince(context.Background(), time.Time{})
+	if err != nil {
+		return err
+	}
+	var bug string
+	for _, d := range all {
+		if d.Story.Title == title {
+			bug = d.Story.ID
+		}
+		if strings.HasPrefix(d.Story.Title, application.MainRedCarrierPrefix) && d.Story.Title != title {
+			return fmt.Errorf("expected no new bug for main's red, mw next filed %q (%s)", d.Story.Title, d.Story.ID)
+		}
+	}
+	if bug == "" {
+		return fmt.Errorf("no story titled %q", title)
+	}
+	return c.theStoryIsHeldOnMainsRed(id, bug)
 }
 
 // mainRedBugs are the bugs mw next filed for main's red, found by title.

@@ -946,18 +946,30 @@ func (n Next) whoseFailure(ctx context.Context, c *closeOut, report *NextReport,
 }
 
 // carriedBy finds the open bug whose description names every failing test, or
-// files a new held [bug] naming them, and records it on red. Reading the open
-// stories and filing are the close-out's only writes to beads that are not the
-// story's own; a bug that could not be filed leaves red.Bug empty and says so.
+// files a new held [bug] naming them, and records it on red. Only a story that
+// is open or in progress carries: a held (deferred) one is not released, so a
+// story waiting on it would wait without end (mw-gq6.1906). A story titled for
+// main's red (MainRedCarrierPrefix, or HostGapCarrierPrefix for a gap) is taken
+// before one that merely names the tests. Reading the open stories and filing
+// are the close-out's only writes to beads that are not the story's own; a bug
+// that could not be filed leaves red.Bug empty and says so.
 func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, red *MainRed) {
 	if lister, ok := n.Tracker.(TesterStories); ok {
 		stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.StoriesSince(ctx, time.Time{}) })
 		if err != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf("the bug that carries main's red could not be looked for, the open stories being unreadable: %v", err))
 		}
+		prefix := MainRedCarrierPrefix
+		if red.Gap != nil {
+			prefix = HostGapCarrierPrefix
+		}
+		var named string
 	found:
 		for _, d := range stories {
 			if d.IsEpic || d.Closed() || d.Story.ID == c.id || (d.Merged().Rig != c.path.Rig && d.Merged().Rig != "") {
+				continue
+			}
+			if status := strings.ToLower(strings.TrimSpace(d.Status)); status != StatusOpen && status != StatusInProgress {
 				continue
 			}
 			for _, name := range red.Tests {
@@ -971,7 +983,16 @@ func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, re
 				(red.Gap != nil && !strings.HasPrefix(d.Story.Title, HostGapCarrierPrefix+red.Gap.Host+":")) {
 				continue
 			}
-			red.Bug = d.Story.ID
+			if strings.HasPrefix(d.Story.Title, prefix) {
+				red.Bug = d.Story.ID
+				return
+			}
+			if named == "" {
+				named = d.Story.ID
+			}
+		}
+		if named != "" {
+			red.Bug = named
 			return
 		}
 	}

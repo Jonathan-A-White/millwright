@@ -1166,6 +1166,31 @@ Feature: Closing out a finished story and carrying on
     And 1 sessions were ever started for "mw-gq6.1"
     And the attempts counted on "mw-gq6.1" come to 1
 
+  # mw-gq6.1906: a held (deferred) bug that merely names the test is no carrier.
+  Scenario: A merged result that fails a test only a held bug names is held on a new bug, not on the held one
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    And a held bug "Layout of the every-book checks" names the failing test "TestTogether"
+    And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
+    And the rig has a named-tests command that fails on main alone, saying "--- FAIL: TestTogether"
+    And the session of "mw-gq6.1" was the first that dispatch started for it
+    And the session of "mw-gq6.1" reported a plain success
+    And mw next is running in the session of "mw-gq6.1"
+    When mw closes out "mw-gq6.1"
+    Then the story "mw-gq6.1" is held on main's red, waiting on a new held bug naming "TestTogether"
+
+  # mw-gq6.1906: a story titled for main's red is preferred to an older one that names the test.
+  Scenario: A merged result that fails a test two open bugs name is held on the one titled for main's red
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    And an open bug "Scorer fixtures raise wave.Error" names the failing test "TestTogether"
+    And an open bug "[bug] main is red: TestTogether fails" names the failing test "TestTogether"
+    And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
+    And the rig has a named-tests command that fails on main alone, saying "--- FAIL: TestTogether"
+    And the session of "mw-gq6.1" was the first that dispatch started for it
+    And the session of "mw-gq6.1" reported a plain success
+    And mw next is running in the session of "mw-gq6.1"
+    When mw closes out "mw-gq6.1"
+    Then the story "mw-gq6.1" is held on main's red, waiting on the open bug titled "[bug] main is red: TestTogether fails" and no bug was filed
+
   Scenario: A merged result that fails a test main passes alone is sent back as before
     Given the other host landed its own work on "main" while "mw-gq6.1" was worked
     And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
