@@ -1144,9 +1144,10 @@ func (n Next) tellPassedOver(ctx context.Context, c *closeOut, report *NextRepor
 // alone again, never a fresh Builder session. The mail says "Main is red", not
 // "Sent back".
 //
-// It holds only a story it can name the carrying bead for: when the bead could
-// not be found or filed (the Mayor is mailed) the story is not held, held is
-// false, and the close-out goes on as it would have.
+// It holds only a story it can name the carrying bead for and make wait on it:
+// when the bead could not be found or filed (the Mayor is mailed), or the
+// tracker refused or failed the wait (a note says so), the story is not held,
+// held is false, and the close-out goes on as it would have.
 func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport, red *MainRed, kept string) (rep NextReport, held bool) {
 	if ctx.Err() != nil {
 		return NextReport{}, false
@@ -1154,6 +1155,18 @@ func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport
 	n.carriedBy(ctx, c, report, red)
 	carrier := red.Bug
 	if carrier == "" {
+		return NextReport{}, false
+	}
+	// The wait is what holds the story: written first, and a story that cannot be
+	// made to wait is not held (a hold on a bead it does not wait on parks it for
+	// good), so the close-out goes on as it would have (mw-gq6.1911).
+	if err := writeRetrying(ctx, n, report, "the wait on main's fix", func() error { return n.Tracker.AddBlocker(ctx, c.id, carrier) }); err != nil {
+		why := fmt.Sprintf("%s could not be made to wait on %s: %v; it was not held on main's red", c.id, carrier, err)
+		if red.NewBug {
+			why += fmt.Sprintf(" (%s was filed held by mw next for main's red, for the Mayor)", carrier)
+		}
+		report.Notes = append(report.Notes, why)
+		n.saidInEvents(ctx, report, c, why)
 		return NextReport{}, false
 	}
 	report.MainRed = red
@@ -1187,9 +1200,6 @@ func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport
 	}
 	if kept != "" {
 		note += "\n\n" + kept
-	}
-	if err := writeRetrying(ctx, n, report, "the wait on main's fix", func() error { return n.Tracker.AddBlocker(ctx, c.id, red.Bug) }); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("%s could not be made to wait on %s: %v", c.id, red.Bug, err))
 	}
 	n.writeOrSay(ctx, c, report, "the main-red state", fmt.Sprintf("%s could not be recorded as %s=%s", c.id, MainRedState, red.Bug),
 		func() error { return n.Tracker.SetStoryState(ctx, c.id, MainRedState, red.Bug, report.Why) })

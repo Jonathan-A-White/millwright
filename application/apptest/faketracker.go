@@ -956,6 +956,12 @@ func (f *FakeTracker) RemoveLabel(_ context.Context, id, label string) error {
 
 // AddBlocker implements application.WorkTracker, for a story the fake holds.
 func (f *FakeTracker) AddBlocker(_ context.Context, blocked, blocker string) error {
+	f.mu.Lock()
+	failing := f.failing["AddBlocker"]
+	f.mu.Unlock()
+	if failing != nil {
+		return failing
+	}
 	return f.write(blocked, func(s *fakeStory) error {
 		if f.waitsOnLocked(blocker, blocked) {
 			return fmt.Errorf("adding %s as a blocker of %s would create a cycle", blocker, blocked)
@@ -1950,7 +1956,7 @@ func (f *FakeTracker) CloseStep(stepID string) {
 
 // FailOn makes one method, named as Asked names it, fail with err instead of
 // doing its work, and leaves every other method alone. A nil err lets it work
-// again. Only OpenMolecule, PourFormula and SetStoryState look at it so far.
+// again. Only OpenMolecule, PourFormula, SetStoryState, TakeOverClaim and AddBlocker look at it so far.
 func (f *FakeTracker) FailOn(method string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -2,6 +2,7 @@ package steps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,6 +35,9 @@ func registerNextMergeFixSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^an open bug "([^"]*)" names the failing test "([^"]*)"$`, c.anOpenBugNamesTheTest)
 	ctx.Given(`^that open bug waits on the story "([^"]*)"$`, c.thatOpenBugWaitsOnTheStory)
 	ctx.Then(`^the story "([^"]*)" does not wait on that open bug$`, c.theStoryDoesNotWaitOnThatOpenBug)
+	ctx.Given(`^the tracker refuses to make a story wait on another, saying "([^"]*)"$`, c.theTrackerRefusesWaits)
+	ctx.Then(`^the story "([^"]*)" is not held on main's red$`, c.theStoryIsNotHeldOnMainsRed)
+	ctx.Then(`^the report says "([^"]*)" could not be made to wait on that open bug$`, c.theReportSaysNoWaitOnThatBug)
 	ctx.Then(`^that open bug carries a comment quoting: (.+)$`, c.thatOpenBugCarriesACommentQuoting)
 	ctx.Given(`^a held bug "([^"]*)" names the failing test "([^"]*)"$`, c.aHeldBugNamesTheTest)
 	ctx.Then(`^the story "([^"]*)" is held on main's red, waiting on the open bug titled "([^"]*)" and no bug was filed$`, c.theStoryIsHeldOnTheTitledBug)
@@ -338,4 +342,38 @@ func (c *nextContext) theStoryDoesNotWaitOnThatOpenBug(id string) error {
 // thatOpenBugCarriesACommentQuoting is the comment check on the open bug.
 func (c *nextContext) thatOpenBugCarriesACommentQuoting(words string) error {
 	return c.theStoryCarriesACommentQuoting(c.mainRedBug, words)
+}
+
+// theTrackerRefusesWaits makes AddBlocker fail, as bd does for a wait that would
+// close a cycle.
+func (c *nextContext) theTrackerRefusesWaits(why string) error {
+	c.tracker.FailOn("AddBlocker", errors.New(why))
+	return nil
+}
+
+// theStoryIsNotHeldOnMainsRed checks the close-out did not park the story on
+// main's red: no mainred or close-out-again state, and the report holds no main red.
+func (c *nextContext) theStoryIsNotHeldOnMainsRed(id string) error {
+	if got := c.tracker.State(id, application.MainRedState); got != "" {
+		return fmt.Errorf("expected %s not to be held on main's red, got %s=%q", id, application.MainRedState, got)
+	}
+	if got := c.tracker.State(id, application.RunState); got == application.RunCloseOutAgain {
+		return fmt.Errorf("expected %s not to be recorded %s=%s", id, application.RunState, application.RunCloseOutAgain)
+	}
+	if c.report.MainRed != nil {
+		return fmt.Errorf("expected the report to hold no main red, got %+v", c.report.MainRed)
+	}
+	return nil
+}
+
+// theReportSaysNoWaitOnThatBug checks a note of the report names the story and the
+// bug it could not be made to wait on.
+func (c *nextContext) theReportSaysNoWaitOnThatBug(id string) error {
+	want := fmt.Sprintf("%s could not be made to wait on %s", id, c.mainRedBug)
+	for _, note := range c.report.Notes {
+		if strings.Contains(note, want) {
+			return nil
+		}
+	}
+	return fmt.Errorf("expected a note saying %q, got %v", want, c.report.Notes)
 }

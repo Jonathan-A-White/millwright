@@ -1210,6 +1210,22 @@ Feature: Closing out a finished story and carrying on
     And a mail with the subject "Main is red: The story mw-gq6.1" holds:
       | was not taken as the carrier |
 
+  # mw-gq6.1911: a wait the tracker refuses leaves the story waiting on nothing, so it
+  # is not held on main's red: held with no wait it is parked for good.
+  Scenario: A merged result that fails a test an open bug names, when the tracker refuses the wait on that bug, is not held
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    And an open bug "Scorer fixtures raise wave.Error" names the failing test "TestTogether"
+    And the tracker refuses to make a story wait on another, saying "adding the blocker would create a cycle"
+    And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
+    And the rig has a named-tests command that fails on main alone, saying "--- FAIL: TestTogether"
+    And the session of "mw-gq6.1" was the first that dispatch started for it
+    And the session of "mw-gq6.1" reported a plain success
+    And mw next is running in the session of "mw-gq6.1"
+    When mw closes out "mw-gq6.1"
+    Then the story "mw-gq6.1" is not held on main's red
+    And the story "mw-gq6.1" does not wait on that open bug
+    And the report says "mw-gq6.1" could not be made to wait on that open bug
+
   Scenario: A merged result that fails a test main passes alone is sent back as before
     Given the other host landed its own work on "main" while "mw-gq6.1" was worked
     And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
