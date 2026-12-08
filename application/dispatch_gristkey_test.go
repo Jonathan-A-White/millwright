@@ -180,3 +180,35 @@ func TestDispatchGristKeyHoldsAStoryWhoseFilesKeyNamesGrindsOnAHostWithNoKey(t *
 		}
 	}
 }
+
+// A story that asks for its grist evals in other words than the literal command
+// still needs the key, whatever its files key names (mw-gq6.1658).
+func TestDispatchOnAHostWithNoGristKeyReadsTheAcceptanceForGristEvalsInOtherWords(t *testing.T) {
+	for acceptance, held := range map[string]bool{
+		"1. The grist evals for the hands-free sermon pass live.":     true,
+		"1. Every grind eval of the talk kind passes.":                true,
+		"1. The evals of the grist examples all pass.":                true,
+		"1. Run the grinds' evals against the live mill.":             true,
+		"1. The grist eval for lampas passes.":                        true,
+		"1. The tutor links render.":                                  false,
+		"1. The grind is evaluated by hand, no mill.":                 false,
+		"1. The grist word list is sorted. 2. Evals of the parser.":   false,
+		"1. A grist smoke of nothing; the retrieval of a grindstone.": false,
+	} {
+		dispatch, tracker := aGristKeyFactory(t, false)
+		if err := tracker.SetAcceptance("mw-gq6.1", acceptance); err != nil {
+			t.Fatal(err)
+		}
+		if err := tracker.SetStoryMetadata(context.Background(), "mw-gq6.1", map[string]string{"files": "src/TutorLinks.tsx"}); err != nil {
+			t.Fatal(err)
+		}
+		report, err := dispatch.Run(context.Background())
+		if err != nil {
+			t.Fatalf("%q: dispatching: %v", acceptance, err)
+		}
+		passed := passedFor(report, "mw-gq6.1")
+		if got := passed != nil && passed.Gate == "no-grist-key"; got != held {
+			t.Errorf("%q: passed %+v, want held = %v", acceptance, passed, held)
+		}
+	}
+}

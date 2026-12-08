@@ -37,7 +37,7 @@ var DispatchGates = []DispatchGate{
 	{"skip-rigs", "the host declines the rig ([dispatch] skip_rigs) and the story is pathed auto: it is left to the other hosts, until none has taken it for the way-out wait (skip_rigs_wait_min, default 20 minutes); a story pathed to the host by name is taken"},
 	{"smoke-hold", "the rig's last grist smoke failed and the story does not name a failing example in its smoke_examples, title or description"},
 	{"metered-network", "the rig installs dependencies and the network is metered"},
-	{"no-grist-key", "the story's acceptance or description runs mw grist eval or mw grist smoke, or its path carries smoke_examples, or its files key names a path under grinds/, and the host has no readable grist test key"},
+	{"no-grist-key", "the story's acceptance or description runs mw grist eval or mw grist smoke, or its acceptance asks for grist evals in other words, or its path carries smoke_examples, or its files key names a path under grinds/, and the host has no readable grist test key"},
 	{"data-host", "its files key names data of the rig that only some hosts hold (the rig's data_hosts and data_files), and this host is not one: it needs a data host"},
 	{"formula-not-installed", "the path's formula is not installed in the vault"},
 	{"no-sweep", "a bug filed after the sweep rule has no line beginning 'Sweep:' in its acceptance"},
@@ -54,12 +54,19 @@ var DispatchGates = []DispatchGate{
 // gristCommand is a command that needs the factory's grist test key.
 var gristCommand = regexp.MustCompile(`\bmw grist (eval|smoke)\b`)
 
+// gristEvalWords is a criterion that asks for grist evals in words other than
+// the command: eval or evals within a sentence of grist or grind(s), either way
+// round (mw-gq6.1658).
+var gristEvalWords = regexp.MustCompile(`(?i)\b(?:grist|grinds?)\b[^.\n]{0,30}\bevals?\b|\bevals?\b[^.\n]{0,30}\b(?:grist|grinds?)\b`)
+
 // needsGristTestKey says a story's checks need the grist test key: its
 // acceptance or description runs mw grist eval or mw grist smoke, it carries a
 // smoke_examples key (mw-gq6.741), or its files key names a path or glob under
-// grinds/, where a changed example must be proved live (mw-gq6.779).
+// grinds/, where a changed example must be proved live (mw-gq6.779), or its
+// acceptance asks for grist evals in other words (gristEvalWords).
 func needsGristTestKey(detail StoryDetail) bool {
 	return len(detail.SmokeExamples) > 0 || gristCommand.MatchString(detail.Acceptance) || gristCommand.MatchString(detail.Description) ||
+		gristEvalWords.MatchString(detail.Acceptance) ||
 		filesKeyNamesGrinds(detail.Merged().Files)
 }
 
