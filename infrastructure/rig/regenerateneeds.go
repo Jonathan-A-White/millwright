@@ -17,8 +17,9 @@ const regenerateLinkCap = 200
 
 // provide gives a generator's run what a landing worktree, cut bare from the
 // target, lacks (mw-gq6.1672): the rig's node_modules, for a node rig (one with
-// a package-lock.json), linked from the rig checkout as the checkout has them,
-// or installed with npm ci when the checkout has none; and a link to each of the
+// a package-lock.json), linked from the rig checkout when it holds binaries in its
+// node_modules/.bin (mw-gq6.1905),
+// or installed with npm ci when the checkout has none or none usable; and a link to each of the
 // checkout's ignored paths the landing lacks (a lampas generator reads
 // data/lxx/morpheus, which no commit holds). The links are made only for the run
 // and returned undone by the func it gives back: CommitLeftovers and
@@ -29,9 +30,6 @@ const regenerateLinkCap = 200
 func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err error) {
 	undo = func() {}
 	rigDir := w.rigOf(ctx, dir)
-	if rigDir == "" {
-		return undo, nil
-	}
 	var made []string
 	undo = func() {
 		for _, link := range made {
@@ -39,6 +37,9 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 		}
 	}
 	link := func(name string) error {
+		if rigDir == "" {
+			return nil
+		}
 		from, to := filepath.Join(rigDir, filepath.FromSlash(name)), filepath.Join(dir, filepath.FromSlash(name))
 		if _, err := os.Lstat(to); err == nil {
 			return nil
@@ -55,7 +56,12 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err == nil {
 		if _, err := os.Lstat(filepath.Join(dir, "node_modules")); err != nil {
-			if _, err := os.Stat(filepath.Join(rigDir, "node_modules")); err == nil {
+			// A checkout's node_modules with no binaries in it (an npm ci of the
+			// checkout running, or broken off) is a link to nothing: `tsx: not
+			// found` (mw-gq6.1905). It is installed over, in the landing, as a
+			// checkout with none is, and so is a landing whose checkout cannot be
+			// found.
+			if rigDir != "" && hasBinaries(filepath.Join(rigDir, "node_modules")) {
 				if err := link("node_modules"); err != nil {
 					undo()
 					return func() {}, fmt.Errorf("node_modules of %s could not be linked into the landing: %v", rigDir, err)
@@ -66,6 +72,9 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 		}
 	}
 
+	if rigDir == "" {
+		return undo, nil
+	}
 	kept, err := w.git(ctx, rigDir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 	if err != nil {
 		return undo, nil // the checkout cannot say; the generator is run as it was
@@ -89,6 +98,13 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 		}
 	}
 	return undo, nil
+}
+
+// hasBinaries reports whether the node_modules at path holds at least one
+// command in its .bin, which is what an npm script finds its tools by.
+func hasBinaries(path string) bool {
+	entries, err := os.ReadDir(filepath.Join(path, ".bin"))
+	return err == nil && len(entries) > 0
 }
 
 // rigOf is the directory of the rig checkout a landing worktree belongs to, from

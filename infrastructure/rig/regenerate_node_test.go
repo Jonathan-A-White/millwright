@@ -141,3 +141,63 @@ func TestAGeneratorOfANodeRigWhoseCheckoutHasNoNodeModulesGetsNpmCiInTheLanding(
 		t.Errorf("expected the merge commit to hold what the generator wrote, got %q", got)
 	}
 }
+
+// A checkout whose node_modules is there but holds no binaries (an npm ci of it
+// running, or broken off) gave the generator a link to nothing: `tsx: not found`,
+// exit 127, and the story was handed back to a Builder (batch 908 of lampas,
+// mw-gq6.1905). Such a node_modules is not linked: npm ci runs in the landing.
+func TestAGeneratorOfANodeRigWhoseCheckoutHasAnEmptyNodeModulesGetsNpmCiInTheLanding(t *testing.T) {
+	for name, make := range map[string]func(t *testing.T, here string){
+		"no .bin": func(t *testing.T, here string) {
+			if err := os.RemoveAll(filepath.Join(here, "node_modules")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(here, "node_modules"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"an empty .bin": func(t *testing.T, here string) {
+			if err := os.RemoveAll(filepath.Join(here, "node_modules")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(here, "node_modules", ".bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			here := aNodeRigRegenerating(t)
+			make(t, here)
+			rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: "node_modules/.bin/gen docs/gen.txt"}}}
+
+			landed, _, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithNpm(aFakeNpm(t))), rules)
+			if err != nil {
+				t.Fatalf("expected npm ci to give the landing its node_modules, got %v", err)
+			}
+			if got := run(t, here, "git", "show", landed.Commit+":docs/gen.txt"); !strings.Contains(got, "ch2 regenerated") {
+				t.Errorf("expected the merge commit to hold what the generator wrote, got %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(here, "node_modules", ".bin", "gen")); err == nil {
+				t.Errorf("expected the checkout's own node_modules left as it was")
+			}
+		})
+	}
+}
+
+// A failed install is not the generator's "not found": it says npm ci failed.
+func TestAnNpmCiThatFailsInTheLandingIsNamedAsTheMissingInstall(t *testing.T) {
+	here := aNodeRigRegenerating(t)
+	if err := os.RemoveAll(filepath.Join(here, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	npm := filepath.Join(t.TempDir(), "npm")
+	if err := os.WriteFile(npm, []byte("#!/bin/sh\necho registry down\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: "node_modules/.bin/gen docs/gen.txt"}}}
+
+	_, _, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithNpm(npm)), rules)
+	if err == nil || !strings.Contains(err.Error(), "npm ci in the landing failed") || !strings.Contains(err.Error(), "registry down") {
+		t.Fatalf("expected the failed install named on a CONFLICT line, got %v", err)
+	}
+}
