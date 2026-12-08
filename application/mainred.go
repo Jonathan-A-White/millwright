@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -255,6 +256,20 @@ type MainRed struct {
 	// Gap is set when the home runs the same tests and passes them: the failure
 	// is this host's, and Bug is the bug filed against the host (mw-gq6.1395).
 	Gap *HostGap
+
+	// Passed over are the open bugs that name the failing tests and were not
+	// taken as the carrier, because each waits, itself or through the beads it
+	// waits on, on the story held: a story held on such a bug would wait for a
+	// bug that waits for it (mw-gq6.1908).
+	PassedOver []PassedOverCarrier
+}
+
+// PassedOverCarrier is an open bug that would have carried main's red but waits
+// on a story the hold is for, and the story it waits on.
+type PassedOverCarrier struct {
+	ID, Title string
+	// Waits is the held story it waits on.
+	Waits string
 }
 
 // HostGap is a failure of one host's own: the tests main fails there pass on the
@@ -963,6 +978,8 @@ func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, re
 		if red.Gap != nil {
 			prefix = HostGapCarrierPrefix
 		}
+		held := heldStoryIDs(c)
+		waits := waitsOf(stories)
 		var named string
 	found:
 		for _, d := range stories {
@@ -981,6 +998,12 @@ func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, re
 			// main's red carries no host's.
 			if (red.Gap != nil) != strings.HasPrefix(d.Story.Title, HostGapCarrierPrefix) ||
 				(red.Gap != nil && !strings.HasPrefix(d.Story.Title, HostGapCarrierPrefix+red.Gap.Host+":")) {
+				continue
+			}
+			// A bug that waits on the story held would never be released, and the
+			// story would never run its close-out again (mw-gq6.1908).
+			if on := waitsOnAny(waits, d.Story.ID, held); on != "" {
+				red.PassedOver = append(red.PassedOver, PassedOverCarrier{ID: d.Story.ID, Title: d.Story.Title, Waits: on})
 				continue
 			}
 			if strings.HasPrefix(d.Story.Title, prefix) {
@@ -1043,6 +1066,76 @@ func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, re
 	red.Bug, red.NewBug = id, true
 }
 
+// heldStoryIDs are the stories a hold on main's red is for: the story of a
+// close-out, or every story a batch merged.
+func heldStoryIDs(c *closeOut) []string {
+	ids := []string{c.id}
+	for _, own := range c.own {
+		ids = append(ids, own.id)
+	}
+	return ids
+}
+
+// waitsOf maps each open story to the ids it waits on, as the listing says. A
+// closed story waits on nothing that matters.
+func waitsOf(stories []StoryDetail) map[string][]string {
+	waits := make(map[string][]string, len(stories))
+	for _, d := range stories {
+		if d.Closed() {
+			continue
+		}
+		waits[d.Story.ID] = d.Needs
+	}
+	return waits
+}
+
+// waitsOnAny is the one of targets that the story id waits on, directly or
+// through the stories it waits on, or "" when it waits on none of them.
+func waitsOnAny(waits map[string][]string, id string, targets []string) string {
+	seen := map[string]bool{}
+	var walk func(string) string
+	walk = func(at string) string {
+		if seen[at] {
+			return ""
+		}
+		seen[at] = true
+		for _, need := range waits[at] {
+			if slices.Contains(targets, need) {
+				return need
+			}
+			if found := walk(need); found != "" {
+				return found
+			}
+		}
+		return ""
+	}
+	return walk(id)
+}
+
+// passedOverNote says, for the hold's comment and mail, which open bugs were not
+// taken as the carrier for waiting on the held story, and what was done instead.
+func (r MainRed) passedOverNote() string {
+	var lines []string
+	for _, p := range r.PassedOver {
+		lines = append(lines, fmt.Sprintf("%s (%s) names the failing tests but waits on %s, so it was not taken as the carrier: %s would wait for it and it for %s, and neither would move.", p.ID, p.Title, p.Waits, p.Waits, p.Waits))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\nIts wait was left as it is; the Mayor may drop it if main's red is the reason it exists."
+}
+
+// tellPassedOver comments on each open bug that was not taken as the carrier for
+// waiting on a held story, so the Mayor who reads the bug finds why.
+func (n Next) tellPassedOver(ctx context.Context, c *closeOut, report *NextReport, red *MainRed) {
+	for _, p := range red.PassedOver {
+		text := fmt.Sprintf("mw next on %s did not hold %s on this bug for main's red, though it names %s: this bug waits on %s, and the held story would wait for a bug that waits for it. Its wait on %s was left as it is; if main's red is why it waits, drop it with `bd dep remove %s %s`.",
+			n.Host, c.id, red.tests(), p.Waits, p.Waits, p.ID, p.Waits)
+		n.writeOrSay(ctx, c, report, "the note on the bug passed over", fmt.Sprintf("%s could not be told it was passed over", p.ID),
+			func() error { return n.Tracker.CommentOnStory(ctx, p.ID, text) })
+	}
+}
+
 // holdOnMainRed is what a close-out does in place of blaming a story for a
 // failure main has too: the story is held waiting on the bead that carries
 // main's fix (it blocks the story), recorded as run=close-out-again with
@@ -1087,6 +1180,10 @@ func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport
 	}
 	if red.NewBug {
 		note += fmt.Sprintf("\n\n%s was filed held by mw next, for the Mayor.", red.Bug)
+	}
+	if over := red.passedOverNote(); over != "" {
+		note += "\n\n" + over
+		n.tellPassedOver(ctx, c, report, red)
 	}
 	if kept != "" {
 		note += "\n\n" + kept
@@ -1138,6 +1235,10 @@ func mainRedWaitOver(ctx context.Context, tracker WorkTracker, id string) (wait 
 // filed, and the batch is held with its stories queued; the Held mail says so.
 func (n Next) holdBatchOnMainRed(ctx context.Context, bc *closeOut, nr *NextReport, red *MainRed) bool {
 	n.carriedBy(ctx, bc, nr, red)
+	if over := red.passedOverNote(); over != "" {
+		nr.Notes = append(nr.Notes, over)
+		n.tellPassedOver(ctx, bc, nr, red)
+	}
 	if red.Bug == "" {
 		return false
 	}

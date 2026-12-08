@@ -32,6 +32,9 @@ func registerNextMergeFixSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^the rig has a named-tests command that fails on main alone, saying "([^"]*)"$`, c.theNamedTestsFailOnMain)
 	ctx.Given(`^the rig has a named-tests command that passes on main alone$`, c.theNamedTestsPassOnMain)
 	ctx.Given(`^an open bug "([^"]*)" names the failing test "([^"]*)"$`, c.anOpenBugNamesTheTest)
+	ctx.Given(`^that open bug waits on the story "([^"]*)"$`, c.thatOpenBugWaitsOnTheStory)
+	ctx.Then(`^the story "([^"]*)" does not wait on that open bug$`, c.theStoryDoesNotWaitOnThatOpenBug)
+	ctx.Then(`^that open bug carries a comment quoting: (.+)$`, c.thatOpenBugCarriesACommentQuoting)
 	ctx.Given(`^a held bug "([^"]*)" names the failing test "([^"]*)"$`, c.aHeldBugNamesTheTest)
 	ctx.Then(`^the story "([^"]*)" is held on main's red, waiting on the open bug titled "([^"]*)" and no bug was filed$`, c.theStoryIsHeldOnTheTitledBug)
 	ctx.Then(`^the named-tests command was run once, given: (.+)$`, c.theNamedTestsRanOnce)
@@ -310,4 +313,29 @@ func (c *nextContext) theReportSaysHeldOnMainsRed(id string) error {
 		return fmt.Errorf("expected the printed report to say %q, got:\n%s", want, c.printed.String())
 	}
 	return nil
+}
+
+// thatOpenBugWaitsOnTheStory makes the last open bug a Given made wait on the
+// story, as a bug released --after it would (mw-gq6.1908).
+func (c *nextContext) thatOpenBugWaitsOnTheStory(id string) error {
+	return c.tracker.AddBlocker(context.Background(), c.mainRedBug, id)
+}
+
+// theStoryDoesNotWaitOnThatOpenBug checks the story waits on no bug a Given
+// made: that bug waits on the story, so a wait the other way is a cycle in which
+// neither can move.
+func (c *nextContext) theStoryDoesNotWaitOnThatOpenBug(id string) error {
+	beads, err := c.tracker.ShowBeads(context.Background(), []string{id})
+	if err != nil || len(beads) != 1 {
+		return fmt.Errorf("reading %s: %v (%d found)", id, err, len(beads))
+	}
+	if slices.Contains(beads[0].Needs, c.mainRedBug) {
+		return fmt.Errorf("%s waits on %s, which waits on it: neither can move", id, c.mainRedBug)
+	}
+	return nil
+}
+
+// thatOpenBugCarriesACommentQuoting is the comment check on the open bug.
+func (c *nextContext) thatOpenBugCarriesACommentQuoting(words string) error {
+	return c.theStoryCarriesACommentQuoting(c.mainRedBug, words)
 }

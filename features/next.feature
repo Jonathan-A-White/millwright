@@ -1191,6 +1191,25 @@ Feature: Closing out a finished story and carrying on
     When mw closes out "mw-gq6.1"
     Then the story "mw-gq6.1" is held on main's red, waiting on the open bug titled "[bug] main is red: TestTogether fails" and no bug was filed
 
+  # mw-gq6.1908: a carrier that waits on the held story would never be released, so
+  # the story would never run its close-out again.
+  Scenario: A merged result that fails a test an open bug names, which waits on the story itself, is not held on that bug
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    And an open bug "Scorer fixtures raise wave.Error" names the failing test "TestTogether"
+    And that open bug waits on the story "mw-gq6.1"
+    And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
+    And the rig has a named-tests command that fails on main alone, saying "--- FAIL: TestTogether"
+    And the session of "mw-gq6.1" was the first that dispatch started for it
+    And the session of "mw-gq6.1" reported a plain success
+    And mw next is running in the session of "mw-gq6.1"
+    When mw closes out "mw-gq6.1"
+    Then the story "mw-gq6.1" is held on main's red, waiting on a new held bug naming "TestTogether"
+    And the story "mw-gq6.1" does not wait on that open bug
+    And the story "mw-gq6.1" carries a comment quoting: was not taken as the carrier
+    And that open bug carries a comment quoting: waits on mw-gq6.1
+    And a mail with the subject "Main is red: The story mw-gq6.1" holds:
+      | was not taken as the carrier |
+
   Scenario: A merged result that fails a test main passes alone is sent back as before
     Given the other host landed its own work on "main" while "mw-gq6.1" was worked
     And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
