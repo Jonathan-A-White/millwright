@@ -212,3 +212,49 @@ func TestDispatchOnAHostWithNoGristKeyReadsTheAcceptanceForGristEvalsInOtherWord
 		}
 	}
 }
+
+// A story whose acceptance names a grinds/ path needs the key whatever its files
+// key names and whether or not it says eval; a description that only quotes
+// grinds/ does not pin the story (mw-gq6.1913).
+func TestDispatchOnAHostWithNoGristKeyReadsTheAcceptanceForAGrindsPath(t *testing.T) {
+	const acceptance = "4. grinds/examples/word-list is added and reads well."
+	for _, hasKey := range []bool{false, true} {
+		dispatch, tracker := aGristKeyFactory(t, hasKey)
+		if err := tracker.SetAcceptance("mw-gq6.1", acceptance); err != nil {
+			t.Fatal(err)
+		}
+		if err := tracker.SetStoryMetadata(context.Background(), "mw-gq6.1", map[string]string{"files": "src/WordList.tsx"}); err != nil {
+			t.Fatal(err)
+		}
+		report, err := dispatch.Run(context.Background())
+		if err != nil {
+			t.Fatalf("key %v: dispatching: %v", hasKey, err)
+		}
+		passed := passedFor(report, "mw-gq6.1")
+		if got := passed != nil && passed.Gate == "no-grist-key"; got == hasKey {
+			t.Errorf("key %v: passed %+v, want held = %v", hasKey, passed, !hasKey)
+		}
+		if hasKey {
+			if ids := startedIDs(report); len(ids) != 1 || ids[0] != "mw-gq6.1" {
+				t.Errorf("key %v: started %v, want mw-gq6.1", hasKey, ids)
+			}
+		}
+	}
+}
+
+func TestDispatchOnAHostWithNoGristKeyLeavesAStoryWhoseDescriptionAloneNamesGrinds(t *testing.T) {
+	dispatch, tracker := aGristKeyFactory(t, false)
+	if err := tracker.SetDescription("mw-gq6.1", "The gate reads grinds/examples/word-list in prose."); err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.SetAcceptance("mw-gq6.1", "1. The gate's table names it."); err != nil {
+		t.Fatal(err)
+	}
+	report, err := dispatch.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passed := passedFor(report, "mw-gq6.1"); passed != nil {
+		t.Errorf("passed %+v, want mw-gq6.1 not passed over", passed)
+	}
+}
