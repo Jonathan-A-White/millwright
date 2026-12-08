@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // The two nightly runs of the home's follower that a busy home hands to another
@@ -37,6 +40,9 @@ type NightlyPlace struct {
 	GateHolder func() string
 	// Host is this host, left out of the hosts a run may be handed to.
 	Host string
+	// Rules is where a rig's data_hosts are read from: a rig that names any has its
+	// run handed only to one of them (mw-gq6.1910); nil reads none.
+	Rules EpicRules
 	// Notes is where the run's claim is written, so that mw status can say where
 	// it runs; nil writes none.
 	Notes SlotNotes
@@ -66,11 +72,46 @@ func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, boo
 	if kind == NightlyTimingKind {
 		rooms = withMwTiming(rooms)
 	}
+	rooms, err = p.onDataHosts(ctx, rig, rooms)
+	if err != nil {
+		return "", false
+	}
 	host, ok := freestHost(rooms, p.Host)
 	if ok {
 		p.say("  nightly %s of %s: %s is busy (%s), so it runs on %s, which has room\n", kind, rig, p.Host, busy, host)
 	}
 	return host, ok
+}
+
+// onDataHosts is the rooms of the hosts the rig's nightly run may be handed to:
+// when the rig's file names data_hosts, only those, since the other hosts hold
+// none of its data and its tests fail there (mw-gq6.1910); every room when it
+// names none. A rig whose file cannot be read is an error, so that the run is not
+// handed to a host on a guess: the home runs it itself.
+func (p NightlyPlace) onDataHosts(ctx context.Context, rig string, rooms []BatchRoom) ([]BatchRoom, error) {
+	if p.Rules == nil {
+		return rooms, nil
+	}
+	var required domain.EpicRequirements
+	var err error
+	if lenient, ok := p.Rules.(LandingRules); ok {
+		required, _, err = lenient.LandingRequirements(ctx, rig)
+	} else {
+		required, err = p.Rules.EpicRequirements(ctx, rig)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(required.DataHosts) == 0 {
+		return rooms, nil
+	}
+	var kept []BatchRoom
+	for _, r := range rooms {
+		if slices.Contains(required.DataHosts, r.Host) {
+			kept = append(kept, r)
+		}
+	}
+	return kept, nil
 }
 
 // withMwTiming is the rooms of the hosts whose mw has mw timing: a timing run

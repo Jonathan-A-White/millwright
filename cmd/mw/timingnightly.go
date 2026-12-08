@@ -32,6 +32,7 @@ func nightlyTimingSpringJob(host string, suiteHour int, out io.Writer) (applicat
 	if timing.Where, err = nightlyPlace(host, dir, out); err != nil {
 		return application.SpringJob{}, err
 	}
+	timing.Where.Rules = timing.Rules
 	return timing.Job(), nil
 }
 

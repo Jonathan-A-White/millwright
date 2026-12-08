@@ -47,6 +47,7 @@ func nightlySuiteSpringJob(host string, suiteHour int, out io.Writer) (applicati
 		return application.SpringJob{}, err
 	}
 	files := vault.New(dir)
+	where.Rules = files
 	suite := &application.NightlySuite{
 		Hour: suiteHour, Rigs: rigs, ReadRigs: config.Rigs, Rules: files, History: files,
 		Host: host, Heads: rig.New(),

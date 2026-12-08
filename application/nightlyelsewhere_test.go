@@ -427,3 +427,55 @@ func TestTheNightlyTimingRunHandedToABoxIsToldTheDayAnOwedResultMustHaveBegunIn(
 		t.Fatalf("expected the timing run told the start of its day, got %v", got)
 	}
 }
+
+// mw-gq6.1910: a rig that names data_hosts has its nightly suite or timing run
+// handed only to one of them: cloud1 holds no data/raw, so the tests fail there.
+
+func lampasDataHostsPlace(a *aNightlySuite) application.NightlyPlace {
+	a.rules.Require("lampas", domain.EpicRequirements{
+		NightlySuite: true,
+		DataHosts:    []string{"laptop", "desktop"},
+		DataFiles:    []string{"docs/lxx-report.md"},
+	})
+	a.load.Reading = busyHome()
+	return application.NightlyPlace{
+		Elsewhere: a.elsewhere, Load: a.load, GateHolder: func() string { return a.holder },
+		Host: "desktop", Rules: a.rules, Notes: a.tracker, Now: func() time.Time { return a.now },
+	}
+}
+
+func TestANightlyRunOfARigWithDataHostsIsNotHandedOutsideThem(t *testing.T) {
+	for _, kind := range []string{application.NightlySuiteKind, application.NightlyTimingKind} {
+		a := newNightlySuite(t)
+		place := lampasDataHostsPlace(a)
+		a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1)}
+		for i := range a.elsewhere.Hosts {
+			a.elsewhere.Hosts[i].HasTiming = true
+		}
+		if host, ok := place.Choose(context.Background(), kind, "lampas"); ok {
+			t.Fatalf("%s: expected no host outside data_hosts, got %s", kind, host)
+		}
+	}
+}
+
+func TestANightlyRunOfARigWithDataHostsIsHandedToADataHostWithRoom(t *testing.T) {
+	a := newNightlySuite(t)
+	place := lampasDataHostsPlace(a)
+	place.Host = "desktop"
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("laptop", 5)}
+	host, ok := place.Choose(context.Background(), application.NightlySuiteKind, "lampas")
+	if !ok || host != "laptop" {
+		t.Fatalf("expected the data host laptop, got %q %v", host, ok)
+	}
+}
+
+func TestANightlyRunOfARigWithNoDataHostsIsHandedToTheFreestBoxAsBefore(t *testing.T) {
+	a := newNightlySuite(t)
+	place := lampasDataHostsPlace(a)
+	a.rules.Require("lampas", domain.EpicRequirements{NightlySuite: true})
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("laptop", 5)}
+	host, ok := place.Choose(context.Background(), application.NightlySuiteKind, "lampas")
+	if !ok || host != "cloud1" {
+		t.Fatalf("expected the freest box cloud1, got %q %v", host, ok)
+	}
+}
