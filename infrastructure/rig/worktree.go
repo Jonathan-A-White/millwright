@@ -295,11 +295,13 @@ func (w *Worktrees) noteSetup(dir, note string) {
 
 // setUp installs the packages of a node rig in a worktree just cut, so that a
 // session finds node_modules where it starts (mw-gq6.1126). A rig with no
-// package-lock.json is left alone, and so is one whose own checkout holds a
-// node_modules, which is what a session on a host that has the rig links from.
-// A failed install takes the worktree and its branch away again and fails the
-// Add with npm's own words, so the story is not started on a tree that lacks
-// its packages.
+// package-lock.json is left alone. A rig whose own checkout holds a node_modules
+// with binaries in its .bin (hasBinaries) has it linked into the worktree
+// (mw-gq6.1674), and the link kept out of git, as a symlink is not matched by a
+// node_modules/ line of .gitignore; one whose checkout has none, or none usable,
+// is installed. A failed install takes the worktree and its branch away again
+// and fails the Add with npm's own words, so the story is not started on a tree
+// that lacks its packages.
 func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error {
 	w.noteSetup(dir, "")
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err != nil {
@@ -308,7 +310,11 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 	if _, err := os.Stat(filepath.Join(dir, "node_modules")); err == nil {
 		return nil
 	}
-	if _, err := os.Stat(filepath.Join(rigDir, "node_modules")); err == nil {
+	if hasBinaries(filepath.Join(rigDir, "node_modules")) {
+		if err := os.Symlink(filepath.Join(rigDir, "node_modules"), filepath.Join(dir, "node_modules")); err != nil {
+			return w.setUpFailed(ctx, rigDir, dir, branch, fmt.Errorf("node_modules of %s could not be linked into the new worktree %s, so the story is not started: %w", rigDir, dir, err))
+		}
+		w.keepOutOfGit(ctx, dir, "/node_modules")
 		return nil
 	}
 	started := time.Now()
@@ -326,14 +332,49 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 		if said != "" {
 			failure = fmt.Errorf("npm ci in the new worktree %s failed, so the story is not started: %w: %s", dir, err, said)
 		}
-		if gone := w.Remove(ctx, rigDir, dir, branch); gone != nil {
-			failure = fmt.Errorf("%w (and the worktree could not be taken away: %v)", failure, gone)
-		}
-		return failure
+		return w.setUpFailed(ctx, rigDir, dir, branch, failure)
 	}
 	w.noteSetup(dir, fmt.Sprintf("ran npm ci in the new worktree (%d s), as this host has no checkout of the rig with node_modules to link from",
 		int(time.Since(started).Round(time.Second)/time.Second)))
 	return nil
+}
+
+// setUpFailed takes the worktree and its branch away and returns failure, with
+// a note of it when they could not be taken away.
+func (w *Worktrees) setUpFailed(ctx context.Context, rigDir, dir, branch string, failure error) error {
+	if gone := w.Remove(ctx, rigDir, dir, branch); gone != nil {
+		return fmt.Errorf("%w (and the worktree could not be taken away: %v)", failure, gone)
+	}
+	return failure
+}
+
+// keepOutOfGit adds pattern to the rig's info/exclude, so that git does not
+// offer a link made in a worktree to a commit. A line that cannot be written
+// leaves the link as it was.
+func (w *Worktrees) keepOutOfGit(ctx context.Context, dir, pattern string) {
+	said, err := w.git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	if err != nil {
+		return
+	}
+	path := strings.TrimSpace(said)
+	if have, err := os.ReadFile(path); err == nil {
+		for _, line := range strings.Split(string(have), "\n") {
+			if strings.TrimSpace(line) == pattern {
+				return
+			}
+		}
+		if len(have) > 0 && !strings.HasSuffix(string(have), "\n") {
+			pattern = "\n" + pattern
+		}
+	} else if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(pattern + "\n")
 }
 
 // AddDetached implements application.SuiteTrees: a worktree of the rig at dir,

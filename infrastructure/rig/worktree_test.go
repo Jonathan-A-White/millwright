@@ -450,7 +450,44 @@ func TestAFreshWorktreeOfANodeRigWithNothingToLinkFromIsInstalledWithNpmCi(t *te
 	}
 }
 
-func TestAFreshWorktreeIsNotInstalledWhenTheRigsCheckoutHasNodeModules(t *testing.T) {
+// aCheckoutWithBinaries gives the rig's checkout a node_modules that holds a
+// command in its .bin, as one npm ci has finished does.
+func aCheckoutWithBinaries(t *testing.T, here string) {
+	t.Helper()
+	write(t, here, "node_modules/.bin/tsx", "#!/bin/sh\n")
+}
+
+func TestSetUpLinksTheCheckoutsNodeModulesIntoAFreshWorktree(t *testing.T) {
+	here, npm, log := aNodeRig(t, false)
+	ctx := context.Background()
+	worktrees := rig.New(rig.WithNpm(npm))
+	aCheckoutWithBinaries(t, here)
+	if err := worktrees.Fetch(ctx, here); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	dir := application.WorktreeDir(here, "mw-a.1")
+
+	if err := worktrees.Add(ctx, here, dir, application.StoryBranch("mw-a.1"), application.StartPoint(rig.DefaultRemote, "main")); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "tsx")); err != nil {
+		t.Errorf("the worktree finds no node_modules/.bin/tsx after Add: %v", err)
+	}
+	if ran, err := os.ReadFile(log); err == nil {
+		t.Errorf("npm ran although the rig's checkout has node_modules: %s", ran)
+	}
+	if note := worktrees.SetupNote(dir); note != "" {
+		t.Errorf("the setup note is %q, want none", note)
+	}
+	// The link is a symlink, which a .gitignore line for node_modules/ does not
+	// match: git must not offer it to a commit.
+	if status := run(t, dir, "git", "status", "--porcelain"); strings.TrimSpace(status) != "" {
+		t.Errorf("the worktree is not clean after the link: %q", status)
+	}
+}
+
+func TestSetUpInstallsWhenTheCheckoutsNodeModulesHoldsNoBinaries(t *testing.T) {
 	here, npm, log := aNodeRig(t, false)
 	ctx := context.Background()
 	worktrees := rig.New(rig.WithNpm(npm))
@@ -466,11 +503,9 @@ func TestAFreshWorktreeIsNotInstalledWhenTheRigsCheckoutHasNodeModules(t *testin
 		t.Fatalf("Add: %v", err)
 	}
 
-	if ran, err := os.ReadFile(log); err == nil {
-		t.Errorf("npm ran although the rig's checkout has node_modules: %s", ran)
-	}
-	if note := worktrees.SetupNote(dir); note != "" {
-		t.Errorf("the setup note is %q, want none", note)
+	ran, _ := os.ReadFile(log)
+	if want := dir + ": ci --no-audit --no-fund\n"; string(ran) != want {
+		t.Errorf("npm was run as %q, want %q", ran, want)
 	}
 }
 
