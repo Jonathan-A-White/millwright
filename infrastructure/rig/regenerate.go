@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -63,10 +64,20 @@ func regeneratedBy(entries []domain.RegeneratedFiles, file string) []domain.Rege
 // for the caller to undo; stopped is git's own words, which it wraps. Its
 // "CONFLICT" lines are the ones a batch names when it sets the story aside.
 func (w *Worktrees) regenerate(ctx context.Context, dir string, entries []domain.RegeneratedFiles, generated []string, stopped error) ([]application.Regeneration, error) {
+	return w.regenerateFiles(ctx, dir, entries, generated, true, stopped)
+}
+
+// regenerateFiles is regenerate, and for a merge that did not stop (takeOurs
+// false) the same run of the generators on the merged tree, with no side to
+// take first: the files are as git merged them (mw-cdumygf).
+func (w *Worktrees) regenerateFiles(ctx context.Context, dir string, entries []domain.RegeneratedFiles, generated []string, takeOurs bool, stopped error) ([]application.Regeneration, error) {
 	if len(generated) == 0 {
 		return nil, nil
 	}
 	for _, file := range generated {
+		if !takeOurs {
+			break
+		}
 		if _, err := w.git(ctx, dir, "checkout", "--ours", "--", file); err != nil {
 			return nil, refused(stopped, "CONFLICT (regenerated): %s could not take the target's side: %s", file, oneLine(err.Error()))
 		}
@@ -133,6 +144,75 @@ func (w *Worktrees) regenerate(ctx context.Context, dir string, entries []domain
 		if _, err := w.git(ctx, dir, "add", "--", file); err != nil {
 			return nil, refused(stopped, "CONFLICT (regenerated): %s was not left by its generator: %s", file, oneLine(err.Error()))
 		}
+	}
+	return done, nil
+}
+
+// changedByBoth are the files, of all the rig lists as regenerated, that both
+// the target (before, the landing's HEAD) and the branch (tip) changed since
+// their merge-base: git merged them cleanly, or took one side, and the merged
+// tree may hold a table neither side wrote, which the rig's freshness test
+// refuses (mw-cdumygf). A file only one side changed is not one: its generator
+// had its say on that side. None when git cannot say or the rig lists nothing.
+func (w *Worktrees) changedByBoth(ctx context.Context, dir string, entries []domain.RegeneratedFiles, before, tip string) []string {
+	if len(entries) == 0 {
+		return nil
+	}
+	base, err := w.git(ctx, dir, "merge-base", before, tip)
+	if err != nil {
+		return nil
+	}
+	base = strings.TrimSpace(base)
+	changed := func(side string) map[string]bool {
+		said, err := w.git(ctx, dir, "diff", "--name-only", "-z", base+".."+side)
+		if err != nil {
+			return nil
+		}
+		files := map[string]bool{}
+		for _, file := range strings.Split(said, "\x00") {
+			if file != "" {
+				files[file] = true
+			}
+		}
+		return files
+	}
+	ours, theirs := changed(before), changed(tip)
+	var both []string
+	for file := range ours {
+		if theirs[file] && len(regeneratedBy(entries, file)) > 0 {
+			both = append(both, file)
+		}
+	}
+	sort.Strings(both)
+	return both
+}
+
+// regenerateMerged runs the generators of the files a clean merge left stale
+// (changedByBoth), and puts what they rewrote into the merge commit, kept a
+// merge of its two parents. A refusal undoes the whole merge, back to before,
+// as a conflict does, and is a MergeConflict that names the files.
+func (w *Worktrees) regenerateMerged(ctx context.Context, dir string, rules domain.MergeRules, before, tip string) ([]application.Regeneration, error) {
+	files := w.changedByBoth(ctx, dir, rules.Regenerated, before, tip)
+	if len(files) == 0 {
+		return nil, nil
+	}
+	stopped := fmt.Errorf("%w: the merge was clean, but %s changed on both sides and is stale", application.ErrMergeConflict, strings.Join(files, ", "))
+	done, err := w.regenerateFiles(ctx, dir, rules.Regenerated, files, false, stopped)
+	if err == nil {
+		// Amending a merge commit keeps its parents; with nothing rewritten there
+		// is nothing to amend.
+		if _, diff := w.git(ctx, dir, "diff", "--cached", "--quiet"); diff != nil {
+			if _, err = w.git(ctx, dir, "commit", "--amend", "--no-edit"); err != nil {
+				err = refused(stopped, "%v", err)
+			}
+		}
+	}
+	if err != nil {
+		said := err.Error()
+		if _, undo := w.git(ctx, dir, "reset", "--hard", before); undo != nil {
+			said = fmt.Sprintf("%s\nCONFLICT (not undone): the merge in %s could not be undone: %v", said, dir, oneLine(undo.Error()))
+		}
+		return nil, &application.MergeConflict{Files: files, Said: said}
 	}
 	return done, nil
 }

@@ -402,6 +402,12 @@ func (w *Worktrees) MergeRuled(ctx context.Context, landingDir, branch string, r
 			}
 			return application.Landed{}, &application.MergeConflict{Files: conflicted, Said: said}
 		}
+	} else if len(rules.Regenerated) > 0 {
+		// A merge that did not stop: a generated file both sides changed is stale
+		// on the merged tree all the same (mw-cdumygf).
+		if regenerated, err = w.regenerateMerged(ctx, landingDir, rules, strings.TrimSpace(before), strings.TrimSpace(tip)); err != nil {
+			return application.Landed{}, err
+		}
 	}
 
 	after, err := w.git(ctx, landingDir, "rev-parse", "HEAD")

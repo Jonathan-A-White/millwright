@@ -373,3 +373,122 @@ func TestAGlobEntryRunsItsCommandOncePerMatchWithTheMatchInIt(t *testing.T) {
 		t.Errorf("expected nothing left uncommitted, got %q", left)
 	}
 }
+
+// twoStoriesChangingApartIn is a rig whose files each hold a table, cut into
+// mw/one and mw/two: mw/one changes the first row of each of changed and mw/two
+// the last, and mw/one lands on main at the origin. Merging mw/two merges
+// cleanly (the rows are not the same lines) and yet each of changed is stale on
+// the merged tree (mw-cdumygf). Every file of others is changed by mw/two only.
+func twoStoriesChangingApartIn(t *testing.T, changed []string, others ...string) string {
+	t.Helper()
+	here, _ := aRig(t)
+	for _, file := range append(append([]string{}, changed...), others...) {
+		write(t, here, file, generatedTable)
+	}
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "The tables open")
+	run(t, here, "git", "push", "-q", "origin", "main")
+	rows := map[string]string{"one": "ch1 a", "two": "ch3 c"}
+	for _, story := range []string{"one", "two"} {
+		run(t, here, "git", "checkout", "-q", "-b", "mw/"+story, "main")
+		files := others
+		if story == "one" {
+			files = nil
+		}
+		files = append(append([]string{}, files...), changed...)
+		for _, file := range files {
+			if story == "one" && !contains(changed, file) {
+				continue
+			}
+			write(t, here, file, strings.Replace(generatedTable, rows[story], rows[story]+" from "+story, 1))
+		}
+		run(t, here, "git", "commit", "-qam", "Story "+story)
+	}
+	run(t, here, "git", "checkout", "-q", "main")
+	if err := landWith(t, rig.New(), here, "mw/one", nil); err != nil {
+		t.Fatalf("landing the first story: %v", err)
+	}
+	return here
+}
+
+func contains(files []string, file string) bool {
+	for _, f := range files {
+		if f == file {
+			return true
+		}
+	}
+	return false
+}
+
+func TestACleanMergeOfARegeneratedFileBothSidesChangedRunsItsGeneratorIntoTheMergeCommit(t *testing.T) {
+	here := twoStoriesChangingApartIn(t, []string{"docs/gen.txt"})
+	generator := &aGenerator{write: map[string]string{"docs/gen.txt": "# GENERATED\nch1 regenerated\nch2 b\nch3 regenerated\n"}}
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/*.txt"}, Run: "npm run gen"}}}
+
+	landed, left, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithRegenerator(generator.run)), rules)
+	if err != nil {
+		t.Fatalf("expected the clean merge to go through, got %v", err)
+	}
+	if want := []application.Regeneration{{Path: "docs/gen.txt", Run: "npm run gen"}}; fmt.Sprint(landed.Regenerated) != fmt.Sprint(want) {
+		t.Errorf("regenerated = %v, want %v", landed.Regenerated, want)
+	}
+	if len(generator.ran) != 1 || generator.ran[0] != "npm run gen" {
+		t.Errorf("expected the generator run once, got %v", generator.ran)
+	}
+	if got := run(t, here, "git", "show", landed.Commit+":docs/gen.txt"); !strings.Contains(got, "ch1 regenerated") {
+		t.Errorf("expected the merge commit to hold what the generator wrote, got %q", got)
+	}
+	if parents := strings.Fields(run(t, here, "git", "rev-list", "--parents", "-n", "1", landed.Commit)); len(parents) != 3 {
+		t.Errorf("expected the merge commit kept as a merge of two parents, got %v", parents)
+	}
+	if strings.TrimSpace(left) != "" {
+		t.Errorf("expected nothing left uncommitted in the landing, got %q", left)
+	}
+	if landed.FastForward || landed.Commit == landed.Before {
+		t.Errorf("expected a merge commit of its own, got %+v", landed)
+	}
+}
+
+func TestARegeneratedFileOnlyTheBranchChangedIsNotRegenerated(t *testing.T) {
+	// mw/two changes docs/mine.txt only; mw/one changes docs/gen.txt only.
+	here := twoStoriesChangingApartIn(t, []string{"docs/gen.txt"}, "docs/mine.txt")
+	// The rule lists only docs/mine.txt, which mw/two alone changed.
+	generator := &aGenerator{}
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/mine.txt"}, Run: "npm run gen"}}}
+
+	landed, _, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithRegenerator(generator.run)), rules)
+	if err != nil {
+		t.Fatalf("expected the clean merge to go through, got %v", err)
+	}
+	if len(generator.ran) != 0 || len(landed.Regenerated) != 0 {
+		t.Errorf("expected no generator run for a file one side changed, got %v and %v", generator.ran, landed.Regenerated)
+	}
+}
+
+func TestARegeneratorThatFailsAfterACleanMergeUndoesTheMerge(t *testing.T) {
+	here := twoStoriesChangingApartIn(t, []string{"docs/gen.txt"})
+	generator := &aGenerator{said: "line1\nTypeError: no such book\n", err: errors.New("exit status 2")}
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: "npm run gen"}}}
+
+	worktrees := rig.New(rig.WithRegenerator(generator.run))
+	run(t, here, "git", "fetch", "-q", "origin")
+	before := strings.TrimSpace(run(t, here, "git", "rev-parse", "origin/main"))
+	_, left, err := mergeRuled(t, here, "mw/two", worktrees, rules)
+	if !application.Conflicted(err) {
+		t.Fatalf("expected a conflict, got %v", err)
+	}
+	for _, want := range []string{"npm run gen", "failed", "exit status 2", "TypeError: no such book", "CONFLICT"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the refusal to say %q, got %v", want, err)
+		}
+	}
+	if files := application.ConflictFiles(err); len(files) != 1 || files[0] != "docs/gen.txt" {
+		t.Errorf("expected the generated file named, got %v", files)
+	}
+	if strings.TrimSpace(left) != "" {
+		t.Errorf("expected the merge undone, got %q", left)
+	}
+	if got := strings.TrimSpace(run(t, here, "git", "rev-parse", "origin/main")); got != before {
+		t.Errorf("origin/main moved from %s to %s", before, got)
+	}
+}
