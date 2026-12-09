@@ -529,6 +529,9 @@ func (d Digest) loopSection(ctx context.Context) digestLoop {
 			s.verdicts = append(s.verdicts, fmt.Sprintf("- %s %s (%s)", c.Verdict, clipRunes(strings.TrimSpace(c.Title), DigestLoopClip), c.Story))
 		}
 	}
+	for _, swing := range brief.Verdicts.Swings {
+		s.verdicts = append(s.verdicts, "- "+swing.Brief())
+	}
 	for _, inv := range in.Investments {
 		for _, o := range inv.Outcomes {
 			if r.inWindowDay(o.At.UTC().Format(LedgerDate)) {

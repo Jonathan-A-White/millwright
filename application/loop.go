@@ -93,7 +93,10 @@ type LoopError struct {
 // the investments due for review.
 type LoopVerdicts struct {
 	Changes []FactoryChange `json:"changes"`
-	Due     []InvestmentDue `json:"invest_due"`
+	// Swings are the changes of Changes that read SWING, grouped: each is one
+	// verdict, said once.
+	Swings  []ChangeSwingGroup `json:"swings"`
+	Due     []InvestmentDue    `json:"invest_due"`
 	dueText string
 }
 
@@ -202,15 +205,16 @@ func ReadLoopBrief(in LoopInputs) LoopBrief {
 		brief.Errors = append(brief.Errors, e)
 	}
 
-	brief.Verdicts = LoopVerdicts{Changes: []FactoryChange{}, Due: []InvestmentDue{}}
+	brief.Verdicts = LoopVerdicts{Changes: []FactoryChange{}, Swings: []ChangeSwingGroup{}, Due: []InvestmentDue{}}
 	for _, c := range r.Changes {
 		switch c.Verdict {
-		case ChangeKept, ChangeWorse, ChangeNone, ChangeNoData:
+		case ChangeKept, ChangeWorse, ChangeSwing, ChangeNone, ChangeNoData:
 			if r.inWindowDay(c.AfterEnds) {
 				brief.Verdicts.Changes = append(brief.Verdicts.Changes, c)
 			}
 		}
 	}
+	brief.Verdicts.Swings = append(brief.Verdicts.Swings, Swings(brief.Verdicts.Changes)...)
 	due := DueInvestments(in.Investments, in.Now)
 	for _, inv := range due {
 		brief.Verdicts.Due = append(brief.Verdicts.Due, InvestmentDue{Bead: inv.Made.Bead, ReviewAt: inv.ReviewAt().Format(LedgerDate),
@@ -313,7 +317,15 @@ func (b LoopBrief) String() string {
 		out.WriteString("  no factory change reached 14 days in the window\n")
 	}
 	for _, c := range b.Verdicts.Changes {
+		if c.Verdict == ChangeSwing {
+			continue
+		}
 		fmt.Fprintf(&out, "  %s\n", fitLine(fmt.Sprintf("%s %s (%s)", c.Verdict, c.Title, c.Story), ReportWidth-2))
+	}
+	for _, swing := range b.Verdicts.Swings {
+		for _, line := range wrapWords(swing.Brief(), ReportWidth-2) {
+			fmt.Fprintf(&out, "  %s\n", line)
+		}
 	}
 	out.WriteString(b.Verdicts.dueText + "\n")
 

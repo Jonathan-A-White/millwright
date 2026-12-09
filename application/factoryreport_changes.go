@@ -43,6 +43,7 @@ var rateMetrics = map[string]bool{"refusals": true}
 const (
 	ChangeKept      = "KEPT"
 	ChangeWorse     = "WORSE"
+	ChangeSwing     = "SWING"
 	ChangeNone      = "NONE"
 	ChangeLevel     = "level"
 	ChangeTooSoon   = "too soon"
@@ -50,6 +51,17 @@ const (
 	ChangeNoExpect  = "no Expect"
 	ChangeBadExpect = "unreadable Expect"
 )
+
+// SwingDays is how near, in days, the landing days of changes that would each
+// read WORSE on one Expect must be for them to read SWING instead: a change
+// is judged on the whole factory's 14 days either side of its landing day, so
+// changes that land within these days of each other inherit one before and
+// after, and are one swing of the factory, not each a change that went wrong.
+const SwingDays = 3
+
+// SwingMinOthers is how many other would-be-WORSE changes of one Expect, landed
+// within SwingDays of a change, make it a SWING.
+const SwingMinOthers = 2
 
 // MailFactoryChange starts the subject of the mail that tells the Mayor a factory
 // change made things worse.
@@ -222,7 +234,142 @@ func factoryChanges(all []reportEntry, kept []MetricSnapshot, stories map[string
 		}
 		return changes[i].Story < changes[j].Story
 	})
+	MarkSwings(changes)
 	return changes
+}
+
+// MarkSwings reads a change that would be WORSE as SWING when at least
+// SwingMinOthers other would-be-WORSE changes with its Expect (metric and
+// direction) landed within SwingDays of its landing day. The counting is done
+// before any change is marked, so one marked does not count for another.
+func MarkSwings(changes []FactoryChange) {
+	var swing []int
+	for i, c := range changes {
+		if c.Verdict != ChangeWorse {
+			continue
+		}
+		others := 0
+		for j, o := range changes {
+			if j != i && o.Verdict == ChangeWorse && o.Expect.String() == c.Expect.String() && landedWithin(c.Landed, o.Landed, SwingDays) {
+				others++
+			}
+		}
+		if others >= SwingMinOthers {
+			swing = append(swing, i)
+		}
+	}
+	for _, i := range swing {
+		changes[i].Verdict = ChangeSwing
+	}
+}
+
+// landedWithin says two landing days (LedgerDate) are at most days apart.
+func landedWithin(a, b string, days int) bool {
+	x, err1 := time.Parse(LedgerDate, a)
+	y, err2 := time.Parse(LedgerDate, b)
+	if err1 != nil || err2 != nil {
+		return a == b
+	}
+	return math.Abs(x.Sub(y).Hours()) <= float64(days)*24+1e-9
+}
+
+// ChangeSwingGroup is one swing of the whole factory: changes that would each read
+// WORSE on one Expect and landed within SwingDays of one another, in the order
+// of their landing.
+type ChangeSwingGroup struct {
+	Expect  domain.Expect   `json:"expect"`
+	Changes []FactoryChange `json:"changes"`
+}
+
+// Swings groups the changes that read SWING into the swings they are: one
+// Expect, each landing within SwingDays of the one before it. Changes of any
+// other verdict are left out.
+func Swings(changes []FactoryChange) []ChangeSwingGroup {
+	var groups []ChangeSwingGroup
+	for _, c := range changes {
+		if c.Verdict != ChangeSwing {
+			continue
+		}
+		placed := false
+		for i := range groups {
+			g := &groups[i]
+			if g.Expect.String() == c.Expect.String() && landedWithin(g.Changes[len(g.Changes)-1].Landed, c.Landed, SwingDays) {
+				g.Changes = append(g.Changes, c)
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			groups = append(groups, ChangeSwingGroup{Expect: c.Expect, Changes: []FactoryChange{c}})
+		}
+	}
+	return groups
+}
+
+// earliest and latest are the first and last change of the swing to land.
+func (s ChangeSwingGroup) earliest() FactoryChange { return s.Changes[0] }
+func (s ChangeSwingGroup) latest() FactoryChange   { return s.Changes[len(s.Changes)-1] }
+
+// Metric is the metric the swing's changes expected to move.
+func (s ChangeSwingGroup) Metric() string { return s.Expect.Metric }
+
+// IDs are the stories of the swing.
+func (s ChangeSwingGroup) IDs() []string {
+	var ids []string
+	for _, c := range s.Changes {
+		ids = append(ids, c.Story)
+	}
+	return ids
+}
+
+// Days are the distinct days the swing's changes landed, in order.
+func (s ChangeSwingGroup) Days() []string {
+	var days []string
+	for _, c := range s.Changes {
+		if len(days) == 0 || days[len(days)-1] != c.Landed {
+			days = append(days, c.Landed)
+		}
+	}
+	return days
+}
+
+// moved is how the metric read before and after a change of the swing, "1h18m → 2h26m".
+func (s ChangeSwingGroup) moved(c FactoryChange) string {
+	if c.Before == nil || c.After == nil {
+		return "no data"
+	}
+	format := formatOf(s.Expect.Metric)
+	return format(*c.Before) + " → " + format(*c.After)
+}
+
+// SwingNotJudged is what a swing says of itself wherever it is printed.
+const SwingNotJudged = "one swing of the whole factory, not judged change by change"
+
+// Words is the swing said once in full, for FACTORY CHANGES: the metric, its
+// before and after at the earliest and the latest change, how many changes and
+// the days they landed.
+func (s ChangeSwingGroup) Words() string {
+	return fmt.Sprintf("SWING %s: %s at the earliest change, %s at the latest; %d changes landed %s: %s",
+		s.Expect.Metric, s.moved(s.earliest()), s.moved(s.latest()), len(s.Changes), strings.Join(s.Days(), ", "), SwingNotJudged)
+}
+
+// Brief is the swing in one line, for the loop brief and the digest.
+func (s ChangeSwingGroup) Brief() string {
+	return fmt.Sprintf("SWING %s %s after %s: %d changes share it (%s), %s",
+		s.Expect.Metric, s.moved(s.earliest()), s.earliest().Landed, len(s.Changes), strings.Join(s.IDs(), ", "), SwingNotJudged)
+}
+
+// CheapWin is the swing's one question: what moved the metric, asked once, and
+// no fix story asked of any change of it.
+func (s ChangeSwingGroup) cheapWin() string {
+	e := s.earliest()
+	before, after := "no data", "no data"
+	if e.Before != nil && e.After != nil {
+		format := formatOf(s.Expect.Metric)
+		before, after = format(*e.Before), format(*e.After)
+	}
+	return fmt.Sprintf("%s went %s -> %s in the days after %s: find the cause; %d changes share it: %s",
+		s.Expect.Metric, before, after, e.Landed, len(s.Changes), strings.Join(s.IDs(), " "))
 }
 
 // measure sets the verdict of a change whose story named a metric, once the
@@ -301,6 +448,11 @@ func writeChanges(b *strings.Builder, changes []FactoryChange) {
 			fmt.Fprintf(b, "  escaped bugs %d in the %d days after\n", c.EscapedBugs, EscapeDays)
 		}
 	}
+	for _, swing := range Swings(changes) {
+		for _, line := range wrapWords(swing.Words(), ReportWidth-2) {
+			fmt.Fprintf(b, "  %s\n", line)
+		}
+	}
 	if unnamed > 0 {
 		fmt.Fprintf(b, "  %d landed with no Expect named (--json lists them)\n", unnamed)
 		fmt.Fprintf(b, "  escaped bugs of those %d\n", unnamedEscaped)
@@ -325,6 +477,18 @@ func unfixed(worse []FactoryChange, stories []StoryDetail) []FactoryChange {
 	for _, c := range worse {
 		if !fixed[c.Story] {
 			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// unfixedSwings are the swings none of whose changes a story of stories names as
+// its fix: a swing with one of its changes fixed has had its question taken up.
+func unfixedSwings(swings []ChangeSwingGroup, stories []StoryDetail) []ChangeSwingGroup {
+	var out []ChangeSwingGroup
+	for _, s := range swings {
+		if len(unfixed(s.Changes, stories)) == len(s.Changes) {
+			out = append(out, s)
 		}
 	}
 	return out
@@ -416,6 +580,11 @@ func (r FactoryReport) record(ctx context.Context, result FactoryReportResult, a
 	if r.Notes != nil && r.Mailbox != nil {
 		for _, group := range sameDayWorse(worse(result.Changes)) {
 			if err := r.tellMayor(ctx, group, result.Window.Until); err != nil {
+				problems = append(problems, err.Error())
+			}
+		}
+		for _, swing := range Swings(result.Changes) {
+			if err := r.tellMayorOfSwing(ctx, swing, result.Window.Until); err != nil {
 				problems = append(problems, err.Error())
 			}
 		}
@@ -519,6 +688,62 @@ func (r FactoryReport) tellMayor(ctx context.Context, group []FactoryChange, at 
 		Subject: MailFactoryChange + ": " + subject + " made " + first.Expect.Metric + " worse", Body: body}); err != nil {
 		clear()
 		return fmt.Errorf("%s: the mail to %s could not be sent: %w", strings.Join(ids, ", "), MayorMailbox, err)
+	}
+	return nil
+}
+
+// tellMayorOfSwing mails the Mayor once that a swing of the whole factory moved
+// a metric the wrong way, and asks the one question: what moved it. A note
+// already made for any change of the swing (by the mail of a change when it read
+// WORSE alone, or by an earlier mail of the swing) says the Mayor was told, and
+// no mail is sent; the changes with no note are noted so that they are not
+// told as changes of their own. The notes are made first, as tellMayor does,
+// and a mail that could not be sent clears the ones this call made.
+func (r FactoryReport) tellMayorOfSwing(ctx context.Context, swing ChangeSwingGroup, at time.Time) error {
+	var noted []string
+	clear := func() {
+		for _, key := range noted {
+			r.Notes.SetNote(ctx, key, "")
+		}
+	}
+	told := false
+	var unnoted []FactoryChange
+	for _, c := range swing.Changes {
+		note, err := r.Notes.Note(ctx, ChangeWorseKey(c.Story))
+		if err != nil {
+			return fmt.Errorf("%s: whether the Mayor was told: %w", c.Story, err)
+		}
+		if note != "" {
+			told = true
+			continue
+		}
+		unnoted = append(unnoted, c)
+	}
+	for _, c := range unnoted {
+		key := ChangeWorseKey(c.Story)
+		if err := r.Notes.SetNote(ctx, key, at.UTC().Format(LedgerDate)); err != nil {
+			clear()
+			return fmt.Errorf("%s: noting that the Mayor is told: %w", c.Story, err)
+		}
+		noted = append(noted, key)
+	}
+	if told || len(unnoted) == 0 {
+		return nil
+	}
+	var named []string
+	for _, c := range swing.Changes {
+		named = append(named, fmt.Sprintf("%s (%s)", c.Title, c.Story))
+	}
+	body := fmt.Sprintf("%d changes landed within %d days of each other (%s), each expecting %s, and each would read WORSE: "+
+		"%s at the earliest, %s at the latest (the whole factory, %d days before and after each landing day).\n\n"+
+		"They share their before and after, so they are one swing, not %d changes that went wrong. "+
+		"Ask what moved %s after %s, once: mw report shows FACTORY CHANGES.\n\nThe changes:\n- %s\n",
+		len(swing.Changes), SwingDays, strings.Join(swing.Days(), ", "), swing.Expect, swing.moved(swing.earliest()), swing.moved(swing.latest()),
+		ChangeVerdictDays, len(swing.Changes), swing.Expect.Metric, swing.earliest().Landed, strings.Join(named, "\n- "))
+	if _, err := r.Mailbox.Send(ctx, NewMessage{From: MwSeat, To: MayorMailbox,
+		Subject: MailFactoryChange + ": " + swing.Expect.Metric + " swung after " + swing.earliest().Landed + " (" + fmt.Sprint(len(swing.Changes)) + " changes share it)", Body: body}); err != nil {
+		clear()
+		return fmt.Errorf("%s: the mail to %s could not be sent: %w", strings.Join(swing.IDs(), ", "), MayorMailbox, err)
 	}
 	return nil
 }

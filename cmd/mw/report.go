@@ -77,6 +77,8 @@ func newReportCmd() *cobra.Command {
 			"acceptance, that metric for the whole factory in the 7 days before and the 7 days after the\n" +
 			"landing day ('too soon' until the 7 days are over), and WORSE when it went the wrong way by\n" +
 			"more than a 10% band, and the bugs that escaped it ('too soon' until its 14 days are over).\n" +
+			"A WORSE that three or more changes of one Expect landing within 3 days of each other share\n" +
+			"reads SWING, and is said once: one swing of the whole factory, not judged change by change.\n" +
 			"HIS TIME (for the whole factory, not with --rig, --host or --since a landing) is his review\n" +
 			"queue and the demos waiting, as mw status DAMPERS counts them; 'Expect: review queue down' and\n" +
 			"'Expect: demos waiting down' compare the mean of the daily snapshots in metrics/factory.jsonl\n" +

@@ -748,7 +748,7 @@ func (r FactoryReport) Run(ctx context.Context) (FactoryReportResult, error) {
 		result.Shape = &section
 	}
 	result.CheapWins = CheapWins(WinInputs{Rigs: result.Rigs, Gates: gates, Kinds: Calibrate(recent, BenchmarkSettings{}), Heavy: r.heavyStories(entries),
-		Unfixed: unfixed(worse(result.Changes), stories), Share: result.InvestShare})
+		Unfixed: unfixed(worse(result.Changes), stories), Swings: unfixedSwings(Swings(result.Changes), stories), Share: result.InvestShare})
 
 	if r.Out != nil {
 		if r.JSON {

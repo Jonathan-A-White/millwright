@@ -804,3 +804,34 @@ func TestDigestCardShortensTheHeldQuestionsBeforeLeavingAnyOut(t *testing.T) {
 		t.Fatalf("the digest bead should hold the 30 questions in full in one comment: %v (%v)", comments, err)
 	}
 }
+
+func TestSwingDigestVerdictsPrintASwingAsOneLineAndCountItOnce(t *testing.T) {
+	f := newDigestFixture()
+	f.threeDemos(t)
+	in := loopWeek()
+	before, after := 4680.0, 8760.0
+	for i, day := range []string{"2026-10-01", "2026-10-02", "2026-10-02"} {
+		in.Result.Changes = append(in.Result.Changes, application.FactoryChange{Story: "mw-sw." + string(rune('1'+i)),
+			Title: "Swung " + string(rune('1'+i)), Landed: day, AfterEnds: "2026-10-14", Verdict: application.ChangeSwing,
+			Expect: domain.Expect{Metric: "dispatch-to-landing", Direction: "down"}, Before: &before, After: &after})
+	}
+
+	f.runLoop(t, false, &fakeLoop{in: in})
+	sent := f.sender.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d cards, want one", len(sent))
+	}
+	text := sent[0].Text
+	if n := strings.Count(text, "SWING"); n != 1 {
+		t.Errorf("the card says SWING %d times, want once:\n%s", n, text)
+	}
+	if !strings.Contains(text, "SWING dispatch-to-landing 1h18m → 2h26m after 2026-10-01: 3 changes share it (mw-sw.1, mw-sw.2, mw-sw.3)") {
+		t.Errorf("the card does not say the swing:\n%s", text)
+	}
+	if strings.Contains(text, "Swung 1") {
+		t.Errorf("the card names a change of the swing on a line of its own:\n%s", text)
+	}
+	if !strings.Contains(text, "KEPT") {
+		t.Errorf("the card lost the KEPT verdict:\n%s", text)
+	}
+}

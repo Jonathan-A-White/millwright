@@ -60,6 +60,9 @@ type WinInputs struct {
 	Kinds   []KindCalibration
 	Heavy   []HeavyStory
 	Unfixed []FactoryChange
+	// Swings are the swings of the whole factory no story names as its fix: each
+	// asks one question, what moved, and none of its changes a fix story.
+	Swings []ChangeSwingGroup
 	// Share is the window's investment share; nil for none.
 	Share *InvestShare
 }
@@ -76,6 +79,9 @@ func CheapWins(in WinInputs) []CheapWin {
 	}
 	for _, c := range in.Unfixed {
 		wins = append(wins, CheapWin{Rule: WinWorseChange, Text: winWorseChange(c), IDs: []string{c.Story}})
+	}
+	for _, swing := range in.Swings {
+		wins = append(wins, CheapWin{Rule: WinWorseChange, Text: swing.cheapWin(), IDs: swing.IDs()})
 	}
 	if text, ids := winCausesUnset(in.Rigs); text != "" {
 		wins = append(wins, CheapWin{Rule: WinCausesUnset, Text: text, IDs: ids})
@@ -289,7 +295,7 @@ func writeCheapWins(b *strings.Builder, wins []CheapWin) {
 		}
 		n++
 		prefix := fmt.Sprintf("%d. ", n)
-		if w.Rule == WinCausesUnset || w.Rule == WinDominantReason {
+		if w.Rule == WinCausesUnset || w.Rule == WinDominantReason || (w.Rule == WinWorseChange && len(w.IDs) > 1) {
 			// R1 wraps rather than is cut: its "+N more" is at the end. So does
 			// R2, which may name the files a merge conflicted in.
 			for i, line := range wrapWords(w.Text, ReportWidth-len(prefix)) {

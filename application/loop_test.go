@@ -295,3 +295,39 @@ func TestMwLoopDoneKeepsTheLaterDayAndRefusesAFutureOrBadOne(t *testing.T) {
 		}
 	}
 }
+
+// swingChanges are three changes that landed within two days of one another,
+// each would read WORSE on dispatch-to-landing, whose 14th day is in loopFixture's window.
+func swingChanges() []application.FactoryChange {
+	before, after := 4680.0, 8760.0
+	var out []application.FactoryChange
+	for i, day := range []string{"2026-10-01", "2026-10-02", "2026-10-02"} {
+		out = append(out, application.FactoryChange{Story: "mw-sw." + string(rune('1'+i)), Title: "Swung " + string(rune('1'+i)),
+			Landed: day, AfterEnds: "2026-10-15", Verdict: application.ChangeSwing,
+			Expect: domain.Expect{Metric: "dispatch-to-landing", Direction: "down"}, Before: &before, After: &after})
+	}
+	return out
+}
+
+func TestSwingLoopBriefVerdictsPrintASwingAsOneLineAndCountItOnce(t *testing.T) {
+	in := loopFixture()
+	in.Result.Changes = append(in.Result.Changes, swingChanges()...)
+	brief := application.ReadLoopBrief(in)
+	if len(brief.Verdicts.Swings) != 1 || len(brief.Verdicts.Swings[0].Changes) != 3 {
+		t.Fatalf("swings %+v, want one of three", brief.Verdicts.Swings)
+	}
+	text := brief.String()
+	verdicts := text[strings.Index(text, "VERDICTS"):strings.Index(text, "IDEAS")]
+	flat := strings.Join(strings.Fields(verdicts), " ")
+	if n := strings.Count(flat, "SWING"); n != 1 {
+		t.Errorf("VERDICTS says SWING %d times, want once:\n%s", n, verdicts)
+	}
+	for _, want := range []string{"SWING dispatch-to-landing 1h18m → 2h26m after 2026-10-01: 3 changes share it (mw-sw.1, mw-sw.2, mw-sw.3)", "KEPT Quieter refusals (mw-a.1)"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("VERDICTS does not say %q:\n%s", want, verdicts)
+		}
+	}
+	if strings.Contains(verdicts, "Swung 1") {
+		t.Errorf("VERDICTS names a change of the swing on a line of its own:\n%s", verdicts)
+	}
+}

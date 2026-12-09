@@ -568,3 +568,162 @@ func TestTheDaysKeyMetricsKeptAreCommittedInTheVault(t *testing.T) {
 		t.Fatalf("%d commits after a second report of the day, want 1", got)
 	}
 }
+
+// swingFactory has six millwright changes that expect refusals down, two on each
+// of 2026-10-03, 10-04 and 10-05, with a quiet week before them and a bad one
+// after: the whole factory's refusals rise, and each change would read WORSE
+// on its own.
+func swingFactory(t *testing.T) *changeFactory {
+	t.Helper()
+	f := newChangeFactory(t)
+	f.rows("2026-09-27", "lampas", 9, 1)
+	f.rows("2026-10-10", "lampas", 1, 4)
+	for i, day := range []string{"2026-10-03", "2026-10-03", "2026-10-04", "2026-10-04", "2026-10-05", "2026-10-05"} {
+		id := "mw-s." + string(rune('1'+i))
+		f.story(id, "Change "+id, "millwright", "Expect: refusals down")
+		at, err := time.Parse(application.LedgerDate, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.ledger(at, id, "landed on main")
+	}
+	return f
+}
+
+func TestSwingSixChangesOnThreeNeighbouringDaysReadSwingAndALoneOneReadsWorse(t *testing.T) {
+	expect := domain.Expect{Metric: "dispatch-to-landing", Direction: "down"}
+	before, after := 4680.0, 8760.0
+	worse := func(id, day string) application.FactoryChange {
+		return application.FactoryChange{Story: id, Landed: day, Expect: expect, Before: &before, After: &after, Verdict: application.ChangeWorse}
+	}
+	changes := []application.FactoryChange{
+		worse("mw-a.1", "2026-11-21"), worse("mw-a.2", "2026-11-21"), worse("mw-a.3", "2026-11-21"),
+		worse("mw-a.4", "2026-11-22"), worse("mw-a.5", "2026-11-22"), worse("mw-a.6", "2026-11-23"),
+		worse("mw-lone", "2026-12-13"), // 20 days apart
+	}
+	application.MarkSwings(changes)
+	for _, c := range changes[:6] {
+		if c.Verdict != application.ChangeSwing {
+			t.Errorf("%s reads %s, want SWING", c.Story, c.Verdict)
+		}
+	}
+	if changes[6].Verdict != application.ChangeWorse {
+		t.Errorf("the change 20 days apart reads %s, want WORSE", changes[6].Verdict)
+	}
+
+	// Two alone still read WORSE; so do changes of another Expect, or ones past 3 days.
+	two := []application.FactoryChange{worse("mw-b.1", "2026-11-21"), worse("mw-b.2", "2026-11-22")}
+	other := worse("mw-b.3", "2026-11-22")
+	other.Expect = domain.Expect{Metric: "refusals", Direction: "down"}
+	far := worse("mw-b.4", "2026-11-27")
+	two = append(two, other, far)
+	application.MarkSwings(two)
+	for _, c := range two {
+		if c.Verdict != application.ChangeWorse {
+			t.Errorf("%s reads %s, want WORSE", c.Story, c.Verdict)
+		}
+	}
+}
+
+func TestSwingFactoryChangesPrintsASwingOnceAfterTheChanges(t *testing.T) {
+	f := swingFactory(t)
+	result, printed := f.report(false)
+	for _, c := range result.Changes {
+		if c.Verdict != application.ChangeSwing {
+			t.Fatalf("%s reads %s, want SWING: %+v", c.Story, c.Verdict, result.Changes)
+		}
+	}
+	section := printed[strings.Index(printed, "FACTORY CHANGES"):]
+	if n := strings.Count(section, ": SWING"); n != 6 {
+		t.Errorf("%d changes print SWING, want 6:\n%s", n, section)
+	}
+	if strings.Contains(section, ": WORSE") {
+		t.Errorf("a change of the swing still prints WORSE:\n%s", section)
+	}
+	flat := strings.Join(strings.Fields(section), " ")
+	if n := strings.Count(flat, "one swing of the whole factory, not judged change by change"); n != 1 {
+		t.Fatalf("the swing is said %d times, want once:\n%s", n, section)
+	}
+	for _, want := range []string{"SWING refusals:", "6 changes landed 2026-10-03, 2026-10-04, 2026-10-05"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the swing line does not say %q:\n%s", want, section)
+		}
+	}
+	// It comes after the last change.
+	if strings.LastIndex(section, "escaped bugs") > strings.Index(section, "one swing of the whole factory") {
+		t.Errorf("the swing is printed before the last change:\n%s", section)
+	}
+	for _, line := range strings.Split(printed, "\n") {
+		if len([]rune(line)) > application.ReportWidth {
+			t.Errorf("a line is wider than %d columns: %q", application.ReportWidth, line)
+		}
+	}
+}
+
+func TestSwingCheapWinsAsksOneQuestionAndNoFixPerChange(t *testing.T) {
+	f := swingFactory(t)
+	result, printed := f.report(false)
+	var wins []application.CheapWin
+	for _, w := range result.CheapWins {
+		if w.Rule == application.WinWorseChange {
+			wins = append(wins, w)
+		}
+	}
+	if len(wins) != 1 || len(wins[0].IDs) != 6 || !wins[0].Shown {
+		t.Fatalf("cheap wins %+v, want one shown win naming the six", result.CheapWins)
+	}
+	text := wins[0].Text
+	for _, want := range []string{"refusals went 10% -> ", " in the days after 2026-10-03: find the cause; 6 changes share it: mw-s.1 mw-s.2 mw-s.3 mw-s.4 mw-s.5 mw-s.6"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the win does not say %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "file a fix") || strings.Contains(printed, "made refusals worse") {
+		t.Errorf("a change of the swing is asked a fix story of its own:\n%s", printed)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(printed[strings.Index(printed, "CHEAP WINS"):]), " "), "mw-s.6") {
+		t.Errorf("CHEAP WINS does not print the swing's ids:\n%s", printed)
+	}
+
+	// A story that names one change of the swing as its fix takes the question off the list.
+	f.story("mw-fix", "Find the cause", "millwright", "1. Found.\nFixes: mw-s.1\nExpect: refusals down")
+	result, _ = f.report(false)
+	for _, w := range result.CheapWins {
+		if w.Rule == application.WinWorseChange {
+			t.Errorf("a swing with a fix story is still a cheap win: %+v", w)
+		}
+	}
+}
+
+func TestSwingMailsTheMayorOnceNotOnceADay(t *testing.T) {
+	f := swingFactory(t)
+	f.report(true)
+	f.report(true)
+	inbox, err := f.mailbox.Inbox(context.Background(), application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 1 {
+		t.Fatalf("the Mayor got %d mails for the swing of six, want 1: %+v", len(inbox), inbox)
+	}
+	for _, want := range []string{"mw-s.1", "mw-s.6", "refusals", "one swing"} {
+		if !strings.Contains(inbox[0].Subject+inbox[0].Body, want) {
+			t.Errorf("the mail does not say %q:\n%s\n%s", want, inbox[0].Subject, inbox[0].Body)
+		}
+	}
+}
+
+func TestSwingANoteMadeForOneChangeOfTheSwingKeepsTheMailBack(t *testing.T) {
+	f := swingFactory(t)
+	if err := f.tracker.SetNote(context.Background(), application.ChangeWorseKey("mw-s.2"), "2026-10-19"); err != nil {
+		t.Fatal(err)
+	}
+	f.report(true)
+	inbox, err := f.mailbox.Inbox(context.Background(), application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 0 {
+		t.Fatalf("the Mayor got %d mails for a swing already told of, want none: %+v", len(inbox), inbox)
+	}
+}

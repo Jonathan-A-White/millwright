@@ -7,13 +7,14 @@ import (
 
 // SummaryLines is the most lines the phone summary of mw report send has when
 // everything it can say is on, with the default of two boxes (box_cap) making
-// slowly: 25 lines of the report itself (QUALITY with the share, its parts and
+// slowly: 27 lines of the report itself (QUALITY with the share, its parts and
 // its two-line bound, SPEED, FUEL, HIS TIME, CHANGES, MODELS with its four
-// columns, and CHEAP WINS with its two wrapped wins) and the two lines of each
+// columns, and CHEAP WINS with its three wrapped wins, one of them a swing's
+// naming its changes: mw-jqzommd) and the two lines of each
 // cloud make alarm (mw-gq6.1128). It was 19 and held by no test; the fullest
 // summary now is built in factoryreport_summary_test.go and held to it. Each
 // box beyond two adds up to two lines.
-const SummaryLines = 29
+const SummaryLines = 31
 
 // Summary is the report as a phone reads it: the window, then QUALITY (escaped
 // bugs and the investment share against its target among it), SPEED, FUEL and
@@ -33,12 +34,20 @@ func (r FactoryReportResult) Summary() string {
 		}
 	}
 
+	// A swing is told once, first, on the CHANGES line, not as a change each.
+	var changes []string
+	for _, swing := range Swings(r.Changes) {
+		changes = append(changes, fmt.Sprintf("SWING %s x%d", swing.Metric(), len(swing.Changes)))
+	}
 	if bad := worse(r.Changes); len(bad) > 0 {
 		var names []string
 		for _, c := range bad {
 			names = append(names, c.Title)
 		}
-		summaryLine(&b, "", "CHANGES ", fmt.Sprintf("%d WORSE: %s", len(bad), strings.Join(names, ", ")))
+		changes = append(changes, fmt.Sprintf("%d WORSE: %s", len(bad), strings.Join(names, ", ")))
+	}
+	if len(changes) > 0 {
+		summaryLine(&b, "", "CHANGES ", strings.Join(changes, "; "))
 	}
 
 	summaryModels(&b, r.ModelCompare)
