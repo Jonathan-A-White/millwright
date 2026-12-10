@@ -115,9 +115,20 @@ for hours (batch 943, 2h40m) while another host sat idle. A busy home hands the
 batch to the host of the book with room and the lowest load for its cores (a room
 with its gate lock held, or gates queued for it, is no room: mw-gq6.1918), among
 the rig's `data_hosts` when it names any (`mw land <rig> --room` asks each host);
-with no host that has room it lands at home and waits at the gate, as before. The
-room is not looked at again while a landing waits at the gate: a batch begun at
-home stays there until it ends.
+with no host that has room it lands at home and waits at the gate, as before.
+
+While a landing at home runs, the follower looks at the room again every three
+minutes, for two hours at most (mw-gq6.1917): a batch begun with the home calm
+can find other gates holding the lock and queued for it by the time it gets
+there. Once the home is busy and a host has room, the follower writes
+`hand-on` in the rig's landing state (`~/.local/state/mw/land/<rig>/`). mw land
+reads it every ten seconds while it waits for its first turn at the gate lock,
+and only then: it gives up the wait, runs no test, pushes nothing and starts no
+fixer, holds the batch saying it was handed on with its stories still queued,
+and exits 9. The follower then lands the batch on the host with room. A landing
+that already had the gate lock when the ask came lands as it was, and no other
+host lands the batch. The follower removes the ask once the landing ends, and
+before it begins one.
 
 ### A branch set aside does not hold the rest
 
