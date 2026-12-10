@@ -484,7 +484,7 @@ Feature: mw land lands a batch rig's queue under one gate run
     And these stories are still queued for batch landing, none of them closed:
       | mw-gq6.1 |
       | mw-gq6.2 |
-    And the batch is held, and the Mayor's mail names every story in it and says "host still at load 30.0 of 20: the batch waits for the next landing"
+    And the Mayor was sent no mail saying the batch was held
     And the batch records of batch 1 hold the merge order, the gate log and the outcome "held"
 
   Scenario: The next landing takes the stories a busy host left queued, once the host has calmed (mw-gq6.1007)
