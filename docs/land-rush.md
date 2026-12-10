@@ -17,6 +17,7 @@ instead of a fresh Builder session each.
 - [What a rig turns on](#what-a-rig-turns-on)
 - [Where a story waits](#where-a-story-waits)
 - [The batch](#the-batch)
+  - [A busy home hands its batch to a host with room](#a-busy-home-hands-its-batch-to-a-host-with-room)
   - [A branch set aside does not hold the rest](#a-branch-set-aside-does-not-hold-the-rest)
   - [A red story does not hold the rest](#a-red-story-does-not-hold-the-rest)
   - [Rigs land side by side](#rigs-land-side-by-side)
@@ -100,6 +101,22 @@ is raised once, with one changelog entry per story. The rig's tests run once on
 the merged result, under the host's gate lock and calm rule. Main moves only
 when they pass, and as a fast-forward: a red main would refuse every Builder's
 close-out and is what the VPS serves.
+
+### A busy home hands its batch to a host with room
+
+The follower looks at the home's room when it starts each landing of a due batch:
+the whole queue, each story of a drain, and each part of a held batch look
+separately, so a drain whose home calms down lands the rest at home. The home is
+busy when its load has reached its cores (the part workers' share taken out), when
+its gate lock is held by another gate, or when other gates are queued for the lock
+(mw-gq6.1915): a lock free at the look and a load under the cores say nothing of
+the gates already waiting, and a batch that joined that queue waited behind them
+for hours (batch 943, 2h40m) while another host sat idle. A busy home hands the
+batch to the host of the book with room and the lowest load for its cores, among
+the rig's `data_hosts` when it names any (`mw land <rig> --room` asks each host);
+with no host that has room it lands at home and waits at the gate, as before. The
+room is not looked at again while a landing waits at the gate: a batch begun at
+home stays there until it ends.
 
 ### A branch set aside does not hold the rest
 

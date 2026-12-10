@@ -1747,14 +1747,15 @@ type BatchLandings struct {
 	// last batch was held on main's own red: it is not landed again until the
 	// head moves (mw-gq6.1704). Nil, or a read that fails, holds nothing back.
 	MainHead func(ctx context.Context, rig, branch string) (string, error)
-	// Elsewhere, Load and GateHolder are how a due batch is landed on another host
+	// Elsewhere, Load, GateHolder and GateQueue land a due batch on another host
 	// when the home is busy (mw-gq6.1616): Load is the home's own, GateHolder says
-	// whose gate holds its gate lock, "" for nobody, and Elsewhere is the host
-	// book and the ssh. A batch whose home is not busy, or for which no host has
-	// room, lands here as before. Nil Elsewhere never lands elsewhere.
+	// whose gate holds its gate lock, GateQueue whose gates wait for it
+	// (mw-gq6.1915), Elsewhere is the host book and the ssh. With the home not busy,
+	// or no host with room, a batch lands here; nil Elsewhere never lands elsewhere.
 	Elsewhere  BatchElsewhere
 	Load       HostLoad
 	GateHolder func() string
+	GateQueue  func() []string
 
 	rigsMu sync.Mutex // guards Rigs once ReadRigs has replaced it
 

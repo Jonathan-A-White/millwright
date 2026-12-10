@@ -174,6 +174,18 @@ func hostGateHolder() func() string {
 	return hostlock.NewGate(filepath.Join(home, SyncHaltStateDir)).Holder
 }
 
+// hostGateQueue says whose gate waits for this host's gate lock now, oldest
+// first, read without taking a place in the queue: the gates behind the holder.
+// The batch-land job counts such a queue as a busy home (mw-gq6.1915). A host with
+// no home directory has none.
+func hostGateQueue() func() []string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	return hostlock.NewGate(filepath.Join(home, SyncHaltStateDir)).Queued
+}
+
 // hostGateWaiters says whose wait each live ticket in this host's gate queue and
 // test-runner queue stands for: what mw status counts the sessions that wait for
 // the gate lock or a test-runner slot by (mw-gq6.1463). A host with no home
