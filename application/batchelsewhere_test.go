@@ -420,3 +420,40 @@ func TestADueBatchOfARigWithNoDataHostsLandsOnTheFreestBoxAsBefore(t *testing.T)
 		t.Fatalf("expected the freest host, got %v", got)
 	}
 }
+
+// mw-gq6.1918: a host whose gate lock is free at the look but has gates queued
+// for it is not free: a batch handed there waits behind them as it would at home.
+func TestABatchRoomWithAQueueOnItsGateLockIsNotFree(t *testing.T) {
+	room := free("cloud14", 1)
+	room.GateQueue = 2
+	room.GateQueueFirst = "mw-x.1 check"
+	if room.Free() {
+		t.Fatal("expected a host with gates queued for its gate lock not to be free")
+	}
+	said := room.String()
+	if !strings.Contains(said, "queue: 2 mw-x.1 check\n") {
+		t.Fatalf("expected a queue line in %q", said)
+	}
+	got, err := application.ParseBatchRoom("cloud14", said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GateQueue != 2 || got.GateQueueFirst != "mw-x.1 check" || got.Free() {
+		t.Fatalf("expected the queue read back, got %+v from %q", got, said)
+	}
+	// An older mw prints no queue line: its room reads as no queue.
+	older, err := application.ParseBatchRoom("cloud14", "rig: yes\ngate: free\nload: 1 8 0\n")
+	if err != nil || older.GateQueue != 0 || !older.Free() {
+		t.Fatalf("expected an older mw's room to read as free, got %+v, %v", older, err)
+	}
+	// The batch is handed to the host with no queue, not the one with the lowest load.
+	queued := free("cloud2", 0.1)
+	queued.GateQueue = 1
+	a := newBatchWithRoomElsewhere(t)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{queued, free("cloud9", 5)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the batch landed on the host with no queue, got %v", got)
+	}
+}

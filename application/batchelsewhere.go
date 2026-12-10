@@ -21,17 +21,22 @@ type BatchRoom struct {
 	HasTiming bool
 	// GateHeldBy is whose gate holds the host's gate lock, empty when it is free.
 	GateHeldBy string
-	Load       LoadReading
+	// GateQueue is how many gates wait for the host's gate lock, GateQueueFirst
+	// whose is the oldest: a batch handed to a host with a queue waits behind it as
+	// at the busy home (mw-gq6.1918). An mw from before prints no queue line.
+	GateQueue      int
+	GateQueueFirst string
+	Load           LoadReading
 	// Trouble is why the host could not be asked, when it could not: such a host
 	// has no room, whatever else the room says.
 	Trouble string
 }
 
 // Free says the host can land the batch: asked, the rig checked out, the gate
-// lock free, and the load, with the part workers' share left in it as the host
+// lock free and no gate queued for it, and the load, with the part workers' share left in it as the host
 // reads it, under the cores. A host whose load was not read has no room.
 func (r BatchRoom) Free() bool {
-	return r.Trouble == "" && r.HasRig && r.GateHeldBy == "" && r.Load.Cores > 0 && r.Load.Load < float64(r.Load.Cores)
+	return r.Trouble == "" && r.HasRig && r.GateHeldBy == "" && r.GateQueue == 0 && r.Load.Cores > 0 && r.Load.Load < float64(r.Load.Cores)
 }
 
 // share is the load per core, which picks the freest of the hosts with room.
@@ -51,6 +56,9 @@ const (
 	// batchRoomTiming is the line an mw that has mw timing prints; an older mw
 	// prints none (mw-gq6.1621).
 	batchRoomTiming = "timing: "
+	// batchRoomQueue is "queue: <n> <whose gate waits first>", printed only when a
+	// gate is queued for the lock (mw-gq6.1918).
+	batchRoomQueue = "queue: "
 
 	batchRoomGateFree = "free"
 	batchRoomHeldBy   = "held by "
@@ -69,6 +77,9 @@ func (r BatchRoom) String() string {
 		gate = batchRoomHeldBy + r.GateHeldBy
 	}
 	fmt.Fprintf(&b, "%s%s\n", batchRoomGate, gate)
+	if r.GateQueue > 0 {
+		fmt.Fprintf(&b, "%s%d %s\n", batchRoomQueue, r.GateQueue, r.GateQueueFirst)
+	}
 	fmt.Fprintf(&b, "%s%g %d %d\n", batchRoomLoad, r.Load.Load, r.Load.Cores, r.Load.PartWorkers)
 	timing := "no"
 	if r.HasTiming {
@@ -97,6 +108,11 @@ func ParseBatchRoom(host, text string) (BatchRoom, error) {
 			gate = true
 		case strings.HasPrefix(line, batchRoomTiming):
 			room.HasTiming = strings.TrimPrefix(line, batchRoomTiming) == "yes"
+		case strings.HasPrefix(line, batchRoomQueue):
+			n, first, _ := strings.Cut(strings.TrimPrefix(line, batchRoomQueue), " ")
+			if count, err := strconv.Atoi(n); err == nil && count > 0 {
+				room.GateQueue, room.GateQueueFirst = count, strings.TrimSpace(first)
+			}
 		case strings.HasPrefix(line, batchRoomLoad):
 			fields := strings.Fields(strings.TrimPrefix(line, batchRoomLoad))
 			if len(fields) != 3 {

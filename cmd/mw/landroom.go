@@ -34,6 +34,11 @@ func runLandRoom(ctx context.Context, rigName string, out io.Writer) error {
 	if holder := hostGateHolder(); holder != nil {
 		room.GateHeldBy = holder()
 	}
+	if queue := hostGateQueue(); queue != nil {
+		if waiting := queue(); len(waiting) > 0 {
+			room.GateQueue, room.GateQueueFirst = len(waiting), waiting[0]
+		}
+	}
 	_, err = fmt.Fprint(out, room.String())
 	return err
 }

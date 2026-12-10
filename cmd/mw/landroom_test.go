@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/apartproc"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 )
 
 // an ssh that answers for the hosts of a book: cloud14 has room, cloud2's gate is
@@ -127,5 +128,46 @@ func TestMwLandRoomGoesWithNoOtherFlag(t *testing.T) {
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--room") {
 		t.Fatalf("expected --room with --one refused, got %v", err)
+	}
+}
+
+// mw-gq6.1918: a host with a gate queued for its gate lock says so, so the home
+// does not hand its batch to a host it would wait on.
+func TestMwLandRoomSaysWhenGatesAreQueuedForTheGateLock(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := filepath.Join(home, ".config", "mw")
+	if err := os.MkdirAll(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "config.toml"), []byte("[rigs]\nlampas = \""+home+"/lampas\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := hostlock.NewGate(filepath.Join(home, SyncHaltStateDir), hostlock.WithGatePoll(5*time.Millisecond))
+	first, err := gate.Take(context.Background(), "mw-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Holding.Release(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		gate.Take(ctx, "mw-b", nil)
+	}()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(gate.Queued()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	var out strings.Builder
+	cmd := newLandCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"lampas", "--room"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\nqueue: 1 mw-b\n") {
+		t.Fatalf("expected a queue line naming mw-b, got %q", out.String())
 	}
 }
