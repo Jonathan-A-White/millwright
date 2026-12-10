@@ -158,3 +158,89 @@ type aPassingSpecs struct{}
 func (aPassingSpecs) RunSpecs(context.Context, string, string, string) (application.SpecsChecked, error) {
 	return application.SpecsChecked{Specs: []string{"a.spec.ts"}, Checked: application.Checked{Command: "specs", Passed: true}}, nil
 }
+
+// mw-gq6.1930: a batch whose first gate ran red, with one story left out for its
+// failing tests, and whose made-again batch was then refused its gate by the host,
+// ran its tests and judged a story: it is a held batch whose red the Mayor is told
+// of, not one left queued in silence. These run the whole landing (BatchLand.Run)
+// with two stories merged, the first gate red on mw-e.2's test, and the redo
+// gate refused as given.
+
+// aRunBatchRedThenRefused is a two-story batch run whole whose first gate is red on
+// the failing test of mw-e.2's file, and whose redo gate is refused as given.
+func aRunBatchRedThenRefused(t *testing.T, refuse func(*aSetAsideBatch)) (application.BatchReport, []application.Message, aSetAsideBatch, *apptest.FakeBatchMetrics) {
+	t.Helper()
+	a := aBatchOf(t, 2)
+	aQueuedInTheTracker(t, a)
+	rebuilding := &aRebuildingLanding{aBranchConflictLanding: aBranchConflictLanding{conflicts: map[string]bool{}}}
+	rebuilding.AheadCount = 1
+	mailbox := apptest.NewFakeMailbox()
+	metrics := &apptest.FakeBatchMetrics{}
+	a.checks.passes = []bool{false}
+	a.checks.outputs = []string{redStoryGateOutput}
+	a.land.Fix = false
+	a.land.Next.Landing = rebuilding
+	a.land.Next.Changes = redBranchFiles{
+		"origin/mw/mw-e.1": {"pkg/a.go"},
+		"origin/mw/mw-e.2": {"pkg/broken.go", "pkg/broken_test.go"},
+	}
+	a.land.Next.Mailbox = mailbox
+	a.land.Next.Worktrees = &fetchOnly{}
+	a.land.Next.Slot = aSlot{}
+	a.land.Next.Rigs = map[string]string{"millwright": "/rigs/millwright"}
+	a.land.Next.Out, a.land.Next.Err = io.Discard, io.Discard
+	a.land.Records = &batchFilesKept{put: map[string]string{}}
+	a.land.Metrics = metrics
+	refuse(&a)
+
+	report, _ := a.land.Run(context.Background(), "millwright")
+	inbox, err := mailbox.Inbox(context.Background(), application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report, inbox, a, metrics
+}
+
+func expectOneHeldMailOfTheLeftOutStory(t *testing.T, report application.BatchReport, inbox []application.Message, a aSetAsideBatch, metrics *apptest.FakeBatchMetrics, refused string) {
+	t.Helper()
+	if report.Landed || !strings.Contains(report.Held, refused) {
+		t.Fatalf("expected the batch held with %q, got landed %v, held %q", refused, report.Landed, report.Held)
+	}
+	if a.checks.runs != 1 {
+		t.Errorf("expected the first gate run once and the redo refused, got %d runs", a.checks.runs)
+	}
+	if len(inbox) != 1 || !strings.HasPrefix(inbox[0].Subject, application.MailHeld+":") {
+		t.Fatalf("expected exactly one Held mail, got %d: %+v (notes %q)", len(inbox), inbox, report.Notes)
+	}
+	body := inbox[0].Body
+	for _, want := range []string{"mw-e.2", "TestBroken", refused} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected the Held mail to name %q, got:\n%s", want, body)
+		}
+	}
+	if got := a.tracker.State("mw-e.1", application.RunState); got != application.RunQueued {
+		t.Errorf("expected mw-e.1 still queued, got run=%q", got)
+	}
+	if got := a.tracker.State("mw-e.2", application.RunState); got != application.RunQueued {
+		t.Errorf("expected mw-e.2 still queued, got run=%q", got)
+	}
+	if len(metrics.All()) != 1 || !metrics.All()[0].Red {
+		t.Errorf("expected one metrics line for the red gate, got %+v", metrics.All())
+	}
+}
+
+func TestARunBatchWhoseRedGateLeftAStoryOutAndWhoseRedoFoundTheHostGivingWayMailsHeld(t *testing.T) {
+	report, inbox, a, metrics := aRunBatchRedThenRefused(t, func(a *aSetAsideBatch) {
+		a.land.Next.GiveWay = &givesWayAfter{n: 1, since: time.Date(2026, 12, 10, 20, 24, 12, 0, time.UTC)}
+	})
+	expectOneHeldMailOfTheLeftOutStory(t, report, inbox, a, metrics, "so no part of the gate is started")
+}
+
+func TestARunBatchWhoseRedGateLeftAStoryOutAndWhoseRedoFoundTheHostStillBusyMailsHeld(t *testing.T) {
+	report, inbox, a, metrics := aRunBatchRedThenRefused(t, func(a *aSetAsideBatch) {
+		a.land.Next.Load = &apptest.FakeHostLoad{Readings: []application.LoadReading{calm(), calm(), halfOver()}}
+		a.land.Next.LoadWait = func(context.Context, time.Duration) error { return nil }
+		a.land.Next.LoadBound, a.land.Next.LoadPoll = time.Minute, time.Minute
+	})
+	expectOneHeldMailOfTheLeftOutStory(t, report, inbox, a, metrics, "the batch waits for the next landing")
+}

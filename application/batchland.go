@@ -807,6 +807,10 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 			gate = b.runGate(ctx, dir, rigDir, report, nr)
 		}
 	}
+	// A gate that ran red and left a story out (leftOutRed) judged a story: a
+	// refusal of the gate of the batch made again is no batch that ran nothing, and
+	// its red is mailed and kept (mw-gq6.1930).
+	ranNothingYet := !report.leftOutRed
 	after := ""
 	if report.Fixer != nil && report.Fixer.Started {
 		after = ", after its fixer " + report.Fixer.Name + " had ended, and no second fixer is started"
@@ -821,20 +825,20 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		// The host gave way after the batch began: nothing more of the gate was
 		// started, the stories stay queued for the next landing (mw-2891blf.19).
 		report.Held = gate.Err.Error() + after + "; the stories stay queued"
-		report.leftQueued = after == ""
+		report.leftQueued = after == "" && ranNothingYet
 		return
 	case isHostStillBusy(gate.Err):
 		// The host's load and not the stories': nothing ran, no fixer was
 		// started, and the stories stay queued for the next landing.
 		report.Held = gate.Err.Error()
-		report.leftQueued = after == ""
+		report.leftQueued = after == "" && ranNothingYet
 		return
 	case isHostFarOverBeforeTheRun(gate.Err):
 		// The host far over its cores after the wait, and nothing run: the host's
 		// load as much as a host still busy, so the stories stay queued and no
 		// Held is mailed (mw-gq6.1928).
 		report.Held = fmt.Sprintf("%s could not be run%s: %v", gateOnTheBatch, after, gate.Err)
-		report.leftQueued = after == ""
+		report.leftQueued = after == "" && ranNothingYet
 		return
 	case gate.Err != nil:
 		report.Held = fmt.Sprintf("%s could not be run%s: %v", gateOnTheBatch, after, gate.Err)
