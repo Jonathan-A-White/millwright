@@ -296,9 +296,11 @@ func (w *Worktrees) noteSetup(dir, note string) {
 // setUp installs the packages of a node rig in a worktree just cut, so that a
 // session finds node_modules where it starts (mw-gq6.1126). A rig with no
 // package-lock.json is left alone. A rig whose own checkout holds a node_modules
-// with binaries in its .bin (hasBinaries) has it linked into the worktree
-// (mw-gq6.1674), and the link kept out of git, as a symlink is not matched by a
-// node_modules/ line of .gitignore; one whose checkout has none, or none usable,
+// with binaries in its .bin (hasBinaries) has a copy of it made in the worktree
+// (mw-gq6.1674) by copyNodeModules, whose files are hard links to the
+// checkout's, so that an npm ci in the worktree does not empty the checkout's
+// one copy (mw-gq6.1914); the copy is kept out of git, whatever the rig's
+// .gitignore says of node_modules; one whose checkout has none, or none usable,
 // is installed. A failed install takes the worktree and its branch away again
 // and fails the Add with npm's own words, so the story is not started on a tree
 // that lacks its packages.
@@ -311,8 +313,8 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 		return nil
 	}
 	if hasBinaries(filepath.Join(rigDir, "node_modules")) {
-		if err := os.Symlink(filepath.Join(rigDir, "node_modules"), filepath.Join(dir, "node_modules")); err != nil {
-			return w.setUpFailed(ctx, rigDir, dir, branch, fmt.Errorf("node_modules of %s could not be linked into the new worktree %s, so the story is not started: %w", rigDir, dir, err))
+		if err := copyNodeModules(filepath.Join(rigDir, "node_modules"), filepath.Join(dir, "node_modules")); err != nil {
+			return w.setUpFailed(ctx, rigDir, dir, branch, fmt.Errorf("node_modules of %s could not be copied into the new worktree %s, so the story is not started: %w", rigDir, dir, err))
 		}
 		w.keepOutOfGit(ctx, dir, "/node_modules")
 		return nil

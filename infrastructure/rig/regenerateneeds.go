@@ -17,7 +17,7 @@ const regenerateLinkCap = 200
 
 // provide gives a generator's run what a landing worktree, cut bare from the
 // target, lacks (mw-gq6.1672): the rig's node_modules, for a node rig (one with
-// a package-lock.json), linked from the rig checkout when it holds binaries in its
+// a package-lock.json), copied from the rig checkout (copyNodeModules) when it holds binaries in its
 // node_modules/.bin (mw-gq6.1905),
 // or installed with npm ci when the checkout has none or none usable; and a link to each of the
 // checkout's ignored paths the landing lacks (a lampas generator reads
@@ -33,7 +33,7 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 	var made []string
 	undo = func() {
 		for _, link := range made {
-			_ = os.Remove(link)
+			_ = os.RemoveAll(link)
 		}
 	}
 	link := func(name string) error {
@@ -62,10 +62,15 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 			// checkout with none is, and so is a landing whose checkout cannot be
 			// found.
 			if rigDir != "" && hasBinaries(filepath.Join(rigDir, "node_modules")) {
-				if err := link("node_modules"); err != nil {
+				// A copy of hard links, not a link to the checkout's directory: a
+				// generator that runs npm ci would empty the checkout's one copy
+				// (mw-gq6.1914).
+				to := filepath.Join(dir, "node_modules")
+				if err := copyNodeModules(filepath.Join(rigDir, "node_modules"), to); err != nil {
 					undo()
-					return func() {}, fmt.Errorf("node_modules of %s could not be linked into the landing: %v", rigDir, err)
+					return func() {}, fmt.Errorf("node_modules of %s could not be copied into the landing: %v", rigDir, err)
 				}
+				made = append(made, to)
 			} else if said, err := w.npmCi(ctx, dir); err != nil {
 				return undo, fmt.Errorf("npm ci in the landing failed, so the generator has no node_modules: %v; its last lines: %s", err, lastLines(said))
 			}

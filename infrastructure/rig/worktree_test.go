@@ -2,7 +2,9 @@ package rig_test
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -484,6 +486,104 @@ func TestSetUpLinksTheCheckoutsNodeModulesIntoAFreshWorktree(t *testing.T) {
 	// match: git must not offer it to a commit.
 	if status := run(t, dir, "git", "status", "--porcelain"); strings.TrimSpace(status) != "" {
 		t.Errorf("the worktree is not clean after the link: %q", status)
+	}
+}
+
+// snapshotTree reads every file, directory and link under root into a map of
+// relative path to a description of it and its bytes.
+func snapshotTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, _ := os.Readlink(path)
+			got[rel] = "link to " + target
+		case info.IsDir():
+			got[rel] = "dir"
+		default:
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			got[rel] = fmt.Sprintf("file %v %q", info.Mode().Perm(), body)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("reading %s: %v", root, err)
+	}
+	return got
+}
+
+// An npm ci in a worktree empties node_modules and writes it again: when the
+// worktree's node_modules was a link to the rig checkout's, that emptied the
+// copy every running Builder uses (mw-gq6.1914).
+func TestAnNpmCiInAFreshWorktreeLeavesTheCheckoutsNodeModulesAlone(t *testing.T) {
+	here, npm, _ := aNodeRig(t, false)
+	ctx := context.Background()
+	worktrees := rig.New(rig.WithNpm(npm))
+	aCheckoutWithBinaries(t, here)
+	if err := os.Chmod(filepath.Join(here, "node_modules", ".bin", "tsx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, here, "node_modules/left-pad/index.js", "module.exports = 1\n")
+	write(t, here, "node_modules/left-pad/package.json", "{\"name\":\"left-pad\"}\n")
+	if err := os.Symlink("../left-pad/index.js", filepath.Join(here, "node_modules", ".bin", "left-pad")); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotTree(t, filepath.Join(here, "node_modules"))
+	if err := worktrees.Fetch(ctx, here); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	dir := application.WorktreeDir(here, "mw-a.1")
+	if err := worktrees.Add(ctx, here, dir, application.StoryBranch("mw-a.1"), application.StartPoint(rig.DefaultRemote, "main")); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	own := filepath.Join(dir, "node_modules")
+	info, err := os.Lstat(own)
+	if err != nil {
+		t.Fatalf("the worktree has no node_modules: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		t.Errorf("the worktree's node_modules is %v, want a directory of its own, not a link", info.Mode())
+	}
+	if out, err := exec.Command(filepath.Join(own, ".bin", "tsx")).CombinedOutput(); err != nil {
+		t.Errorf("the worktree's .bin/tsx does not run: %v: %s", err, out)
+	}
+	if status := run(t, dir, "git", "status", "--porcelain"); strings.TrimSpace(status) != "" {
+		t.Errorf("the worktree is not clean with its node_modules: %q", status)
+	}
+
+	// What npm ci does: take node_modules away and write it again.
+	// npm empties the directory it is given by path, entry by entry, which goes
+	// through a link as well as it does through a directory.
+	entries, err := os.ReadDir(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(own, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(own); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "node_modules/other/index.js", "x\n")
+
+	after := snapshotTree(t, filepath.Join(here, "node_modules"))
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("the checkout's node_modules changed with the worktree's npm ci:\nbefore %v\nafter  %v", before, after)
 	}
 }
 
