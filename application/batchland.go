@@ -293,6 +293,11 @@ type BatchReport struct {
 	HeldOnMainRed bool
 	// handedOn says the follower had the batch handed on before its gate (heldErr).
 	handedOn bool
+	// leftQueued says the batch was held for the host's sake (it gave way, or was
+	// still busy) after it began, before any fixer was started: nothing ran and
+	// every story stays queued, no fault of theirs, so the Mayor is mailed no Held
+	// for it (mw-gq6.1923).
+	leftQueued bool
 	// mergeRules are the rig's files' rules the batch merged its queue by, read
 	// as the batch began (mergeAll): the hand-back reads the rig's file again and
 	// tries a story afresh when it says otherwise by then (retryOnNewRules).
@@ -816,11 +821,13 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		// The host gave way after the batch began: nothing more of the gate was
 		// started, the stories stay queued for the next landing (mw-2891blf.19).
 		report.Held = gate.Err.Error() + after + "; the stories stay queued"
+		report.leftQueued = after == ""
 		return
 	case isHostStillBusy(gate.Err):
 		// The host's load and not the stories': nothing ran, no fixer was
 		// started, and the stories stay queued for the next landing.
 		report.Held = gate.Err.Error()
+		report.leftQueued = after == ""
 		return
 	case gate.Err != nil:
 		report.Held = fmt.Sprintf("%s could not be run%s: %v", gateOnTheBatch, after, gate.Err)
@@ -1375,6 +1382,12 @@ func (b BatchLand) mailTheMayor(ctx context.Context, report *BatchReport, nr *Ne
 	// A batch handed on landed nothing and is no fault of its stories: the far
 	// host's batch, which takes them, is the one the Mayor is told of (mw-gq6.1919).
 	if report.handedOn && len(notCommitted) == 0 {
+		return
+	}
+	// A batch the host gave way under, or that found it still busy, ran nothing and
+	// left every story queued: no fault of theirs, and the next batch takes them
+	// (mw-gq6.1923).
+	if report.leftQueued && len(notCommitted) == 0 {
 		return
 	}
 	if n.Mailbox == nil || (report.Landed && len(report.SetAside) == 0 && len(notCommitted) == 0) {
