@@ -87,6 +87,7 @@ func registerBatchLandSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Then(`^the batch's ledger holds a line landing "([^"]*)"$`, c.theLedgerHoldsALandingLine)
 	ctx.Then(`^the batch records of batch (\d+) hold the merge order, the gate log and the outcome "([^"]*)"$`, c.theBatchRecordsHold)
 	ctx.Then(`^the Mayor was sent no mail saying the batch was held$`, c.noMailSaysTheBatchWasHeld)
+	ctx.Then(`^no batch directory was kept for batch (\d+)$`, c.noBatchDirectoryWasKept)
 	ctx.Then(`^the batch set "([^"]*)" aside, naming "([^"]*)" in its conflict$`, c.theBatchSetAside)
 	ctx.Then(`^the story "([^"]*)" is still queued for batch landing$`, c.theStoryIsStillQueued)
 	ctx.Then(`^the Mayor's mail names "([^"]*)" and its conflict in "([^"]*)"$`, c.theMayorsMailNamesTheConflict)
@@ -446,6 +447,18 @@ func (c *nextContext) theseStoriesLandedInTheBatch(branch string, number int, ta
 // batchDir is where the records of batch number of the scenario's rig are kept.
 func (c *nextContext) batchDir(number int) string {
 	return filepath.Join(c.vault, filepath.FromSlash(application.BatchDir), c.rigKey(), fmt.Sprint(number))
+}
+
+// noBatchDirectoryWasKept is the step for a batch that ran nothing and is no fault
+// of its stories: it left no folder under runs/batch, so its number is the next
+// batch's (mw-gq6.1925).
+func (c *nextContext) noBatchDirectoryWasKept(number int) error {
+	if _, err := os.Stat(c.batchDir(number)); err == nil {
+		return fmt.Errorf("expected no folder kept for batch %d, but %s is there", number, c.batchDir(number))
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func (c *nextContext) theBatchRecordsHold(number int, outcome string) error {

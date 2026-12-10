@@ -158,3 +158,51 @@ func TestAFolderTheOriginHoldsIsKeptApartAndNeverOverwritten(t *testing.T) {
 		t.Fatalf("expected no batch for story b, got %d", n)
 	}
 }
+
+// mw-gq6.1925: a batch that ran nothing gives its folder and its number back, so
+// the rig's next batch takes the number again; a folder that holds a file of the
+// batch's is kept, and a number another host has moved on from stays taken.
+func TestAGivenBackBatchLeavesNoFolderAndNoGap(t *testing.T) {
+	here, _ := twoHosts(t)
+	notes := &sharedNotes{m: map[string]string{application.BatchNumberKey("lampas"): "40 tok laptop 2026-11-23T00:00:00Z"}}
+	v := vault.New(here, vault.WithBatchNumbers(numbersOf(notes, "desktop")))
+	ctx := context.Background()
+
+	n, err := v.NewBatch(ctx, "lampas")
+	if err != nil || n != 41 {
+		t.Fatalf("expected batch 41, got %d (%v)", n, err)
+	}
+	if err := v.GiveBackBatch(ctx, "lampas", n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(here, "runs", "batch", "lampas", "41")); !os.IsNotExist(err) {
+		t.Errorf("expected the folder of batch 41 gone, got %v", err)
+	}
+	if again, err := v.NewBatch(ctx, "lampas"); err != nil || again != 41 {
+		t.Errorf("expected the next batch to take 41 again, got %d (%v)", again, err)
+	}
+
+	// A folder with a file of the batch's in it is kept, with its number.
+	if _, err := v.PutBatchFile(ctx, "lampas", 41, "outcome.txt", "landed\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.GiveBackBatch(ctx, "lampas", 41); err == nil {
+		t.Errorf("expected a folder with a file refused")
+	}
+	if next, err := v.NewBatch(ctx, "lampas"); err != nil || next != 42 {
+		t.Errorf("expected 42 after a kept 41, got %d (%v)", next, err)
+	}
+
+	// Another host's claim above this batch's number is not taken back.
+	other, err := v.NewBatch(ctx, "lampas")
+	if err != nil || other != 43 {
+		t.Fatalf("expected 43, got %d (%v)", other, err)
+	}
+	notes.m[application.BatchNumberKey("lampas")] = "44 tok laptop 2026-11-23T00:00:00Z"
+	if err := v.GiveBackBatch(ctx, "lampas", other); err != nil {
+		t.Fatal(err)
+	}
+	if got := notes.m[application.BatchNumberKey("lampas")]; !strings.HasPrefix(got, "44 ") {
+		t.Errorf("expected the other host's claim of 44 left as it was, got %q", got)
+	}
+}

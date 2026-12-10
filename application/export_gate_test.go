@@ -185,3 +185,9 @@ func QueuedStoryWithAcceptance(id, title, acceptance string) BatchStory {
 	detail := StoryDetail{Story: domain.Story{ID: id, Title: title}, Acceptance: acceptance}
 	return BatchStory{ID: id, Title: title, Branch: "origin/" + StoryBranch(id), detail: detail}
 }
+
+// KeepTheBatchRecords lets the tests of package application_test run the step of a
+// landing that writes the batch's records (BatchLand.keepRecords).
+func (b BatchLand) KeepTheBatchRecords(ctx context.Context, report *BatchReport) {
+	b.keepRecords(ctx, report)
+}

@@ -1254,6 +1254,13 @@ func (r BatchReport) gateLog() string {
 // keepRecords writes the batch's three records. One that cannot be written is
 // a note: the batch is landed, or held, as it is.
 func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
+	// A batch that ran nothing and is no fault of its stories keeps no directory:
+	// its number is given back, so it leaves no gap in the numbers and no held
+	// batch whose outcome reads as a fault (mw-gq6.1925).
+	if report.ranNothing() {
+		b.giveBackNumber(ctx, report)
+		return
+	}
 	gateLog := "not run: " + report.heldWhy() + "\n"
 	if report.Tested {
 		gateLog = report.gateLog()
@@ -1295,27 +1302,6 @@ func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
 		}
 		report.Records = append(report.Records, kept)
 	}
-}
-
-// keepMetric appends the batch's line to metrics/factory.jsonl and names the
-// file among the batch's records to commit. One that cannot be written is a note: the batch is landed, or held, as it is.
-func (b BatchLand) keepMetric(ctx context.Context, report *BatchReport) {
-	if b.Metrics == nil {
-		return
-	}
-	// A batch handed on landed nothing and is no fault of its stories: its line
-	// would read as a held batch to BatchLandings.History, and the far host's
-	// batch is the one line for the same stories (mw-gq6.1922).
-	if report.handedOn {
-		return
-	}
-	if err := b.Metrics.AppendBatch(ctx, report.Metric(b.Next.now())); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the metrics line of %s could not be kept: %v", report.Label(), err))
-		return
-	}
-	// Committed with the batch's records, so that the sync carries it to the
-	// other hosts (mw-gq6.1462).
-	report.Records = append(report.Records, MetricsFile)
 }
 
 func storyIDs(stories []BatchStory) []string {
@@ -1379,15 +1365,11 @@ func (r BatchReport) merged(id string) (BatchStory, bool) {
 func (b BatchLand) mailTheMayor(ctx context.Context, report *BatchReport, nr *NextReport) {
 	n := b.Next
 	notCommitted := report.notCommitted()
-	// A batch handed on landed nothing and is no fault of its stories: the far
-	// host's batch, which takes them, is the one the Mayor is told of (mw-gq6.1919).
-	if report.handedOn && len(notCommitted) == 0 {
-		return
-	}
-	// A batch the host gave way under, or that found it still busy, ran nothing and
-	// left every story queued: no fault of theirs, and the next batch takes them
-	// (mw-gq6.1923).
-	if report.leftQueued && len(notCommitted) == 0 {
+	// A batch that is no fault of its stories (noFault) is told by the one that
+	// takes them or by the carrier bug of main's red: the far host's batch for one
+	// handed on (mw-gq6.1919), the next batch for one the host gave way under
+	// (mw-gq6.1923), the carrier bug for one held on main's red (mw-gq6.1925).
+	if report.noFault() && len(notCommitted) == 0 {
 		return
 	}
 	if n.Mailbox == nil || (report.Landed && len(report.SetAside) == 0 && len(notCommitted) == 0) {

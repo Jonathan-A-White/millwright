@@ -485,7 +485,7 @@ Feature: mw land lands a batch rig's queue under one gate run
       | mw-gq6.1 |
       | mw-gq6.2 |
     And the Mayor was sent no mail saying the batch was held
-    And the batch records of batch 1 hold the merge order, the gate log and the outcome "held"
+    And no batch directory was kept for batch 1
 
   Scenario: The next landing takes the stories a busy host left queued, once the host has calmed (mw-gq6.1007)
     Given these stories are queued for batch landing:
@@ -497,7 +497,7 @@ Feature: mw land lands a batch rig's queue under one gate run
     When the host calms and mw lands the batch of the rig again
     Then the batch landed on "main" in one push, forcing nothing
     And the rig's tests were run once on the batch
-    And these stories are on "main" at the rig's origin, closed and recorded as landed, each with a ledger line naming batch 2:
+    And these stories are on "main" at the rig's origin, closed and recorded as landed, each with a ledger line naming batch 1:
       | mw-gq6.1 |
       | mw-gq6.2 |
 
@@ -524,8 +524,8 @@ Feature: mw land lands a batch rig's queue under one gate run
     When mw lands the batch of the rig
     Then no fixer was started
     And the named-tests command was run once, given: TestTogether
-    And the batch is held, and the Mayor's mail names every story in it and says "main is red: TestTogether, carried by"
-    And the batch is held, and the Mayor's mail names every story in it and says "TestTogether: fails on main too"
+    And mw land says "main is red: TestTogether, carried by"
+    And the Mayor was sent no mail saying the batch was held
     And "main" at the rig's origin is where it was before the batch
 
   Scenario: A rig with nothing queued is given no fixer (mw-gq6.503)

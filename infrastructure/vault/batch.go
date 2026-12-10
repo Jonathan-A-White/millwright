@@ -80,6 +80,41 @@ func (v *Vault) NewBatch(ctx context.Context, rig string) (int, error) {
 	}
 }
 
+var _ application.BatchGivenBack = (*Vault)(nil)
+
+// GiveBackBatch implements application.BatchGivenBack: the folder
+// runs/batch/<rig>/<number> is removed when it holds nothing but the numbering
+// note, and the number is given back on the beads server (BatchNumbers.Release),
+// so that a batch handed on or left queued leaves no held folder and no gap
+// (mw-gq6.1925). A folder that holds a file of the batch's is kept, its number
+// with it.
+func (v *Vault) GiveBackBatch(ctx context.Context, rig string, number int) error {
+	if err := safeName("rig", rig); err != nil {
+		return err
+	}
+	if number < 1 {
+		return fmt.Errorf("batch %d of %s is no batch's number", number, rig)
+	}
+	dir := filepath.Join(v.dir, filepath.FromSlash(path.Join(application.BatchDir, rig)), strconv.Itoa(number))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("listing %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != BatchNumberingNoteFile {
+			return fmt.Errorf("batch %d of %s holds %s, so its folder and number are kept", number, rig, entry.Name())
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("removing %s: %w", dir, err)
+	}
+	v.numbers.Release(ctx, rig, number)
+	return nil
+}
+
 // originFetchBound is how long NewBatch waits for the vault's origin: a landing
 // holds the merge slot while it numbers its batch.
 const originFetchBound = time.Minute
