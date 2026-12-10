@@ -129,9 +129,16 @@ func (l *Landings) BeginOn(ctx context.Context, rig, host string, remote []strin
 	return l.apart().begin(ctx, rig, "mw land "+rig+" on "+host, remote...)
 }
 
-// Wait implements application.LandProcesses.
+// Wait implements application.LandProcesses. A landing that exited
+// application.BatchHandedOnExit is application.ErrHandedOn: it handed its batch
+// on at the follower's ask, and the follower lands it elsewhere (mw-gq6.1917).
 func (l *Landings) Wait(ctx context.Context, rig string) error {
-	return l.apart().wait(ctx, rig, "mw land "+rig, "failed")
+	a := l.apart()
+	err := a.wait(ctx, rig, "mw land "+rig, "failed")
+	if err != nil && ctx.Err() == nil && a.exited(rig) == strconv.Itoa(application.BatchHandedOnExit) {
+		return fmt.Errorf("%w: %w", err, application.ErrHandedOn)
+	}
+	return err
 }
 
 // Pending implements application.LandProcesses.
@@ -309,6 +316,15 @@ func (a apart) running(dir string) (bool, error) {
 		return false, nil
 	}
 	return strings.Contains(string(cmdline), dir), nil
+}
+
+// exited is the exit status the pass name wrote when it ended, "" with none.
+func (a apart) exited(name string) string {
+	raw, err := os.ReadFile(filepath.Join(a.dir(name), "status"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // wait returns when the pass name ends: nil if it exited 0, an error saying it

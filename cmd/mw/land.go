@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/apartproc"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostload"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
@@ -46,6 +47,9 @@ func newLandCmd() *cobra.Command {
 			"A red run, a batch of which nothing merged, or a push the origin refuses pushes nothing: the\n" +
 			"batch is held, every story in it stays queued but one handed back as above, the Mayor is mailed\n" +
 			"(Held) each story and why, and land exits non-zero.\n\n" +
+			"While it waits for its first turn at the gate lock, land reads ~/.local/state/mw/land/<rig>/hand-on,\n" +
+			"which the follower writes once another host has room: it then gives up the wait, runs nothing, holds\n" +
+			"the batch as handed on with its stories queued, and exits 9 for the follower to land it there.\n\n" +
 			"A batch with a branch set aside for its conflicts (even when every branch was, so that nothing\n" +
 			"merged), or whose run is red, is first given one fixer:\n" +
 			"a Builder session (batch-<rig>-<n>) in the landing worktree, on the rig's\n" +
@@ -248,6 +252,10 @@ func newLandCmd() *cobra.Command {
 					// The grist smoke goes on apart from this landing (mw-apvyg8j).
 					landing.Apart = landSmokeApart{self: self, logDir: landSmokeLogDir(home)}
 				}
+			}
+			if home, err := os.UserHomeDir(); err == nil {
+				// The follower's ask to hand the batch on, read while it waits for the gate lock (mw-gq6.1917).
+				landing.HandOn = apartproc.HandOns{Dir: landStateDir(home)}
 			}
 			_, err = landing.Run(cmd.Context(), args[0])
 			return err

@@ -77,6 +77,9 @@ func batchLandSpringJob(host string, out io.Writer) (application.SpringJob, erro
 		Load:       hostload.Proc{}, // the load alone: no swap is sampled for a look at the home
 		GateHolder: hostGateHolder(),
 		GateQueue:  hostGateQueue(), // gates queued for the lock make the home busy too (mw-gq6.1915)
+		// A landing here still waiting for the gate lock is handed on when a host
+		// frees while it waits (mw-gq6.1917): mw land reads the ask in landed.
+		HandOn: apartproc.HandOns{Dir: landed},
 	}
 	return landings.Job(), nil
 }
