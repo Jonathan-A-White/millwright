@@ -294,9 +294,9 @@ type BatchReport struct {
 	// handedOn says the follower had the batch handed on before its gate (heldErr).
 	handedOn bool
 	// leftQueued says the batch was held for the host's sake (it gave way, or was
-	// still busy) after it began, before any fixer was started: nothing ran and
+	// still busy, or far over its cores) after it began, before any fixer was started: nothing ran and
 	// every story stays queued, no fault of theirs, so the Mayor is mailed no Held
-	// for it (mw-gq6.1923).
+	// for it (mw-gq6.1923, mw-gq6.1928).
 	leftQueued bool
 	// mergeRules are the rig's files' rules the batch merged its queue by, read
 	// as the batch began (mergeAll): the hand-back reads the rig's file again and
@@ -827,6 +827,13 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		// The host's load and not the stories': nothing ran, no fixer was
 		// started, and the stories stay queued for the next landing.
 		report.Held = gate.Err.Error()
+		report.leftQueued = after == ""
+		return
+	case isHostFarOverBeforeTheRun(gate.Err):
+		// The host far over its cores after the wait, and nothing run: the host's
+		// load as much as a host still busy, so the stories stay queued and no
+		// Held is mailed (mw-gq6.1928).
+		report.Held = fmt.Sprintf("%s could not be run%s: %v", gateOnTheBatch, after, gate.Err)
 		report.leftQueued = after == ""
 		return
 	case gate.Err != nil:

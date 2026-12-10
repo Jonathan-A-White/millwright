@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -13,6 +14,15 @@ import (
 // reading of keepRecords, keepMetric and mailTheMayor.
 func (r BatchReport) noFault() bool {
 	return r.Held != "" && !r.Landed && (r.handedOn || r.leftQueued || r.HeldOnMainRed)
+}
+
+// isHostFarOverBeforeTheRun says err is a HostBusyError of a wait that ran out
+// with the host far over its cores, so that no run of the rig's tests was made.
+// One of a run that was made and failed with the host far over when it ended
+// (After) is a red batch whose gate log is kept and mailed (mw-gq6.1928).
+func isHostFarOverBeforeTheRun(err error) bool {
+	var busy HostBusyError
+	return errors.As(err, &busy) && !busy.After
 }
 
 // ranNothing says a no-fault held batch ran no gate and so left nothing to keep:
