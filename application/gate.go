@@ -296,8 +296,14 @@ func (n Next) gate(ctx context.Context, c *closeOut, report *NextReport, dir, wh
 // holds it, one "$ command" and its output after another.
 func (n Next) gateWithSpecs(ctx context.Context, c *closeOut, report *NextReport, dir, what string, span RelatedSpan) (verdict gated, log string) {
 	// The lock is held by turns: a rig whose gate is named as parts gives it back
-	// between them (gateturns.go, mw-gq6.1275).
-	defer n.takingTurns(c, report, n.waitForTheGateLock(ctx, c, report, what))()
+	// between them (gateturns.go, mw-gq6.1275). A batch handed on while it waited
+	// for the lock runs nothing (handOnGateLock, mw-gq6.1917); any other lock that
+	// could not be taken is said, and the tests run without it, as before.
+	lock, err := n.takeTheGateLock(ctx, c, report, what)
+	if errors.Is(err, ErrHandedOn) {
+		return gated{Err: err}, ""
+	}
+	defer n.takingTurns(c, report, lock)()
 	tests := n.gateOnACalmHost(ctx, c, report, dir, what, span)
 	log = gateLogOf(tests.Checked)
 	if tests.Err != nil || tests.Checked.NotRun || !tests.Checked.Passed || n.SpecChecks == nil {
@@ -415,6 +421,10 @@ func (n Next) takeTheGateLockTurn(ctx context.Context, c *closeOut, report *Next
 	c.gate.lockWaited += n.now().Sub(began)
 	if err != nil {
 		n.markCloseOut(ctx, c.id, c.began, false)
+		// A batch asked to hand on before its turn runs nothing (mw-gq6.1917).
+		if errors.Is(err, ErrHandedOn) {
+			return nil, GateTurn{}, err
+		}
 		var handBack GateLockHandBack
 		if errors.As(err, &handBack) {
 			return nil, GateTurn{}, handBack

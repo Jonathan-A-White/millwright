@@ -171,6 +171,11 @@ type BatchLand struct {
 	// set by SmokeLanded, so that the process handed a smoke does not hand it
 	// on.
 	SmokeHere bool
+	// HandOn is the follower's ask to hand the batch on (BatchHandOn), read every
+	// HandOnPoll (zero: the const) while the batch waits for its first turn at the
+	// gate lock: asked, it ends there held, nothing landed (mw-gq6.1917).
+	HandOn     BatchHandOn
+	HandOnPoll time.Duration
 
 	// slot is the merge slot Run holds, once it does.
 	slot *batchSlot
@@ -286,6 +291,8 @@ type BatchReport struct {
 	// tests too (the bug that carries it named in Held): the batch's line then
 	// holds Base as main's head (mw-gq6.1704).
 	HeldOnMainRed bool
+	// handedOn says the follower had the batch handed on before its gate (heldErr).
+	handedOn bool
 	// mergeRules are the rig's files' rules the batch merged its queue by, read
 	// as the batch began (mergeAll): the hand-back reads the rig's file again and
 	// tries a story afresh when it says otherwise by then (retryOnNewRules).
@@ -524,10 +531,7 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 	b.commit(ctx, &report)
 	gather()
 	n.print(report.String())
-	if report.Held != "" {
-		return report, fmt.Errorf("%s was held: %s", report.Label(), firstLine(report.heldWhy()))
-	}
-	return report, nil
+	return report, report.heldErr()
 }
 
 // readQueue reads the batch as it stands: the stories queued for it, then, when
@@ -803,6 +807,9 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		after = ", after its fixer " + report.Fixer.Name + " had ended, and no second fixer is started"
 	}
 	switch {
+	case errors.Is(gate.Err, ErrHandedOn):
+		report.Held, report.handedOn = gate.Err.Error(), true
+		return
 	case isGivesWay(gate.Err):
 		// The host gave way after the batch began: nothing more of the gate was
 		// started, the stories stay queued for the next landing (mw-2891blf.19).
@@ -863,6 +870,7 @@ func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *Batc
 	// As Run asks it: the gate is a batch's, ahead of single stories' (mw-gq6.1450).
 	ctx = WithQueuePrecedence(ctx)
 	n := b.Next
+	n.GateLock = b.handOnFirstTurn(ctx, report, n.GateLock)
 	began := n.now()
 	// Each run of the gate is taken with a close-out of its own; what it
 	// measured is kept on the report, the first run's reading of the host and
@@ -1756,6 +1764,11 @@ type BatchLandings struct {
 	Load       HostLoad
 	GateHolder func() string
 	GateQueue  func() []string
+	// HandOn asks a landing begun here, still waiting for the gate lock, to hand
+	// its batch to a host that has freed since (landAtHome, mw-gq6.1917), looking
+	// every HandOnEvery (zero: HandOnLook); nil looks once, as the landing begins.
+	HandOn      BatchHandOn
+	HandOnEvery time.Duration
 
 	rigsMu sync.Mutex // guards Rigs once ReadRigs has replaced it
 
@@ -2228,12 +2241,13 @@ func (b *BatchLandings) landRig(ctx context.Context, d batchDue) error {
 // wait for its load and its gate lock while another host sits idle: it has the
 // batch landed there (the batch claim keeps it one batch at a time,
 // mw-gq6.1616). So do the landings of a drain (landOne) and of a held batch in
-// parts (landPart), each deciding for itself (mw-gq6.1618).
+// parts (landPart), each deciding for itself (mw-gq6.1618), and each landing here
+// is handed on when a host frees while it waits for the gate lock (landAtHome).
 func (b *BatchLandings) landWhole(ctx context.Context, d batchDue) error {
 	if host, elsewhere := b.freeHost(ctx, d); elsewhere {
 		return b.Elsewhere.Land(ctx, host, d.rig, LandScope{})
 	}
-	return b.Land(ctx, d.rig, false)
+	return b.landAtHome(ctx, d, LandScope{}, func(ctx context.Context) error { return b.Land(ctx, d.rig, false) })
 }
 
 // landOne lands the oldest queued story of a rig by itself, on a host with room
@@ -2242,7 +2256,7 @@ func (b *BatchLandings) landOne(ctx context.Context, d batchDue) error {
 	if host, elsewhere := b.freeHost(ctx, d); elsewhere {
 		return b.Elsewhere.Land(ctx, host, d.rig, LandScope{One: true})
 	}
-	return b.Land(ctx, d.rig, true)
+	return b.landAtHome(ctx, d, LandScope{One: true}, func(ctx context.Context) error { return b.Land(ctx, d.rig, true) })
 }
 
 // landScoped lands the stories a scope names (mw land <rig> --only), on a host
@@ -2251,7 +2265,7 @@ func (b *BatchLandings) landScoped(ctx context.Context, d batchDue, scope LandSc
 	if host, elsewhere := b.freeHost(ctx, d); elsewhere {
 		return b.Elsewhere.Land(ctx, host, d.rig, scope)
 	}
-	return b.LandScoped(ctx, d.rig, scope)
+	return b.landAtHome(ctx, d, scope, func(ctx context.Context) error { return b.LandScoped(ctx, d.rig, scope) })
 }
 
 // LandScope is which of a rig's queued stories an mw land takes: Only, when set,

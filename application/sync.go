@@ -708,6 +708,9 @@ func ExitStatus(err error) int {
 	if unanswered, ok := GristUnansweredIn(err); ok {
 		return unanswered.Code()
 	}
+	if errors.Is(err, ErrHandedOn) {
+		return BatchHandedOnExit
+	}
 	return 1
 }
 
