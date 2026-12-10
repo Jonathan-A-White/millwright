@@ -76,6 +76,25 @@ func (c BatchNumbers) Claim(ctx context.Context, rig string, floor int) (int, st
 	return fallback("another host kept taking the number")
 }
 
+// Release gives back the number n a batch of rig claimed and did not use
+// (mw-gq6.1925): the claim is written back one lower when it still reads n, so
+// the rig's next batch takes n again. A claim that reads another number was
+// moved on by a batch of another host, and its number stays taken; a store that
+// cannot be read or written leaves the claim as it is, a gap in the numbers.
+func (c BatchNumbers) Release(ctx context.Context, rig string, n int) {
+	if c.Notes == nil || n < 1 {
+		return
+	}
+	slot := CrossSlot{Host: c.Host, Settle: c.Settle, Now: c.Now, Wait: c.Wait}
+	key := BatchNumberKey(rig)
+	note, err := c.Notes.Note(ctx, key)
+	if err != nil || claimedNumber(note) != n {
+		return
+	}
+	given := fmt.Sprintf("%d released %s %s", n-1, orHost(c.Host), slot.now().UTC().Format(time.RFC3339))
+	_ = c.Notes.SetNote(ctx, key, given)
+}
+
 // claimedNumber is the number a claim note holds, 0 for a note that holds none.
 func claimedNumber(note string) int {
 	fields := strings.Fields(note)

@@ -71,6 +71,19 @@ type BatchRecords interface {
 	BatchFilePath(rig string, number int, name string) string
 }
 
+// BatchGivenBack is the part of a batch's records that takes a batch back: a
+// batch that ran nothing and is no fault of its stories (BatchReport.noFault)
+// gives its directory and its number back, as if it had not begun
+// (mw-gq6.1925). A BatchRecords that is also BatchGivenBack is asked after such a
+// batch has been held.
+type BatchGivenBack interface {
+	// GiveBackBatch removes the batch's directory when it holds nothing of the
+	// batch's own, and gives its number back to those that number batches, when
+	// no other batch has taken a higher one. A directory that holds a file is
+	// kept, and the error says so.
+	GiveBackBatch(ctx context.Context, rig string, number int) error
+}
+
 // BatchFolders is the part of a batch's records that guards its folder against
 // another host's: the records of this landing are kept only in its own
 // runs/batch/<rig>/<n> (mw-gq6.1665). A BatchRecords that is also BatchFolders
@@ -359,6 +372,22 @@ type BatchReport struct {
 
 // Label names the batch in a sentence: "batch 3 of lampas".
 func (r BatchReport) Label() string { return BatchLabel(r.Rig, r.Number) }
+
+// noFault says the batch was held and it is no fault of its stories: it was
+// handed on before its gate, the host gave way or was still busy before any fixer
+// started, or main's own red (or a host gap) failed it with no fixer run. Nothing
+// of theirs failed, every story stays queued, and the next batch, or the carrier
+// bug of main's red, is the word the Mayor has (mw-gq6.1925). It is the one
+// reading of keepRecords, keepMetric and mailTheMayor.
+func (r BatchReport) noFault() bool {
+	return r.Held != "" && !r.Landed && (r.handedOn || r.leftQueued || r.HeldOnMainRed)
+}
+
+// ranNothing says a no-fault held batch ran no gate and so left nothing to keep:
+// no records, no metrics line and no batch number. One held on main's red ran its
+// gate, and its line is what the rule that waits on main's head reads (mw-gq6.1704),
+// so it keeps both.
+func (r BatchReport) ranNothing() bool { return r.noFault() && !r.HeldOnMainRed }
 
 // BatchLabel names batch number of rig in a sentence, as the batch's version
 // commit names it: "Version <v> (batch 3 of lampas)".
@@ -1254,6 +1283,13 @@ func (r BatchReport) gateLog() string {
 // keepRecords writes the batch's three records. One that cannot be written is
 // a note: the batch is landed, or held, as it is.
 func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
+	// A batch that ran nothing and is no fault of its stories keeps no directory:
+	// its number is given back, so it leaves no gap in the numbers and no held
+	// batch whose outcome reads as a fault (mw-gq6.1925).
+	if report.ranNothing() {
+		b.giveBackNumber(ctx, report)
+		return
+	}
 	gateLog := "not run: " + report.heldWhy() + "\n"
 	if report.Tested {
 		gateLog = report.gateLog()
@@ -1297,16 +1333,30 @@ func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
 	}
 }
 
+// giveBackNumber gives back the number of a batch that kept nothing, when the
+// records can take it back (BatchGivenBack). A number that cannot be given back is
+// a note: the batch is held as it is, with a gap in the numbers.
+func (b BatchLand) giveBackNumber(ctx context.Context, report *BatchReport) {
+	giving, ok := b.Records.(BatchGivenBack)
+	if !ok || report.Number < 1 {
+		return
+	}
+	if err := giving.GiveBackBatch(ctx, report.Rig, report.Number); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the number of %s could not be given back: %v", report.Label(), err))
+	}
+}
+
 // keepMetric appends the batch's line to metrics/factory.jsonl and names the
 // file among the batch's records to commit. One that cannot be written is a note: the batch is landed, or held, as it is.
 func (b BatchLand) keepMetric(ctx context.Context, report *BatchReport) {
 	if b.Metrics == nil {
 		return
 	}
-	// A batch handed on landed nothing and is no fault of its stories: its line
-	// would read as a held batch to BatchLandings.History, and the far host's
-	// batch is the one line for the same stories (mw-gq6.1922).
-	if report.handedOn {
+	// A batch handed on, or left queued for the host's sake, landed nothing and is
+	// no fault of its stories: its line would read as a held batch to
+	// BatchLandings.History, and the batch that takes the stories is the one line
+	// for them (mw-gq6.1922, mw-gq6.1925).
+	if report.ranNothing() {
 		return
 	}
 	if err := b.Metrics.AppendBatch(ctx, report.Metric(b.Next.now())); err != nil {
@@ -1379,15 +1429,11 @@ func (r BatchReport) merged(id string) (BatchStory, bool) {
 func (b BatchLand) mailTheMayor(ctx context.Context, report *BatchReport, nr *NextReport) {
 	n := b.Next
 	notCommitted := report.notCommitted()
-	// A batch handed on landed nothing and is no fault of its stories: the far
-	// host's batch, which takes them, is the one the Mayor is told of (mw-gq6.1919).
-	if report.handedOn && len(notCommitted) == 0 {
-		return
-	}
-	// A batch the host gave way under, or that found it still busy, ran nothing and
-	// left every story queued: no fault of theirs, and the next batch takes them
-	// (mw-gq6.1923).
-	if report.leftQueued && len(notCommitted) == 0 {
+	// A batch that is no fault of its stories (noFault) is told by the one that
+	// takes them or by the carrier bug of main's red: the far host's batch for one
+	// handed on (mw-gq6.1919), the next batch for one the host gave way under
+	// (mw-gq6.1923), the carrier bug for one held on main's red (mw-gq6.1925).
+	if report.noFault() && len(notCommitted) == 0 {
 		return
 	}
 	if n.Mailbox == nil || (report.Landed && len(report.SetAside) == 0 && len(notCommitted) == 0) {
