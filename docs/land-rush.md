@@ -112,7 +112,8 @@ its gate lock is held by another gate, or when other gates are queued for the lo
 (mw-gq6.1915): a lock free at the look and a load under the cores say nothing of
 the gates already waiting, and a batch that joined that queue waited behind them
 for hours (batch 943, 2h40m) while another host sat idle. A busy home hands the
-batch to the host of the book with room and the lowest load for its cores, among
+batch to the host of the book with room and the lowest load for its cores (a room
+with its gate lock held, or gates queued for it, is no room: mw-gq6.1918), among
 the rig's `data_hosts` when it names any (`mw land <rig> --room` asks each host);
 with no host that has room it lands at home and waits at the gate, as before. The
 room is not looked at again while a landing waits at the gate: a batch begun at
