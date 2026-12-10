@@ -17,6 +17,7 @@ instead of a fresh Builder session each.
 - [What a rig turns on](#what-a-rig-turns-on)
 - [Where a story waits](#where-a-story-waits)
 - [The batch](#the-batch)
+  - [A busy home hands its batch to a host with room](#a-busy-home-hands-its-batch-to-a-host-with-room)
   - [A branch set aside does not hold the rest](#a-branch-set-aside-does-not-hold-the-rest)
   - [A red story does not hold the rest](#a-red-story-does-not-hold-the-rest)
   - [Rigs land side by side](#rigs-land-side-by-side)
