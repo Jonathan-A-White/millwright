@@ -132,9 +132,9 @@ type BatchElsewhere interface {
 	Land(ctx context.Context, host, rig string, scope LandScope) error
 }
 
-// homeBusy says why the home's own landing would wait (homeBusyWhy).
+// homeBusy says why the home's own landing would wait (homeBusyWithQueue).
 func (b *BatchLandings) homeBusy(ctx context.Context) string {
-	return homeBusyWhy(ctx, b.Load, b.GateHolder)
+	return homeBusyWithQueue(ctx, b.Load, b.GateHolder, b.GateQueue)
 }
 
 // homeBusyWhy says why a run on the home would wait: its load has reached its
@@ -155,8 +155,26 @@ func homeBusyWhy(ctx context.Context, load HostLoad, gateHolder func() string) s
 	return ""
 }
 
+// homeBusyWithQueue is homeBusyWhy that also counts a queue for the gate lock: a
+// lock free at the look, or a load under the cores once the part workers' share is
+// out, says nothing of the gates already waiting for it, and a batch that joins
+// that queue waits behind them for as long as they run (batch 943 waited 2h40m,
+// mw-gq6.1915). A queue that cannot be read is no queue.
+func homeBusyWithQueue(ctx context.Context, load HostLoad, gateHolder func() string, gateQueue func() []string) string {
+	if why := homeBusyWhy(ctx, load, gateHolder); why != "" {
+		return why
+	}
+	if gateQueue != nil {
+		if waiting := gateQueue(); len(waiting) > 0 {
+			return fmt.Sprintf("%d gate(s) wait for its gate lock, the first for %s", len(waiting), waiting[0])
+		}
+	}
+	return ""
+}
+
 // freeHost is the host a due batch of rig is landed on instead of the home's wait
-// (mw-gq6.1616): when the home is busy, the host of the book with room that has
+// (mw-gq6.1616): when the home is busy (its load at its cores, its gate lock held,
+// or gates queued for it: mw-gq6.1915), the host of the book with room that has
 // the lowest load for its cores, among the rig's data_hosts when it names any.
 // None, and so the home's own landing as before, when the home is not busy, the
 // book is not there or cannot be read, or no host has room.

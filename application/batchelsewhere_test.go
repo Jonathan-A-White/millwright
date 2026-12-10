@@ -27,6 +27,7 @@ type aBatchWithRoomElsewhere struct {
 	rules     *apptest.FakeEpicRules
 	load      *apptest.FakeHostLoad
 	holder    string
+	queue     []string
 	local     []string
 	tracker   *apptest.FakeTracker
 	landings  *application.BatchLandings
@@ -73,6 +74,7 @@ func newBatchWithRoomElsewhere(t *testing.T) *aBatchWithRoomElsewhere {
 		Elsewhere:  a.elsewhere,
 		Load:       a.load,
 		GateHolder: func() string { return a.holder },
+		GateQueue:  func() []string { return a.queue },
 	}
 	a.landings = landings
 	a.job = landings.Job()
@@ -111,6 +113,34 @@ func TestADueBatchOfAHomeHoldingItsGateLockForAnotherRigLandsOnAFreeHost(t *test
 	}
 	if len(a.local) != 0 {
 		t.Fatalf("expected the home to wait for nothing, got %v", a.local)
+	}
+}
+
+// mw-gq6.1915: the home's load read under its cores (the part workers' share
+// taken out) and its gate lock free at the look, with other gates queued for the
+// lock: the batch would wait behind them for hours, so a queue is as busy as a
+// holder, and an idle host has the batch.
+func TestADueBatchOfAHomeWithAQueueOnItsGateLockLandsOnAFreeHost(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	a.load.Reading = application.LoadReading{Load: 22.8, Cores: 20, PartWorkers: 4} // read as 18.8, under its cores
+	a.queue = []string{"mw-fnvjof.17.413 check", "mw-fnvjof.17.414 check"}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 1)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the batch landed on cloud9, got %v", got)
+	}
+	if len(a.local) != 0 {
+		t.Fatalf("expected the home to wait for nothing, got %v", a.local)
+	}
+}
+
+func TestADueBatchOfAHomeWithAQueueOnItsGateLockAndNoFreeHostStaysOnTheHome(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	a.queue = []string{"mw-fnvjof.17.413 check"}
+	a.elsewhere.Hosts = []application.BatchRoom{{Host: "cloud9", HasRig: true, GateHeldBy: "mw-x.1 check", Load: application.LoadReading{Load: 1, Cores: 8}}}
+	a.run()
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the home to land it as before, got %v", a.local)
 	}
 }
 

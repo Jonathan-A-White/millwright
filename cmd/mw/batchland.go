@@ -76,6 +76,7 @@ func batchLandSpringJob(host string, out io.Writer) (application.SpringJob, erro
 		Elsewhere:  newSSHBatchHosts(host, &apartproc.Landings{Dir: landed, Program: self}),
 		Load:       hostload.Proc{}, // the load alone: no swap is sampled for a look at the home
 		GateHolder: hostGateHolder(),
+		GateQueue:  hostGateQueue(), // gates queued for the lock make the home busy too (mw-gq6.1915)
 	}
 	return landings.Job(), nil
 }
