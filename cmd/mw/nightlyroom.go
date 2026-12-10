@@ -75,7 +75,7 @@ func (h sshNightlyHosts) Run(ctx context.Context, host, kind, rig string) error 
 }
 
 // nightlyPlace is where the home's nightly kind of run is made: on the home, or,
-// while the home is busy (its load at its cores, or its gate lock held by a gate)
+// while the home is busy (its load at its cores, its gate lock held, or gates queued for it)
 // and another host has room, on that host (mw-gq6.1617).
 func nightlyPlace(host, dir string, out io.Writer) (application.NightlyPlace, error) {
 	self, err := os.Executable()
@@ -91,6 +91,7 @@ func nightlyPlace(host, dir string, out io.Writer) (application.NightlyPlace, er
 			nightlyApart(self, home, application.NightlySuiteKind), nightlyApart(self, home, application.NightlyTimingKind)),
 		Load:       hostload.Proc{}, // the load alone: no swap is sampled for a look at the home
 		GateHolder: hostGateHolder(),
+		GateQueue:  hostGateQueue(), // gates queued for the lock make the home busy too (mw-gq6.1921)
 		Host:       host,
 		Notes:      mwGateway(dir, host),
 		Out:        out,

@@ -38,6 +38,9 @@ type NightlyPlace struct {
 	// cores or its gate lock is held.
 	Load       HostLoad
 	GateHolder func() string
+	// GateQueue says whose gates wait for the home's gate lock (hostGateQueue); nil
+	// counts none (mw-gq6.1921).
+	GateQueue func() []string
 	// Host is this host, left out of the hosts a run may be handed to.
 	Host string
 	// Rules is where a rig's data_hosts are read from: a rig that names any has its
@@ -54,14 +57,16 @@ type NightlyPlace struct {
 
 // Choose is the host the nightly kind of rig is run on instead of the home
 // (mw-gq6.1617): when the home is busy, the host of the book with room that has
-// the lowest load for its cores. None, and so the run on the home as before, when
+// the lowest load for its cores. The home is busy too while gates are queued for
+// its gate lock, since a run that joins the queue waits behind them (mw-gq6.1921).
+// None, and so the run on the home as before, when
 // the home is not busy, the book is not there or cannot be read, or no host has
 // room.
 func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, bool) {
 	if p.Elsewhere == nil {
 		return "", false
 	}
-	busy := homeBusyWhy(ctx, p.Load, p.GateHolder)
+	busy := homeBusyWithQueue(ctx, p.Load, p.GateHolder, p.GateQueue)
 	if busy == "" {
 		return "", false
 	}

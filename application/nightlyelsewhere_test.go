@@ -26,6 +26,7 @@ type aNightlySuite struct {
 	elsewhere *apptest.FakeNightlyElsewhere
 	load      *apptest.FakeHostLoad
 	holder    string
+	queue     []string
 	local     []string
 	tracker   *apptest.FakeTracker
 	rules     *apptest.FakeEpicRules
@@ -51,7 +52,8 @@ func newNightlySuite(t *testing.T) *aNightlySuite {
 		Now:  func() time.Time { return a.now },
 		Where: application.NightlyPlace{
 			Elsewhere: a.elsewhere, Load: a.load, GateHolder: func() string { return a.holder },
-			Host: "desktop", Notes: a.tracker, Now: func() time.Time { return a.now },
+			GateQueue: func() []string { return a.queue },
+			Host:      "desktop", Notes: a.tracker, Now: func() time.Time { return a.now },
 		},
 	}
 	a.job = suite.Job()
@@ -86,6 +88,33 @@ func TestTheNightlySuiteOfAHomeHoldingItsGateLockForAnotherRigRunsOnABox(t *test
 	}
 	if len(a.local) != 0 {
 		t.Fatalf("expected the home to wait for nothing, got %v", a.local)
+	}
+}
+
+// mw-gq6.1921: a home whose gate lock is free and whose load is under its cores,
+// but that has gates queued for the lock, would make the run wait behind them.
+func TestANightlySuiteOfAHomeWithAQueueOnItsGateLockRunsOnAFreeHost(t *testing.T) {
+	a := newNightlySuite(t)
+	a.queue = []string{"mw-6ww.185.18 check"}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 2)}
+	a.run()
+	if got, want := a.elsewhere.Ran(), []string{"cloud9 suite lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the suite run on cloud9, got %v", got)
+	}
+	if len(a.local) != 0 {
+		t.Fatalf("expected the home to wait behind no queue, got %v", a.local)
+	}
+}
+
+func TestANightlySuiteOfAHomeWithAQueueAndNoBoxWithRoomRunsOnTheHome(t *testing.T) {
+	a := newNightlySuite(t)
+	a.queue = []string{"mw-6ww.185.18 check"}
+	a.run()
+	if got := a.elsewhere.Ran(); len(got) != 0 {
+		t.Fatalf("expected nothing run elsewhere, got %v", got)
+	}
+	if !reflect.DeepEqual(a.local, []string{"lampas"}) {
+		t.Fatalf("expected the home to run the suite, got %v", a.local)
 	}
 }
 
