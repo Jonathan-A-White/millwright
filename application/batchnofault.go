@@ -1,0 +1,70 @@
+package application
+
+import (
+	"context"
+	"fmt"
+)
+
+// noFault says the batch was held and it is no fault of its stories: it was
+// handed on before its gate, the host gave way or was still busy before any fixer
+// started, or main's own red (or a host gap) failed it with no fixer run. Nothing
+// of theirs failed, every story stays queued, and the next batch, or the carrier
+// bug of main's red, is the word the Mayor has (mw-gq6.1925). It is the one
+// reading of keepRecords, keepMetric and mailTheMayor.
+func (r BatchReport) noFault() bool {
+	return r.Held != "" && !r.Landed && (r.handedOn || r.leftQueued || r.HeldOnMainRed)
+}
+
+// ranNothing says a no-fault held batch ran no gate and so left nothing to keep:
+// no records, no metrics line and no batch number. One held on main's red ran its
+// gate, and its line is what the rule that waits on main's head reads (mw-gq6.1704),
+// so it keeps both.
+func (r BatchReport) ranNothing() bool { return r.noFault() && !r.HeldOnMainRed }
+
+// BatchGivenBack is the part of a batch's records that takes a batch back: a
+// batch that ran nothing and is no fault of its stories (BatchReport.noFault)
+// gives its directory and its number back, as if it had not begun
+// (mw-gq6.1925). A BatchRecords that is also BatchGivenBack is asked after such a
+// batch has been held.
+type BatchGivenBack interface {
+	// GiveBackBatch removes the batch's directory when it holds nothing of the
+	// batch's own, and gives its number back to those that number batches, when
+	// no other batch has taken a higher one. A directory that holds a file is
+	// kept, and the error says so.
+	GiveBackBatch(ctx context.Context, rig string, number int) error
+}
+
+// giveBackNumber gives back the number of a batch that kept nothing, when the
+// records can take it back (BatchGivenBack). A number that cannot be given back is
+// a note: the batch is held as it is, with a gap in the numbers.
+func (b BatchLand) giveBackNumber(ctx context.Context, report *BatchReport) {
+	giving, ok := b.Records.(BatchGivenBack)
+	if !ok || report.Number < 1 {
+		return
+	}
+	if err := giving.GiveBackBatch(ctx, report.Rig, report.Number); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the number of %s could not be given back: %v", report.Label(), err))
+	}
+}
+
+// keepMetric appends the batch's line to metrics/factory.jsonl and names the
+// file among the batch's records to commit. One that cannot be written is a note: the batch is landed, or held, as it is.
+func (b BatchLand) keepMetric(ctx context.Context, report *BatchReport) {
+	if b.Metrics == nil {
+		return
+	}
+	// A batch handed on, or left queued for the host's sake, landed nothing and is
+	// no fault of its stories: its line would read as a held batch to
+	// BatchLandings.History, and the batch that takes the stories is the one line
+	// for them (mw-gq6.1922, mw-gq6.1925).
+	if report.ranNothing() {
+		return
+	}
+	if err := b.Metrics.AppendBatch(ctx, report.Metric(b.Next.now())); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the metrics line of %s could not be kept: %v", report.Label(), err))
+		return
+	}
+	// Committed with the batch's records, so that the sync carries it to the
+	// other hosts (mw-gq6.1462).
+	report.Records = append(report.Records, MetricsFile)
+}
