@@ -22,6 +22,7 @@ on 2026-11-07.
 - [mw no longer runs `bd set-state`](#mw-no-longer-runs-bd-set-state)
 - [mw tester file writes its waits after the story, not with it](#mw-tester-file-writes-its-waits-after-the-story-not-with-it)
 - [An unbounded `bd list --parent` of a big parent (mw-gq6.1504)](#an-unbounded-bd-list---parent-of-a-big-parent-mw-gq61504)
+  - [The same refusal for a plain list and for `ready --parent` (mw-gq6.1916)](#the-same-refusal-for-a-plain-list-and-for-ready---parent-mw-gq61916)
 - [Does the cycle check grow with a chain's depth or an epic's size? (mw-gq6.1857)](#does-the-cycle-check-grow-with-a-chains-depth-or-an-epics-size-mw-gq61857)
   - [Every place mw runs `bd dep add`](#every-place-mw-runs-bd-dep-add)
 
