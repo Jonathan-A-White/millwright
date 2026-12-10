@@ -40,6 +40,25 @@ func (n Next) fixTocs(ctx context.Context, c *closeOut, report *NextReport, stal
 		report.Notes = append(report.Notes, fmt.Sprintf("mw toc fix was committed for %s, but %s still has a stale table of contents", c.id, strings.Join(again, ", ")))
 		return false
 	}
+	n.refreshTip(ctx, c)
 	report.Notes = append(report.Notes, fmt.Sprintf("fixed the table of contents of %s and committed it", strings.Join(stale, ", ")))
 	return true
+}
+
+// refreshTip moves the tip a batch close-out read before its checks to the
+// commit mw toc fix just made on the branch: queue refuses a worktree whose
+// HEAD is not c.tip, and the fix's commit changes only table lines, so it is the
+// branch's new tip and not a commit the checks did not see (mw-gq6.1927). A
+// close-out that read no tip has none to move; one whose new tip cannot be read
+// clears it, and queue reads it again and stops there if it still cannot.
+func (n Next) refreshTip(ctx context.Context, c *closeOut) {
+	if c.tip == "" {
+		return
+	}
+	tip, err := n.Landing.RefHead(ctx, c.rigDir, c.branch)
+	if err != nil {
+		c.tip = ""
+		return
+	}
+	c.tip = tip
 }
