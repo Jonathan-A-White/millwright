@@ -178,3 +178,27 @@ func TestABatchHandedOnMailsNoHeld(t *testing.T) {
 		t.Fatalf("expected no mail to the Mayor for a batch handed on, got %d in the inbox, mailed %v", len(inbox), a.report.Mailed)
 	}
 }
+
+// mw-gq6.1922: a batch handed on is no fault of the stories and lands nothing, so
+// it leaves no batch line in the metrics: its line would read as a held batch to
+// the rules that read BatchLandings.History, and the far host's batch tells of
+// the same stories.
+func TestABatchHandedOnKeepsNoMetricsLine(t *testing.T) {
+	a := aBatchAskedToHandOn(t, &aGateLockOfAnother{})
+	history := &apptest.FakeBatchMetrics{}
+	a.land.Metrics = history
+	a.run(t)
+	a.land.KeepTheBatchMetric(context.Background(), a.report)
+
+	if !errors.Is(a.report.HeldErr(), application.ErrHandedOn) {
+		t.Fatalf("expected the batch handed on, got held %q", a.report.Held)
+	}
+	if got := history.All(); len(got) != 0 {
+		t.Fatalf("expected no metrics line for a batch handed on, got %+v", got)
+	}
+	for _, rec := range a.report.Records {
+		if rec == application.MetricsFile {
+			t.Fatalf("expected the metrics file left out of the records to commit, got %v", a.report.Records)
+		}
+	}
+}

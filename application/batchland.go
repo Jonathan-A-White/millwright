@@ -1296,6 +1296,12 @@ func (b BatchLand) keepMetric(ctx context.Context, report *BatchReport) {
 	if b.Metrics == nil {
 		return
 	}
+	// A batch handed on landed nothing and is no fault of its stories: its line
+	// would read as a held batch to BatchLandings.History, and the far host's
+	// batch is the one line for the same stories (mw-gq6.1922).
+	if report.handedOn {
+		return
+	}
 	if err := b.Metrics.AppendBatch(ctx, report.Metric(b.Next.now())); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the metrics line of %s could not be kept: %v", report.Label(), err))
 		return

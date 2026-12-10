@@ -163,6 +163,12 @@ func (b BatchLand) MailTheBatch(ctx context.Context, report *BatchReport) {
 	b.mailTheMayor(ctx, report, &NextReport{})
 }
 
+// KeepTheBatchMetric lets the tests of package application_test run the step of a
+// landing that appends the batch's line to the metrics (BatchLand.keepMetric).
+func (b BatchLand) KeepTheBatchMetric(ctx context.Context, report *BatchReport) {
+	b.keepMetric(ctx, report)
+}
+
 // ClaimTheRig is claimTheRig, for a test of what a landing does with the rig's
 // batch claim.
 func (b BatchLand) ClaimTheRig(ctx context.Context, rig string, report *BatchReport) (said []string, unclaim func(), claimed bool) {
