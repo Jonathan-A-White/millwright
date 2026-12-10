@@ -15,19 +15,26 @@ import (
 // or epic a seat lists whole.
 const BdBigParentChildren = 500
 
-// unboundedParentList reads the call as a bd list of the children of one
-// parent with no limit, which bd spells --limit 0 (or -n 0): bd's own default
-// is 50, so a list with no limit named is already bounded. ok is false for any
-// other call.
+// unboundedParentList reads the call as a read of the descendants of one
+// parent that bd may take a long time over: a bd list of the children of a
+// parent with no limit (--limit 0 or -n 0), with a limit above
+// BdBigParentChildren, or with neither a limit nor --all (the plain
+// `bd list --parent <id>` of mw-gq6.1916); or a bd ready of a parent, which
+// asks Dolt for every descendant whatever its limit (mw-gq6.994). A list with
+// --all and no limit, or with a limit of 1 to BdBigParentChildren, runs as
+// before. ok is false for any other call.
 func (c bdCall) unboundedParentList() (parent string, ok bool) {
-	if c.sub != "list" {
+	if c.sub != "list" && c.sub != "ready" {
 		return "", false
 	}
-	unlimited := false
+	limit, limited, all := 0, false, false
 	for i := 0; i < len(c.rest); i++ {
 		arg := c.rest[i]
 		value, hasValue := "", false
 		switch {
+		case arg == "--all" || arg == "-a":
+			all = true
+			continue
 		case arg == "--parent" || arg == "--limit" || arg == "-n":
 			if i+1 < len(c.rest) {
 				i++
@@ -47,18 +54,28 @@ func (c bdCall) unboundedParentList() (parent string, ok bool) {
 		}
 		if arg == "--parent" {
 			parent = value
-		} else if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && n == 0 {
-			unlimited = true
+		} else if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			limit, limited = n, true
 		} else {
-			unlimited = false
+			limited = false
 		}
 	}
-	return parent, parent != "" && unlimited
+	if parent == "" {
+		return "", false
+	}
+	if c.sub == "ready" {
+		return parent, true
+	}
+	if limited {
+		return parent, limit == 0 || limit > BdBigParentChildren
+	}
+	return parent, !all
 }
 
-// guardBigParentList is the check of an unbounded list of a parent before bd
-// runs it: bd list --parent <id> --limit 0 of a parent with more than
-// BdBigParentChildren children is refused, naming the bounded forms. The
+// guardBigParentList is the check of a big read of a parent's children before bd
+// runs it (see unboundedParentList): of a parent with more than
+// BdBigParentChildren children it is refused, naming the bounded forms and
+// mw brief. The
 // children are counted by a bd list bounded to one more than the limit, so the
 // count itself is cheap. A parent that cannot be counted is listed as before: the
 // guard never stops a list on a server that does not answer.
@@ -78,9 +95,9 @@ func (r BdRetry) guardBigParentList(ctx context.Context, args []string) (refused
 	if json.Unmarshal([]byte(run.Stdout), &children) != nil || len(children) <= BdBigParentChildren {
 		return false
 	}
-	r.say("mw bd: %s has more than %d children, and an unbounded list of them stalls bd for every seat on this host: nothing was run. "+
+	r.say("mw bd: %s has more than %d children, and listing or readying them stalls bd for every seat on this host: nothing was run. "+
 		"List a bounded page instead: mw bd list --parent %s --all --limit 50 (or any limit above 0 and up to %d); "+
-		"for a map, read it with mw brief %s.\n",
+		"for a map or its frontier, read it with the faster command: mw brief %s.\n",
 		parent, BdBigParentChildren, parent, BdBigParentChildren, parent)
 	return true
 }

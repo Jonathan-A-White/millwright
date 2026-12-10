@@ -256,3 +256,55 @@ func TestBdListWithASmallLimitOrOnASmallParentRunsAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// A plain bd list --parent <epic>, a bd ready --parent <epic> and a list with a
+// limit above 500 of an epic of over 500 children are refused at once naming mw
+// brief, and nothing but the count is run (mw-gq6.1916, mw-gq6.994).
+func TestBdListOrReadyOfAnEpicOfOver500ChildrenIsRefusedNamingMwBrief(t *testing.T) {
+	for _, args := range [][]string{
+		{"bd", "list", "--parent", "big"},
+		{"bd", "list", "--parent=big"},
+		{"bd", "list", "--parent", "big", "--json"},
+		{"bd", "list", "--parent", "big", "--limit", "501"},
+		{"bd", "ready", "--parent", "big"},
+		{"bd", "ready", "--parent=big", "--unassigned"},
+	} {
+		log := bdListWorld(t)
+		out, err := runMw(t, args...)
+		if exit, ok := err.(*handedOffExit); !ok || exit.code != 1 {
+			t.Fatalf("%v: want exit 1, got %v\n%s", args, err, out)
+		}
+		if !strings.Contains(out, "mw brief big") {
+			t.Errorf("%v: the refusal should name mw brief big, it said %q", args, out)
+		}
+		ran, _ := os.ReadFile(log)
+		for _, line := range strings.Split(strings.TrimSpace(string(ran)), "\n") {
+			if !strings.Contains(line, "--limit 501 --json") {
+				t.Errorf("%v: something but the count was run: %q", args, line)
+			}
+		}
+	}
+}
+
+// An epic of 500 children or fewer, a bounded list and every other command run
+// as before.
+func TestBdListOrReadyOfAnEpicOf500ChildrenOrFewerRunsAsBefore(t *testing.T) {
+	for _, args := range [][]string{
+		{"bd", "list", "--parent", "small"},
+		{"bd", "ready", "--parent", "small"},
+		{"bd", "list", "--parent", "big", "--limit", "500"},
+		{"bd", "list", "--parent", "big", "--all"},
+		{"bd", "ready"},
+		{"bd", "show", "big"},
+	} {
+		log := bdListWorld(t)
+		out, err := runMw(t, args...)
+		if err != nil {
+			t.Errorf("%v: want it run, got %v %q", args, err, out)
+		}
+		ran, _ := os.ReadFile(log)
+		if !strings.Contains(string(ran), strings.Join(args[1:], " ")+"\n") {
+			t.Errorf("%v: bd should have been given the call unchanged, ran %q", args, ran)
+		}
+	}
+}

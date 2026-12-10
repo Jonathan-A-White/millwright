@@ -98,6 +98,23 @@ under half of the 1070 of the evidence): it counts them with one `bd list --pare
 named is already bounded and runs as before; so does a small `--limit` and a small parent. A
 parent that cannot be counted (the server does not answer) is listed as before.
 
+### The same refusal for a plain list and for `ready --parent` (mw-gq6.1916)
+
+On 2026-12-10 a `bd list --parent mw-u2w5klk` (an epic of about 590 children) ran from 13:25 to
+13:45Z and held every host's bd turn, blocking a close-out and two mail sends. `mw bd` now also
+refuses, for a parent of over 500 children, a list with a limit above 500 or with neither a
+`--limit` nor `--all`, and every `bd ready --parent <id>` (it asks Dolt for every descendant,
+whatever its limit). The message is:
+
+> mw bd: <id> has more than 500 children, and listing or readying them stalls bd for every seat
+> on this host: nothing was run. List a bounded page instead: mw bd list --parent <id> --all
+> --limit 50 ...; for a map or its frontier, read it with the faster command: mw brief <id>.
+
+Only the count (`list --parent <id> --all --limit 501 --json`) is run. A list with `--all` and no
+limit still runs as before, as does one with a limit of 1 to 500, a parent of 500 children or
+fewer, and every other bd command. The count is made inside the host's bd turn, not before it:
+it needs bd, and it is one bounded read.
+
 ## Does the cycle check grow with a chain's depth or an epic's size? (mw-gq6.1857)
 
 On 2026-12-05 a Clerk chained 15 stories of one epic of about 590 children with
