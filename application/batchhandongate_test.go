@@ -157,3 +157,24 @@ func TestASetAsideInAHandedOnBatchIsNotCounted(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.1919: a batch handed on is no fault of the stories and lands nothing; the
+// far host's batch is the one that tells the Mayor, so no Held mail is sent for it.
+func TestABatchHandedOnMailsNoHeld(t *testing.T) {
+	a := aBatchAskedToHandOn(t, &aGateLockOfAnother{})
+	mailbox := apptest.NewFakeMailbox()
+	a.land.Next.Mailbox = mailbox
+	a.run(t)
+
+	if !errors.Is(a.report.HeldErr(), application.ErrHandedOn) {
+		t.Fatalf("expected the batch handed on, got held %q", a.report.Held)
+	}
+	a.land.MailTheBatch(context.Background(), a.report)
+	inbox, err := mailbox.Inbox(context.Background(), application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 0 || len(a.report.Mailed) != 0 {
+		t.Fatalf("expected no mail to the Mayor for a batch handed on, got %d in the inbox, mailed %v", len(inbox), a.report.Mailed)
+	}
+}

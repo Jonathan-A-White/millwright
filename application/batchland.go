@@ -1366,6 +1366,11 @@ func (r BatchReport) merged(id string) (BatchStory, bool) {
 func (b BatchLand) mailTheMayor(ctx context.Context, report *BatchReport, nr *NextReport) {
 	n := b.Next
 	notCommitted := report.notCommitted()
+	// A batch handed on landed nothing and is no fault of its stories: the far
+	// host's batch, which takes them, is the one the Mayor is told of (mw-gq6.1919).
+	if report.handedOn && len(notCommitted) == 0 {
+		return
+	}
 	if n.Mailbox == nil || (report.Landed && len(report.SetAside) == 0 && len(notCommitted) == 0) {
 		return
 	}
