@@ -362,7 +362,14 @@ func (r BatchReport) Label() string { return BatchLabel(r.Rig, r.Number) }
 
 // BatchLabel names batch number of rig in a sentence, as the batch's version
 // commit names it: "Version <v> (batch 3 of lampas)".
+//
+// A batch that gave its number back (BatchLand.giveBackNumber) has none, and the
+// next batch takes the number it had: it is named "a batch of lampas with no
+// number", never by the number another batch will hold (mw-gq6.1929).
 func BatchLabel(rig string, number int) string {
+	if number < 1 {
+		return fmt.Sprintf("a batch of %s with no number", rig)
+	}
 	return fmt.Sprintf("batch %d of %s", number, rig)
 }
 
@@ -900,7 +907,13 @@ func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *Batc
 	bc.readsGiveWay = true
 	bc.gate = report.gate
 	gate, log := n.gateWithSpecs(ctx, bc, nr, dir, gateOnTheBatch, RelatedSpan{Base: report.Base, Skip: report.versionCommit})
-	b.say("%s", gateTook(report.Label(), n.Host, gateEnded(gate), n.now().Sub(began), bc.gate.lockWaited-report.gate.lockWaited, bc.gate.calmWaited-report.gate.calmWaited))
+	// A gate refused before it ran, for a batch that will be no fault of its stories,
+	// is told without the number the batch gives back (mw-gq6.1929).
+	took := gateTook(report.Label(), n.Host, gateEnded(gate), n.now().Sub(began), bc.gate.lockWaited-report.gate.lockWaited, bc.gate.calmWaited-report.gate.calmWaited)
+	if report.gateRanNothing(gate) {
+		took = strings.ReplaceAll(took, report.Label(), BatchLabel(report.Rig, 0))
+	}
+	b.say("%s", took)
 	report.gate = bc.gate
 	if lost := b.slotLost(); lost != "" {
 		gate = gated{Err: fmt.Errorf("%s", lost)}

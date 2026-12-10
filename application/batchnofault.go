@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // noFault says the batch was held and it is no fault of its stories: it was
@@ -54,7 +55,34 @@ func (b BatchLand) giveBackNumber(ctx context.Context, report *BatchReport) {
 	}
 	if err := giving.GiveBackBatch(ctx, report.Rig, report.Number); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the number of %s could not be given back: %v", report.Label(), err))
+		return
 	}
+	report.forgetNumber()
+}
+
+// forgetNumber takes the number of a batch that gave it back out of the batch and
+// of what it has said of itself so far (its Held line and its notes): the next
+// batch takes that number, and two batches must not read as one (mw-gq6.1929).
+func (r *BatchReport) forgetNumber() {
+	was := r.Label()
+	r.Number = 0
+	now := r.Label()
+	r.Held = strings.ReplaceAll(r.Held, was, now)
+	for i, note := range r.Notes {
+		r.Notes[i] = strings.ReplaceAll(note, was, now)
+	}
+}
+
+// gateRanNothing says the gate g was refused before it ran, in a way that leaves
+// the batch no fault of its stories and with nothing to keep (handed on, the host
+// giving way or still busy, or far over its cores with no run made), as landIn
+// reads it, so that the line that tells how the gate ended need not name a number
+// the batch will give back.
+func (r BatchReport) gateRanNothing(g gated) bool {
+	if g.Err == nil || r.leftOutRed || r.Fixer != nil {
+		return false
+	}
+	return errors.Is(g.Err, ErrHandedOn) || isGivesWay(g.Err) || isHostStillBusy(g.Err) || isHostFarOverBeforeTheRun(g.Err)
 }
 
 // keepMetric appends the batch's line to metrics/factory.jsonl and names the
