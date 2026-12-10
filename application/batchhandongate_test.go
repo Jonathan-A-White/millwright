@@ -122,3 +122,38 @@ func TestABatchThatHadItsFixerOrItsGateIsNotHandedOn(t *testing.T) {
 		t.Fatal("expected the first run's gate lock to read the ask")
 	}
 }
+
+// mw-gq6.1920: the set-aside a handed-on batch counted before its gate is
+// discarded with the batch, so the far host's batch, which merges the stories
+// again, is the one count of it, not the second.
+func TestASetAsideInAHandedOnBatchIsNotCounted(t *testing.T) {
+	for _, before := range []string{"", "1"} {
+		t.Run("before "+before, func(t *testing.T) {
+			a := aBatchOf(t, 3, "mw-e.2")
+			a.landing.onlyBesideMates("mw-e.2")
+			a = aQueuedClaim(t, a)
+			if before != "" {
+				if err := a.tracker.SetStoryMetadata(context.Background(), "mw-e.2", map[string]string{application.BatchConflictsField: before}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handOn := &apptest.FakeBatchHandOn{}
+			if err := handOn.Ask(context.Background(), "millwright"); err != nil {
+				t.Fatal(err)
+			}
+			a.land.Next.GateLock = &aGateLockOfAnother{}
+			a.land.HandOn, a.land.HandOnPoll = handOn, time.Millisecond
+			a.run(t)
+
+			if !errors.Is(a.report.HeldErr(), application.ErrHandedOn) {
+				t.Fatalf("expected the batch handed on, got held %q", a.report.Held)
+			}
+			if got := a.tracker.Metadata("mw-e.2")[application.BatchConflictsField]; got != before {
+				t.Errorf("expected mw-e.2's count of set-asides left as it was (%q) by a batch handed on, got %q", before, got)
+			}
+			if got := a.tracker.State("mw-e.2", application.RunState); got != application.RunQueued {
+				t.Errorf("expected mw-e.2 still queued, got run=%q", got)
+			}
+		})
+	}
+}

@@ -133,6 +133,35 @@ func (b BatchLand) countSetAside(ctx context.Context, s *BatchStory, report *Bat
 	}
 }
 
+// uncountSetAsides takes back the counts mergeAll wrote for a batch that was
+// handed on (mw-gq6.1920): the batch lands nothing, and the far host's batch
+// merges the same stories again and counts any it sets aside itself, so this
+// one's count is the second of the same set-aside and would hand the story back
+// a batch early. Each story is given the count it had before, in the report too,
+// where handBackRepeaters reads it.
+func (b BatchLand) uncountSetAsides(ctx context.Context, report *BatchReport) {
+	n := b.Next
+	for i := range report.SetAside {
+		s := &report.SetAside[i]
+		if s.ConflictSetAsides == 0 {
+			continue
+		}
+		before := s.ConflictSetAsides - 1
+		s.ConflictSetAsides = before
+		if b.noLongerQueued(ctx, s.ID) {
+			continue
+		}
+		value := ""
+		if before > 0 {
+			value = strconv.Itoa(before)
+		}
+		fields := map[string]string{BatchConflictsField: value}
+		if werr := writeRetrying(ctx, n, nil, "the count of set-asides, taken back", func() error { return n.Tracker.SetStoryMetadata(ctx, s.ID, fields) }); werr != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("the set-aside of %s by the batch that was handed on could not be taken back, so the far host's batch counts it again: %v", s.ID, werr))
+		}
+	}
+}
+
 // countConflict records that story s was set aside because merging it into the
 // batch conflicted (said): why, the files, the count (countSetAside), and
 // whether the conflict is with the target branch itself (conflictsWithTarget),

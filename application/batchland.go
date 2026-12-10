@@ -809,6 +809,8 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	switch {
 	case errors.Is(gate.Err, ErrHandedOn):
 		report.Held, report.handedOn = gate.Err.Error(), true
+		// What this batch counted is discarded with it (mw-gq6.1920).
+		b.uncountSetAsides(ctx, report)
 		return
 	case isGivesWay(gate.Err):
 		// The host gave way after the batch began: nothing more of the gate was
