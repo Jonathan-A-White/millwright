@@ -15,9 +15,12 @@ import (
 // keeps it that cannot tell. An acceptance-changed stop on such a story is the
 // Mayor's own run of the re-scope recipe before his closing comment stands
 // (mw-gq6.1936): it tells him to write one and run the recipe again, so the claim
-// waits for him rather than go to the next dispatch tick.
+// waits for him rather than go to the next dispatch tick. So does a
+// grist-example-unproved stop (mw-gq6.1945): the eval line it asks for goes in
+// the closing comment, which the Mayor writes. The other reasons givesBackOpen
+// names leave work for a new attempt, so they give the claim back.
 func (n Next) keptForTheMayor(ctx context.Context, c *closeOut, report *NextReport, reason Reason) string {
-	if (reason != ReasonNoClosingComment && reason != ReasonAcceptanceChanged) || n.Tracker == nil {
+	if (reason != ReasonNoClosingComment && reason != ReasonAcceptanceChanged && reason != ReasonGristExampleUnproved) || n.Tracker == nil {
 		return ""
 	}
 	comments, err := readRetrying(ctx, n, report, "the comments of "+c.id, func() ([]Comment, error) {
