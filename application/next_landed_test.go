@@ -136,3 +136,57 @@ func TestNextReportsALandedStoryItCouldNotCloseAfterEveryTry(t *testing.T) {
 		t.Fatalf("expected the story still recorded %s=%s for dispatch to close, got %q", application.RunState, application.RunLanded, was)
 	}
 }
+
+// aLedgeredStoryWhoseBranchCountIs runs mw next on a story whose ledger line says
+// it landed, on a landing that counts its branch's commits as given.
+func aLedgeredStoryWhoseBranchCountIs(t *testing.T, lands *fakeRetryLanding) (application.NextReport, error) {
+	t.Helper()
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A landed story"})
+	vault := newFakeVault()
+	mustDo(t, vault.AppendToLedger(ctx, "builder", "| 2026-09-30 | mw-x.1 | landed on main | 1 | |"))
+	return application.Next{
+		Tracker: tracker, Vault: vault, Worktrees: lands, Landing: lands,
+		Checks: checkStub{}, Slot: slotStub{},
+		Seat: "builder", Host: "laptop",
+		Rigs: map[string]string{"millwright": "/rigs/millwright"},
+		Out:  io.Discard, Err: io.Discard,
+	}.Run(ctx, "mw-x.1")
+}
+
+// A ref missing for a moment (mw's own retry renames and rebases the branches)
+// failed ledgeredAsLanded's count of the story branch's commits, and a failed
+// count was taken for "nothing ahead": a story whose branch had new work was
+// closed as landed (mw-gq6.1953).
+func TestNextLedgeredAsLandedReadsTheCountAgainAfterAnAheadFault(t *testing.T) {
+	lands := &fakeRetryLanding{
+		AheadCount: 2, AheadErrTimes: 1,
+		AheadErr: &application.TransientFault{Why: "a ref that was not there", Err: errors.New("fatal: unknown revision or path not in the working tree.")},
+	}
+	report, _ := aLedgeredStoryWhoseBranchCountIs(t, lands)
+	if report.LandedEarlier || report.Closed {
+		t.Fatalf("expected a story whose branch is ahead of the target not closed as landed, got %+v", report)
+	}
+}
+
+// A count that fails every time, on a branch still there, does not show that
+// nothing is ahead: the story is not closed as landed (mw-gq6.1953).
+func TestNextLedgeredAsLandedIsNotLandedWhenAheadFailsOnABranchStillThere(t *testing.T) {
+	lands := &fakeRetryLanding{AheadCount: 2, AheadErr: errors.New("fatal: bad object")}
+	report, _ := aLedgeredStoryWhoseBranchCountIs(t, lands)
+	if report.LandedEarlier || report.Closed {
+		t.Fatalf("expected a branch whose commits could not be counted not closed as landed, got %+v", report)
+	}
+}
+
+// A branch deleted once it landed cannot be counted and has nothing ahead: the
+// ledger's line still closes the story, as it did before (mw-gq6.1953).
+func TestNextLedgeredAsLandedClosesAStoryWhoseBranchIsGoneAndWhoseAheadFails(t *testing.T) {
+	lands := &fakeRetryLanding{NoBranch: true, AheadErr: errors.New("fatal: bad revision 'mw/mw-x.1'")}
+	report, err := aLedgeredStoryWhoseBranchCountIs(t, lands)
+	if err != nil || !report.LandedEarlier || !report.Closed {
+		t.Fatalf("expected the story closed as landed, got %+v, %v", report, err)
+	}
+}

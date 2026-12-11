@@ -1385,7 +1385,8 @@ func (n Next) closeOut(ctx context.Context, storyID string, began time.Time) (Ne
 // commits the target lacks, is the branch merged. A branch that still has
 // commits beyond the target is new work on a story landed once before, and is
 // landed like any other. A ledger that cannot be read says no, with a note: the
-// story is then treated as it was before this check existed.
+// story is then treated as it was before this check existed; so does a branch
+// still there whose commits could not be counted (mw-gq6.1953).
 func (n Next) ledgeredAsLanded(ctx context.Context, c *closeOut, report *NextReport) bool {
 	lines, err := n.Vault.ReadLedger(ctx, n.Seat)
 	if err != nil {
@@ -1402,8 +1403,7 @@ func (n Next) ledgeredAsLanded(ctx context.Context, c *closeOut, report *NextRep
 	if !landed {
 		return false
 	}
-	ahead, err := n.Landing.Ahead(ctx, c.rigDir, c.branch, StartPoint(n.remote(), c.target))
-	return err != nil || ahead == 0
+	return !n.hasWorkAhead(ctx, c, report)
 }
 
 // land takes one story from "its session has ended" to "it is on the target
