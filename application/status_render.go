@@ -235,6 +235,10 @@ func (r StatusReport) String() string {
 			clip(&b, "  cap 0: "+r.CapWhy)
 		}
 	}
+	if r.GateStalled != "" {
+		clip(&b, "host: "+gateStalledLine(r.GateStalled))
+		clip(&b, "  the gate lock is free and the head of its queue has not taken it in 10m")
+	}
 	if r.Cap > 0 {
 		hostLine := fmt.Sprintf("host: %d of cap %d", r.InUse, r.Cap)
 		if r.WaitingForGate > 0 {

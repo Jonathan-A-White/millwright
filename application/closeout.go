@@ -16,8 +16,14 @@ type CloseOutMark struct {
 	Story string
 	// Since is when the close-out began.
 	Since time.Time
-	// Calming says the close-out is waiting for a busy host to calm.
+	// Calming says the close-out is waiting for a busy host to calm, or for its
+	// turn at the host's gate lock.
 	Calming bool
+	// GateStalled is not written with the mark: mw status sets it to whose ticket
+	// heads the host's gate queue when the queue is stalled (Status.GateStalled),
+	// and a close-out that is Calming is then named stalled there, not waiting for
+	// calm, which no calm would end (mw-gq6.1940).
+	GateStalled string
 }
 
 // CloseOutMarks is where a close-out says it is running, outside the tracker
@@ -58,13 +64,24 @@ func closingOut(ctx context.Context, marks CloseOutMarks) map[string]CloseOutMar
 }
 
 // since is how mw status words the mark: "closing out 21m", and "waiting for
-// calm" beside it when the close-out is waiting for the host to calm.
+// calm" beside it when the close-out is waiting for the host to calm, or "gate
+// queue stalled: <head>" when the host's gate queue it may be waiting in is
+// stalled (mw-gq6.1940).
 func (m CloseOutMark) since(now time.Time) string {
 	s := fmt.Sprintf("closing out %dm", int(now.Sub(m.Since)/time.Minute))
-	if m.Calming {
+	switch {
+	case m.Calming && m.GateStalled != "":
+		s += ", " + gateStalledLine(m.GateStalled)
+	case m.Calming:
 		s += ", waiting for calm"
 	}
 	return s
+}
+
+// gateStalledLine is how mw status names a stalled gate queue: by whose ticket
+// heads it.
+func gateStalledLine(head string) string {
+	return "gate queue stalled: " + head
 }
 
 // markCloseOut writes the close-out's mark for storyID; a mark that cannot be

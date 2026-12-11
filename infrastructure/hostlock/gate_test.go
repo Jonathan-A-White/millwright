@@ -667,3 +667,43 @@ func TestAP1StorysWaitForTheGateLockGoesAheadOfP3sThatQueuedBeforeIt(t *testing.
 		}
 	}
 }
+
+// mw-gq6.1940: a gate queue whose lock lies free while its head has waited longer
+// than GateStalledAfter is stalled, and says whose ticket heads it; a free lock with
+// a head that only now joined, or a held lock, is not.
+func TestAGateQueueWhoseLockLiesFreeWhileItsHeadWaitsLongIsStalled(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	clock := func() time.Time { return now }
+	gate := hostlock.NewGate(dir, hostlock.WithGateClock(clock))
+	if got := gate.Stalled(); got != "" {
+		t.Fatalf("expected an empty queue not stalled, got %q", got)
+	}
+	path := queueTicket(t, dir, fmt.Sprintf("%020d-%010d-0-p3", now.Add(-2*time.Minute).UnixNano(), 1), "mw next mw-gq6.1935")
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if got := gate.Stalled(); got != "" {
+		t.Errorf("expected a head that joined 2m ago not stalled, got %q", got)
+	}
+	now = now.Add(hostlock.GateStalledAfter)
+	if got := gate.Stalled(); got != "mw next mw-gq6.1935" {
+		t.Errorf("expected the queue stalled with its head named, got %q", got)
+	}
+	held, err := os.OpenFile(filepath.Join(dir, hostlock.GateFile), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if got := gate.Stalled(); got != "" {
+		t.Errorf("expected a queue behind a held lock not stalled, got %q", got)
+	}
+}

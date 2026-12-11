@@ -211,6 +211,9 @@ type Status struct {
 	// gate queue and test-runner queue: which running stories wait for the gate
 	// lock or a test-runner slot (mw-gq6.1463). Nil says none do.
 	GateWaiters func() []string
+	// GateStalled, when set, is whose ticket heads the host's gate queue while its lock lies
+	// free and its head does not take it, "" when not (mw-gq6.1940). Nil says not stalled.
+	GateStalled func() string
 
 	// Batches, when set, is where the batch lines of metrics/factory.jsonl are
 	// read from, for the last batch of each rig under LAND RUSH; which rigs
@@ -633,6 +636,8 @@ type StatusReport struct {
 	// WaitingForGate is how many of the InUse sessions have a ticket in the host's
 	// gate queue or test-runner queue (mw-gq6.1463).
 	WaitingForGate int
+	// GateStalled is whose ticket heads the host's stalled gate queue (Status.GateStalled).
+	GateStalled string
 	// Drained is the host held at cap 0 (mw-gq6.1044).
 	Drained bool
 	// Grist is what the mill is doing, zero (Known false) when this host has none.
@@ -998,6 +1003,9 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 
 	closing := closingOut(ctx, s.CloseOuts)
 	var tickets *gateTickets
+	if s.GateStalled != nil {
+		report.GateStalled = s.GateStalled()
+	}
 	for _, detail := range runningHere {
 		if detail.Hitl() {
 			// The Mayor works it beside the Governor: there is no session of its
@@ -1010,6 +1018,7 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 			return report, err
 		}
 		if mark, ok := closingMark(closing, detail, s.now()); ok {
+			mark.GateStalled = report.GateStalled
 			rs.CloseOut, rs.Now = &mark, s.now()
 		}
 		if wait, ok := waits[detail.Story.ID]; ok && rs.Queued() {

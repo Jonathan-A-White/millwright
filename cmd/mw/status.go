@@ -285,6 +285,7 @@ func newStatusCmd() *cobra.Command {
 				Landings:         hostLandings(),
 				GateHolder:       hostGateHolder(),
 				GateWaiters:      hostGateWaiters(),
+				GateStalled:      hostGateStalled(),
 				IdleAfter:        idleAfter,
 				Harness:          procs.Harness{},
 				Control:          homeEventLog(),

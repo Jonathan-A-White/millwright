@@ -236,6 +236,33 @@ func (g *Gate) Holder() string {
 	return gateHolder(g.path())
 }
 
+// GateStalledAfter is how long the gate lock may lie free while a ticket waits at
+// the head of its queue before the queue is called stalled (Stalled): far past
+// the poll that lets the head take a free lock.
+const GateStalledAfter = 10 * time.Minute
+
+// Stalled says whose ticket heads the gate queue when the queue is stalled, ""
+// when it is not: the lock is free, nobody has taken it for GateStalledAfter (the
+// file has not been written since), and the head's wait began longer ago than
+// that, so the head is not taking a lock it is free to take. Waiters of two mw that
+// disagree on the head did so for 25 minutes on the Laptop (mw-gq6.1940). It only
+// reads.
+func (g *Gate) Stalled() string {
+	if g.Holder() != "" {
+		return ""
+	}
+	now := g.now()
+	if info, err := os.Stat(g.path()); err == nil && now.Sub(info.ModTime()) < GateStalledAfter {
+		return ""
+	}
+	tickets := &ticketq.Queue{Dir: filepath.Join(g.Dir, GateQueueDir), Cap: g.cap, Now: g.now}
+	holder, since, ok := tickets.Front()
+	if !ok || now.Sub(since) < GateStalledAfter {
+		return ""
+	}
+	return holder
+}
+
 // HeldSince says when the lock was taken by whoever holds it now, read without
 // taking it: the time the file was last written, which is when its holder
 // named itself in it. It is zero when nobody holds the lock or the time cannot

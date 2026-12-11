@@ -238,3 +238,34 @@ func TestSaysUnmetMasksAQuotedSpanWrappedAcrossALine(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.1940: on the Laptop the host's gate lock was free for 25 minutes while
+// four tickets waited, each waiter waiting for another, and mw status called each
+// close-out 'waiting for calm'. A queue whose lock is free while its head has
+// waited long is named stalled, with the head ticket's holder.
+func TestStatusNamesAStalledGateQueueAndNotWaitingForCalm(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.31", "A story waiting for the gate", "vps")
+	claim(t, tracker, "mw-gq6.31", 108*time.Minute)
+	marks := apptest.NewFakeCloseOutMarks()
+	_ = marks.Write(context.Background(), application.CloseOutMark{Story: "mw-gq6.31", Since: statusNow.Add(-26 * time.Minute), Calming: true})
+
+	report, err := application.Status{
+		Tracker: tracker, Notes: tracker, Host: "vps", Seat: "builder",
+		CloseOuts: marks, Now: func() time.Time { return statusNow },
+		GateStalled: func() string { return "mw next mw-gq6.1935" },
+	}.Run(context.Background())
+	if err != nil {
+		t.Fatalf("reading status: %v", err)
+	}
+	printed := report.String()
+
+	for _, want := range []string{"closing out 26m, gate queue stalled: mw next mw-gq6.1935\n", "host: gate queue stalled: mw next mw-gq6.1935"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("expected status to say %q, got:\n%s", want, printed)
+		}
+	}
+	if strings.Contains(printed, "waiting for calm") {
+		t.Errorf("expected no 'waiting for calm' for a stalled gate queue, got:\n%s", printed)
+	}
+}

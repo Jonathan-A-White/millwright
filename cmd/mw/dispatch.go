@@ -174,6 +174,18 @@ func hostGateHolder() func() string {
 	return hostlock.NewGate(filepath.Join(home, SyncHaltStateDir)).Holder
 }
 
+// hostGateStalled says whose ticket heads this host's gate queue while the queue
+// is stalled, its lock free and its head not taking it (hostlock.Gate.Stalled),
+// "" when it is not: what mw status names in place of 'waiting for calm'
+// (mw-gq6.1940). A host with no home directory has none.
+func hostGateStalled() func() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	return hostlock.NewGate(filepath.Join(home, SyncHaltStateDir)).Stalled
+}
+
 // hostGateQueue says whose gate waits for this host's gate lock now, oldest
 // first, read without taking a place in the queue: the gates behind the holder.
 // The batch-land job counts such a queue as a busy home (mw-gq6.1915). A host with
