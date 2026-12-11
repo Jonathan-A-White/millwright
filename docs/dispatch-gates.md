@@ -18,6 +18,7 @@ three.
 | `other-host` | the path names another host |
 | `harness-hold` | the harness stopped a session here (usage limit, rate limit, overloaded or failing API) and the time it named has not come, or the cloud is drained and this box held (below) |
 | `no-room` | the host has no room: load, memory, a disk under its floor, or a grist tutor in use |
+| `calm-wait` | a close-out on this host of P1 or higher (`application.CalmWaitHoldsAt`) is waiting for the host to calm (its close-out mark says so, as `mw status`'s "waiting for calm") and the story is of lower priority: it is passed over with "a P1 close-out waits for calm: <id>", so new sessions do not keep the host loaded while the close-out waits; a story of the close-out's own priority or higher is started as before (mw-gq6.1939) |
 | `closing-out` | a close-out (`mw next`, run by hand with `--no-dispatch` or by `contrib/mw-closeout`) is running on it, on any host: its `closing_out` mark in the tracker (host, since, until; renewed every 2 minutes, lapsing in 5) has not lapsed, so no attempt is spent while it waits for the gate lock (mw-gq6.1498) |
 | `queued` | its work is done and it is labelled `run:queued` for its rig's batch, yet it is open (a hold and un-hold, or an open-steps give-back, left it so): `mw land` takes it, a new attempt would redo done work (mw-bo813m2) |
 | `landed` | its last run landed it and only the close was lost |
@@ -205,6 +206,7 @@ under DAMPERS. These never make the check faulty (mw-gq6.1166).
 | `other-host` | another host (asleep?) |
 | `harness-hold` | harness stop |
 | `no-room` | no room |
+| `calm-wait` | a close-out waits for calm |
 | `closing-out` | being landed by the Mayor |
 | `queued` | waits for its batch |
 | `landed` | lost close |

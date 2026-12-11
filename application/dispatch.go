@@ -127,10 +127,10 @@ type Dispatch struct {
 	// names, is taken while the host has no room (mw-t0z3fu.1), which is its
 	// 1-minute load at or above Room's share of a core each or its available
 	// memory under Room's floor. The cap is still the ceiling. A nil Load, or a
-	// load or memory that cannot be read, does not hold a story back: the cap
-	// rules.
-	Load HostLoad
-	Room RoomLimits
+	// load or memory that cannot be read, does not hold a story back: the cap rules.
+	Load      HostLoad
+	Room      RoomLimits
+	CloseOuts CloseOutMarks // this host's close-out marks: one waiting for calm holds lower-priority stories back (calmwait.go)
 
 	// Grist is what the mill is doing on this host, read once a pass (mw-t0z3fu.4):
 	// while a tutor is in use (a grind running or one answered lately) the host
@@ -1123,7 +1123,7 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 	// the ready stories are read, so this tick may take it (mw-gq6.1165).
 	d.repath(ctx, noRoom, network, &report)
 	report.Running += d.closeOutsAgain(ctx, closeOuts, noRoom, &report)
-	free := limit - report.Running
+	free, calm := limit-report.Running, d.calmWaiting(ctx, running, away)
 
 	ready, err := d.Tracker.ReadyForHost(ctx, d.Host)
 	if err != nil {
@@ -1206,6 +1206,10 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 		// host it names (mw-t0z3fu.1). It stays ready, claimed by nobody.
 		if noRoom != "" {
 			report.Passed = append(report.Passed, Passed{StoryID: id, Gate: "no-room", Why: fmt.Sprintf("%s has no room: %s", d.Host, noRoom)})
+			continue
+		}
+		// gate: calm-wait
+		if calm.passes(detail, &report) { // an urgent close-out of this host waits for calm (mw-gq6.1939)
 			continue
 		}
 

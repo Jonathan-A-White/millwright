@@ -1733,3 +1733,77 @@ func TestDispatchDoesNotPourAgainOnAFailureThatIsNotTheDatabaseSlow(t *testing.T
 		t.Errorf("expected one pour, asked %d", got)
 	}
 }
+
+// mw-gq6.1939: mw-2y20jqq, a P1 close-out, sat 'waiting for calm' on the Laptop
+// at load 27 of 20 for over 100 minutes while dispatch there went on starting
+// P2 and P3 sessions that kept the host loaded. A close-out of this host waiting
+// for calm holds every story of lower priority back; one of its own priority or
+// higher is still started.
+func calmWaitFactory(t *testing.T, calming bool) (application.Dispatch, *apptest.FakeTracker) {
+	t.Helper()
+	ctx := context.Background()
+	dispatch, tracker, _, _, _ := aFactory(t)
+	now := time.Date(2026, 12, 11, 15, 35, 0, 0, time.UTC)
+	dispatch.Now = func() time.Time { return now }
+	tracker.Clock = func() time.Time { return now }
+	dispatch.Cap = 4
+	claimedStory(t, tracker, "mw-gq6.9", 1)
+	if err := tracker.SetLeaseExpires("mw-gq6.9", now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("setting the lease: %v", err)
+	}
+	marks := apptest.NewFakeCloseOutMarks()
+	_ = marks.Write(ctx, application.CloseOutMark{Story: "mw-gq6.9", Since: now.Add(-time.Hour), Calming: calming})
+	dispatch.CloseOuts = marks
+	for _, s := range []struct {
+		id       string
+		priority int
+	}{{"mw-gq6.9", 1}, {"mw-gq6.2", 2}, {"mw-gq6.3", 3}, {"mw-gq6.4", 1}} {
+		if s.id != "mw-gq6.9" {
+			tracker.AddStory("mw-gq6", domain.Story{ID: s.id, Title: "A story " + s.id})
+		}
+		if err := tracker.SetStoryPriority(ctx, s.id, s.priority); err != nil {
+			t.Fatalf("setting %s's priority: %v", s.id, err)
+		}
+	}
+	return dispatch, tracker
+}
+
+func TestDispatchStartsNoLowerPriorityStoryWhileAP1CloseOutWaitsForCalm(t *testing.T) {
+	dispatch, _ := calmWaitFactory(t, true)
+	var out bytes.Buffer
+	dispatch.Out = &out
+
+	report, err := dispatch.Run(context.Background())
+	if err != nil {
+		t.Fatalf("dispatching: %v", err)
+	}
+	if len(report.Started) != 1 || report.Started[0].StoryID != "mw-gq6.4" {
+		t.Fatalf("expected only the P1 story mw-gq6.4 started beside the P1 close-out waiting for calm, got %+v", report.Started)
+	}
+	for _, id := range []string{"mw-gq6.2", "mw-gq6.3"} {
+		var why string
+		for _, p := range report.Passed {
+			if p.StoryID == id {
+				why = p.Why
+			}
+		}
+		if !strings.Contains(why, "a P1 close-out waits for calm: mw-gq6.9") {
+			t.Errorf("expected %s passed over because a P1 close-out waits for calm: mw-gq6.9, got %q (passed %+v)", id, why, report.Passed)
+		}
+	}
+	if got := report.String(); !strings.Contains(got, "passed  mw-gq6.2 · ") || !strings.Contains(got, "a P1 close-out waits for calm: mw-gq6.9") {
+		t.Errorf("expected the passed line to say a P1 close-out waits for calm, got:\n%s", got)
+	}
+}
+
+func TestDispatchStartsLowerPriorityStoriesWhenTheP1CloseOutIsNotWaitingForCalm(t *testing.T) {
+	dispatch, _ := calmWaitFactory(t, false)
+
+	report, err := dispatch.Run(context.Background())
+	if err != nil {
+		t.Fatalf("dispatching: %v", err)
+	}
+	if len(report.Started) != 3 {
+		t.Fatalf("expected all three ready stories started with no close-out waiting for calm, got %+v (passed %+v)", report.Started, report.Passed)
+	}
+}
