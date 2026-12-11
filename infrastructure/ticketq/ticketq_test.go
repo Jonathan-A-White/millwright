@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -496,5 +497,117 @@ func TestAKeptTicketWithAPriorityIsTakenUpAgainInItsPlace(t *testing.T) {
 	}
 	if head, _ := q.Head(again.Name()); !head {
 		t.Error("expected the P1 taken up again at the head, ahead of the P3")
+	}
+}
+
+// holdOldForm puts a ticket in the queue as an mw from before priorities names
+// it, its pid alone at the end, held by this process so it is alive.
+func holdOldForm(t *testing.T, q *ticketq.Queue, holder string, at time.Time) string {
+	t.Helper()
+	if err := os.MkdirAll(q.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("%020d-%010d-%d", at.UnixNano(), 1, 2676894)
+	f, err := os.OpenFile(filepath.Join(q.Dir, name), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(holder + "\n")
+	t.Cleanup(func() { f.Close() })
+	return name
+}
+
+// mw-gq6.1940: on the Laptop an mw from before priorities waited for the oldest
+// ticket, a P3 of the new mw, while the new mw ranked the old waiter's unmarked
+// ticket as a P2 ahead of its own P3 and waited for it: the lock was free and
+// nobody took it. While a live unmarked ticket is queued, the queue is served as
+// the older mw serves it, in join order, so both waiters agree on the head.
+func TestAQueueWithAnOlderMwsTicketIsServedInJoinOrderSoBothWaitersAgree(t *testing.T) {
+	q := aQueue(t)
+	now := time.Now()
+	p3, err := q.JoinWithPriority("mw next mw-gq6.1935", 3, now.Add(-30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p3.Drop()
+	old := holdOldForm(t, q, "mw next mw-2y20jqq", now.Add(-20*time.Minute))
+
+	if head, by := q.Head(p3.Name()); !head {
+		t.Errorf("expected the oldest ticket, the P3, at the head as the older mw waits for it, got it behind %q", by)
+	}
+	if head, by := q.Head(old); head || by != "mw next mw-gq6.1935" {
+		t.Errorf("expected the older mw's ticket behind the P3, got %v and %q", head, by)
+	}
+	if got, want := fmt.Sprint(q.Holders()), "[mw next mw-gq6.1935 mw next mw-2y20jqq]"; got != want {
+		t.Errorf("expected the queue in join order %s, got %s", want, got)
+	}
+	if place, of := q.Place(p3.Name()); place != 1 || of != 2 {
+		t.Errorf("expected the P3 1st of 2, got %d of %d", place, of)
+	}
+}
+
+// A dead older mw's ticket does not turn the queue to join order: only a waiter
+// of an older mw still waiting does (mw-gq6.1940).
+func TestADeadOlderMwsTicketLeavesTheQueueByPriority(t *testing.T) {
+	q := aQueue(t)
+	now := time.Now()
+	if err := os.MkdirAll(q.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dead := fmt.Sprintf("%020d-%010d-%d", now.Add(-40*time.Minute).UnixNano(), 1, 2676894)
+	if err := os.WriteFile(filepath.Join(q.Dir, dead), []byte("mw-dead\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p3, err := q.JoinWithPriority("p3", 3, now.Add(-30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p3.Drop()
+	p1, err := q.JoinWithPriority("p1", 1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p1.Drop()
+	if head, _ := q.Head(p1.Name()); !head {
+		t.Error("expected the P1 at the head with no older mw waiting")
+	}
+}
+
+// Every ticket this mw makes says its priority, so its own tickets never read as
+// an older mw's (mw-gq6.1940): a plain Join stands as a P2, a first one is marked
+// too, and a queue of them stays by priority.
+func TestEveryTicketThisMwMakesIsMarked(t *testing.T) {
+	q := aQueue(t)
+	now := time.Now()
+	plain, err := q.Join("plain", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Drop()
+	keyed, err := q.JoinAs("key", "keyed", now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keyed.Drop()
+	first, err := q.JoinFirst("batch", now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Drop()
+	for _, ticket := range []*ticketq.Ticket{plain, keyed, first} {
+		if !strings.Contains(ticket.Name(), "-p") {
+			t.Errorf("expected ticket %s to say its priority", ticket.Name())
+		}
+	}
+	p1, err := q.JoinWithPriority("p1", 1, now.Add(3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p1.Drop()
+	if got, want := fmt.Sprint(q.Holders()), "[batch p1 plain keyed]"; got != want {
+		t.Errorf("expected the queue in the order %s, got %s", want, got)
 	}
 }

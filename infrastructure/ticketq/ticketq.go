@@ -1,7 +1,9 @@
 // Package ticketq is a queue of tickets in a directory, so that waiters on an
 // advisory flock take it first come, first served (mw-gq6.585, mw-gq6.586), but
 // for a waiter joined first (JoinFirst) and one joined with a priority
-// (JoinWithPriority), which go ahead of the less urgent (mw-gq6.1937). A
+// (JoinWithPriority), which go ahead of the less urgent (mw-gq6.1937), except
+// while an older mw's ticket waits, when it is served in join order as that mw
+// serves it (mw-gq6.1940). A
 // flock has no turn-taking of its own: whoever polls it first after it is let go
 // takes it, and a waiter can be overtaken again and again. The gate lock and a
 // rig's merge slot each keep a queue and let only the head try their flock, as do a
@@ -56,17 +58,18 @@ var seq atomic.Uint64
 // that nobody finds it unlocked and takes it for a dead waiter's. holder, a
 // courtesy, is written in it for whoever waits behind.
 func (q *Queue) Join(holder string, started time.Time) (*Ticket, error) {
-	return q.join(holder, "", "", started)
+	return q.join(holder, "", priorityTail(DefaultPriority), started)
 }
 
 func (q *Queue) join(holder, key, tail string, started time.Time) (*Ticket, error) {
 	return q.joinNamed(holder, key, fmt.Sprintf("%020d-%010d-%d%s", q.stamp(started), seq.Add(1), os.Getpid(), tail))
 }
 
-// DefaultPriority is where a ticket that names no priority stands among those that
-// do: a ticket joined with Join or JoinAs, or named before tickets had priorities.
-// It is the tracker's own default for a story that says none (bd's P2), so that a
-// waiter that does not say is neither raised nor lowered.
+// DefaultPriority is the priority of a ticket joined with Join or JoinAs, which
+// say none: the tracker's own default for a story that says none (bd's P2), so
+// that a waiter that does not say is neither raised nor lowered. Every ticket this
+// mw makes is named with its priority (marked), so that a ticket of an older mw,
+// which names none, is told apart from it (inOrder, mw-gq6.1940).
 const DefaultPriority = 2
 
 // priorityMark ends the name of a ticket joined with a priority, followed by the
@@ -100,21 +103,46 @@ func priorityTail(priority int) string {
 // priorityOf is the priority a ticket called name was joined with, read from its
 // name; DefaultPriority when it names none.
 func priorityOf(name string) int {
+	if priority, ok := markedPriority(name); ok {
+		return priority
+	}
+	return DefaultPriority
+}
+
+// markedPriority is the priority a ticket's name says, and whether it says one: a
+// ticket of an mw from before priorities (mw-gq6.1937) ends in its pid alone.
+func markedPriority(name string) (int, bool) {
 	at := strings.LastIndex(name, priorityMark)
 	if at < 0 {
-		return DefaultPriority
+		return 0, false
 	}
 	priority, err := strconv.Atoi(name[at+len(priorityMark):])
 	if err != nil {
-		return DefaultPriority
+		return 0, false
 	}
-	return priority
+	return priority, true
 }
 
-// inOrder sorts ticket names into the order the queue serves them: the tickets
-// joined first, then the rest by priority, the most urgent first, and within each
-// by name, which is by join.
-func inOrder(names []string) {
+// inOrder sorts ticket names into the order the queue serves them. While a live
+// ticket of an older mw (one that names no priority) is queued, that is join
+// order, the tickets joined first and then the rest, oldest first, as the older
+// mw serves it: a waiter of each mw must find the same head, or each waits for the
+// other while the lock is free (mw-gq6.1940). Otherwise it is byPriority. A ticket
+// of an older mw that is gone does not count.
+func (q *Queue) inOrder(names []string) {
+	for _, name := range names {
+		if _, marked := markedPriority(name); !marked && q.alive(name) {
+			sort.Strings(names)
+			return
+		}
+	}
+	byPriority(names)
+}
+
+// byPriority sorts ticket names by priority: the tickets joined first, then the
+// rest by priority, the most urgent first, and within each by name, which is by
+// join.
+func byPriority(names []string) {
 	rank := func(name string) int {
 		if strings.HasPrefix(name, firstMark) {
 			return -1
@@ -141,7 +169,7 @@ const firstMark = "+"
 // stories' checks and close-outs (mw-gq6.1450). The ticket is aged, kept and
 // cleared as any other.
 func (q *Queue) JoinFirst(holder string, started time.Time) (*Ticket, error) {
-	return q.joinNamed(holder, "", fmt.Sprintf("%s%020d-%010d-%d", firstMark, q.stamp(started), seq.Add(1), os.Getpid()))
+	return q.joinNamed(holder, "", fmt.Sprintf("%s%020d-%010d-%d%s", firstMark, q.stamp(started), seq.Add(1), os.Getpid(), priorityTail(0)))
 }
 
 // stamp is the number a new ticket is named by: the time the wait began, in
@@ -271,7 +299,7 @@ func (q *Queue) JoinAs(key, holder string, started time.Time) (*Ticket, error) {
 	if ticket := q.takeUp(key); ticket != nil {
 		return ticket, nil
 	}
-	return q.join(holder, key, "", started)
+	return q.join(holder, key, priorityTail(DefaultPriority), started)
 }
 
 // takeUp finds the ticket kept under key and holds it again, or returns nil.
@@ -385,7 +413,7 @@ func (q *Queue) Place(mine string) (place, of int) {
 		}
 		names = append(names, entry.Name())
 	}
-	inOrder(names)
+	q.inOrder(names)
 	for _, name := range names {
 		if name != mine && q.skipped(name) {
 			continue
@@ -417,7 +445,7 @@ func (q *Queue) Head(mine string) (bool, string) {
 		}
 		names = append(names, entry.Name())
 	}
-	inOrder(names)
+	q.inOrder(names)
 	for _, name := range names {
 		if name == mine {
 			return true, "somebody"
@@ -510,7 +538,7 @@ func (q *Queue) Holders() []string {
 			names = append(names, entry.Name())
 		}
 	}
-	inOrder(names)
+	q.inOrder(names)
 	var holders []string
 	for _, name := range names {
 		if q.alive(name) {
@@ -518,6 +546,31 @@ func (q *Queue) Holders() []string {
 		}
 	}
 	return holders
+}
+
+// Front is the first live ticket in the order the queue serves them (inOrder):
+// whose wait it stands for, as it says, and when that wait began; ok is false when
+// no live ticket is queued. It only reads, as Holders does. It is what tells a
+// queue whose lock is free but whose head does not take it (mw-gq6.1940).
+func (q *Queue) Front() (holder string, since time.Time, ok bool) {
+	entries, err := os.ReadDir(q.Dir)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".") {
+			names = append(names, entry.Name())
+		}
+	}
+	q.inOrder(names)
+	for _, name := range names {
+		if q.alive(name) {
+			since, _ = began(name)
+			return ticketHolder(filepath.Join(q.Dir, name)), since, true
+		}
+	}
+	return "", time.Time{}, false
 }
 
 // alive is skipped's judgement of a ticket without its clearing: its owner holds
