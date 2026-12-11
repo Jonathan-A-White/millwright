@@ -1145,12 +1145,8 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 		// gate: hitl
 		// First, so a story not a session's to take is never passed over for the cap.
 		if detail.Hitl() {
-			label := LabelHitl
-			if !hasHitlLabel(detail.Labels) {
-				label = LabelDemo + ", no files key"
-			}
 			report.Passed = append(report.Passed, Passed{StoryID: id, Gate: "hitl", Why: fmt.Sprintf(
-				"the Governor must be present for it (labelled %s): it is worked with the Mayor, never by a dispatched session", label)})
+				"the Governor must be present for it (%s): it is worked with the Mayor, never by a dispatched session", hitlWhy(detail))})
 			continue
 		}
 		// gate: parent

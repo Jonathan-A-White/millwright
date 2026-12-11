@@ -342,3 +342,73 @@ func TestHandsRetireDropsHitlThatMwHandsAddAdded(t *testing.T) {
 		t.Errorf("expected the drop said, got %q", out.String())
 	}
 }
+
+// dispatchPassesOver runs dispatch dry and says whether it passed bead over at
+// the hitl gate, and whether it started anything.
+func dispatchPassesOver(t *testing.T, dispatch application.Dispatch, bead string) (overAtHitl, started bool) {
+	t.Helper()
+	dispatch.DryRun = true
+	report, err := dispatch.Run(context.Background())
+	if err != nil {
+		t.Fatalf("dispatching: %v", err)
+	}
+	for _, p := range report.Passed {
+		if p.StoryID == bead && p.Gate == "hitl" {
+			overAtHitl = true
+		}
+	}
+	for _, s := range report.Started {
+		if s.StoryID == bead {
+			started = true
+		}
+	}
+	return overAtHitl, started
+}
+
+// A bead titled [hitl] whose only work was its one hands step loses hitl when
+// the step is retired, as mw-gq6.750 has it, but it is no story: the retire says
+// to close it, and dispatch passes it over by its title rather than claim it
+// (mw-gq6.1932, mw-gq6.1924 on yoga).
+func TestHandsRetireOfTheLastStepOfAHitlTitledBeadSaysCloseItAndDispatchPassesItOver(t *testing.T) {
+	dispatch, tracker, _, _, _ := aFactory(t)
+	tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "[hitl] Stop systemd-timesyncd on yoga"})
+	if _, err := addHands(tracker, &bytes.Buffer{}, application.HandsAddRequest{Bead: "mw-gq6.1", Step: domain.HandsStep{
+		ID: "stop-timesyncd", Host: "yoga", As: "root", Run: "systemctl disable --now systemd-timesyncd"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	mustDo(t, retireHands(tracker, &out, "mw-gq6.1", "stop-timesyncd", "done by hand"))
+
+	if want := "nothing is left on mw-gq6.1 but its finished steps: close it with mw bd close mw-gq6.1 --reason"; !strings.Contains(out.String(), want) {
+		t.Errorf("expected the retire to name the close command %q, got\n%s", want, out.String())
+	}
+	overAtHitl, started := dispatchPassesOver(t, dispatch, "mw-gq6.1")
+	if started || !overAtHitl {
+		t.Fatalf("expected dispatch to pass the [hitl] bead over at the hitl gate, got passed over %v, started %v", overAtHitl, started)
+	}
+}
+
+// A pathed child that copied hitl from its parent is a story: retiring the last
+// step takes hitl off, says nothing of closing it, and dispatch offers it
+// (mw-gq6.750).
+func TestHandsRetireOfTheLastStepOfAPathedChildDropsHitlAndDispatchOffersIt(t *testing.T) {
+	dispatch, tracker, _, _, _ := aFactory(t)
+	tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "Enable lingering", Overrides: domain.Path{Files: "application/x.go"}})
+	if _, err := addHands(tracker, &bytes.Buffer{}, application.HandsAddRequest{Bead: "mw-gq6.1", Step: lingerStep()}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	mustDo(t, retireHands(tracker, &out, "mw-gq6.1", "linger", "done by hand"))
+
+	if hasHitl(t, tracker, "mw-gq6.1") {
+		t.Fatal("expected hitl dropped from the pathed child")
+	}
+	if strings.Contains(out.String(), "nothing is left") {
+		t.Errorf("expected no word of closing a story with a path, got\n%s", out.String())
+	}
+	if overAtHitl, started := dispatchPassesOver(t, dispatch, "mw-gq6.1"); overAtHitl || !started {
+		t.Fatalf("expected dispatch to offer the pathed child, got passed over at hitl %v, started %v", overAtHitl, started)
+	}
+}

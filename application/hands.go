@@ -544,8 +544,9 @@ type HandsRetireRequest struct {
 // of what it was does not go; mw hands add --replace brings an id back. When no
 // live step is left on the bead (none unrun, unsuperseded and unretired) the
 // hitl label comes off it too, so a child filed by copying its labels is not
-// parked on a human step (mw-gq6.750). Once it is marked the live view is
-// published, so his phone drops the step at once.
+// parked on a human step (mw-gq6.750); a bead whose steps were all its work
+// (HandsOnlyWork) is said to be the Mayor's to close (mw-gq6.1932). Once it is
+// marked the live view is published, so his phone drops the step at once.
 type HandsRetire struct {
 	Tracker WorkTracker
 	Notes   PosternNotes
@@ -605,12 +606,15 @@ func (h HandsRetire) Run(ctx context.Context, req HandsRetireRequest) error {
 	if h.Out != nil {
 		fmt.Fprintf(h.Out, "retired step %s of %s: %s\n", req.ID, req.Bead, reason)
 	}
-	dropped, err := dropHitlWhenNoLiveStep(ctx, h.Tracker, h.Notes, req.Bead, found[0].Labels, steps)
+	dropped, err := dropHitlWhenNoLiveStep(ctx, h.Tracker, h.Notes, found[0], steps)
 	if err != nil {
 		return fmt.Errorf("mw hands retire: the step is retired, but %w", err)
 	}
-	if dropped && h.Out != nil {
+	if dropped.Dropped && h.Out != nil {
 		fmt.Fprintf(h.Out, "no live step is left on %s: %s dropped\n", req.Bead, LabelHitl)
+	}
+	if dropped.NothingLeft != "" && h.Out != nil {
+		fmt.Fprintln(h.Out, dropped.NothingLeft)
 	}
 	publishHandsView(ctx, h.View, h.ViewLock, h.NoView, func(format string, args ...any) {
 		if h.Err != nil {
@@ -620,37 +624,72 @@ func (h HandsRetire) Run(ctx context.Context, req HandsRetireRequest) error {
 	return nil
 }
 
-// dropHitlWhenNoLiveStep takes the hitl label off bead, which carries labels and
-// keeps steps, when no live step is left on it (handsLiveSteps is 0), and says
-// whether it did. Every path that finishes a hands step (mw hands retire, a
-// Postern Run tap, a backend swap) calls it, so a child filed by copying the
-// bead's labels is not parked on a human step (mw-gq6.750, mw-gq6.1011). A bead
-// without the label, one that had it before its first step (HandsHitlBeforeKey),
-// or one with a live step left, is not touched.
-func dropHitlWhenNoLiveStep(ctx context.Context, tracker WorkTracker, notes PosternNotes, bead string, labels []string, steps []HandsStepRecord) (bool, error) {
+// hitlDrop is what dropHitlWhenNoLiveStep did: Dropped when it took hitl off
+// the bead, and NothingLeft, set only then, the line that tells to close a bead
+// whose finished steps were all its work (nothingLeftLine).
+type hitlDrop struct {
+	Dropped     bool
+	NothingLeft string
+}
+
+// HandsOnlyWork reports whether a bead's hands steps were all its work, so that
+// once they are finished it is to be closed, not dispatched: it is titled
+// [hitl] (HitlTitled), or it names no formula and no files key. A story with a
+// path that copied hitl from its parent is neither, and goes on to be built
+// (mw-gq6.750, mw-gq6.1932).
+func HandsOnlyWork(detail StoryDetail) bool {
+	if HitlTitled(detail.Story.Title) {
+		return true
+	}
+	merged := detail.Merged()
+	return strings.TrimSpace(merged.Formula) == "" && strings.TrimSpace(merged.Files) == ""
+}
+
+// nothingLeftLine is what mw says of a bead whose last hands step is finished
+// when those steps were all its work (HandsOnlyWork): it is the Mayor's to close.
+func nothingLeftLine(bead string) string {
+	return fmt.Sprintf("nothing is left on %s but its finished steps: close it with mw bd close %s --reason \"<what was done>\"", bead, bead)
+}
+
+// dropHitlWhenNoLiveStep takes the hitl label off detail's bead, which keeps
+// steps, when no live step is left on it (handsLiveSteps is 0), and says whether
+// it did. Every path that finishes a hands step (mw hands retire, a Postern Run
+// tap, a backend swap) calls it, so a child filed by copying the bead's labels is
+// not parked on a human step (mw-gq6.750, mw-gq6.1011). A bead without the
+// label, one that had it before its first step (HandsHitlBeforeKey), or one with
+// a live step left, is not touched. When it drops the label from a bead whose
+// steps were all its work (HandsOnlyWork), NothingLeft says to close it: a bead
+// titled [hitl] is passed over by dispatch whatever its labels (StoryDetail.Hitl),
+// but it is still open (mw-gq6.1932).
+func dropHitlWhenNoLiveStep(ctx context.Context, tracker WorkTracker, notes PosternNotes, detail StoryDetail, steps []HandsStepRecord) (hitlDrop, error) {
+	bead, labels := detail.Story.ID, detail.Labels
 	if !hasLabel(labels, LabelHitl) {
-		return false, nil
+		return hitlDrop{}, nil
 	}
 	// A bead that was hitl before its first step keeps the label: hands add did
 	// not put it there (mw-gq6.1057).
 	before, err := notes.Note(ctx, HandsHitlBeforeKey(bead))
 	if err != nil {
-		return false, fmt.Errorf("reading whether %s was %s before its steps: %w", bead, LabelHitl, err)
+		return hitlDrop{}, fmt.Errorf("reading whether %s was %s before its steps: %w", bead, LabelHitl, err)
 	}
 	if strings.TrimSpace(before) != "" {
-		return false, nil
+		return hitlDrop{}, nil
 	}
 	live, err := handsLiveSteps(ctx, notes, bead, steps)
 	if err != nil {
-		return false, fmt.Errorf("reading the steps left on %s: %w", bead, err)
+		return hitlDrop{}, fmt.Errorf("reading the steps left on %s: %w", bead, err)
 	}
 	if live > 0 {
-		return false, nil
+		return hitlDrop{}, nil
 	}
 	if err := tracker.RemoveLabel(ctx, bead, LabelHitl); err != nil {
-		return false, fmt.Errorf("taking %s off %s failed: %w", LabelHitl, bead, err)
+		return hitlDrop{}, fmt.Errorf("taking %s off %s failed: %w", LabelHitl, bead, err)
 	}
-	return true, nil
+	drop := hitlDrop{Dropped: true}
+	if HandsOnlyWork(detail) {
+		drop.NothingLeft = nothingLeftLine(bead)
+	}
+	return drop, nil
 }
 
 // handsLiveSteps counts the steps of bead still for the Governor's hands: not

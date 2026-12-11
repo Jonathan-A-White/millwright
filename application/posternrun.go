@@ -176,10 +176,15 @@ func (i PosternInbox) applyRun(ctx context.Context, m PosternInboxMessage, actio
 		step.ID, step.Host, step.As, outcome.Exit, m.Txid, handsOutputBlock(outcome.Output))
 	// The run is recorded, so the bead may have no live step left: hitl comes off
 	// it then, as mw hands retire does (mw-gq6.1011). A failure is said with the
-	// outcome, which is already true and goes out all the same.
+	// outcome, which is already true and goes out all the same. A bead whose steps
+	// were all its work is said to be the Mayor's to close (mw-gq6.1932).
 	if len(beads) > 0 && beads[0].Story.ID == action.Bead {
-		if _, err := dropHitlWhenNoLiveStep(ctx, i.Tracker, i.Memory, action.Bead, beads[0].Labels, steps); err != nil {
+		dropped, err := dropHitlWhenNoLiveStep(ctx, i.Tracker, i.Memory, beads[0], steps)
+		if err != nil {
 			text += fmt.Sprintf("\n\nBut %s was not taken off %s: %v", LabelHitl, action.Bead, err)
+		}
+		if dropped.NothingLeft != "" {
+			text += "\n\n" + dropped.NothingLeft
 		}
 	}
 	if i.Swaps != nil {

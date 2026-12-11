@@ -205,15 +205,26 @@ func (b BackendStage) swapResult(ctx context.Context, swap stagedSwap, step doma
 	}
 	// The run is recorded, so the bead may have no live step left: hitl comes off
 	// it then, as mw hands retire does (mw-gq6.1011).
-	if err := b.dropHitl(ctx, swap.Bead); err != nil {
+	dropped, err := b.dropHitl(ctx, swap.Bead)
+	if err != nil {
 		problem("taking "+LabelHitl+" off "+swap.Bead, err)
 	}
+	closed := false
 	if outcome.Exit == 0 {
 		closer := CloseRetry{Close: b.Tracker.CloseStory, Show: b.Tracker.ShowStory, Host: b.Host,
 			PushWait: b.PushWait, RetryWait: b.RetryWait, Mailbox: b.Mailbox}
 		if err := closer.CloseStory(ctx, "mw backend swap", "swapping", swap.Bead, said); err != nil {
 			problem("closing "+swap.Bead, err)
+		} else {
+			closed = true
 		}
+	}
+	// A swap bead whose steps were all its work, left open with hitl off, is the
+	// Mayor's to close (mw-gq6.1932).
+	if dropped.NothingLeft != "" && !closed {
+		lines = append(lines, "backend: "+dropped.NothingLeft)
+	}
+	if outcome.Exit == 0 {
 		lines = append(lines, b.deployedChecked(ctx, swap)...)
 	}
 	return append([]string{"backend: " + said}, lines...)
@@ -331,22 +342,22 @@ func (b BackendStage) TappedSwap(ctx context.Context, bead string, step domain.H
 	return nil
 }
 
-// dropHitl takes hitl off bead when none of its hands steps is live.
-func (b BackendStage) dropHitl(ctx context.Context, bead string) error {
+// dropHitl takes hitl off bead when none of its hands steps is live, and says
+// what it did (dropHitlWhenNoLiveStep).
+func (b BackendStage) dropHitl(ctx context.Context, bead string) (hitlDrop, error) {
 	detail, err := b.Tracker.ShowStory(ctx, bead)
 	if err != nil {
-		return err
+		return hitlDrop{}, err
 	}
 	raw, err := b.Notes.Note(ctx, HandsStepsKey(bead))
 	if err != nil {
-		return err
+		return hitlDrop{}, err
 	}
 	steps, err := parseHandsSteps(raw)
 	if err != nil {
-		return err
+		return hitlDrop{}, err
 	}
-	_, err = dropHitlWhenNoLiveStep(ctx, b.Tracker, b.Notes, bead, detail.Labels, steps)
-	return err
+	return dropHitlWhenNoLiveStep(ctx, b.Tracker, b.Notes, detail, steps)
 }
 
 // swapSaid is the result of a swap as the Governor is told it, from what the step

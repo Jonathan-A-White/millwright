@@ -398,3 +398,30 @@ func TestAGoodSwapKeepsHitlWhileAnotherStepIsLive(t *testing.T) {
 		t.Errorf("expected hitl kept while another step is live")
 	}
 }
+
+// A good swap whose bead could not be closed leaves it open with hitl off: the
+// tick says it is the Mayor's to close, rather than leave it for a dispatch to
+// take (mw-gq6.1932). A swap that closed its bead says nothing of it.
+func TestAGoodSwapWhoseBeadWasNotClosedSaysToCloseIt(t *testing.T) {
+	for name, refuse := range map[string]bool{"close refused": true, "closed": false} {
+		t.Run(name, func(t *testing.T) {
+			a := anAutoRig(t, application.HandsOutcome{Exit: 0, Output: swapAnswered})
+			a.stage.RetryWait = func(context.Context, time.Duration) error { return nil }
+			a.stage.Landed(context.Background(), presenceLanding())
+			bead := a.stagedBead(t)
+			if refuse {
+				a.tracker.RefuseToClose(bead, "refused by the test")
+			}
+
+			lines := strings.Join(a.stage.Pending(context.Background()), "\n")
+
+			said := strings.Contains(lines, "nothing is left on "+bead+" but its finished steps: close it with mw bd close "+bead+" --reason")
+			if said != refuse {
+				t.Fatalf("expected the close line said=%v, got\n%s", refuse, lines)
+			}
+			if hasHitl(t, a.tracker, bead) {
+				t.Errorf("expected hitl dropped once the swap ran clean")
+			}
+		})
+	}
+}

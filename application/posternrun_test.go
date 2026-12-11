@@ -515,3 +515,37 @@ func TestApplyRunKeepsHitlWhenTheOnlyStepFailed(t *testing.T) {
 		t.Errorf("expected hitl kept after a failed step")
 	}
 }
+
+// A Run tap that finishes the last step of a bead with no formula and no files
+// key, whose steps were all its work, says with the outcome that it is the
+// Mayor's to close (mw-gq6.1932).
+func TestApplyRunOfTheLastStepOfABeadWithNoPathSaysToCloseIt(t *testing.T) {
+	f := newRunFixture(t)
+	for _, id := range []string{"linger", "far", "nowhere"} {
+		mustDo(t, f.tracker.SetNote(context.Background(), application.HandsRetiredKey("mw-e.3", id), "moot"))
+	}
+	mustDo(t, f.tracker.AddLabel(context.Background(), "mw-e.3", application.LabelHitl))
+	f.approve(t, "tx-run", "echo", runNow.Add(-2*time.Minute), "")
+
+	f.apply(t)
+
+	comments := f.tracker.Comments("mw-e.3")
+	if len(comments) == 0 || !strings.Contains(comments[len(comments)-1], "nothing is left on mw-e.3 but its finished steps: close it with mw bd close mw-e.3 --reason") {
+		t.Fatalf("expected the run's outcome to say to close the bead, got %q", comments)
+	}
+}
+
+// With a step still live, the tap says nothing of closing the bead.
+func TestApplyRunWithAnotherStepLiveSaysNothingOfClosingTheBead(t *testing.T) {
+	f := newRunFixture(t)
+	mustDo(t, f.tracker.AddLabel(context.Background(), "mw-e.3", application.LabelHitl))
+	f.approve(t, "tx-run", "echo", runNow.Add(-2*time.Minute), "")
+
+	f.apply(t)
+
+	for _, c := range f.tracker.Comments("mw-e.3") {
+		if strings.Contains(c, "nothing is left") {
+			t.Fatalf("expected no word of closing while steps are live, got %q", c)
+		}
+	}
+}

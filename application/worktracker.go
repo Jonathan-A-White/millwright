@@ -577,9 +577,33 @@ func (d StoryDetail) IsParent() bool {
 
 // Hitl reports whether this story is worked with the Governor present, which
 // no dispatcher may take and which is not a session for a host's cap to count.
-// The Governor's own demo is one (GovernorsDemo), labelled hitl or not.
+// The Governor's own demo is one (GovernorsDemo), labelled hitl or not, and so
+// is a bead titled [hitl] (HitlTitled): its last hands step finished takes the
+// label off it, and it is still no story for a Builder (mw-gq6.1932).
 func (d StoryDetail) Hitl() bool {
-	return hasHitlLabel(d.Labels) || d.GovernorsDemo()
+	return hasHitlLabel(d.Labels) || d.GovernorsDemo() || HitlTitled(d.Story.Title)
+}
+
+// HitlTitlePrefix begins the title of a bead filed for the Governor's own hands.
+const HitlTitlePrefix = "[hitl]"
+
+// HitlTitled reports whether a title begins [hitl], in any case.
+func HitlTitled(title string) bool {
+	title = strings.TrimSpace(title)
+	return len(title) >= len(HitlTitlePrefix) && strings.EqualFold(title[:len(HitlTitlePrefix)], HitlTitlePrefix)
+}
+
+// hitlWhy is how a story that is Hitl is marked so: its hitl label, its title
+// [hitl], or the demo label with no files key.
+func hitlWhy(d StoryDetail) string {
+	switch {
+	case hasHitlLabel(d.Labels):
+		return "labelled " + LabelHitl
+	case HitlTitled(d.Story.Title):
+		return "titled " + HitlTitlePrefix
+	default:
+		return "labelled " + LabelDemo + ", no files key"
+	}
 }
 
 // GovernorsDemo reports whether this story is labelled demo and names no files

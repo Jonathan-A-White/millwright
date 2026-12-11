@@ -131,7 +131,9 @@ func (q Queue) Run(ctx context.Context) (QueueReport, error) {
 		}
 		if detail.Hitl() {
 			why := LabelHitl
-			if !hasHitlLabel(detail.Labels) {
+			if HitlTitled(detail.Story.Title) && !hasHitlLabel(detail.Labels) {
+				why = HitlTitlePrefix
+			} else if !hasHitlLabel(detail.Labels) {
 				why = LabelDemo
 			}
 			row.Held = "the Governor must be present for it (" + why + ")"
