@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -104,9 +105,10 @@ func aCloseOutWithAResultFile(t *testing.T, attempts int, pane string, kept []st
 		Files: run.files, Mailbox: run.mail, Memory: tracker, RetryFromBranch: true,
 		Checks: checkStub{}, Slot: slotStub{}, Runner: runner,
 		Seat: "builder", Host: "cloud4",
-		Rigs: dispatch.Rigs,
-		Now:  func() time.Time { return now },
-		Out:  io.Discard, Err: io.Discard,
+		Rigs:      dispatch.Rigs,
+		Now:       func() time.Time { return now },
+		RetryWait: func(context.Context, time.Duration) error { return nil },
+		Out:       io.Discard, Err: io.Discard,
 	}.Run(ctx, "mw-gq6.9")
 	_ = ctx
 	return run
@@ -271,5 +273,21 @@ func TestACrashWhoseWorkCannotBeBundledKeepsTheClaimAsEvidence(t *testing.T) {
 	}
 	if !strings.Contains(run.comments(), "bundl") {
 		t.Errorf("expected the stop to say the bundle failed, got:\n%s", run.comments())
+	}
+}
+
+// mw-gq6.1935: the crash's work was counted with one bare Ahead, so a branch ref
+// missing for a moment ('unknown revision') left the work unbundled and the
+// claim kept, where a count tried again finds the commits.
+func TestACrashedBranchWhoseRefIsMissingForAMomentIsCountedAgainAndBundled(t *testing.T) {
+	missing := &application.TransientFault{Why: "a ref that was not there", Err: errors.New("fatal: ambiguous argument 'origin/main..mw/mw-gq6.9': unknown revision or path not in the working tree.")}
+	lands := &fakeRetryLanding{AheadCount: 2, AheadErr: missing, AheadErrTimes: 1, BundleSHA: "def"}
+	run := aCrashedCloseOut(t, 1, bunCrashPane, nil, lands)
+
+	if run.report.Reason != application.ReasonHarnessCrash {
+		t.Fatalf("expected a %s stop once the count was read again, got %q: %s (%v)", application.ReasonHarnessCrash, run.report.Reason, run.report.Why, run.err)
+	}
+	if !lands.bundled {
+		t.Errorf("expected the branch's commits bundled")
 	}
 }

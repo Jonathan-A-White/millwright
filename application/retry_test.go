@@ -23,6 +23,11 @@ type fakeRetryLanding struct {
 
 	AheadCount int
 	AheadErr   error
+	// AheadErrTimes, when above zero, is how many counts fail with AheadErr
+	// before the rest read AheadCount, as a ref moved under them is missing for
+	// a moment (mw-gq6.1935).
+	AheadErrTimes int
+	aheadFailed   int
 
 	// BehindCount is what Ahead says when it is asked the other way round, how
 	// many commits the target branch has that a story's branch (base) lacks:
@@ -102,7 +107,8 @@ func (f *fakeRetryLanding) DeleteBranch(context.Context, string, string) error {
 func (f *fakeRetryLanding) Ahead(_ context.Context, _, _, base string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.AheadErr != nil {
+	if f.AheadErr != nil && (f.AheadErrTimes == 0 || f.aheadFailed < f.AheadErrTimes) {
+		f.aheadFailed++
 		return 0, f.AheadErr
 	}
 	if strings.HasPrefix(base, application.BranchPrefix) {

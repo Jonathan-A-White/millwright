@@ -279,8 +279,10 @@ func (n Next) testerRefusals(ctx context.Context, c *closeOut, report *NextRepor
 		return !all
 	}
 
+	// Counted again while a ref is moved under it, as for any other story
+	// (mw-gq6.1933, mw-gq6.1935).
 	base := StartPoint(n.remote(), c.target)
-	commits, err := n.Landing.Ahead(ctx, c.rigDir, c.branch, base)
+	commits, err := readRetrying(ctx, n, report, "the count of the commits on "+c.branch, func() (int, error) { return n.Landing.Ahead(ctx, c.rigDir, c.branch, base) })
 	if err != nil {
 		refuse(ReasonGitFailed, fmt.Sprintf("the commits on %s could not be counted: %v", c.branch, err), "")
 		return found

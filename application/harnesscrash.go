@@ -131,7 +131,7 @@ func (n Next) keepCrashedWork(ctx context.Context, c *closeOut, report *NextRepo
 		report.Notes = append(report.Notes, fmt.Sprintf("the rig could not be brought up to date with %s before the crashed work was bundled: %v", n.remote(), err))
 	}
 	base := StartPoint(n.remote(), c.target)
-	ahead, err := n.Landing.Ahead(ctx, c.rigDir, c.branch, base)
+	ahead, err := readRetrying(ctx, n, report, "the count of the commits on "+c.branch, func() (int, error) { return n.Landing.Ahead(ctx, c.rigDir, c.branch, base) })
 	if err != nil {
 		return "", fmt.Errorf("counting the commits %s has ahead of %s: %w", c.branch, base, err)
 	}
