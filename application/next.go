@@ -4018,7 +4018,7 @@ func (n Next) giveBackIfNeverStarted(ctx context.Context, detail StoryDetail, re
 		}
 	}
 	holder, claimedAt := detail.Assignee, detail.ClaimedAt
-	if err := giveBackClaim(ctx, n.Tracker, id, func(ctx context.Context) error { return n.Tracker.ReleaseClaimHeldBy(ctx, id, holder, claimedAt) },
+	if err := giveBackClaim(ctx, n.Tracker, id, releaseUnlessUnclaimed(n.Tracker, id, holder, claimedAt),
 		waitFor, n.PushWait); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: its session never started, but the claim could not be given back: %v", id, err))
 		return false

@@ -215,3 +215,35 @@ func TestNextGivesBackAClaimOnlyOncePastTheStartUpGrace(t *testing.T) {
 		})
 	}
 }
+
+// TestNextGivesBackAnInProgressStoryWithNoClaimWhoseSessionNeverStarted pins
+// mw-gq6.1951: the story was in_progress with assignee "", so the give-back
+// guarded on the holder met "held by \"\"" and mw next noted a failure, leaving
+// the story in progress. A story with no claim has none to give back, so it is
+// opened, as mw retry's is (mw-gq6.1944).
+func TestNextGivesBackAnInProgressStoryWithNoClaimWhoseSessionNeverStarted(t *testing.T) {
+	ctx := context.Background()
+	lands := &fakeRetryLanding{NoWorktree: true}
+	next, tracker := aNextWithAStrandedClaim(t, 2*time.Hour, lands, lands, aTranscript(""))
+	mustDo(t, tracker.ClaimAs("mw-x.2", "", time.Time{}))
+
+	report, err := next.Run(ctx, "mw-x.1")
+	if err != nil {
+		t.Fatalf("mw next: %v", err)
+	}
+	detail, err := tracker.ShowStory(ctx, "mw-x.2")
+	if err != nil {
+		t.Fatalf("showing the story: %v", err)
+	}
+	if detail.Status != application.StatusOpen || detail.Assignee != "" {
+		t.Fatalf("expected mw-x.2 open and unclaimed, got status %q assignee %q", detail.Status, detail.Assignee)
+	}
+	for _, note := range report.Notes {
+		if strings.Contains(note, "mw-x.2") {
+			t.Errorf("expected no failure noted for mw-x.2, got %q", note)
+		}
+	}
+	if len(report.GaveBack) != 1 || report.GaveBack[0] != "mw-x.2" {
+		t.Fatalf("expected mw-x.2 reported as given back, got %q", report.GaveBack)
+	}
+}
