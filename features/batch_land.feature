@@ -154,13 +154,13 @@ Feature: mw land lands a batch rig's queue under one gate run
     And these stories are queued for batch landing:
       | mw-gq6.1 |
       | mw-gq6.2 |
-    And "mw-gq6.2" is claimed by "mw@cloud1", on another host
+    And "mw-gq6.2" is claimed by "builder@cloud1", on another host
     When mw lands the batch of the rig
     Then the batch landed on "main" in one push, forcing nothing
     And these stories are on "main" at the rig's origin, closed and recorded as landed, each with a ledger line naming batch 1:
       | mw-gq6.1 |
       | mw-gq6.2 |
-    And the comment on "mw-gq6.2" says: mw@laptop took the claim over from mw@cloud1 to close it
+    And the comment on "mw-gq6.2" says: mw@laptop took the claim over from builder@cloud1 to close it
 
   # mw-gq6.1833: .4 conflicts with .1, which lands, so it conflicts with the main
   # the batch landed too: it is handed back at once, not queued for a second

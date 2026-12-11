@@ -1343,13 +1343,23 @@ func aBatchLandedAfterItsGate(t *testing.T) (*fakeVault, *apptest.FakeTracker, s
 // for the Governor.
 func aBatchLandedStoryAfterItsGate(t *testing.T, title string) (*fakeVault, *apptest.FakeTracker, string) {
 	t.Helper()
+	return aBatchLandedStoryHeldBy(t, title, "mw@laptop", "")
+}
+
+// aBatchLandedStoryHeldBy is aBatchLandedStoryAfterItsGate for a story whose
+// claim holder has is given, the tracker acting as actor when one is named.
+func aBatchLandedStoryHeldBy(t *testing.T, title, holder, actor string) (*fakeVault, *apptest.FakeTracker, string) {
+	t.Helper()
 	ctx := context.Background()
 	now := time.Date(2026, 11, 4, 16, 0, 0, 0, time.UTC)
 	tracker := apptest.NewFakeTracker()
+	if actor != "" {
+		tracker.ActAs(actor)
+	}
 	tracker.AddFormula("tdd-feature", application.FormulaStep{Title: "Understand {{story}}"}, application.FormulaStep{Title: "Commit"})
 	tracker.AddEpic("mw-x", domain.Path{Rig: "lampas", Branch: "main", Harness: domain.HarnessClaude, Model: domain.ModelSonnet, Effort: domain.EffortHigh})
 	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: title})
-	mustDo(t, tracker.ClaimAs("mw-x.1", "mw@laptop", now.Add(time.Hour)))
+	mustDo(t, tracker.ClaimAs("mw-x.1", holder, now.Add(time.Hour)))
 	mustDo(t, tracker.SetStarted("mw-x.1", now.Add(-30*time.Minute)))
 	poured, err := tracker.PourFormula(ctx, "tdd-feature", "mw-x.1", title, false)
 	mustDo(t, err)

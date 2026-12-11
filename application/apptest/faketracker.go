@@ -2272,8 +2272,11 @@ func (f *FakeTracker) CloseStory(_ context.Context, id, reason string) error {
 		if why := f.refused[id]; why != "" {
 			return fmt.Errorf("%s", why)
 		}
-		// bd lets only the claim's holder close a story in progress.
-		if s.detail.Status == StatusInProgress && s.detail.Assignee != "" && s.detail.Assignee != f.me() {
+		// bd lets only the claim's holder close a story in progress, but the
+		// gateway closes a claim of another mw host (mw@<host>) in one forced
+		// write (mw-gq6.1954), so the fake lets that close through.
+		if s.detail.Status == StatusInProgress && s.detail.Assignee != "" && s.detail.Assignee != f.me() &&
+			application.ClaimHost(s.detail.Assignee) == "" {
 			return &application.CloseHeldError{ID: id, Holder: s.detail.Assignee, Actor: f.me()}
 		}
 		s.detail.Status = StatusClosed

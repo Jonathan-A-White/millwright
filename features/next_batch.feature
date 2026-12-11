@@ -131,10 +131,10 @@ Feature: A rig that lands in batches queues each story that passes its close-out
     When mw lands the batch of the rig
     Then the story "mw-gq6.1" is recorded as landed and is still open
     Given the tracker will take a close of "mw-gq6.1" again
-    And "mw-gq6.1" is claimed by "mw@cloud1", on another host
+    And "mw-gq6.1" is claimed by "builder@cloud1", on another host
     When mw closes out "mw-gq6.1" a second time
     Then the story "mw-gq6.1" is closed
-    And the comment on "mw-gq6.1" says: mw@laptop took the claim over from mw@cloud1 to close it
+    And the comment on "mw-gq6.1" says: mw@laptop took the claim over from builder@cloud1 to close it
 
   Scenario: A rig flipped to batch while its story ran is queued, not stopped
     Given the rig lands its stories each by itself
