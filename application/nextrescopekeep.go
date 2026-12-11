@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// keptForTheMayor is what a no-closing-comment or acceptance-changed stop says
+// keptForTheMayor is what a no-closing-comment, acceptance-changed, grist-example-unproved or open-steps stop says
 // when it keeps the claim for the Mayor rather than give it back, or "" when it
 // gives it back as before (mw-gq6.1933, mw-gq6.1936). A story whose bead
 // carries the Mayor's RESCOPED-BY-MAYOR comment is one he has taken up: its work is done and he answers it, so a new
@@ -17,10 +17,14 @@ import (
 // (mw-gq6.1936): it tells him to write one and run the recipe again, so the claim
 // waits for him rather than go to the next dispatch tick. So does a
 // grist-example-unproved stop (mw-gq6.1945): the eval line it asks for goes in
-// the closing comment, which the Mayor writes. The other reasons givesBackOpen
-// names leave work for a new attempt, so they give the claim back.
+// the closing comment, which the Mayor writes. So does an open-steps stop
+// (mw-gq6.1946): the Mayor's run of the recipe without --rescoped-by-mayor or
+// --met-by-mayor, or before his closing comment, leaves the formula's steps open
+// on work that is done, and a new attempt would build it again. The other
+// reasons givesBackOpen names leave work for a new attempt, so they give the
+// claim back.
 func (n Next) keptForTheMayor(ctx context.Context, c *closeOut, report *NextReport, reason Reason) string {
-	if (reason != ReasonNoClosingComment && reason != ReasonAcceptanceChanged && reason != ReasonGristExampleUnproved) || n.Tracker == nil {
+	if (reason != ReasonNoClosingComment && reason != ReasonAcceptanceChanged && reason != ReasonGristExampleUnproved && reason != ReasonOpenSteps) || n.Tracker == nil {
 		return ""
 	}
 	comments, err := readRetrying(ctx, n, report, "the comments of "+c.id, func() ([]Comment, error) {
