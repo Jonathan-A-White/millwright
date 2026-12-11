@@ -1257,6 +1257,79 @@ func TestAStoryClaimedTheWayDispatchDoesIsClosedTheWayNextDoes(t *testing.T) {
 	}
 }
 
+// A batch lands on one host the stories queued on others (mw-gq6.1954): a story
+// claimed by mw@desktop is closed by the landing under mw@laptop. bd refuses a
+// close by an actor that is not the assignee, so the gateway's close is the one
+// write that closes a story another mw@<host> holds, whatever status the queue
+// left it in; a claim held by a name that is not mw@<host> stays refused.
+func TestAStoryAnotherHostClaimedIsClosedByTheBatchLandingOnThisOne(t *testing.T) {
+	t.Parallel()
+	vault := throwawayVault(t)
+	ctx, cancel := realBdContext(t)
+	defer cancel()
+
+	epicID := bdRun(t, vault, beads.Program, "create", "A walking skeleton", "-t", "epic",
+		"--metadata", `{"rig":"millwright","branch":"main","harness":"claude","model":"opus","effort":"high","host":"desktop"}`,
+		"--silent")
+	story := func(title string) string {
+		return bdRun(t, vault, beads.Program, "create", title, "--parent", epicID, "--silent")
+	}
+	desktop := beads.New(vault, beads.WithActor("mw@desktop"))
+	laptop := beads.New(vault, beads.WithActor("mw@laptop"))
+
+	// Claimed on the desktop and still in progress, as a queued story is.
+	inProgress := story("A story queued on the desktop, in progress")
+	if err := desktop.ClaimStory(ctx, inProgress); err != nil {
+		t.Fatalf("claiming %s on the desktop: %v", inProgress, err)
+	}
+	if err := laptop.CloseStory(ctx, inProgress, "landed on main, batch 960"); err != nil {
+		t.Fatalf("closing %s, claimed by mw@desktop, as mw@laptop: %v", inProgress, err)
+	}
+
+	// Claimed on the desktop and left open, as a hold and un-hold of a queued
+	// story leaves it: open, still assigned.
+	open := story("A story queued on the desktop, open and claimed")
+	if err := desktop.ClaimStory(ctx, open); err != nil {
+		t.Fatalf("claiming %s on the desktop: %v", open, err)
+	}
+	bdRun(t, vault, beads.Program, "update", open, "--status", "open")
+	if err := laptop.CloseStory(ctx, open, "landed on main, batch 960"); err != nil {
+		t.Fatalf("closing %s, open and claimed by mw@desktop, as mw@laptop: %v", open, err)
+	}
+
+	for _, id := range []string{inProgress, open} {
+		detail, err := laptop.ShowStory(ctx, id)
+		if err != nil {
+			t.Fatalf("reading %s back: %v", id, err)
+		}
+		if !detail.Closed() {
+			t.Fatalf("expected %s to be closed, got %q", id, detail.Status)
+		}
+	}
+
+	// A claim held by anyone but an mw host is still refused, in progress or open.
+	for _, holder := range []string{"builder@cloud1", "jwhite"} {
+		for _, status := range []string{"in_progress", "open"} {
+			id := story("A story held by " + holder + " (" + status + ")")
+			bdRun(t, vault, beads.Program, "update", id, "--assignee", holder, "--status", status)
+			err := laptop.CloseStory(ctx, id, "landed on main, batch 960")
+			if err == nil {
+				t.Fatalf("expected a close of %s, held by %s (%s), to be refused", id, holder, status)
+			}
+			if !strings.Contains(err.Error(), holder) {
+				t.Fatalf("expected the refusal to name the holder %s, got %q", holder, err)
+			}
+			detail, showErr := laptop.ShowStory(ctx, id)
+			if showErr != nil {
+				t.Fatalf("reading %s back: %v", id, showErr)
+			}
+			if detail.Closed() {
+				t.Fatalf("%s, held by %s, was closed all the same", id, holder)
+			}
+		}
+	}
+}
+
 // A story labelled hitl is one the Governor must be present for. The gateway
 // has to tell that label on every way it reads a story that a dispatch reads:
 // one story shown, an epic's listing, what is ready, and what is running.

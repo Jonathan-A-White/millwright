@@ -1158,13 +1158,27 @@ func (g *Gateway) StoriesComments(ctx context.Context, ids []string) (map[string
 // progress only for the actor holding its claim; a refusal is told apart from
 // any other failure as ClaimStory tells one, by reading the story back rather
 // than by bd's wording: one found in progress under another assignee is held.
+//
+// A story another host of the factory holds (assignee mw@<host>) is the
+// factory's own claim, as a story queued on one host and landed by a batch on
+// another is (mw-gq6.1954): it is closed in the one write, `bd close --force`,
+// whatever status the queue left it in, since a take-over first would be a
+// second write that can itself be lost. A claim held by any other name, a
+// person or a Builder seat, is not: that close is refused, as before.
 func (g *Gateway) CloseStory(ctx context.Context, id, reason string) error {
 	_, err := g.call(ctx, "close", id, "--reason", reason)
 	if err == nil || g.actor == "" {
 		return err
 	}
 	story, readErr := g.showOne(ctx, id)
-	if readErr == nil && story.Status == StatusInProgress && story.Assignee != "" && story.Assignee != g.actor {
+	if readErr != nil || story.Assignee == "" || story.Assignee == g.actor || story.Status == StatusClosed {
+		return err
+	}
+	if application.ClaimHost(story.Assignee) != "" {
+		_, forced := g.call(ctx, "close", id, "--reason", reason, "--force")
+		return forced
+	}
+	if story.Status == StatusInProgress {
 		return &application.CloseHeldError{ID: id, Holder: story.Assignee, Actor: g.actor, Said: err.Error()}
 	}
 	return err
