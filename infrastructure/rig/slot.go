@@ -255,14 +255,20 @@ func (s *Slots) flock(ctx context.Context, file *os.File, rigDir, holder, path s
 	// earlier call is its own again, and one left at the end of this wait is kept
 	// (mw-gq6.939).
 	asked := application.QueuePlaceOf(ctx)
+	// A story's wait stands by its priority, a P1 ahead of a P3 (mw-gq6.1938).
+	priority, ranked := application.QueuePriorityOf(ctx)
 	var ticket *ticketq.Ticket
 	var err error
 	switch {
+	case asked != nil && asked.Key != "" && ranked:
+		ticket, err = tickets.JoinAsWithPriority(asked.Key, holder, priority, started)
 	case asked != nil && asked.Key != "":
 		ticket, err = tickets.JoinAs(asked.Key, holder, started)
 	case application.HasQueuePrecedence(ctx):
 		// A batch goes ahead of the rig's close-outs and checks (mw-gq6.1450).
 		ticket, err = tickets.JoinFirst(holder, started)
+	case ranked:
+		ticket, err = tickets.JoinWithPriority(holder, priority, started)
 	default:
 		ticket, err = tickets.Join(holder, started)
 	}
@@ -440,6 +446,11 @@ func (h *holding) Resume(ctx context.Context) error {
 	started := s.now()
 	tickets := &ticketq.Queue{Dir: h.path + SlotQueueSuffix, Cap: s.cap, Now: s.now}
 	join := tickets.Join
+	if priority, ranked := application.QueuePriorityOf(ctx); ranked {
+		join = func(holder string, started time.Time) (*ticketq.Ticket, error) {
+			return tickets.JoinWithPriority(holder, priority, started)
+		}
+	}
 	if application.HasQueuePrecedence(ctx) {
 		join = tickets.JoinFirst // a batch's, ahead of the rig's checks (mw-gq6.1450)
 	}
