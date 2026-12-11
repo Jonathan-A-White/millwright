@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -384,5 +385,89 @@ func TestAFileWithAnOpenBugIsCommentedOnWithNoRunAtTheNewHead(t *testing.T) {
 	}
 	if len(tracker.Stories()) != 1 {
 		t.Errorf("expected no new bug, got %v", tracker.Stories())
+	}
+}
+
+// bigSuiteEpic puts under the epic more closed stories than the tracker lists
+// whole (application.BdBigParentChildren), as lampas's suite epic mw-fnvjof.17
+// held when mw suite --file stopped on it (mw-gq6.1934).
+func bigSuiteEpic(t *testing.T, tracker *apptest.FakeTracker, epic string) {
+	t.Helper()
+	for i := 0; i <= application.BdBigParentChildren; i++ {
+		id := fmt.Sprintf("%s.old%d", epic, i)
+		tracker.AddStory(epic, domain.Story{ID: id, Title: fmt.Sprintf("[bug] lampas main: tests/e2e/old%d.spec.ts fails on main", i)})
+		if err := tracker.SetStatus(id, application.StatusClosed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tracker.ShowEpic(context.Background(), epic); err == nil {
+		t.Fatalf("the tracker listed the whole of %s, so the epic is not one it refuses", epic)
+	}
+}
+
+// TestTheSuiteFilesAndCommentsUnderAnEpicTooBigToList: lampas's suite epic held
+// over 500 children, the tracker refused to list them all, and mw suite --file
+// stopped with "reading the suite epic mw-fnvjof.17: ... more than 500
+// children", filing nothing for 3 failing specs (mw-gq6.1934). The filer reads
+// only the epic's stories that are not closed: it files a bug for the file with
+// none and comments on the open bug of the file that has one.
+func TestTheSuiteFilesAndCommentsUnderAnEpicTooBigToList(t *testing.T) {
+	filer, tracker, mailbox := suiteHostFiling(t, "laptop", false)
+	bigSuiteEpic(t, tracker, "mw-s")
+	open, err := tracker.CreateStory(context.Background(), application.NewStory{
+		EpicID: "mw-s", Title: "[bug] lampas main: tests/e2e/known.spec.ts fails on main", Labels: []string{application.LabelBug, application.LabelSuite},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := application.SuiteReport{Result: application.SuiteResult{Rig: "lampas", Sha: "5fc568c7d", Failing: []application.SuiteFile{
+		{File: "tests/e2e/known.spec.ts", Alone: "failed"},
+		{File: "tests/e2e/new.spec.ts", Alone: "failed"},
+	}}}
+	filed, err := filer.File(context.Background(), "mw-s", report)
+	if err != nil {
+		t.Fatalf("mw suite --file stopped on the big epic: %v", err)
+	}
+	if len(filed) != 2 || filed[0].ID != open || filed[0].New || !filed[1].New || filed[1].ID == "" {
+		t.Fatalf("expected a comment on %s and one new bug, got %+v", open, filed)
+	}
+	if got := tracker.Comments(open); len(got) != 1 || !strings.Contains(got[0], "tests/e2e/known.spec.ts") {
+		t.Errorf("expected a dated comment on %s, got %q", open, got)
+	}
+	if story, err := tracker.ShowStory(context.Background(), filed[1].ID); err != nil || story.EpicID != "mw-s" || !strings.Contains(story.Story.Title, "tests/e2e/new.spec.ts") {
+		t.Errorf("expected the new bug under mw-s naming the file, got %+v, %v", story, err)
+	}
+	if mailbox.Writes() != 1 {
+		t.Errorf("expected one mail to the Mayor, got %d", mailbox.Writes())
+	}
+}
+
+// TestTheTimingRunFilesAndCommentsUnderAnEpicTooBigToList: the nightly timing
+// run reads the same suite epic, and the same way (mw-gq6.1934).
+func TestTheTimingRunFilesAndCommentsUnderAnEpicTooBigToList(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-s", domain.Path{Rig: "lampas"})
+	bigSuiteEpic(t, tracker, "mw-s")
+	open, err := tracker.CreateStory(context.Background(), application.NewStory{
+		EpicID: "mw-s", Title: "[bug] lampas main: tests/timing/known.test.ts fails its timing run", Labels: []string{application.LabelBug, application.LabelTiming},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := apptest.NewFakeEpicRules()
+	rules.Require("lampas", domain.EpicRequirements{TimingTests: []string{"tests/timing/**"}, SuiteEpic: "mw-s"})
+	filer := application.TimingFiler{Tracker: tracker, Rules: rules}
+	result := application.TimingResult{Rig: "lampas", Sha: "5fc568c7d", Failing: []application.TimingFailure{
+		{File: "tests/timing/known.test.ts"}, {File: "tests/timing/new.test.ts"},
+	}}
+	filed, err := filer.File(context.Background(), "mw-s", result, "runs/timing/lampas/2026-12-11.log")
+	if err != nil {
+		t.Fatalf("the timing run stopped on the big epic: %v", err)
+	}
+	if len(filed) != 2 || filed[0].ID != open || filed[0].New || !filed[1].New || filed[1].ID == "" {
+		t.Fatalf("expected a comment on %s and one new bug, got %+v", open, filed)
+	}
+	if got := tracker.Comments(open); len(got) != 1 {
+		t.Errorf("expected a comment on %s, got %q", open, got)
 	}
 }

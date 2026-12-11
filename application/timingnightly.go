@@ -231,7 +231,9 @@ func (f TimingFiler) File(ctx context.Context, epic string, result TimingResult,
 	if len(result.Failing) == 0 {
 		return nil, nil
 	}
-	detail, err := f.Tracker.ShowEpic(ctx, epic)
+	// Only the epic's stories that are not closed, as SuiteFiler.File reads
+	// it: openTimingBug looks at none that is closed (mw-gq6.1934).
+	detail, err := f.Tracker.ShowEpicUnfinished(ctx, epic)
 	if err != nil {
 		return nil, fmt.Errorf("reading the suite epic %s: %w", epic, err)
 	}

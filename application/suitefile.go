@@ -106,7 +106,10 @@ func (f SuiteFiler) File(ctx context.Context, epic string, report SuiteReport) (
 	var filed []SuiteFiled
 	var failures []string
 	if len(result.Failing) > 0 {
-		detail, err := f.Tracker.ShowEpic(ctx, epic)
+		// Only the epic's stories that are not closed: a suite epic outgrows
+		// what the tracker lists whole, and openSuiteBug looks at none that is
+		// closed (mw-gq6.1934).
+		detail, err := f.Tracker.ShowEpicUnfinished(ctx, epic)
 		if err != nil {
 			return nil, fmt.Errorf("reading the suite epic %s: %w", epic, err)
 		}
