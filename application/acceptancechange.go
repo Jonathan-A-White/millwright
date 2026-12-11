@@ -87,8 +87,8 @@ func AcceptanceChangedSince(recorded, acceptance string) (AcceptanceChange, bool
 }
 
 // acceptanceGivenBackSaid is the line of the acceptance-changed refusal that
-// says the claim goes to a new session, left out when the Mayor's re-scope
-// pins the acceptance and the claim waits for his closing comment.
+// says the claim goes to a new session, left out when the bead carries the
+// Mayor's re-scope and the claim waits for his closing comment.
 const acceptanceGivenBackSaid = "The claim is given back and the branch kept: the next session works the whole acceptance."
 
 // acceptanceChangedRefusal is the refusal of a story whose acceptance is not

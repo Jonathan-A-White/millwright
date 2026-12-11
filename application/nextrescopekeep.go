@@ -8,8 +8,8 @@ import (
 
 // keptForTheMayor is what a no-closing-comment or acceptance-changed stop says
 // when it keeps the claim for the Mayor rather than give it back, or "" when it
-// gives it back as before (mw-gq6.1933, mw-gq6.1936). A story whose bead carries the Mayor's RESCOPED-BY-MAYOR
-// comment is one he has taken up: its work is done and he answers it, so a new
+// gives it back as before (mw-gq6.1933, mw-gq6.1936). A story whose bead
+// carries the Mayor's RESCOPED-BY-MAYOR comment is one he has taken up: its work is done and he answers it, so a new
 // attempt would build finished work again, as the stub stop's hold says. A read
 // of the comments that fails is not a no: the claim is kept, as every stop
 // keeps it that cannot tell. An acceptance-changed stop on such a story is the
