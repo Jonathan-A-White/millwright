@@ -806,6 +806,13 @@ type WorkTracker interface {
 	// does: nothing is written.
 	ShowEpic(ctx context.Context, id string) (EpicDetail, error)
 
+	// ShowEpicUnfinished is ShowEpic with only the stories that are not closed:
+	// the bounded read of a long-lived epic, such as a rig's suite_epic, whose
+	// closed children pass BdBigParentChildren and make ShowEpic refuse it
+	// (mw-gq6.1934). It refuses an epic whose unfinished stories alone pass
+	// that number.
+	ShowEpicUnfinished(ctx context.Context, id string) (EpicDetail, error)
+
 	// ShowEpics is ShowEpic for several epics at once, in the order ids names
 	// them: a caller reading many epics — a project view across all of them,
 	// say — asks the tracker to spend as few calls as it can on their own

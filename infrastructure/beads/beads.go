@@ -409,6 +409,51 @@ func (g *Gateway) ShowEpic(ctx context.Context, id string) (application.EpicDeta
 	}, nil
 }
 
+// ShowEpicUnfinished implements application.WorkTracker: ShowEpic with only the
+// stories that are not closed, read by one bd list of the epic's unfinished
+// children bounded to one more than application.BdBigParentChildren, never a
+// list of its closed ones (mw-gq6.1934).
+func (g *Gateway) ShowEpicUnfinished(ctx context.Context, id string) (application.EpicDetail, error) {
+	if strings.TrimSpace(id) == "" {
+		return application.EpicDetail{}, fmt.Errorf("reading an epic: which epic?")
+	}
+	epic, err := g.epicOwn(ctx, id)
+	if err != nil {
+		return application.EpicDetail{}, err
+	}
+	if epic.Type != "" && epic.Type != TypeEpic {
+		return application.EpicDetail{}, fmt.Errorf("%s is a %s, %w", id, epic.Type, application.ErrNotAnEpic)
+	}
+	defaults := domain.PathFromMetadata(epic.pathMetadata())
+
+	children, kept := g.childrenInRun(ctx, id, false)
+	if !kept {
+		out, err := g.call(ctx, "list", "--parent", id, "--status", strings.Join(unfinishedStatuses, ","),
+			"--limit", strconv.Itoa(application.BdBigParentChildren+1), "--json")
+		if err != nil {
+			return application.EpicDetail{}, err
+		}
+		if children, err = decodeBeads(out); err != nil {
+			return application.EpicDetail{}, fmt.Errorf("reading the unfinished stories of %s: %w", id, err)
+		}
+	}
+	if len(children) > application.BdBigParentChildren {
+		return application.EpicDetail{}, fmt.Errorf("%s has more than %d children that are not closed, and listing them all stalls bd for every seat on the host, so they were not read: "+
+			"read it with mw brief %s", id, application.BdBigParentChildren, id)
+	}
+	var stories []application.StoryDetail
+	for _, story := range inSiblingOrder(children) {
+		stories = append(stories, story.detail(defaults))
+	}
+	if stories, err = g.countingChildren(ctx, stories); err != nil {
+		return application.EpicDetail{}, err
+	}
+	return application.EpicDetail{
+		ID: epic.ID, Title: epic.Title, Status: epic.Status, Priority: epic.priority(), Defaults: defaults,
+		Bead: epic.ownBead(), Stories: stories,
+	}, nil
+}
+
 // childrenOf lists every story filed under an epic, in the order they were
 // filed, each with the epic's defaults overlaid: one bd list, closed and
 // claimed stories included, up to application.BdBigParentChildren of them.

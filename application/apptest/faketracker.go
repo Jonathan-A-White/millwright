@@ -702,6 +702,21 @@ func (f *FakeTracker) ShowStory(_ context.Context, id string) (application.Story
 // ShowEpic implements application.WorkTracker. The stories come back in the
 // order they were filed, each carrying what it waits on.
 func (f *FakeTracker) ShowEpic(_ context.Context, id string) (application.EpicDetail, error) {
+	return f.showEpic(id, false)
+}
+
+// ShowEpicUnfinished implements application.WorkTracker: ShowEpic with only the
+// stories that are not closed, so an epic of more than
+// application.BdBigParentChildren children, most of them closed, is read as the
+// beads gateway reads it.
+func (f *FakeTracker) ShowEpicUnfinished(_ context.Context, id string) (application.EpicDetail, error) {
+	return f.showEpic(id, true)
+}
+
+// showEpic is ShowEpic, or with unfinished ShowEpicUnfinished. As the beads
+// gateway does, it refuses to list more than application.BdBigParentChildren
+// children (closed ones counted too unless unfinished).
+func (f *FakeTracker) showEpic(id string, unfinished bool) (application.EpicDetail, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Err != nil {
@@ -722,7 +737,7 @@ func (f *FakeTracker) ShowEpic(_ context.Context, id string) (application.EpicDe
 	epic.Bead = f.epicBead(id, epic)
 	for _, storyID := range f.order {
 		s := f.stories[storyID]
-		if s.detail.EpicID != id {
+		if s.detail.EpicID != id || (unfinished && s.detail.Status == StatusClosed) {
 			continue
 		}
 		detail := s.detail
@@ -730,6 +745,10 @@ func (f *FakeTracker) ShowEpic(_ context.Context, id string) (application.EpicDe
 		detail.CommentCount = len(s.comments)
 		detail.Children = f.openChildren(storyID) // a listing of an epic's stories counts each one's children
 		epic.Stories = append(epic.Stories, detail)
+	}
+	if len(epic.Stories) > application.BdBigParentChildren {
+		return application.EpicDetail{}, fmt.Errorf("%s has more than %d children, and listing them all stalls bd for every seat on the host, so they were not read: "+
+			"read it with mw brief %s", id, application.BdBigParentChildren, id)
 	}
 	return epic, nil
 }

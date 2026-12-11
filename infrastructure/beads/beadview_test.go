@@ -256,3 +256,35 @@ func TestShowBeadsReadsATodoImportantOnlyWhenItIsTrue(t *testing.T) {
 		t.Errorf("expected important, important, not, not, got %v", got)
 	}
 }
+
+// ShowEpicUnfinished reads an epic's stories with one bd list of its children
+// that are not closed, bounded and never --all, so a suite epic whose closed
+// children pass application.BdBigParentChildren is still read (mw-gq6.1934).
+func TestShowEpicUnfinishedListsOnlyTheChildrenNotClosedBounded(t *testing.T) {
+	gateway, log := leaseStandIn(t, map[string]string{
+		"show": `[{"id": "t-e", "title": "The suite", "status": "open", "issue_type": "epic", "metadata": {"rig": "lampas", "branch": "main"}}]`,
+		"list": `[{"id": "t-e.7", "title": "[bug] lampas main: tests/a.spec.ts fails on main", "status": "deferred", "issue_type": "task",
+		           "labels": ["bug", "suite"], "parent": "t-e"}]`,
+	})
+
+	epic, err := gateway.ShowEpicUnfinished(context.Background(), "t-e")
+	if err != nil {
+		t.Fatalf("showing the epic: %v", err)
+	}
+	if epic.ID != "t-e" || len(epic.Stories) != 1 || epic.Stories[0].Story.ID != "t-e.7" || epic.Stories[0].Merged().Rig != "lampas" {
+		t.Fatalf("expected t-e with its one held bug, the epic's Path overlaid, got %+v", epic)
+	}
+	asked, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "list --parent t-e --status open,in_progress,blocked,deferred --limit 501 --json"
+	if !strings.Contains(string(asked), want) {
+		t.Errorf("expected %q, got %q", want, asked)
+	}
+	for _, line := range strings.Split(string(asked), "\n") {
+		if strings.Contains(line, "--parent") && (strings.Contains(line, "--all") || strings.Contains(line, "--limit 0")) {
+			t.Errorf("expected no unbounded or closed-including list of the epic's children, got %q", line)
+		}
+	}
+}

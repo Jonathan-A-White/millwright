@@ -1082,6 +1082,15 @@ func TestGatewayFilesAnEpicWithItsStoriesHeld(t *testing.T) {
 	if got := whole.Stories[1].Merged().Formula; got != "chore" {
 		t.Errorf("expected the story's own formula over the epic's, got %q", got)
 	}
+	// The bounded read of the unfinished stories (mw-gq6.1934) is a bd list
+	// real bd takes, and a held (deferred) story is one of them.
+	unfinished, err := gateway.ShowEpicUnfinished(ctx, epicID)
+	if err != nil {
+		t.Fatalf("reading the unfinished stories of %s: %v", epicID, err)
+	}
+	if unfinished.Defaults != defaults || len(unfinished.Stories) != 2 || unfinished.Stories[0].Story.ID != first || unfinished.Stories[1].Story.ID != second {
+		t.Fatalf("expected %s then %s, both held, under the epic's defaults, got %+v", first, second, unfinished)
+	}
 	if _, err := gateway.ShowEpic(ctx, "t-nope"); err == nil {
 		t.Error("expected reading an epic nobody filed to fail")
 	}
