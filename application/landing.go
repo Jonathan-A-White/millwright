@@ -386,12 +386,25 @@ func (a Advanced) NotCurrent(target string) string {
 }
 
 // Commit is one commit a landing would put on the target branch: the short hash
-// a person names it by, its whole message, and when it was committed (zero when
-// the adapter could not say).
+// a person names it by, its whole message, when it was committed and when it
+// was authored (each zero when the adapter could not say). A rebase moves the
+// committer date and keeps the author date (mw-gq6.1933).
 type Commit struct {
 	Hash      string
 	Message   string
 	Committed time.Time
+	Authored  time.Time
+}
+
+// madeAt is when the commit's work was made, the time a comment on the story is
+// measured against: its author date, which mw's own rebase of the branch keeps
+// with the patch, else its committer date when the adapter gave none
+// (mw-gq6.1933).
+func (c Commit) madeAt() time.Time {
+	if c.Authored.IsZero() {
+		return c.Committed
+	}
+	return c.Authored
 }
 
 // The two ways a commit message says a machine wrote it. Both are matched with

@@ -27,12 +27,9 @@ func (d Dispatch) givenBackClosingComment(ctx context.Context, detail StoryDetai
 	if err != nil || len(commits) == 0 {
 		return ""
 	}
-	var newest time.Time
-	for _, commit := range commits {
-		if commit.Committed.After(newest) {
-			newest = commit.Committed
-		}
-	}
+	// Measured as the close-out measures it, so that mw's rebase of the branch
+	// does not hide a comment already written (mw-gq6.1933).
+	newest := newestMade(commits)
 	comments, err := d.Tracker.StoryComments(ctx, id)
 	if err != nil {
 		return ""
