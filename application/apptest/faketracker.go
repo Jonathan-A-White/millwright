@@ -504,7 +504,8 @@ func (f *FakeTracker) ReleaseStory(_ context.Context, id string) error {
 	}
 	f.mu.Unlock()
 	return f.write(id, func(s *fakeStory) error {
-		if s.detail.Status == StatusDeferred {
+		// bd update --status open opens a held story and one left in progress.
+		if s.detail.Status == StatusDeferred || s.detail.Status == StatusInProgress {
 			s.detail.Status = StatusOpen
 		}
 		return nil
