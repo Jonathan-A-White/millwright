@@ -254,6 +254,7 @@ func newNextCmd() *cobra.Command {
 					Mailbox:       gateway,
 					PushWait:      closePushWait(),
 					Load:          hostload.Proc{},
+					CloseOuts:     hostCloseOuts(),
 					Rigs:          rigs,
 					Changes:       worktrees,
 					Events:        homeEventLog(),

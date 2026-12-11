@@ -490,6 +490,7 @@ func newDispatchCmd() *cobra.Command {
 				PushWait:      closePushWait(),
 				VaultDir:      dir,
 				Load:          hostload.Proc{},
+				CloseOuts:     hostCloseOuts(),
 				Rigs:          rigs,
 				Changes:       worktrees,
 				Rules:         files,
