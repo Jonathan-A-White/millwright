@@ -15,15 +15,14 @@ import (
 // comment, which the Mayor writes on a story he re-scoped; the stop gave the claim
 // back all the same, and a new attempt redid finished work. Sweep: of every reason
 // givesBackOpen gives the claim back for, only those whose answer is the Mayor's
-// closing comment keep it on a re-scoped story; the others (an unfinished
-// formula, a session or harness cut short, a gate that waited) are work left to a
-// new attempt.
+// closing comment keep it on a re-scoped story; the others (a session or harness cut short, a gate that waited) are work left
+// to a new attempt. An open-steps stop keeps it too (mw-gq6.1946).
 func TestAGristExampleUnprovedStopOnAStoryTheMayorRescopedKeepsTheClaim(t *testing.T) {
 	cases := map[application.Reason]bool{
 		application.ReasonNoClosingComment:     true,
 		application.ReasonAcceptanceChanged:    true,
 		application.ReasonGristExampleUnproved: true,
-		application.ReasonOpenSteps:            false,
+		application.ReasonOpenSteps:            true,
 		application.ReasonTurnCap:              false,
 		application.ReasonHarnessCrash:         false,
 		application.ReasonHarnessMissing:       false,
