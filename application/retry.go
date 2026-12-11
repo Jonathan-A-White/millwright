@@ -353,9 +353,13 @@ type RetryReport struct {
 	// unclaimed says the story had no claim at all when the retry read it, open
 	// (one a dispatch passed over) or held (one whose claim an earlier stop gave
 	// back and a person then held), so there is none to give back (mw-gq6.611).
+	// A story left in progress with an empty assignee, as a restart can leave
+	// one, has none either (mw-gq6.1944).
 	// wasHeld says it was held, and so is opened unless --hold keeps it so.
-	unclaimed bool
-	wasHeld   bool
+	// wasInProgress says it was in progress, so it is opened as a held one is.
+	unclaimed     bool
+	wasHeld       bool
+	wasInProgress bool
 
 	// Held says the claim was given back and the story left held, not open,
 	// because Hold was asked.
@@ -591,7 +595,9 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 	report.Hitl = detail.Hitl()
 	report.NoCause = detail.Cause == ""
 	report.refunded = detail.AttemptsRefunded
-	report.unclaimed = detail.Assignee == "" && (detail.Status == StatusOpen || detail.Held())
+	idle := detail.Assignee == "" && (detail.Status == StatusOpen || detail.Held())
+	report.wasInProgress = detail.Assignee == "" && strings.EqualFold(strings.TrimSpace(detail.Status), StatusInProgress)
+	report.unclaimed = idle || report.wasInProgress
 	report.wasHeld = detail.Held()
 	report.molecule = detail.Molecule.RootID
 
@@ -602,7 +608,7 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 	tried := detail.Attempts
 	own, uncounted := OwnAttempts(detail)
 	report.most, report.Uncounted = r.maxAttempts(), uncounted
-	if !report.unclaimed {
+	if !idle {
 		if stop, stopped := harnessStopOfAttempt(ctx, r.Vault, detail, r.now()); stopped {
 			report.Stopped = &stop
 			report.NextAttempt = detail.Attempts
@@ -1027,7 +1033,7 @@ func (r Retry) release(ctx context.Context, report RetryReport) error {
 		if r.Hold {
 			return r.giveBackTo(ctx, report.StoryID, StatusHeld, func(ctx context.Context) error { return r.Tracker.HoldStory(ctx, report.StoryID) })
 		}
-		if report.wasHeld {
+		if report.wasHeld || report.wasInProgress {
 			return r.giveBackTo(ctx, report.StoryID, StatusOpen, func(ctx context.Context) error { return r.Tracker.ReleaseStory(ctx, report.StoryID) })
 		}
 		return nil

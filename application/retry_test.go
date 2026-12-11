@@ -478,6 +478,67 @@ func TestRetryHoldOfAHeldStoryWithNoClaimKeepsItHeldAndSaysSo(t *testing.T) {
 	}
 }
 
+// anInProgressStoryWithNoClaim is a story left in progress with an empty
+// assignee, as a Windows restart left mw-u2w5klk.178 (mw-gq6.1944).
+func anInProgressStoryWithNoClaim(t *testing.T, tracker *apptest.FakeTracker, id string) {
+	t.Helper()
+	aRetryStory(t, tracker, id)
+	if err := tracker.ClaimAs(id, "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("emptying the claim of %s: %v", id, err)
+	}
+}
+
+// TestRetryOfAnInProgressStoryWithNoClaimOpensItAndSaysTheClaimWasAlreadyGivenBack
+// pins mw-gq6.1944: the story was in_progress with assignee "", so the give-back
+// guarded on the holder failed "assignee mismatch, held by \"\"" after the
+// worktree was gone and the formula closed, and the story stayed in progress.
+func TestRetryOfAnInProgressStoryWithNoClaimOpensItAndSaysTheClaimWasAlreadyGivenBack(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	anInProgressStoryWithNoClaim(t, tracker, "mw-gq6.1")
+	landing := &fakeRetryLanding{NoWorktree: true}
+	var out strings.Builder
+
+	retry := aRetry(tracker, landing, &apptest.FakeVaultFiles{}, &out)
+	report, err := retry.Run(context.Background(), "mw-gq6.1")
+	if err != nil {
+		t.Fatalf("expected the retry to succeed, got: %v\n%s", err, out.String())
+	}
+	if !report.ClaimReleased || report.Held {
+		t.Errorf("expected the retry to leave the story open, got %+v", report)
+	}
+	detail, err := tracker.ShowStory(context.Background(), "mw-gq6.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Status != application.StatusOpen || detail.Assignee != "" {
+		t.Errorf("expected the story open and unassigned, got status %q assignee %q", detail.Status, detail.Assignee)
+	}
+	if !strings.Contains(out.String(), "the claim was already given back") {
+		t.Errorf("expected the report to say the claim was already given back, got %q", out.String())
+	}
+}
+
+// TestRetryHoldOfAnInProgressStoryWithNoClaimHoldsIt is the --hold half.
+func TestRetryHoldOfAnInProgressStoryWithNoClaimHoldsIt(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	anInProgressStoryWithNoClaim(t, tracker, "mw-gq6.1")
+	landing := &fakeRetryLanding{NoWorktree: true}
+	var out strings.Builder
+
+	retry := aRetry(tracker, landing, &apptest.FakeVaultFiles{}, &out)
+	retry.Hold = true
+	if _, err := retry.Run(context.Background(), "mw-gq6.1"); err != nil {
+		t.Fatalf("expected the retry to succeed, got: %v\n%s", err, out.String())
+	}
+	detail, err := tracker.ShowStory(context.Background(), "mw-gq6.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !detail.Held() || detail.Assignee != "" {
+		t.Errorf("expected the story held and unassigned, got status %q assignee %q", detail.Status, detail.Assignee)
+	}
+}
+
 // TestRetryOfAStoryAnotherAssigneeHoldsStillRefusesWhenTheGiveBackDoes: only an
 // empty assignee is taken as given back; a story another assignee holds goes
 // through the guarded give-back as before, and its refusal is the retry's.
