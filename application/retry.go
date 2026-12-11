@@ -122,7 +122,8 @@ func commitLeftovers(ctx context.Context, landing Landing, dir, storyID string, 
 // it, the branch itself, exactly as mw retry does. keepWork keeps the branch
 // too when the attempt left work on it, committed or found in the worktree
 // (mw-gq6.537), and deletes it when there was none. rigDir
-// must already be fetched. attempt numbers the bundle file, so that a branch
+// must already be fetched. pushWait and wait pause the count of the branch's
+// commits when it meets a passing fault (nil wait waits for real). attempt numbers the bundle file, so that a branch
 // kept more than once keeps every earlier attempt's evidence rather than
 // writing over it.
 //
@@ -131,8 +132,11 @@ func commitLeftovers(ctx context.Context, landing Landing, dir, storyID string, 
 // (mw-gq6.107), so that the two never drift apart. What it returns is always
 // what actually happened, even when it stops on an error partway through —
 // never what was only planned.
-func salvageBranch(ctx context.Context, worktrees Worktrees, landing Landing, files VaultFiles, vlt Vault, rigDir, storyID, dir, branch, base string, attempt int, keepBranch, keepWork bool) (salvagedBranch, error) {
+func salvageBranch(ctx context.Context, worktrees Worktrees, landing Landing, files VaultFiles, vlt Vault, rigDir, storyID, dir, branch, base string, attempt int, keepBranch, keepWork bool, pushWait time.Duration, wait func(context.Context, time.Duration) error) (salvagedBranch, error) {
 	var s salvagedBranch
+	if wait == nil {
+		wait = waitFor
+	}
 
 	// A worktree removed since the attempt (by hand, or a clean-up) leaves its
 	// branch and nothing to read: there are no leftovers to commit, and the
@@ -149,7 +153,9 @@ func salvageBranch(ctx context.Context, worktrees Worktrees, landing Landing, fi
 		}
 	}
 
-	ahead, err := landing.Ahead(ctx, rigDir, branch, base)
+	// A ref missing for a moment (mw's own rebase moves branches) is counted
+	// again, as mw next's close-out counts it (mw-gq6.1942).
+	ahead, err := retryWrite(ctx, pushWait, wait, nil, "read", "the count of the commits on "+branch, func() (int, error) { return landing.Ahead(ctx, rigDir, branch, base) })
 	if err != nil {
 		return s, fmt.Errorf("counting the commits %s has ahead of %s: %w", branch, base, err)
 	}
@@ -710,7 +716,7 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 	}
 
 	base := StartPoint(r.remote(), path.Branch)
-	salvaged, err := salvageBranch(ctx, r.Worktrees, r.Landing, r.Files, r.Vault, rigDir, storyID, report.Worktree, report.Branch, base, attempt, keepBranch, keepWork)
+	salvaged, err := salvageBranch(ctx, r.Worktrees, r.Landing, r.Files, r.Vault, rigDir, storyID, report.Worktree, report.Branch, base, attempt, keepBranch, keepWork, r.PushWait, r.RetryWait)
 	report.CommittedLeftovers = salvaged.CommittedLeftovers
 	report.NothingAhead = salvaged.NothingAhead
 	report.Bundled = salvaged.Bundled

@@ -28,6 +28,8 @@ type fakeRetryLanding struct {
 	// a moment (mw-gq6.1935).
 	AheadErrTimes int
 	aheadFailed   int
+	// aheadCalls is how many times Ahead was asked, failed or not.
+	aheadCalls int
 
 	// BehindCount is what Ahead says when it is asked the other way round, how
 	// many commits the target branch has that a story's branch (base) lacks:
@@ -107,6 +109,7 @@ func (f *fakeRetryLanding) DeleteBranch(context.Context, string, string) error {
 func (f *fakeRetryLanding) Ahead(_ context.Context, _, _, base string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.aheadCalls++
 	if f.AheadErr != nil && (f.AheadErrTimes == 0 || f.aheadFailed < f.AheadErrTimes) {
 		f.aheadFailed++
 		return 0, f.AheadErr
@@ -880,6 +883,33 @@ func TestRetryKeepsTheBranchOfAnAttemptThatDiedWithWorkLeft(t *testing.T) {
 				t.Errorf("expected the report to say the branch is kept for the next attempt, got:\n%s", out.String())
 			}
 		})
+	}
+}
+
+// mw-gq6.1942: the salvage counted the attempt's branch with one bare Ahead, so
+// a ref missing for a moment ('unknown revision') made mw retry fail 'counting
+// the commits' where a count tried again finds them and keeps the branch.
+func TestRetryCountsABranchWhoseRefIsMissingForAMomentAgainAndKeepsIt(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	aRetryStory(t, tracker, "mw-gq6.1")
+	missing := &application.TransientFault{Why: "a ref that was not there", Err: errors.New("fatal: ambiguous argument 'origin/main..mw/mw-gq6.1': unknown revision or path not in the working tree.")}
+	landing := &fakeRetryLanding{AheadCount: 2, AheadErr: missing, AheadErrTimes: 1, BundleSHA: "abc123"}
+	var out strings.Builder
+	retry := aRetry(tracker, landing, &apptest.FakeVaultFiles{}, &out)
+	retry.Notes = tracker
+
+	report, err := retry.Run(context.Background(), "mw-gq6.1")
+	if err != nil {
+		t.Fatalf("expected the retry to count again and succeed, got: %v\n%s", err, out.String())
+	}
+	if landing.aheadCalls != 2 {
+		t.Errorf("expected the salvage to count twice, it counted %d time(s)", landing.aheadCalls)
+	}
+	if !report.Bundled || !landing.bundled {
+		t.Errorf("expected the branch's commits bundled, got %+v", report)
+	}
+	if !report.BranchKept || landing.branchDeleted {
+		t.Errorf("expected the branch kept, got kept=%v deleted=%v", report.BranchKept, landing.branchDeleted)
 	}
 }
 
