@@ -218,3 +218,33 @@ func TestDispatchHoldsAnOverloadedStopAQuarterHourThenRetriesIt(t *testing.T) {
 		t.Fatalf("expected the story started again as attempt 2, got %+v", report.Started)
 	}
 }
+
+// mw-gq6.1950: a story the harness stopped and left in progress with an empty
+// assignee has no claim to give back. The give-back was guarded on the empty
+// holder, which the gateway takes as its own actor, so it failed "assignee
+// mismatch" every tick and the story stayed held for good.
+func TestDispatchGivesBackAHarnessStoppedStoryWhoseAssigneeIsEmpty(t *testing.T) {
+	ctx := context.Background()
+	dispatch, tracker, _, runner, vaultDir := aFactory(t)
+	now := time.Date(2026, 10, 16, 13, 5, 0, 0, time.UTC)
+	dispatch.Now = func() time.Time { return now }
+	tracker.Clock = func() time.Time { return now }
+	dispatch.Memory = tracker
+	stoppedByTheHarness(t, tracker, runner, vaultDir, "mw-gq6.9", 1, weeklyLimit)
+	if err := tracker.ClaimAs("mw-gq6.9", "", now.Add(time.Hour)); err != nil {
+		t.Fatalf("emptying the claim: %v", err)
+	}
+
+	report, err := dispatch.Run(ctx)
+	if err != nil {
+		t.Fatalf("expected the dispatch to run cleanly, got %v", err)
+	}
+	if len(report.HarnessRetried) != 1 || report.HarnessRetried[0] != "mw-gq6.9" {
+		t.Fatalf("expected the stopped story given back with no error, got retried %+v, notes %q", report.HarnessRetried, report.Notes)
+	}
+	for _, note := range report.Notes {
+		if strings.Contains(note, "could not be given back") {
+			t.Fatalf("expected no refusal of the give-back, got %q", note)
+		}
+	}
+}

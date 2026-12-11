@@ -40,7 +40,15 @@ func (d Dispatch) retryHarnessStop(ctx context.Context, detail StoryDetail, name
 	}
 	d.clearHarnessStopLabels(ctx, detail, report)
 	holder, claimedAt := detail.Assignee, detail.ClaimedAt
-	if err := d.giveBackRead(ctx, id, StatusOpen, func(ctx context.Context) error { return d.Tracker.ReleaseClaimHeldBy(ctx, id, holder, claimedAt) }); err != nil {
+	giveBack := func(ctx context.Context) error { return d.Tracker.ReleaseClaimHeldBy(ctx, id, holder, claimedAt) }
+	if holder == "" {
+		// A story left in progress with an empty assignee has no claim to give
+		// back, and an empty holder asks the gateway for its own actor, so the
+		// guarded release would refuse it every tick (mw-gq6.1950, as
+		// mw-gq6.1944 for mw retry): open it instead.
+		giveBack = func(ctx context.Context) error { return d.Tracker.ReleaseStory(ctx, id) }
+	}
+	if err := d.giveBackRead(ctx, id, StatusOpen, giveBack); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf(
 			"%s: the harness stopped it (%s) and the time it named has come, but its claim could not be given back, so it is held: %v", id, stop.Reason, err))
 		return false
