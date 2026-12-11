@@ -170,14 +170,15 @@ func (s Status) suiteMainUnchanged(ctx context.Context, dir string, rules domain
 // run began, or not filed. A suite epic that is not named or cannot be read
 // says nothing of any.
 func (s Status) suiteBugs(ctx context.Context, epic, day string, result SuiteResult) []SuiteBug {
-	if strings.TrimSpace(epic) == "" || len(result.Failing) == 0 {
-		return nil
-	}
-	detail, err := s.Tracker.ShowEpic(ctx, strings.TrimSpace(epic))
-	if err != nil {
+	epic = strings.TrimSpace(epic)
+	if epic == "" || len(result.Failing) == 0 {
 		return nil
 	}
 	since := suiteStarted(day, result)
+	detail, err := s.suiteEpicSince(ctx, epic, since)
+	if err != nil {
+		return nil
+	}
 	bugs := make([]SuiteBug, 0, len(result.Failing))
 	for _, file := range result.Failing {
 		if story, open := openSuiteBug(detail, file.File); open {
@@ -189,6 +190,39 @@ func (s Status) suiteBugs(ctx context.Context, epic, day string, result SuiteRes
 		}
 	}
 	return bugs
+}
+
+// suiteEpicSince reads the suite epic as far as suiteBugs looks at it: its
+// stories that are not closed, and its suite bugs closed at since or later. Each
+// is a bounded read, since a suite epic outgrows what the tracker lists whole
+// and ShowEpic refuses it (mw-9igxnek, as mw-gq6.1934 for mw suite --file). A
+// tracker that cannot list closed beads by label is an error, so that no file
+// is called unfiled for want of the bug that fixed it.
+func (s Status) suiteEpicSince(ctx context.Context, epic string, since time.Time) (EpicDetail, error) {
+	detail, err := s.Tracker.ShowEpicUnfinished(ctx, epic)
+	if err != nil {
+		return EpicDetail{}, err
+	}
+	tracker := s.Tracker
+	if read, wrapped := tracker.(snapshotRead); wrapped {
+		// The snapshot answers only the reads it was taken for; this one goes
+		// to the tracker, as every other read does.
+		tracker = read.WorkTracker
+	}
+	closedCards, offered := tracker.(ClosedTodoCards)
+	if !offered {
+		return EpicDetail{}, fmt.Errorf("the tracker cannot list the closed beads labelled %s", LabelSuite)
+	}
+	closed, err := closedCards.ClosedWithLabel(ctx, LabelSuite, since)
+	if err != nil {
+		return EpicDetail{}, err
+	}
+	for _, story := range closed {
+		if story.EpicID == epic {
+			detail.Stories = append(detail.Stories, story)
+		}
+	}
+	return detail, nil
 }
 
 // suiteStarted is when the run began: the result's own start, else the start of
