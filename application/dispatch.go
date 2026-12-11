@@ -2287,7 +2287,7 @@ func (d Dispatch) continuing(ctx context.Context, rigDir, id, kept, start string
 	if err != nil || attempt < 1 {
 		return 0, nil
 	}
-	ahead, err := d.Landing.Ahead(ctx, rigDir, kept, start)
+	ahead, err := d.aheadRetrying(ctx, rigDir, kept, start)
 	if err != nil {
 		return 0, err
 	}
