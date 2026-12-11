@@ -192,9 +192,12 @@ func rescopeHash(comment Comment) string {
 	return ""
 }
 
-// newestCommit is when the story's branch was last committed to. A read that
-// fails, after its retries on a passing fault, is a closeReadError (git-failed),
-// not the zero time (mw-gq6.1315).
+// newestCommit is when the work on the story's branch was last made: the newest
+// author date (Commit.madeAt) of the commits it counts, so that mw's own rebase
+// of the branch, which moves every committer date, does not make a comment
+// already written older than the work (mw-gq6.1933). A read that fails, after
+// its retries on a passing fault, is a closeReadError (git-failed), not the zero
+// time (mw-gq6.1315).
 func (n Next) newestCommit(ctx context.Context, c *closeOut, report *NextReport, base string) (time.Time, error) {
 	commits, err := readRetrying(ctx, n, report, "the commits of "+c.branch, func() ([]Commit, error) {
 		return n.Landing.Commits(ctx, c.rigDir, c.branch, base)
@@ -211,11 +214,19 @@ func (n Next) newestCommit(ctx context.Context, c *closeOut, report *NextReport,
 			made = append(made, commit)
 		}
 	}
+	return newestMade(n.countedCommits(ctx, c, report, made)), nil
+}
+
+// newestMade is the newest time any of commits was made (Commit.madeAt); zero
+// for none.
+func newestMade(commits []Commit) time.Time {
 	var newest time.Time
-	if counted := n.countedCommits(ctx, c, report, made); len(counted) > 0 {
-		newest = counted[0].Committed
+	for _, commit := range commits {
+		if made := commit.madeAt(); made.After(newest) {
+			newest = made
+		}
 	}
-	return newest, nil
+	return newest
 }
 
 // rescopeAnswered is what the bead's comments say of the Mayor's answer to a

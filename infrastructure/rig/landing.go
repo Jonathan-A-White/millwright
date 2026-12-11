@@ -35,7 +35,7 @@ func (w *Worktrees) Ahead(ctx context.Context, rigDir, branch, base string) (int
 	}
 	said, err := w.git(ctx, rigDir, "rev-list", "--count", base+".."+branch)
 	if err != nil {
-		return 0, err
+		return 0, refMissing(err)
 	}
 	commits, err := strconv.Atoi(strings.TrimSpace(said))
 	if err != nil {
@@ -206,9 +206,20 @@ const (
 	endDirective = "%x00"
 )
 
+// refMissing is a read of a range whose ref git could not find ('unknown
+// revision'), as when another git process is renaming or rebasing the branch
+// that moment (mw-gq6.1933): an application.TransientFault, for the close-out to
+// read again; any other failure as it was.
+func refMissing(err error) error {
+	if strings.Contains(err.Error(), "unknown revision") {
+		return &application.TransientFault{Why: "a ref that was not there", Err: err}
+	}
+	return err
+}
+
 // Commits implements application.Landing: the commits branch has that base does
 // not, oldest first — the order they would land in — each with its short hash
-// its whole message, and the time it was committed.
+// its whole message, and the times it was committed and authored.
 func (w *Worktrees) Commits(ctx context.Context, rigDir, branch, base string) ([]application.Commit, error) {
 	switch {
 	case branch == "":
@@ -217,9 +228,9 @@ func (w *Worktrees) Commits(ctx context.Context, rigDir, branch, base string) ([
 		return nil, fmt.Errorf("reading the commits on %s in %s: ahead of what?", branch, rigDir)
 	}
 	// %B is the whole message, subject and body, exactly as it was written.
-	said, err := w.git(ctx, rigDir, "log", "--reverse", "--format=format:%h %ct%n%B"+endDirective, base+".."+branch)
+	said, err := w.git(ctx, rigDir, "log", "--reverse", "--format=format:%h %ct %at%n%B"+endDirective, base+".."+branch)
 	if err != nil {
-		return nil, err
+		return nil, refMissing(err)
 	}
 
 	var commits []application.Commit
@@ -231,10 +242,14 @@ func (w *Worktrees) Commits(ctx context.Context, rigDir, branch, base string) ([
 			continue
 		}
 		head, message, _ := strings.Cut(record, "\n")
-		hash, stamp, _ := strings.Cut(strings.TrimSpace(head), " ")
+		hash, stamps, _ := strings.Cut(strings.TrimSpace(head), " ")
+		committed, authored, _ := strings.Cut(stamps, " ")
 		commit := application.Commit{Hash: hash, Message: strings.TrimRight(message, "\n")}
-		if seconds, err := strconv.ParseInt(stamp, 10, 64); err == nil {
+		if seconds, err := strconv.ParseInt(committed, 10, 64); err == nil {
 			commit.Committed = time.Unix(seconds, 0)
+		}
+		if seconds, err := strconv.ParseInt(authored, 10, 64); err == nil {
+			commit.Authored = time.Unix(seconds, 0)
 		}
 		commits = append(commits, commit)
 	}

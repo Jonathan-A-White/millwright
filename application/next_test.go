@@ -666,3 +666,40 @@ func TestALandingRefusedEveryTimeNamesTheFirstRefusalAndTheLast(t *testing.T) {
 		t.Errorf("expected 2 pushes, got %d", remote.pushes)
 	}
 }
+
+// mw-gq6.1933: a story the Mayor re-scoped and answered with his closing comment
+// was stopped no-closing-comment once mw's own rebase moved the branch's commits,
+// and the stop gave the claim back: the next dispatch tick started a second
+// attempt at finished work. With the Mayor's RESCOPED-BY-MAYOR comment on the
+// bead, the stop keeps the claim for the Mayor, as the stub stop holds it.
+func TestANoClosingCommentStopOnAStoryTheMayorRescopedKeepsTheClaimForTheMayor(t *testing.T) {
+	dispatch, tracker, _, _, _ := aFactory(t)
+	claimedStory(t, tracker, "mw-gq6.9", 1)
+	rescope := application.RescopedMark + " AC 3 reworded\n" + application.RescopedAcceptanceLine + "abc123"
+	if err := tracker.CommentOnStory(context.Background(), "mw-gq6.9", rescope); err != nil {
+		t.Fatalf("writing the re-scope: %v", err)
+	}
+	n := application.Next{
+		Tracker: tracker, Vault: dispatch.Boot.Vault, Memory: tracker, Mailbox: apptest.NewFakeMailbox(), Files: &apptest.FakeVaultFiles{},
+		Seat: "builder", Host: "laptop", Now: func() time.Time { return time.Date(2026, 12, 11, 12, 12, 0, 0, time.UTC) },
+		Out: io.Discard, Err: io.Discard,
+	}
+	if _, err := n.StopForTest(context.Background(), "mw-gq6.9", 1, application.ReasonNoClosingComment, "no closing comment"); err != nil {
+		t.Logf("the stop said: %v", err)
+	}
+	comments := tracker.Comments("mw-gq6.9")
+	note := comments[len(comments)-1]
+	if strings.Contains(note, "dispatch tick takes it") || !strings.Contains(note, "the claim was not given back") {
+		t.Errorf("expected the note to say the claim was kept and no tick takes the story, got:\n%s", note)
+	}
+	if !strings.Contains(note, application.RescopedMark) || !strings.Contains(note, "kept for the Mayor") {
+		t.Errorf("expected the note to say the claim is kept for the Mayor because of his re-scope, got:\n%s", note)
+	}
+	detail, err := tracker.ShowStory(context.Background(), "mw-gq6.9")
+	if err != nil {
+		t.Fatalf("reading the story: %v", err)
+	}
+	if detail.Assignee == "" || detail.Status == application.StatusOpen {
+		t.Errorf("expected the story still claimed, got status %q held by %q", detail.Status, detail.Assignee)
+	}
+}

@@ -2131,9 +2131,9 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 	}
 
 	// What the session left on the branch, measured against the target branch
-	// as this rig last saw the remote's.
+	// as this rig last saw the remote's; tried again while a ref is moved under it (mw-gq6.1933).
 	base := StartPoint(n.remote(), c.target)
-	commits, err := n.Landing.Ahead(ctx, c.rigDir, c.branch, base)
+	commits, err := readRetrying(ctx, n, report, "the count of the commits on "+c.branch, func() (int, error) { return n.Landing.Ahead(ctx, c.rigDir, c.branch, base) })
 	if err != nil {
 		refuse(ReasonGitFailed, fmt.Sprintf("the commits on %s could not be counted: %v", c.branch, err), "")
 		return found
@@ -3415,6 +3415,8 @@ func (n Next) stop(ctx context.Context, c *closeOut, report *NextReport, reason 
 				trouble = append(trouble, fmt.Sprintf("the reason %s is held could not be written on it: %v", c.id, err))
 			}
 		}
+	} else if keep := n.keptForTheMayor(ctx, c, report, reason); keep != "" {
+		said = joinSaid(said, keep) // a re-scoped story's work is done (mw-gq6.1933)
 	} else if n.givesBackOpen(reason, c, giveBack) {
 		given, cleared, trouble = n.giveBackOpen(ctx, c, report)
 	}
