@@ -128,3 +128,31 @@ func TestRecordRescopeWritesNothingWhenTheAcceptanceDidNotChange(t *testing.T) {
 		t.Errorf("expected no comment, got %+v", tracker.comments)
 	}
 }
+
+// mw-gq6.1936: a story whose bead carries the Mayor's re-scope keeps its claim
+// for him on an acceptance-changed stop, so the refusal does not say the claim
+// is given back; one with none still says so.
+func TestARescopedStorysAcceptanceRefusalDoesNotSayTheClaimIsGivenBack(t *testing.T) {
+	cases := map[string]struct {
+		comments  func(committed time.Time) []Comment
+		givenBack bool
+	}{
+		"no re-scope comment": {nil, true},
+		"a re-scope of this acceptance": {func(committed time.Time) []Comment {
+			return []Comment{rescopeComment("why", "1. One.\n2. Two, reworded.", committed.Add(25*time.Minute))}
+		}, false},
+		"a re-scope of an acceptance since changed again": {func(committed time.Time) []Comment {
+			return []Comment{rescopeComment("why", "1. One.\n2. Something else.", committed.Add(25*time.Minute))}
+		}, false},
+	}
+	for name, tc := range cases {
+		n, c, _ := rescopedStory(tc.comments)
+		refusal, refused := n.acceptanceRefusal(context.Background(), c, &NextReport{}, "main")
+		if !refused {
+			t.Fatalf("%s: expected a refusal", name)
+		}
+		if got := strings.Contains(refusal.Said, acceptanceGivenBackSaid); got != tc.givenBack {
+			t.Errorf("%s: expected the refusal to say the claim is given back: %v, got:\n%s", name, tc.givenBack, refusal.Said)
+		}
+	}
+}

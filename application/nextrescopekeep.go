@@ -6,15 +6,18 @@ import (
 	"strings"
 )
 
-// keptForTheMayor is what a no-closing-comment stop says when it keeps the
-// claim for the Mayor rather than give it back, or "" when it gives it back as
-// before (mw-gq6.1933). A story whose bead carries the Mayor's RESCOPED-BY-MAYOR
-// comment is one he has taken up: its work is done and he answers it, so a new
+// keptForTheMayor is what a no-closing-comment or acceptance-changed stop says
+// when it keeps the claim for the Mayor rather than give it back, or "" when it
+// gives it back as before (mw-gq6.1933, mw-gq6.1936). A story whose bead
+// carries the Mayor's RESCOPED-BY-MAYOR comment is one he has taken up: its work is done and he answers it, so a new
 // attempt would build finished work again, as the stub stop's hold says. A read
 // of the comments that fails is not a no: the claim is kept, as every stop
-// keeps it that cannot tell.
+// keeps it that cannot tell. An acceptance-changed stop on such a story is the
+// Mayor's own run of the re-scope recipe before his closing comment stands
+// (mw-gq6.1936): it tells him to write one and run the recipe again, so the claim
+// waits for him rather than go to the next dispatch tick.
 func (n Next) keptForTheMayor(ctx context.Context, c *closeOut, report *NextReport, reason Reason) string {
-	if reason != ReasonNoClosingComment || n.Tracker == nil {
+	if (reason != ReasonNoClosingComment && reason != ReasonAcceptanceChanged) || n.Tracker == nil {
 		return ""
 	}
 	comments, err := readRetrying(ctx, n, report, "the comments of "+c.id, func() ([]Comment, error) {

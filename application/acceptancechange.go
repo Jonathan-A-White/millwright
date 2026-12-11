@@ -86,6 +86,11 @@ func AcceptanceChangedSince(recorded, acceptance string) (AcceptanceChange, bool
 	return change, true
 }
 
+// acceptanceGivenBackSaid is the line of the acceptance-changed refusal that
+// says the claim goes to a new session, left out when the bead carries the
+// Mayor's re-scope and the claim waits for his closing comment.
+const acceptanceGivenBackSaid = "The claim is given back and the branch kept: the next session works the whole acceptance."
+
 // acceptanceChangedRefusal is the refusal of a story whose acceptance is not
 // what its claim recorded (mw-gq6.509): the Builder worked the text it read at
 // boot, so the story is handed back for a session to work the whole of it.
@@ -101,7 +106,7 @@ func acceptanceChangedRefusal(c *closeOut) (Refusal, bool) {
 	if change.Dropped > 0 {
 		said += fmt.Sprintf("\n%d line(s) the claim had were taken out or changed.", change.Dropped)
 	}
-	said += "\nThe claim is given back and the branch kept: the next session works the whole acceptance."
+	said += "\n" + acceptanceGivenBackSaid
 	said += "\n" + rescopeRecipeSaid(c.id)
 	return Refusal{ReasonAcceptanceChanged, "the acceptance changed after the claim of " + c.id, said}, true
 }
@@ -121,6 +126,11 @@ func (n Next) acceptanceRefusal(ctx context.Context, c *closeOut, report *NextRe
 	}
 	if answer.answered {
 		return Refusal{}, false
+	}
+	if answer.marked {
+		// The claim waits for the Mayor who took the story up (keptForTheMayor,
+		// mw-gq6.1936), so the refusal does not say it is given back.
+		refusal.Said = strings.Replace(refusal.Said, "\n"+acceptanceGivenBackSaid, "", 1)
 	}
 	if answer.pinned {
 		// The Mayor ran the recipe already: say what his closing comment lacks,
@@ -232,6 +242,9 @@ func newestMade(commits []Commit) time.Time {
 // rescopeAnswered is what the bead's comments say of the Mayor's answer to a
 // changed acceptance (mw-gq6.1147, mw-gq6.1486).
 type rescopeAnswered struct {
+	// marked: the bead carries a RESCOPED-BY-MAYOR: comment, whatever it pins,
+	// as keptForTheMayor reads it.
+	marked bool
 	// pinned: a RESCOPED-BY-MAYOR: comment pins the acceptance the story holds now.
 	pinned bool
 	// answered: pinned, and a closing comment not written by a Builder stands
@@ -269,6 +282,9 @@ func (n Next) rescopeAnswer(ctx context.Context, c *closeOut, report *NextReport
 	}
 	now := AcceptanceAtClaim(c.detail.Acceptance)
 	for _, comment := range comments {
+		if strings.HasPrefix(strings.TrimSpace(comment.Text), RescopedMark) {
+			answer.marked = true
+		}
 		if hash := rescopeHash(comment); hash != "" {
 			answer.pinned = hash == now
 		}
