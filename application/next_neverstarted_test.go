@@ -247,3 +247,34 @@ func TestNextGivesBackAnInProgressStoryWithNoClaimWhoseSessionNeverStarted(t *te
 		t.Fatalf("expected mw-x.2 reported as given back, got %q", report.GaveBack)
 	}
 }
+
+// TestAStubClosingCommentStopHoldsAnInProgressStoryWithNoClaim pins mw-gq6.1952:
+// the stop for a stub closing comment held the story guarded on its assignee,
+// which is empty for a story in progress with no claim, so bd read it as this
+// host's actor and refused it, and the story stayed in progress. A story with no
+// claim has none to give back, so it is held with HoldStory.
+func TestAStubClosingCommentStopHoldsAnInProgressStoryWithNoClaim(t *testing.T) {
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story with a stub closing comment"})
+	mustDo(t, tracker.ClaimAs("mw-x.1", "", time.Time{}))
+	next := application.Next{
+		Tracker: tracker, Vault: newFakeVault(), Memory: tracker, Mailbox: apptest.NewFakeMailbox(), Files: &apptest.FakeVaultFiles{},
+		Seat: "builder", Host: "laptop", Now: func() time.Time { return time.Date(2026, 12, 11, 12, 12, 0, 0, time.UTC) },
+		Out: io.Discard, Err: io.Discard,
+	}
+
+	// A stop always returns the refusal it is for; what it must not say is that
+	// the story could not be held.
+	if _, err := next.StopForTestAs(ctx, "mw-x.1", "", 1, application.ReasonStubClosingComment, "the newest comment is '-'"); err != nil && strings.Contains(err.Error(), "could not be held") {
+		t.Fatalf("expected the stop to hold the story, got: %v", err)
+	}
+	detail, err := tracker.ShowStory(ctx, "mw-x.1")
+	if err != nil {
+		t.Fatalf("showing the story: %v", err)
+	}
+	if detail.Status != application.StatusHeld || detail.Assignee != "" {
+		t.Fatalf("expected mw-x.1 held and unclaimed, got status %q assignee %q", detail.Status, detail.Assignee)
+	}
+}

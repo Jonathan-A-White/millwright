@@ -4046,10 +4046,12 @@ func (n Next) releaseOnStop(ctx context.Context, id string, report *NextReport) 
 
 // holdOnStop gives back the claim of a story stopped for a stub closing comment
 // and leaves it held, trying again as releaseOnStop does; a story the fault
-// left held and unclaimed is held all the same.
+// left held and unclaimed is held all the same. A story in progress with an
+// empty assignee has no claim to guard, so holdQueued holds it with HoldStory
+// (mw-gq6.1952).
 func (n Next) holdOnStop(ctx context.Context, id, holder string, claimedAt time.Time, report *NextReport) error {
 	return writeRetrying(ctx, n, report, "the hold of "+id, func() error {
-		return givenBackAs(ctx, n.Tracker, id, StatusHeld, n.Tracker.HoldClaimHeldBy(ctx, id, holder, claimedAt))
+		return givenBackAs(ctx, n.Tracker, id, StatusHeld, holdQueued(ctx, n.Tracker, id, holder, claimedAt))
 	})
 }
 
