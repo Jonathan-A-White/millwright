@@ -562,7 +562,7 @@ func (n Next) mergedGateWaits(ctx context.Context, c *closeOut, report *NextRepo
 	if n.GateLock != nil && !m.asked {
 		// Asked for without waiting: the lock says it is held before it waits,
 		// and the ask gives up there.
-		try, cancel := context.WithCancel(ctx)
+		try, cancel := context.WithCancel(byPriority(ctx, c))
 		var heldBy string
 		turn, err := n.GateLock.Take(try, c.id, func(by string) { heldBy = by; cancel() })
 		cancel()

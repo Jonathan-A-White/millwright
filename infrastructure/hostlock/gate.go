@@ -39,7 +39,10 @@ const GatePoll = 2 * time.Second
 // keeps a ticket file, named by when its wait began, in GateQueueDir, locked
 // for as long as its owner lives, and only the oldest live ticket may take the
 // flock; a Take asked under application.WithQueuePrecedence, a batch's, keeps a
-// ticket ahead of every other kind (mw-gq6.1450). It is the adapter behind
+// ticket ahead of every other kind (mw-gq6.1450), and one asked under
+// application.WithQueuePriority, a story's, stands ahead of every less urgent
+// waiter's (mw-gq6.1937). Whoever holds the lock keeps it to its end: the queue
+// orders only who takes it next. It is the adapter behind
 // application.GateLock.
 type Gate struct {
 	Dir string
@@ -115,13 +118,19 @@ func (g *Gate) Take(ctx context.Context, holder string, held func(by string)) (a
 	// A waiter that asks it comes back for its place: a ticket kept for it by an
 	// earlier call is its own again, and one left at the end of this wait is kept.
 	asked := application.QueuePlaceOf(ctx)
+	// A story's wait stands by its priority, a P1 ahead of a P3 (mw-gq6.1937).
+	priority, ranked := application.QueuePriorityOf(ctx)
 	var ticket *ticketq.Ticket
 	switch {
+	case asked != nil && asked.Key != "" && ranked:
+		ticket, err = tickets.JoinAsWithPriority(asked.Key, holder, priority, started)
 	case asked != nil && asked.Key != "":
 		ticket, err = tickets.JoinAs(asked.Key, holder, started)
 	case application.HasQueuePrecedence(ctx):
 		// A batch goes ahead of every single story's check and close-out (mw-gq6.1450).
 		ticket, err = tickets.JoinFirst(holder, started)
+	case ranked:
+		ticket, err = tickets.JoinWithPriority(holder, priority, started)
 	default:
 		ticket, err = tickets.Join(holder, started)
 	}
@@ -201,8 +210,9 @@ func (g *Gate) Take(ctx context.Context, holder string, held func(by string)) (a
 	}, nil
 }
 
-// Queued says whose wait each live ticket in the gate queue stands for, oldest
-// first, read without taking the lock or a place in the queue (mw-gq6.1510). It
+// Queued says whose wait each live ticket in the gate queue stands for, in the
+// order they will take the lock (a batch's first, then by priority and join),
+// read without taking the lock or a place in the queue (mw-gq6.1510). It
 // is what tells a gate that can wait, the nightly suite, whether a close-out is
 // waiting for the lock.
 func (g *Gate) Queued() []string {

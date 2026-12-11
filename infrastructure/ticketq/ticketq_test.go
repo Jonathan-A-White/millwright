@@ -402,3 +402,99 @@ func TestHoldersAreTheLiveTicketsOldestFirstAndADroppedOneIsNotListed(t *testing
 		t.Errorf("expected no holders, got %v", got)
 	}
 }
+
+// A ticket joined with a priority stands ahead of every less urgent ticket, behind
+// tickets joined first and behind those of its own priority that joined before it
+// (mw-gq6.1937). A ticket that names no priority, an older mw's too, stands as a P2.
+func TestATicketStandsByItsPriorityThenByWhenItJoined(t *testing.T) {
+	q := aQueue(t)
+	now := time.Now()
+	join := func(holder string, priority int, at time.Duration) *ticketq.Ticket {
+		t.Helper()
+		var ticket *ticketq.Ticket
+		var err error
+		if priority < 0 {
+			ticket, err = q.Join(holder, now.Add(at))
+		} else {
+			ticket, err = q.JoinWithPriority(holder, priority, now.Add(at))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(ticket.Drop)
+		return ticket
+	}
+	p3a := join("p3a", 3, 0)
+	none := join("none", -1, time.Second)
+	p3b := join("p3b", 3, 2*time.Second)
+	p1 := join("p1", 1, 3*time.Second)
+	keyed, err := q.JoinAsWithPriority("check p0", "p0", 0, now.Add(4*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(keyed.Drop)
+	first, err := q.JoinFirst("batch", now.Add(5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Drop)
+
+	if got, want := fmt.Sprint(q.Holders()), "[batch p0 p1 none p3a p3b]"; got != want {
+		t.Errorf("expected the queue in the order %s, got %s", want, got)
+	}
+	if head, by := q.Head(p1.Name()); head || by != "batch" {
+		t.Errorf("expected the P1 behind the batch, got %v and %q", head, by)
+	}
+	first.Drop()
+	if head, by := q.Head(p1.Name()); head || by != "p0" {
+		t.Errorf("expected the P1 behind the P0, got %v and %q", head, by)
+	}
+	if place, of := q.Place(p3a.Name()); place != 4 || of != 5 {
+		t.Errorf("expected the first P3 4th of 5, got %d of %d", place, of)
+	}
+	keyed.Drop()
+	if head, _ := q.Head(p1.Name()); !head {
+		t.Error("expected the P1 at the head once the P0 and the batch were gone")
+	}
+	for _, behind := range []*ticketq.Ticket{none, p3a, p3b} {
+		if head, by := q.Head(behind.Name()); head || by != "p1" {
+			t.Errorf("expected %s behind the P1, got %v and %q", behind.Name(), head, by)
+		}
+	}
+	p1.Drop()
+	none.Drop()
+	if head, _ := q.Head(p3a.Name()); !head {
+		t.Error("expected the P3 that joined first at the head")
+	}
+	if head, by := q.Head(p3b.Name()); head || by != "p3a" {
+		t.Errorf("expected the later P3 behind the earlier, got %v and %q", head, by)
+	}
+}
+
+// A kept ticket of a waiter of a priority is taken up again in its place, so a
+// check of a P1 run again keeps standing ahead of the P3s (mw-gq6.1937).
+func TestAKeptTicketWithAPriorityIsTakenUpAgainInItsPlace(t *testing.T) {
+	q := aQueue(t)
+	now := time.Now()
+	p3, err := q.JoinWithPriority("p3", 3, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p3.Drop()
+	p1, err := q.JoinAsWithPriority("check p1", "p1", 1, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1.Keep(now.Add(10 * time.Minute))
+	again, err := q.JoinAsWithPriority("check p1", "p1", 1, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Drop()
+	if again.Name() != p1.Name() {
+		t.Fatalf("expected the kept ticket %s taken up again, got %s", p1.Name(), again.Name())
+	}
+	if head, _ := q.Head(again.Name()); !head {
+		t.Error("expected the P1 taken up again at the head, ahead of the P3")
+	}
+}

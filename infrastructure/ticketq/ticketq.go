@@ -1,5 +1,7 @@
 // Package ticketq is a queue of tickets in a directory, so that waiters on an
-// advisory flock take it first come, first served (mw-gq6.585, mw-gq6.586). A
+// advisory flock take it first come, first served (mw-gq6.585, mw-gq6.586), but
+// for a waiter joined first (JoinFirst) and one joined with a priority
+// (JoinWithPriority), which go ahead of the less urgent (mw-gq6.1937). A
 // flock has no turn-taking of its own: whoever polls it first after it is let go
 // takes it, and a waiter can be overtaken again and again. The gate lock and a
 // rig's merge slot each keep a queue and let only the head try their flock, as do a
@@ -41,7 +43,9 @@ type Ticket struct {
 
 // Name is the ticket's file name, which orders the queue. Its first field is
 // the time the wait began as the queue saw it: the owner's clock, raised past the
-// newest ticket already queued (stamp), so that names order by join.
+// newest ticket already queued (stamp), so that names order by join; a mark
+// before it (JoinFirst) or a priority after it (JoinWithPriority) moves the
+// ticket ahead of others (inOrder).
 func (t *Ticket) Name() string { return t.name }
 
 // seq tells apart the tickets one process makes in the same instant.
@@ -52,11 +56,77 @@ var seq atomic.Uint64
 // that nobody finds it unlocked and takes it for a dead waiter's. holder, a
 // courtesy, is written in it for whoever waits behind.
 func (q *Queue) Join(holder string, started time.Time) (*Ticket, error) {
-	return q.join(holder, "", started)
+	return q.join(holder, "", "", started)
 }
 
-func (q *Queue) join(holder, key string, started time.Time) (*Ticket, error) {
-	return q.joinNamed(holder, key, fmt.Sprintf("%020d-%010d-%d", q.stamp(started), seq.Add(1), os.Getpid()))
+func (q *Queue) join(holder, key, tail string, started time.Time) (*Ticket, error) {
+	return q.joinNamed(holder, key, fmt.Sprintf("%020d-%010d-%d%s", q.stamp(started), seq.Add(1), os.Getpid(), tail))
+}
+
+// DefaultPriority is where a ticket that names no priority stands among those that
+// do: a ticket joined with Join or JoinAs, or named before tickets had priorities.
+// It is the tracker's own default for a story that says none (bd's P2), so that a
+// waiter that does not say is neither raised nor lowered.
+const DefaultPriority = 2
+
+// priorityMark ends the name of a ticket joined with a priority, followed by the
+// priority: '-p1'. A ticket of an older mw ends in its pid alone.
+const priorityMark = "-p"
+
+// JoinWithPriority is Join for a waiter of the given priority, 0 (most urgent) to
+// 4: its ticket stands ahead of every ticket of a greater number, however long
+// that has waited, and behind every ticket of the same or a smaller number that
+// joined before it (mw-gq6.1937). A ticket joined first (JoinFirst) stands ahead
+// of them all. A waiter that holds what the queue guards is never asked to give
+// it up: the queue orders only who takes it next.
+func (q *Queue) JoinWithPriority(holder string, priority int, started time.Time) (*Ticket, error) {
+	return q.join(holder, "", priorityTail(priority), started)
+}
+
+// JoinAsWithPriority is JoinAs for a waiter of the given priority
+// (JoinWithPriority). A kept ticket taken up again keeps the place, and so the
+// priority, it was joined with.
+func (q *Queue) JoinAsWithPriority(key, holder string, priority int, started time.Time) (*Ticket, error) {
+	if ticket := q.takeUp(key); ticket != nil {
+		return ticket, nil
+	}
+	return q.join(holder, key, priorityTail(priority), started)
+}
+
+func priorityTail(priority int) string {
+	return fmt.Sprintf("%s%d", priorityMark, max(priority, 0))
+}
+
+// priorityOf is the priority a ticket called name was joined with, read from its
+// name; DefaultPriority when it names none.
+func priorityOf(name string) int {
+	at := strings.LastIndex(name, priorityMark)
+	if at < 0 {
+		return DefaultPriority
+	}
+	priority, err := strconv.Atoi(name[at+len(priorityMark):])
+	if err != nil {
+		return DefaultPriority
+	}
+	return priority
+}
+
+// inOrder sorts ticket names into the order the queue serves them: the tickets
+// joined first, then the rest by priority, the most urgent first, and within each
+// by name, which is by join.
+func inOrder(names []string) {
+	rank := func(name string) int {
+		if strings.HasPrefix(name, firstMark) {
+			return -1
+		}
+		return priorityOf(name)
+	}
+	sort.SliceStable(names, func(i, j int) bool {
+		if a, b := rank(names[i]), rank(names[j]); a != b {
+			return a < b
+		}
+		return names[i] < names[j]
+	})
 }
 
 // firstMark begins the name of a ticket joined first (JoinFirst). It sorts before
@@ -201,7 +271,7 @@ func (q *Queue) JoinAs(key, holder string, started time.Time) (*Ticket, error) {
 	if ticket := q.takeUp(key); ticket != nil {
 		return ticket, nil
 	}
-	return q.join(holder, key, started)
+	return q.join(holder, key, "", started)
 }
 
 // takeUp finds the ticket kept under key and holds it again, or returns nil.
@@ -315,7 +385,7 @@ func (q *Queue) Place(mine string) (place, of int) {
 		}
 		names = append(names, entry.Name())
 	}
-	sort.Strings(names)
+	inOrder(names)
 	for _, name := range names {
 		if name != mine && q.skipped(name) {
 			continue
@@ -347,7 +417,7 @@ func (q *Queue) Head(mine string) (bool, string) {
 		}
 		names = append(names, entry.Name())
 	}
-	sort.Strings(names)
+	inOrder(names)
 	for _, name := range names {
 		if name == mine {
 			return true, "somebody"
@@ -425,9 +495,10 @@ func ticketHolder(path string) string {
 	return "somebody"
 }
 
-// Holders says whose wait each live ticket stands for, oldest first, as the tickets
-// say. It only reads: a ticket of a waiter that is gone, or past the cap, is left
-// for the waiters' own clearing (Head, Place) and not listed.
+// Holders says whose wait each live ticket stands for, in the order the queue
+// serves them (inOrder), as the tickets say. It only reads: a ticket of a waiter
+// that is gone, or past the cap, is left for the waiters' own clearing (Head,
+// Place) and not listed.
 func (q *Queue) Holders() []string {
 	entries, err := os.ReadDir(q.Dir)
 	if err != nil {
@@ -439,7 +510,7 @@ func (q *Queue) Holders() []string {
 			names = append(names, entry.Name())
 		}
 	}
-	sort.Strings(names)
+	inOrder(names)
 	var holders []string
 	for _, name := range names {
 		if q.alive(name) {

@@ -39,6 +39,9 @@ type aWatchedGateLock struct {
 	wait  time.Duration
 	// ahead counts the takes asked ahead of single stories (WithQueuePrecedence).
 	ahead int
+	// priorities is the priority each take was asked with (WithQueuePriority),
+	// -1 for a take that named none.
+	priorities []int
 }
 
 func (g *aWatchedGateLock) Take(ctx context.Context, holder string, held func(string)) (application.GateTurn, error) {
@@ -51,6 +54,11 @@ func (g *aWatchedGateLock) Take(ctx context.Context, holder string, held func(st
 	g.taken++
 	if application.HasQueuePrecedence(ctx) {
 		g.ahead++
+	}
+	if priority, ok := application.QueuePriorityOf(ctx); ok {
+		g.priorities = append(g.priorities, priority)
+	} else {
+		g.priorities = append(g.priorities, -1)
 	}
 	if g.clock != nil && g.taken > 1 && g.wait > 0 {
 		if held != nil {

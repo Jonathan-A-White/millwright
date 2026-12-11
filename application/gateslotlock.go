@@ -50,6 +50,16 @@ func (n Next) yieldForAWait(ctx context.Context, c *closeOut) (resume func()) {
 	}
 }
 
+// byPriority is the context c waits for the host's gate lock under: a story's
+// wait stands by its priority, a P1 fix ahead of P3 work that queued before it
+// (mw-gq6.1937); a batch's asks ahead of both (WithQueuePrecedence) and by none.
+func byPriority(ctx context.Context, c *closeOut) context.Context {
+	if c.place != nil || HasQueuePrecedence(ctx) {
+		return ctx
+	}
+	return WithQueuePriority(ctx, c.detail.Priority)
+}
+
 // takeGateLockUnderTheSlot is the host's gate lock taken by a close-out that may
 // yield its merge slot for the wait (yieldForAWait), in the lock order above: the
 // slot is given up for the wait for the lock and, when the lock comes, the lock is
@@ -58,6 +68,7 @@ func (n Next) yieldForAWait(ctx context.Context, c *closeOut) (resume func()) {
 // beside it. The turn's wait is the sum of the asks'.
 func (n Next) takeGateLockUnderTheSlot(ctx context.Context, c *closeOut, report *NextReport, what string) (GateTurn, error) {
 	_, saysItsOwn := n.GateLock.(checkGateLock)
+	ctx = byPriority(ctx, c)
 	var turn GateTurn
 	var err error
 	var waited time.Duration

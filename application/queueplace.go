@@ -120,3 +120,27 @@ func TestRunHolder(ctx context.Context, what string) string {
 	}
 	return what
 }
+
+// A story's waits for the host's gate lock go by its priority (mw-gq6.1937): a
+// P1 fix of the Governor's waited some fifty minutes behind a P3 batch's check and
+// close-out, as the queue was first come, first served. So a check or close-out
+// asks, through the context of its waits, that its ticket stand ahead of every
+// ticket of a less urgent waiter, and behind those of the same priority that
+// joined before it. A batch's ticket still goes ahead of them all
+// (WithQueuePrecedence), and a waiter that names no priority stands as a
+// DefaultPriority one.
+
+type queuePriorityKey struct{}
+
+// WithQueuePriority asks every queue waited on under ctx that orders by priority
+// to place the waiter by priority, 0 (most urgent) to 4.
+func WithQueuePriority(ctx context.Context, priority int) context.Context {
+	return context.WithValue(ctx, queuePriorityKey{}, priority)
+}
+
+// QueuePriorityOf is the priority WithQueuePriority gave under ctx; ok is false
+// when none was given.
+func QueuePriorityOf(ctx context.Context) (priority int, ok bool) {
+	priority, ok = ctx.Value(queuePriorityKey{}).(int)
+	return priority, ok
+}

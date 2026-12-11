@@ -622,3 +622,48 @@ func TestAGateLockCapDoesNotCountAGiveWay(t *testing.T) {
 		t.Fatal("expected the wait to give up once its cap was spent outside the give-way")
 	}
 }
+
+// A P1 story's wait for the gate lock goes ahead of P3 stories' that began
+// waiting before it, and the P3s keep their join order behind it (mw-gq6.1937):
+// mw-2y20jqq, a P1 fix, waited some fifty minutes behind a P3 batch's checks.
+// The holder is never pre-empted: the P1 waits for it like everybody else. The
+// first P3 and the P1 wait as checks do, under a key their place is kept by.
+func TestAP1StorysWaitForTheGateLockGoesAheadOfP3sThatQueuedBeforeIt(t *testing.T) {
+	for round := 0; round < 3; round++ {
+		dir := t.TempDir()
+		holder, err := hostlock.NewGate(dir).Take(context.Background(), "mw-0", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		var mu sync.Mutex
+		done := make(chan error, 3)
+		asCheck := func(id string, priority int) context.Context {
+			ctx := application.WithQueuePlace(context.Background(), &application.QueuePlace{Key: "check " + id})
+			return application.WithQueuePriority(ctx, priority)
+		}
+		takeInTheBackgroundUnder(t, asCheck("mw-p3a", 3), dir, "mw-p3a", &order, &mu, done)
+		takeInTheBackgroundUnder(t, application.WithQueuePriority(context.Background(), 3), dir, "mw-p3b", &order, &mu, done)
+		takeInTheBackgroundUnder(t, asCheck("mw-p1", 1), dir, "mw-p1", &order, &mu, done)
+		time.Sleep(20 * time.Millisecond)
+		if by := hostlock.NewGate(dir).Holder(); by != "mw-0" {
+			t.Fatalf("round %d: expected the holder kept the lock while a P1 waited, it is held by %q", round, by)
+		}
+		if err := holder.Holding.Release(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("a waiter never took the gate lock")
+			}
+		}
+		if got, want := strings.Join(order, ","), "mw-p1,mw-p3a,mw-p3b"; got != want {
+			t.Fatalf("round %d: expected the lock taken in the order %s, got %s", round, want, got)
+		}
+	}
+}
