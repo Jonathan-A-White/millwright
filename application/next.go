@@ -1535,7 +1535,7 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 	// one whose gate on the merged result waits for this host's gate lock or
 	// calm, which gives it back while it waits (mw-gq6.422). Whatever race gets
 	// past both is settled by the remote itself, below.
-	holding, err := n.Slot.Take(ctx, c.rigDir, Holders(n.Seat, n.Host, c.id))
+	holding, err := n.Slot.Take(byPriority(ctx, c), c.rigDir, Holders(n.Seat, n.Host, c.id))
 	if errors.Is(err, ErrSlotCap) {
 		// Waited the overall most, on a live holder or a queue of them: the
 		// work is not at fault, so only the close-out is run again (mw-gq6.467).

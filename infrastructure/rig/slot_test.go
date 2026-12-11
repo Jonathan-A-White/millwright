@@ -648,6 +648,48 @@ func TestABatchsWaitForTheMergeSlotGoesAheadOfCloseOutsThatQueuedBeforeIt(t *tes
 	}
 }
 
+// A P1 story's wait for its rig's merge slot goes ahead of P3 stories' that began
+// waiting before it, and the P3s keep their join order behind it (mw-gq6.1938), as
+// its wait for the gate lock does (mw-gq6.1937). The holder is never pre-empted.
+func TestAP1StorysWaitForTheMergeSlotGoesAheadOfP3s(t *testing.T) {
+	for round := 0; round < 3; round++ {
+		dir := aRigDir(t)
+		first, err := rig.NewSlots().Take(context.Background(), dir, "closing out mw-0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		var mu sync.Mutex
+		done := make(chan error, 3)
+		asCheck := func(id string, priority int) context.Context {
+			ctx := application.WithQueuePlace(context.Background(), &application.QueuePlace{Key: "check " + id})
+			return application.WithQueuePriority(ctx, priority)
+		}
+		takeSlotInTheBackgroundUnder(t, asCheck("mw-p3a", 3), dir, "closing out mw-p3a", 2*time.Millisecond, &order, &mu, done)
+		takeSlotInTheBackgroundUnder(t, application.WithQueuePriority(context.Background(), 3), dir, "closing out mw-p3b", 2*time.Millisecond, &order, &mu, done)
+		takeSlotInTheBackgroundUnder(t, asCheck("mw-p1", 1), dir, "closing out mw-p1", 2*time.Millisecond, &order, &mu, done)
+		if err := first.Release(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("a waiter never took the merge slot")
+			}
+		}
+		mu.Lock()
+		got := strings.Join(order, ",")
+		mu.Unlock()
+		if want := "closing out mw-p1,closing out mw-p3a,closing out mw-p3b"; got != want {
+			t.Fatalf("round %d: expected the slot taken in the order %s, got %s", round, want, got)
+		}
+	}
+}
+
 // slotTicket leaves a ticket in a rig's merge slot queue, as a waiter that began
 // its wait at began would.
 func slotTicket(t *testing.T, dir string, began time.Time, holder string) string {
