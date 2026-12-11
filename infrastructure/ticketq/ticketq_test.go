@@ -406,7 +406,9 @@ func TestHoldersAreTheLiveTicketsOldestFirstAndADroppedOneIsNotListed(t *testing
 
 // A ticket joined with a priority stands ahead of every less urgent ticket, behind
 // tickets joined first and behind those of its own priority that joined before it
-// (mw-gq6.1937). A ticket that names no priority, an older mw's too, stands as a P2.
+// (mw-gq6.1937). A ticket made by Join stands as a P2. An older mw's ticket, which
+// names no priority, does not stand as one: while it waits the queue is served in
+// join order (mw-gq6.1940).
 func TestATicketStandsByItsPriorityThenByWhenItJoined(t *testing.T) {
 	q := aQueue(t)
 	now := time.Now()
