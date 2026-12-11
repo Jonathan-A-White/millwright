@@ -34,3 +34,21 @@ func (n Next) keptForTheMayor(ctx context.Context, c *closeOut, report *NextRepo
 	}
 	return ""
 }
+
+// handOnUnlessKept decides, before the continue note is written, whether the
+// stop keeps the claim for the Mayor (keptForTheMayor), and writes the note that
+// the next attempt continues the branch only when it does not: no next attempt
+// follows a kept claim, so neither the note nor the line of the stop's comment
+// that tells of it is made (mw-gq6.1947). A stop that is handed back or held as
+// a stub never keeps the claim this way, as the close-out's chain reads it.
+func (n Next) handOnUnlessKept(ctx context.Context, c *closeOut, report *NextReport, reason Reason, handedBack bool) (continues bool, keep string) {
+	if handedBack {
+		return false, ""
+	}
+	if reason != ReasonStubClosingComment {
+		if keep = n.keptForTheMayor(ctx, c, report, reason); keep != "" {
+			return false, keep
+		}
+	}
+	return n.handOn(ctx, c, report, reason), ""
+}

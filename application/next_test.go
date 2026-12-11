@@ -764,3 +764,37 @@ func TestARescopeByTheMayorAwaitingHisClosingCommentKeepsTheClaimForHim(t *testi
 		t.Fatalf("expected run 2 to land the story, got err %v and %+v", err, report)
 	}
 }
+
+// mw-gq6.1947: a stop that keeps the claim for the Mayor (mw-gq6.1936) wrote the
+// note that the story's next attempt continues its branch before it knew it
+// kept the claim, so its comment said "Its next attempt continues this branch"
+// though no next attempt follows a kept claim.
+func TestAKeptForTheMayorStopSaysNoNextAttempt(t *testing.T) {
+	dispatch, tracker, _, _, _ := aFactory(t)
+	claimedStory(t, tracker, "mw-gq6.9", 1)
+	rescope := application.RescopedMark + " AC 3 reworded\n" + application.RescopedAcceptanceLine + "abc123"
+	if err := tracker.CommentOnStory(context.Background(), "mw-gq6.9", rescope); err != nil {
+		t.Fatalf("writing the re-scope: %v", err)
+	}
+	n := application.Next{
+		Tracker: tracker, Vault: dispatch.Boot.Vault, Memory: tracker, Mailbox: apptest.NewFakeMailbox(), Files: &apptest.FakeVaultFiles{},
+		Seat: "builder", Host: "laptop", RetryFromBranch: true, Now: func() time.Time { return time.Date(2026, 12, 11, 12, 12, 0, 0, time.UTC) },
+		Out: io.Discard, Err: io.Discard,
+	}
+	if _, err := n.StopForTest(context.Background(), "mw-gq6.9", 1, application.ReasonNoClosingComment, "no closing comment"); err != nil {
+		t.Logf("the stop said: %v", err)
+	}
+	comments := tracker.Comments("mw-gq6.9")
+	note := comments[len(comments)-1]
+	if !strings.Contains(note, "kept for the Mayor") {
+		t.Fatalf("expected the stop to keep the claim for the Mayor, got:\n%s", note)
+	}
+	for _, unwanted := range []string{"next attempt continues", "mw retry --from-main"} {
+		if strings.Contains(note, unwanted) {
+			t.Errorf("expected no %q after a claim kept for the Mayor, got:\n%s", unwanted, note)
+		}
+	}
+	if writes := tracker.NoteWrites(application.ContinueKey("mw-gq6.9")); writes != 0 {
+		t.Errorf("expected no note that a next attempt continues the branch, got %d writes", writes)
+	}
+}

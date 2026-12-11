@@ -3388,7 +3388,7 @@ func (n Next) stop(ctx context.Context, c *closeOut, report *NextReport, reason 
 
 	// Written before the claim can be given back, so that the dispatch that
 	// takes the story again finds it (mw-1ljpo9.7).
-	continues := !handedBack && n.handOn(ctx, c, report, reason)
+	continues, keep := n.handOnUnlessKept(ctx, c, report, reason, handedBack)
 
 	var trouble []string
 	// A story whose work is committed and whose formula was left unfinished is
@@ -3415,7 +3415,7 @@ func (n Next) stop(ctx context.Context, c *closeOut, report *NextReport, reason 
 				trouble = append(trouble, fmt.Sprintf("the reason %s is held could not be written on it: %v", c.id, err))
 			}
 		}
-	} else if keep := n.keptForTheMayor(ctx, c, report, reason); keep != "" {
+	} else if keep != "" {
 		said = joinSaid(said, keep) // a re-scoped story's work is done (mw-gq6.1933)
 	} else if n.givesBackOpen(reason, c, giveBack) {
 		given, cleared, trouble = n.giveBackOpen(ctx, c, report)
