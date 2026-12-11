@@ -2762,7 +2762,8 @@ func (d Dispatch) landedBranch(ctx context.Context, detail StoryDetail) (tip, ta
 // the landing's own record, for when its run=landed was never written or a
 // sweep wrote over it. A branch with commits beyond the target is new work on
 // a story landed once before, and is not landed. A ledger that cannot be read,
-// or no vault to read it from, says no: the claim is judged as before.
+// or no vault to read it from, says no: the claim is judged as before; so does
+// a branch still there whose commits could not be counted (mw-gq6.1949).
 func (d Dispatch) ledgeredAsLanded(ctx context.Context, detail StoryDetail) (by string, landed bool) {
 	if d.Boot.Vault == nil || d.Boot.Seat == "" {
 		return "", false
@@ -2784,8 +2785,7 @@ func (d Dispatch) ledgeredAsLanded(ctx context.Context, detail StoryDetail) (by 
 	if d.Landing != nil {
 		if path, err := detail.Path(); err == nil {
 			if rigDir, checkedOut := d.Rigs[path.Rig]; checkedOut {
-				ahead, err := d.Landing.Ahead(ctx, rigDir, StoryBranch(id), StartPoint(d.remote(), path.Branch))
-				if err == nil && ahead > 0 {
+				if d.hasWorkAhead(ctx, rigDir, StoryBranch(id), StartPoint(d.remote(), path.Branch)) {
 					return "", false
 				}
 			}

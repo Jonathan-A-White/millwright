@@ -13,3 +13,17 @@ func (d Dispatch) aheadRetrying(ctx context.Context, rigDir, branch, base string
 		return d.Landing.Ahead(ctx, rigDir, branch, base)
 	})
 }
+
+// hasWorkAhead says whether branch has commits beyond base that are not
+// landed, or may have: a count that fails after being read again (mw-gq6.1949)
+// is work ahead while the branch is still there, since a failed read does not
+// show nothing is ahead. A branch that is gone, as one deleted once it landed
+// is, has none.
+func (d Dispatch) hasWorkAhead(ctx context.Context, rigDir, branch, base string) bool {
+	ahead, err := d.aheadRetrying(ctx, rigDir, branch, base)
+	if err == nil {
+		return ahead > 0
+	}
+	_, err = d.Landing.RefHead(ctx, rigDir, branch)
+	return err == nil
+}
