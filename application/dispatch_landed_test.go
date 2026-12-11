@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -410,5 +411,54 @@ func TestDispatchDoesNotClaimAReadyStoryWhoseLastRunLanded(t *testing.T) {
 	}
 	if !strings.Contains(report.String(), "passed  mw-gq6.9") {
 		t.Fatalf("expected the printed report to say mw-gq6.9 was passed over, got:\n%s", report.String())
+	}
+}
+
+// A ref missing for a moment (mw's own retry renames and rebases the branches)
+// failed ledgeredAsLanded's read of the story branch's commits, and a failed
+// read was taken for "nothing ahead": a story whose branch had new work was
+// closed as landed (mw-gq6.1949).
+func TestLedgeredAsLandedReadsABranchsCommitsAgainAfterAPassingFault(t *testing.T) {
+	ctx := context.Background()
+	landing := &fakeRetryLanding{
+		AheadCount: 2, AheadErrTimes: 1,
+		AheadErr: &application.TransientFault{Why: "a ref that was not there", Err: errors.New("fatal: unknown revision or path not in the working tree.")},
+	}
+	dispatch, tracker, _, session := aDeadPaneWithALapsedLease(t, landing)
+	mustDo(t, tracker.SetStoryState(ctx, "mw-gq6.9", application.RunState, application.RunStuck, "lease lapsed"))
+	dispatch.Boot.Vault = ledgerSays{Vault: dispatch.Boot.Vault, lines: []string{
+		"| 2026-10-01 | A story (mw-gq6.9) | landed on main (fast-forward, b34796772efe), 1 commits | 1 | |",
+	}}
+
+	report, err := dispatch.Run(ctx)
+	if err != nil {
+		t.Fatalf("expected the story to be reclaimed and redispatched, got %v", err)
+	}
+	if len(report.LandedAlready) != 0 {
+		t.Fatalf("expected a story whose branch is ahead of the target not closed as landed, got %+v", report.LandedAlready)
+	}
+	if detail, _ := tracker.ShowStory(ctx, "mw-gq6.9"); detail.Status == apptest.StatusClosed {
+		t.Fatalf("expected the story left open, got %q", detail.Status)
+	}
+	assertReclaimedAsBefore(t, report, tracker, session)
+}
+
+// A branch deleted once it landed cannot be counted, and has nothing ahead: the
+// ledger's line still closes the story, as it did before (mw-gq6.1949).
+func TestLedgeredAsLandedClosesAStoryWhoseBranchIsGoneAndWhoseCountFails(t *testing.T) {
+	ctx := context.Background()
+	landing := &fakeRetryLanding{NoBranch: true, AheadErr: errors.New("fatal: bad revision 'mw/mw-gq6.9'")}
+	dispatch, tracker, _, _ := aDeadPaneWithALapsedLease(t, landing)
+	mustDo(t, tracker.SetStoryState(ctx, "mw-gq6.9", application.RunState, application.RunStuck, "lease lapsed"))
+	dispatch.Boot.Vault = ledgerSays{Vault: dispatch.Boot.Vault, lines: []string{
+		"| 2026-10-01 | A story (mw-gq6.9) | landed on main (fast-forward, b34796772efe), 1 commits | 1 | |",
+	}}
+
+	report, err := dispatch.Run(ctx)
+	if err != nil || len(report.LandedAlready) != 1 {
+		t.Fatalf("expected the story closed as landed, got %+v, %v", report, err)
+	}
+	if detail, _ := tracker.ShowStory(ctx, "mw-gq6.9"); detail.Status != apptest.StatusClosed {
+		t.Fatalf("expected the landed story closed, got %q", detail.Status)
 	}
 }
