@@ -703,3 +703,64 @@ func TestANoClosingCommentStopOnAStoryTheMayorRescopedKeepsTheClaimForTheMayor(t
 		t.Errorf("expected the story still claimed, got status %q held by %q", detail.Status, detail.Assignee)
 	}
 }
+
+// mw-gq6.1936: in the incident of mw-gq6.1933, run 1 of mw next --no-dispatch
+// --rescoped-by-mayor recorded the re-scope and stopped acceptance-changed, since
+// the Mayor's comment of that minute was a note, not a closing comment (his
+// closing comment came a minute later), and the stop gave the claim back while
+// its own words told the Mayor to write one and run the recipe again: the
+// dispatch tick took the story first. With a Mayor's closing comment already
+// after the newest commit, the first run lands; without one, the stop keeps the
+// claim for the Mayor, and his run after he writes it lands.
+
+// aRescopedStoryForTheMayor is mw-gq6.9 given back and claimed again, its
+// acceptance reworded since the claim, and the branch's newest commit made at
+// the returned time.
+func aRescopedStoryForTheMayor(t *testing.T) (*apptest.FakeTracker, *aCommittedLanding, time.Time) {
+	t.Helper()
+	_, tracker, lands, _ := aStoryGivenBackAfterItsLeaseRanOut(t, false)
+	mustDo(t, tracker.SetAcceptance("mw-gq6.9", "1. AC 3 narrowed to the guess rows: npm run check prints 0."))
+	return tracker, lands, lands.at
+}
+
+func TestARescopeByTheMayorWithHisClosingCommentAfterTheNewestCommitLandsOnTheFirstRun(t *testing.T) {
+	tracker, lands, committed := aRescopedStoryForTheMayor(t)
+	mustDo(t, tracker.CommentOnStoryAt("mw-gq6.9", aMayorsClosingComment, committed.Add(2*time.Hour)))
+	report, err := theMayorLands(t, tracker, lands, func(n *application.Next) { n.RescopedByMayor = "AC 3 narrowed" })
+	if report.Reason == application.ReasonAcceptanceChanged {
+		t.Fatalf("expected the first run not to stop %s, got:\n%s", application.ReasonAcceptanceChanged, report.Why)
+	}
+	if err != nil || !report.Landed {
+		t.Fatalf("expected the story landed on the first run, got err %v and %+v", err, report)
+	}
+}
+
+func TestARescopeByTheMayorAwaitingHisClosingCommentKeepsTheClaimForHim(t *testing.T) {
+	tracker, lands, committed := aRescopedStoryForTheMayor(t)
+	// The Mayor's note of the re-scope, written before his closing comment.
+	mustDo(t, tracker.CommentOnStoryAt("mw-gq6.9", "RESCOPED by the Mayor: AC 3 narrowed to the guess rows. Land the branch as it stands.", committed.Add(2*time.Hour)))
+	report, _ := theMayorLands(t, tracker, lands, func(n *application.Next) { n.RescopedByMayor = "AC 3 narrowed" })
+	if report.Landed || report.Reason != application.ReasonAcceptanceChanged {
+		t.Fatalf("expected run 1 stopped %s with no closing comment of the Mayor's, got %+v", application.ReasonAcceptanceChanged, report)
+	}
+	comments := tracker.Comments("mw-gq6.9")
+	note := comments[len(comments)-1]
+	if strings.Contains(note, "dispatch tick takes it") || strings.Contains(note, "The claim is given back") || !strings.Contains(note, "the claim was not given back") {
+		t.Errorf("expected the stop to say the claim was kept and no tick takes the story, got:\n%s", note)
+	}
+	if !strings.Contains(note, "kept for the Mayor") {
+		t.Errorf("expected the stop to say the claim is kept for the Mayor, got:\n%s", note)
+	}
+	detail, err := tracker.ShowStory(context.Background(), "mw-gq6.9")
+	mustDo(t, err)
+	if detail.Assignee == "" || detail.Status == application.StatusOpen {
+		t.Fatalf("expected the story still claimed for the Mayor, got status %q held by %q", detail.Status, detail.Assignee)
+	}
+
+	// The Mayor writes his closing comment and runs the recipe again.
+	mustDo(t, tracker.CommentOnStoryAt("mw-gq6.9", aMayorsClosingComment, committed.Add(3*time.Hour)))
+	report, err = theMayorLands(t, tracker, lands, func(n *application.Next) { n.RescopedByMayor = "AC 3 narrowed" })
+	if err != nil || !report.Landed {
+		t.Fatalf("expected run 2 to land the story, got err %v and %+v", err, report)
+	}
+}
