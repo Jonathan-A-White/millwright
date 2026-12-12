@@ -73,19 +73,20 @@ func newPosternViewCmd() *cobra.Command {
 			}
 			cloudBook, cloudPlan := posternCloud()
 			view := application.PosternView{
-				Tracker:    gateway,
-				Notes:      gateway,
-				Signs:      posternSigns(),
-				Cloud:      cloudBook,
-				CloudPlan:  cloudPlan,
-				Host:       host,
-				Reaches:    handsReaches(host),
-				Retired:    retired,
-				Rules:      rigRulesIfKnown(),
-				Now:        posternViewClock,
-				Err:        cmd.ErrOrStderr(),
-				Events:     homeEventLog(),
-				VerifyDays: verifyDays,
+				Tracker:      gateway,
+				Notes:        gateway,
+				Signs:        posternSigns(),
+				GiveWayStale: giveWayStaleSetting(),
+				Cloud:        cloudBook,
+				CloudPlan:    cloudPlan,
+				Host:         host,
+				Reaches:      handsReaches(host),
+				Retired:      retired,
+				Rules:        rigRulesIfKnown(),
+				Now:          posternViewClock,
+				Err:          cmd.ErrOrStderr(),
+				Events:       homeEventLog(),
+				VerifyDays:   verifyDays,
 			}
 			if jsonOut {
 				doc, err := view.Build(cmd.Context())

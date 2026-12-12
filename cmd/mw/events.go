@@ -129,18 +129,19 @@ func runEventsFollow(cmd *cobra.Command, every time.Duration) error {
 	}
 	cloudBook, cloudPlan := posternCloud()
 	view := application.PosternView{
-		Tracker:    gateway,
-		Notes:      gateway,
-		Signs:      posternSigns(),
-		Cloud:      cloudBook,
-		CloudPlan:  cloudPlan,
-		Host:       host,
-		Reaches:    handsReaches(host),
-		Retired:    retired,
-		Rules:      rigRulesIfKnown(),
-		Now:        posternViewClock,
-		Err:        cmd.ErrOrStderr(),
-		VerifyDays: verifyDays,
+		Tracker:      gateway,
+		Notes:        gateway,
+		Signs:        posternSigns(),
+		GiveWayStale: giveWayStaleSetting(),
+		Cloud:        cloudBook,
+		CloudPlan:    cloudPlan,
+		Host:         host,
+		Reaches:      handsReaches(host),
+		Retired:      retired,
+		Rules:        rigRulesIfKnown(),
+		Now:          posternViewClock,
+		Err:          cmd.ErrOrStderr(),
+		VerifyDays:   verifyDays,
 		// Its seq: the head of the log this follower writes, and where a folded
 		// verify need tells the Mayor.
 		Events: eventlog.New(path),

@@ -1444,3 +1444,87 @@ func TestTheViewLeavesARetiredHostOut(t *testing.T) {
 		}
 	}
 }
+
+// A host that gives way to the Governor at his screen (its give-way note
+// stands) is not down, however old its last sync: its chip says it gives way
+// and why, and it raises no "has not synced" alarm (mw-gq6.1962).
+func TestPosternViewHostChipOfAHostThatGivesWay(t *testing.T) {
+	ctx := context.Background()
+	staleSync := viewNow.Add(-8 * time.Hour).Format(application.LastSyncFormat)
+	note := application.GiveWayNote{Since: viewNow.Add(-9 * time.Hour), By: "windows-unlock", Seen: viewNow.Add(-time.Minute)}
+	build := func(t *testing.T, giveWay string) application.PosternViewDoc {
+		t.Helper()
+		tracker := apptest.NewFakeTracker()
+		liveEpic(tracker, "mw-a", domain.Path{Rig: "millwright", Branch: "main"})
+		tracker.AddStory("mw-a", domain.Story{ID: "mw-a.1", Title: "On the laptop", Overrides: domain.Path{Host: "laptop"}})
+		mustDo(t, tracker.SetNote(ctx, application.LastSyncKey("laptop"), staleSync))
+		if giveWay != "" {
+			mustDo(t, tracker.SetNote(ctx, application.GiveWayKey("laptop"), giveWay))
+		}
+		return viewDoc(t, tracker)
+	}
+	chip := func(t *testing.T, doc application.PosternViewDoc) application.PosternViewHost {
+		t.Helper()
+		for _, h := range doc.Hosts {
+			if h.Name == "laptop" {
+				return h
+			}
+		}
+		t.Fatalf("expected the laptop among the hosts, got %+v", doc.Hosts)
+		return application.PosternViewHost{}
+	}
+	alarms := func(doc application.PosternViewDoc) int {
+		n := 0
+		for _, need := range doc.Needs {
+			if need.Kind == "alarm" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("a standing note says it gives way and is not down", func(t *testing.T) {
+		doc := build(t, note.String())
+		h := chip(t, doc)
+		if h.Chip != "gives way (windows-unlock)" || h.Down || h.GivesWay != "windows-unlock" {
+			t.Fatalf("expected the chip 'gives way (windows-unlock)', not down, got %+v", h)
+		}
+		if h.LastSync != "2026-09-28T04:00:00Z" {
+			t.Fatalf("expected the last sync kept, got %q", h.LastSync)
+		}
+		if n := alarms(doc); n != 0 {
+			t.Fatalf("expected no has-not-synced alarm for a host that gives way, got %+v", doc.Needs)
+		}
+	})
+
+	t.Run("a note nobody renews is not believed", func(t *testing.T) {
+		old := application.GiveWayNote{Since: viewNow.Add(-30 * time.Hour), By: "windows-unlock", Seen: viewNow.Add(-24 * time.Hour)}
+		doc := build(t, old.String())
+		h := chip(t, doc)
+		if h.Chip != "" || h.GivesWay != "" || !h.Down {
+			t.Fatalf("expected a stale note to leave the chip as the age, down, got %+v", h)
+		}
+		if n := alarms(doc); n != 1 {
+			t.Fatalf("expected the has-not-synced alarm back, got %+v", doc.Needs)
+		}
+	})
+
+	t.Run("no note gives the age and is down", func(t *testing.T) {
+		doc := build(t, "")
+		h := chip(t, doc)
+		if h.Chip != "" || h.GivesWay != "" || !h.Down {
+			t.Fatalf("expected no chip text, down, got %+v", h)
+		}
+		if n := alarms(doc); n != 1 {
+			t.Fatalf("expected the has-not-synced alarm, got %+v", doc.Needs)
+		}
+	})
+
+	t.Run("a host synced a minute ago is not down", func(t *testing.T) {
+		tracker := apptest.NewFakeTracker()
+		mustDo(t, tracker.SetNote(ctx, application.LastSyncKey("laptop"), viewNow.Add(-time.Minute).Format(application.LastSyncFormat)))
+		if h := chip(t, viewDoc(t, tracker)); h.Down || h.Chip != "" {
+			t.Fatalf("expected a fresh host not down, got %+v", h)
+		}
+	})
+}

@@ -137,6 +137,16 @@ type PosternViewDoc struct {
 type PosternViewHost struct {
 	Name     string `json:"name"`
 	LastSync string `json:"last_sync"`
+	// GivesWay is why the host gives way, from its give-way note, when that
+	// note stands and is believed (mw status says the same of it): the host is
+	// idle on purpose, at the Governor's screen, and not down (mw-gq6.1962).
+	GivesWay string `json:"gives_way,omitempty"`
+	// Chip is the chip's text when it is not the age of the last sync:
+	// "gives way (<reason>)" for a host that gives way. Empty leaves the age.
+	Chip string `json:"chip,omitempty"`
+	// Down marks a host whose last sync is older than PosternViewHostStale and
+	// that does not give way: the chip drawn as a host that has stopped.
+	Down bool `json:"down,omitempty"`
 	// UpNext is the first PosternViewUpNext stories a dispatch on this host
 	// would start, in its start order; omitted when none is ready.
 	UpNext []PosternViewUpNextStory `json:"up_next,omitempty"`
@@ -337,6 +347,11 @@ type PosternView struct {
 	// alarm on the Governor's phone (mw-gq6.523). A nil Signs, or signs that
 	// cannot be read, judge a host by its sync and its claims alone.
 	Signs HostSigns
+
+	// GiveWayStale is giveway_stale, for the hosts' give-way notes: a host whose
+	// note was not rewritten for twice this is not believed to give way. Zero
+	// reads DefaultGiveWayStale.
+	GiveWayStale time.Duration
 
 	// Cloud, when set, is the cloud's book, read with CloudPlan so that a
 	// cloud box the factory destroyed (a host named for the plan's prefix and
@@ -1909,9 +1924,18 @@ func (v PosternView) hosts(ctx context.Context, b *viewBuild, notes map[string]s
 			hosts = append(hosts, PosternViewHost{Name: name, LastSync: ""})
 			continue
 		}
-		hosts = append(hosts, PosternViewHost{Name: name, LastSync: formatOrEmpty(at)})
 		silent := b.now.Sub(at)
-		if silent <= PosternViewHostStale || !working[name] {
+		host := PosternViewHost{Name: name, LastSync: formatOrEmpty(at), Down: silent > PosternViewHostStale}
+		// A host that gives way to the Governor at his screen is idle on
+		// purpose: its chip says so, it is not down, and no alarm names it
+		// (mw-gq6.1962). A note nobody renews is not believed.
+		if read := readGiveWay(notes[GiveWayKey(name)], b.now, v.GiveWayStale); read.Stands {
+			host.GivesWay = read.Note.By
+			host.Chip = fmt.Sprintf("gives way (%s)", read.Note.By)
+			host.Down = false
+		}
+		hosts = append(hosts, host)
+		if silent <= PosternViewHostStale || !working[name] || host.GivesWay != "" {
 			continue
 		}
 		// Not named while anything else of the host is newer than the limit

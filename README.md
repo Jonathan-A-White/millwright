@@ -447,6 +447,12 @@ priority, age and size, a line under one the files guard would hold, and then th
 five blocked stories with the stories each waits on. The Postern view's `hosts[].up_next`
 carries the first three per host. It only reads.
 
+The Postern view's `hosts[]` chip of a host whose give-way note stands (`mw status` says
+`<host> gives way since ...`) carries `gives_way` (the reason, as `windows-unlock`) and `chip`
+(`gives way (windows-unlock)`), is not `down`, and raises no "has not synced" alarm; a host
+with no note, or one nobody renews, keeps its age, and `down` is set once its last sync is over
+twenty minutes old.
+
 `mw fold <rig> [--min N]` lists the rig's open and held bugs for the Mayor's weekly fold pass: grouped under
 their `class:<slug>` label (`mw tester file --class`), else under the screen their title names (the words before
 the first `:` after the app name, as in `Lampas Review:`) or the directory of their `files` key (`dir:<directory>`),

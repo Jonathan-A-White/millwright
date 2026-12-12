@@ -132,17 +132,18 @@ func (v handsView) Run(ctx context.Context) (application.PosternViewDoc, error) 
 	}
 	cloudBook, cloudPlan := posternCloud()
 	view, err := sealedPosternView(application.PosternView{
-		Tracker:    v.gateway,
-		Notes:      v.gateway,
-		Signs:      posternSigns(),
-		Cloud:      cloudBook,
-		CloudPlan:  cloudPlan,
-		Host:       v.host,
-		Reaches:    handsReaches(v.host),
-		Retired:    retired,
-		Rules:      rigRulesIfKnown(),
-		Now:        posternViewClock,
-		VerifyDays: verifyDays,
+		Tracker:      v.gateway,
+		Notes:        v.gateway,
+		Signs:        posternSigns(),
+		GiveWayStale: giveWayStaleSetting(),
+		Cloud:        cloudBook,
+		CloudPlan:    cloudPlan,
+		Host:         v.host,
+		Reaches:      handsReaches(v.host),
+		Retired:      retired,
+		Rules:        rigRulesIfKnown(),
+		Now:          posternViewClock,
+		VerifyDays:   verifyDays,
 	})
 	if err != nil {
 		return application.PosternViewDoc{}, err
