@@ -284,15 +284,16 @@ func newLandCmd() *cobra.Command {
 // Tester story and never stops a landing: it is said on errw, and it goes on.
 func batchLandFor(next application.Next, files *vault.Vault, dryRun bool, scope application.LandScope, errw io.Writer) application.BatchLand {
 	return application.BatchLand{
-		Next:    withTesterTrial(withVaultPorts(next, files), "mw land", errw),
-		Claim:   batchClaimFor(next),
-		Records: files,
-		Metrics: files,
-		Fix:     true,
-		DryRun:  dryRun,
-		One:     scope.One,
-		Only:    scope.Only,
-		Without: scope.Without,
+		Next:      withTesterTrial(withVaultPorts(next, files), "mw land", errw),
+		Claim:     batchClaimFor(next),
+		Records:   files,
+		Metrics:   files,
+		Fix:       true,
+		DryRun:    dryRun,
+		LevelData: levelDataHere(),
+		One:       scope.One,
+		Only:      scope.Only,
+		Without:   scope.Without,
 	}
 }
 
@@ -334,4 +335,11 @@ func batchNumbersFor(next application.Next) application.BatchNumbers {
 		return application.BatchNumbers{}
 	}
 	return application.BatchNumbers{Notes: notes, Host: next.Host}
+}
+
+// levelDataHere is what a batch brings the rig's level_data level with on this
+// host (mw-gq6.1957): rsync, and this host's home for the `~` of each target.
+func levelDataHere() application.LevelData {
+	home, _ := os.UserHomeDir()
+	return application.LevelData{LevelRunner: rig.LevelRsync{}, LevelHome: home}
 }
