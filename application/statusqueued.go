@@ -41,8 +41,12 @@ type BatchWait struct {
 	// was busy (mw-gq6.1616). It says where, in place of the gate the home's own
 	// lander would wait for.
 	LandingOn string
+	// HeldOn is what the follower leaves the rig waiting on, when its last batch
+	// was held on purpose: a host gap's bug to close, or main's head to move off
+	// main's red. Empty when the rig waits for nothing (mw-gq6.1959).
+	HeldOn string
 	// TooLong says the story has waited past QueuedTooLongFactor times its
-	// rig's batch_every with no batch running or landing.
+	// rig's batch_every with no batch running or landing, nor held on purpose.
 	TooLong bool
 	// Every is the rig's batch_every, the clock TooLong is judged by.
 	Every time.Duration
@@ -63,6 +67,8 @@ func (w BatchWait) Lines() []string {
 		return []string{since + ", in the batch running since " + w.InBatchSince.UTC().Format(QueuedClock)}
 	case w.Landing:
 		return []string{since + ", its batch is landing now"}
+	case w.HeldOn != "":
+		return []string{since + ", " + w.HeldOn}
 	case w.TooLong:
 		return []string{
 			fmt.Sprintf("QUEUED TOO LONG: waiting past twice batch_every (%s) with no batch running", Clock(w.Every)),
@@ -98,6 +104,11 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 	now := s.now()
 	lands := map[string]string{} // rig -> the other host its batch lands on
 	waits := make(map[string]BatchWait, len(queued))
+	queuedIn := map[string][]string{} // rig -> the ids of its queued stories
+	for _, d := range queued {
+		queuedIn[d.Merged().Rig] = append(queuedIn[d.Merged().Rig], d.Story.ID)
+	}
+	held := s.heldWaits(ctx, queuedIn)
 	for _, d := range queued {
 		rig := d.Merged().Rig
 		if _, read := every[rig]; !read {
@@ -116,7 +127,8 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 		if w.Landing && holder != "" && !ownBatch(holder, rig) {
 			w.GateHeldBy = holder
 		}
-		w.TooLong = w.InBatchSince.IsZero() && !w.Landing && w.LandingOn == "" && !w.Since.IsZero() && now.Sub(w.Since) > QueuedTooLongFactor*w.Every
+		w.HeldOn = held[rig]
+		w.TooLong = w.InBatchSince.IsZero() && !w.Landing && w.LandingOn == "" && w.HeldOn == "" && !w.Since.IsZero() && now.Sub(w.Since) > QueuedTooLongFactor*w.Every
 		waits[d.Story.ID] = w
 	}
 	return waits

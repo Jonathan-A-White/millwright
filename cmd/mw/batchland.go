@@ -59,17 +59,7 @@ func batchLandSpringJob(host string, out io.Writer) (application.SpringJob, erro
 		History: mwVault(dir, host),
 		// A rig whose last batch was held on main's own red is not landed again
 		// until main's head on the origin moves (mw-gq6.1704).
-		MainHead: func(ctx context.Context, rig, branch string) (string, error) {
-			current, err := config.Rigs()
-			if err != nil {
-				return "", err
-			}
-			rigDir, ok := current[rig]
-			if !ok {
-				return "", fmt.Errorf("%s is not a rig of this host", rig)
-			}
-			return originHead(ctx, rigDir, branch)
-		},
+		MainHead: rigMainHead,
 		// A due batch the home would wait for (its load at its cores, or its gate
 		// lock held by another rig's gate) is landed on another host with room, over
 		// ssh (mw-gq6.1616).
@@ -89,4 +79,19 @@ func batchLandSpringJob(host string, out io.Writer) (application.SpringJob, erro
 // (empty: systemd-run, where there is a user manager).
 func batchLandApart(self, stateDir, scope string) application.DetachedLand {
 	return application.DetachedLand{Processes: &apartproc.Landings{Dir: stateDir, Program: self, Scope: scope}}
+}
+
+// rigMainHead is main's head on the origin of a rig of this host: what the
+// follower waits on for a rig held on main's red, and what mw status says it
+// waits for (mw-gq6.1704, mw-gq6.1959).
+func rigMainHead(ctx context.Context, rig, branch string) (string, error) {
+	current, err := config.Rigs()
+	if err != nil {
+		return "", err
+	}
+	rigDir, ok := current[rig]
+	if !ok {
+		return "", fmt.Errorf("%s is not a rig of this host", rig)
+	}
+	return originHead(ctx, rigDir, branch)
 }

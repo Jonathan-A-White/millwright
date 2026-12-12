@@ -215,11 +215,11 @@ type Status struct {
 	// free and its head does not take it, "" when not (mw-gq6.1940). Nil says not stalled.
 	GateStalled func() string
 
-	// Batches, when set, is where the batch lines of metrics/factory.jsonl are
-	// read from, for the last batch of each rig under LAND RUSH; which rigs
-	// have a line is told by Rigs and Rules (landing = "batch"). Nil leaves the
-	// last batch out of the line.
-	Batches BatchHistory
+	// Batches, when set, is where the batch lines of metrics/factory.jsonl are read
+	// from, for the last batch of each rig under LAND RUSH (which rigs have a line is
+	// told by Rigs and Rules, landing = "batch"). Nil leaves the last batch out.
+	Batches  BatchHistory
+	MainHead func(ctx context.Context, rig, branch string) (string, error) // main's head on the origin, for the wait on main's red (mw-gq6.1959); nil: unread
 
 	// BatchDirs, when set, is where the batches of runs/batch/<rig>/<n>/ with
 	// no outcome.txt are found, for BATCH WITH NO OUTCOME (mw-gq6.1264). Nil

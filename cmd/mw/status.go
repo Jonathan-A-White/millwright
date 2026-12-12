@@ -267,6 +267,7 @@ func newStatusCmd() *cobra.Command {
 				Suites:           files,
 				SuiteHeads:       rig.New(),
 				Batches:          files,
+				MainHead:         rigMainHead,
 				BatchDirs:        mwVault(dir, host),
 				Graph:            tracker,
 				SyncHalt:         hostSyncHalt(),
