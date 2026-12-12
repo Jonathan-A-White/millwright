@@ -77,6 +77,13 @@ type BatchMetric struct {
 	MainRed    bool   `json:"main_red,omitempty"`
 	MainHead   string `json:"main_head,omitempty"`
 	MainBranch string `json:"main_branch,omitempty"`
+	// HostGap says the hold was one host's gap, not main's red (the home passes
+	// the tests by name), and GapBug is the open bug that carries it. MainRed is
+	// set beside them, so no story is blamed and the batch is not split; but a gap
+	// is mended on the host, which never moves main's head, so the rig waits for
+	// GapBug to close, not for the head (mw-gq6.1958).
+	HostGap bool   `json:"host_gap,omitempty"`
+	GapBug  string `json:"gap_bug,omitempty"`
 	// MainTests are the tests that failed on main alone, by main's own names, and
 	// MainBug the bug that carries them: the next batch of the rig runs them on the
 	// new main before it gates anything (mw-gq6.1706). Both empty for a hold that
@@ -108,6 +115,7 @@ func (r BatchReport) Metric(at time.Time) BatchMetric {
 	if r.HeldOnMainRed && !r.Landed {
 		m.MainRed, m.MainHead, m.MainBranch = true, r.Base, r.Target
 		m.MainTests, m.MainBug, m.MainTitles = r.mainTests, r.mainBug, r.mainTitles
+		m.HostGap, m.GapBug = r.HostGapBug != "", r.HostGapBug
 	}
 	if r.Tested {
 		m.GateRuns = max(r.GateRuns, 1)
@@ -200,7 +208,23 @@ func (m BatchMetric) heldRed() bool { return m.Outcome == BatchHeld && m.Red && 
 // heldOnMainRed says the batch was held because main itself is red, the head it
 // was held at being MainHead.
 func (m BatchMetric) heldOnMainRed() bool {
-	return m.Outcome == BatchHeld && m.MainRed && m.MainHead != ""
+	return m.Outcome == BatchHeld && m.MainRed && m.MainHead != "" && !m.HostGap
+}
+
+// heldOnHostGap says the batch was held on one host's gap, carried by GapBug.
+func (m BatchMetric) heldOnHostGap() bool {
+	return m.Outcome == BatchHeld && m.MainRed && m.HostGap && m.GapBug != ""
+}
+
+// HeldOnHostGap is the rig's last batch, when it was held on a host's gap: the
+// rig is not landed again until the bug that carries the gap is closed, since a
+// fix on the host never moves main's head (mw-gq6.1958). A batch since, landed or
+// held otherwise, ends the wait.
+func HeldOnHostGap(lines []BatchMetric) (BatchMetric, bool) {
+	if len(lines) == 0 || !lines[len(lines)-1].heldOnHostGap() {
+		return BatchMetric{}, false
+	}
+	return lines[len(lines)-1], true
 }
 
 // HeldOnMainRed is the rig's last batch, when it was held on main's own red: the

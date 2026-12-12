@@ -10,6 +10,7 @@ import (
 // so nothing is kept to check them by.
 func (r *BatchReport) keepMainRed(red *MainRed) {
 	if red.Gap != nil {
+		r.HostGapBug = red.Bug
 		return
 	}
 	r.mainTests, r.mainBug, r.mainTitles = red.Tests, red.Bug, red.Titles

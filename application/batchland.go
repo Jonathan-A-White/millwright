@@ -291,6 +291,9 @@ type BatchReport struct {
 	// tests too (the bug that carries it named in Held): the batch's line then
 	// holds Base as main's head (mw-gq6.1704).
 	HeldOnMainRed bool
+	// HostGapBug is, with HeldOnMainRed, the bug that carries the host's gap when
+	// the hold was a gap and not main's red (mw-gq6.1958).
+	HostGapBug string
 	// handedOn says the follower had the batch handed on before its gate (heldErr).
 	handedOn bool
 	// leftQueued says the batch was held for the host's sake (it gave way, or was
@@ -2027,7 +2030,7 @@ func (b *BatchLandings) due(ctx context.Context) ([]batchDue, error) {
 		// The carrier of that red, queued, is the one landing that does not wait:
 		// its landing moves the head (mw-gq6.1708).
 		carrier, waits := b.redCarrierDue(ctx, name, rigBatches(batches, name), q)
-		if waits {
+		if waits || b.waitsOnHostGap(ctx, rigBatches(batches, name)) {
 			continue
 		}
 		// A batch held red with more than one story in it is landed again in
@@ -2085,6 +2088,31 @@ func (b *BatchLandings) waitsOnMain(ctx context.Context, rig string, lines []Bat
 	}
 	head, err := b.MainHead(ctx, rig, branch)
 	return err == nil && head != "" && head == held.MainHead
+}
+
+// waitsOnHostGap says the rig's last batch was held on a host's gap and the bug
+// that carries it is still open. A gap is mended on the host, which never moves
+// main's head, so the head is not what is waited for (mw-gq6.1958). A bug that
+// cannot be read, or is gone, waits for nothing: the rig is landed as before.
+func (b *BatchLandings) waitsOnHostGap(ctx context.Context, lines []BatchMetric) bool {
+	held, ok := HeldOnHostGap(lines)
+	if !ok {
+		return false
+	}
+	beads, ok := b.Tracker.(CardBeads)
+	if !ok {
+		return false
+	}
+	found, err := beads.ShowBeads(ctx, []string{held.GapBug})
+	if err != nil {
+		return false
+	}
+	for _, d := range found {
+		if d.Story.ID == held.GapBug {
+			return !d.Closed()
+		}
+	}
+	return false
 }
 
 // requirements reads a rig's file as a landing does: a key this mw does not
@@ -2339,7 +2367,9 @@ func (b *BatchLandings) landHeld(ctx context.Context, d batchDue) error {
 			errs = append(errs, err)
 			// A part held on main's own red says the rest would meet it too:
 			// they stay queued until main's head moves (mw-gq6.1704).
-			if _, onMain := HeldOnMainRed(rigBatches(readBatches(ctx, b.History), d.rig)); onMain {
+			lines := rigBatches(readBatches(ctx, b.History), d.rig)
+			_, onMain := HeldOnMainRed(lines)
+			if _, onGap := HeldOnHostGap(lines); onMain || onGap {
 				break
 			}
 		}
