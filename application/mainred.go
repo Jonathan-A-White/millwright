@@ -807,21 +807,49 @@ func (n Next) hostGap(ctx context.Context, report *NextReport, rigName, base str
 }
 
 // ErrorLineOf is the line of a failing run's output that says what went wrong:
-// the first meaningful line after go test's `--- FAIL:` header (the test's own
-// message), else the last meaningful line of the output.
+// the first meaningful line after the header of the first failure the output
+// names (go test's `--- FAIL:`, vitest's ` FAIL  <file> > <title>` or
+// Playwright's numbered `1) [project] › file:line › title`), which is the
+// test's own message; else the last meaningful line of the output. Without
+// this, vitest's closing Duration line was taken for the error (mw-gq6.1956).
 func ErrorLineOf(output string) string {
 	lines := strings.Split(strings.ReplaceAll(domain.StripANSI(output), "\r\n", "\n"), "\n")
 	for i, line := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(line), "--- FAIL: ") {
+		if !isFailureHeader(strings.TrimSpace(line)) {
 			continue
 		}
 		for _, next := range lines[i+1:] {
-			if next = strings.TrimSpace(next); next != "" && next != "FAIL" && !strings.HasPrefix(next, "--- ") && !strings.HasPrefix(next, "=== ") {
-				return LastMeaningfulLines(next, 1, notRunLineLong)
+			next = strings.TrimSpace(next)
+			if next != "" && next != "FAIL" && !strings.HasPrefix(next, "--- ") && !strings.HasPrefix(next, "=== ") && !isFailureHeader(next) {
+				if said := LastMeaningfulLines(next, 1, notRunLineLong); said != "" {
+					return said
+				}
 			}
 		}
 	}
 	return LastMeaningfulLines(output, 1, notRunLineLong)
+}
+
+// failureHeaders are the headers of one failure in the runners' output other
+// than go test's: vitest's `FAIL  <file> > <title>` (two or more spaces after
+// FAIL, where go test's package line has a tab) and Playwright's `1) ... › ...`.
+var failureHeaders = []*regexp.Regexp{
+	regexp.MustCompile(`^FAIL {2,}\S`),
+	regexp.MustCompile(`^\d+\) .*›`),
+}
+
+// isFailureHeader says whether line, trimmed, opens the report of one failed
+// test in go test's, vitest's or Playwright's output.
+func isFailureHeader(line string) bool {
+	if strings.HasPrefix(line, "--- FAIL: ") {
+		return true
+	}
+	for _, header := range failureHeaders {
+		if header.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // titlesOnMain is the title of each test by the name main knows it by: titles
