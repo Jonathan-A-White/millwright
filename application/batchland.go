@@ -176,7 +176,7 @@ type BatchLand struct {
 	// gate lock: asked, it ends there held, nothing landed (mw-gq6.1917).
 	HandOn     BatchHandOn
 	HandOnPoll time.Duration
-
+	LevelData  // the rig's level_data, brought level before the gate (mw-gq6.1957)
 	// slot is the merge slot Run holds, once it does.
 	slot *batchSlot
 }
@@ -734,19 +734,16 @@ func (b BatchLand) dryRun(ctx context.Context, rigDir string, report *BatchRepor
 // one gate run and the push. It says Landed, or Held and why.
 func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.EpicRequirements, report *BatchReport, nr *NextReport) {
 	n := b.Next
-	// A rig whose last batch was held on main's own red is not gated again for a
-	// move of main's head that left that red alone (mw-gq6.1706).
+	// A rig held on main's own red is not gated again for a move of main's head that left it alone (mw-gq6.1706).
 	if b.mainStillRed(ctx, rigDir, report, nr) {
 		return
 	}
 	b.mergeAll(ctx, dir, rigDir, rules, report, nr)
-	// A branch set aside for its conflicts is the fixer's to merge, before the
-	// version is raised and the tests are run: what it merges then gets its
-	// changelog entry, and the batch is tested once, after it. But only a batch
-	// of which every branch was set aside for its conflicts is given it before
-	// the push: only when nothing is left for the fixer to merge, or none can
-	// start, is that batch held. A batch of which some branches merged lands
-	// those first, tested as merged, and the ones set aside are not waited for:
+	// A batch of which every branch was set aside for its conflicts is the
+	// fixer's to merge before the version is raised and the tests are run (what
+	// it merges gets its changelog entry; the batch is tested once, after it),
+	// and is held only when nothing is left for the fixer or none can start. A
+	// batch of which some branches merged lands those first, tested as merged:
 	// the green part is never held for a fixer, which a slow one held for 13
 	// hours in batch 595 of lampas (mw-qqxlwm3.2). handBackRepeaters says which
 	// of them stay queued.
@@ -768,6 +765,9 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		return
 	}
 
+	if b.levelBeforeTheGate(ctx, rigDir, rules, report, nr) {
+		return
+	}
 	gate := b.runGate(ctx, dir, rigDir, report, nr)
 	// A batch whose failing tests fail on the target branch alone is not the
 	// stories' to fix: no fixer is started, and the batch is held on the bead that
