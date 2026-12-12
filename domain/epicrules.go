@@ -104,6 +104,11 @@ type EpicRequirements struct {
 	// requirement of an epic either, so Any does not count them.
 	DataHosts []string
 	DataFiles []string
+	// LevelData (level_data) are the pairs of rig data a gate reads that is not in
+	// git, each brought level from its source host to every other host that lands
+	// the rig, before a batch's gate there (mw-gq6.1957). It is no requirement of
+	// an epic, so Any does not count it.
+	LevelData []LevelPair
 	// LaptopOnlyTerms (laptop_only_terms) are words that, named in a story's
 	// acceptance or description, say the story runs something only the Laptop has
 	// (lampas: lxx:rechoose, lxx:ship, lxx:twins, data/raw): mw path set refuses
@@ -438,4 +443,17 @@ func Waives(labels []string, lack Shortfall) bool {
 		}
 	}
 	return false
+}
+
+// LevelPair is one entry of a rig's level_data: From is `<ssh host>:<path>`, the
+// host part also being the mw host name of the source, and To the path on the
+// landing host, a leading `~` being that host's home.
+type LevelPair struct {
+	From, To string
+}
+
+// SourceHost is the host part of From: the mw host name of the source.
+func (p LevelPair) SourceHost() string {
+	host, _, _ := strings.Cut(p.From, ":")
+	return host
 }
