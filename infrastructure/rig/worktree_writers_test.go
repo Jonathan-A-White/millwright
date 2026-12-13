@@ -210,3 +210,68 @@ func TestTheRefusalNamesTheProcessesItFound(t *testing.T) {
 		}
 	}
 }
+
+// lostLink is what a 'git worktree remove' killed partway leaves (lampas
+// mw-u2w5klk.218): the directory's .git link is gone while git still holds its
+// record of the worktree, which it lists as prunable.
+func lostLink(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(dir, ".git")); err != nil {
+		t.Fatalf("removing the link: %v", err)
+	}
+}
+
+// mw-gq6.2012: git refuses such a worktree twice over, 'validation failed,
+// cannot remove working tree', with or without force, so the husk was never
+// taken away and the next retry met it again.
+func TestAWorktreeWhoseGitLinkFileIsGoneIsTakenAwayAndGitNoLongerListsItPrunable(t *testing.T) {
+	here, dir, branch := aStoryWorktree(t, "mw-gq6.w6")
+	write(t, dir, "node_modules/x/index.js", "junk")
+	lostLink(t, dir)
+	if out := run(t, here, "git", "worktree", "list", "--porcelain"); !strings.Contains(out, "prunable") {
+		t.Fatalf("expected git to list the husk prunable before the removal, got %q", out)
+	}
+
+	if err := rig.New().RemoveWithoutForce(context.Background(), here, dir); err != nil {
+		t.Fatalf("removing a husk whose .git file is gone: %v", err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatalf("expected %s to be gone", dir)
+	}
+	if out := run(t, here, "git", "worktree", "list", "--porcelain"); strings.Contains(out, "prunable") || strings.Contains(out, filepath.Base(dir)) {
+		t.Fatalf("expected git to list no husk after the removal, got %q", out)
+	}
+	if out := run(t, here, "git", "branch", "--list", branch); out == "" {
+		t.Fatal("expected the branch to be kept")
+	}
+}
+
+func TestAForcedRemovalTakesAwayAHuskWhoseGitLinkFileIsGone(t *testing.T) {
+	here, dir, branch := aStoryWorktree(t, "mw-gq6.w7")
+	lostLink(t, dir)
+
+	if err := rig.New().Remove(context.Background(), here, dir, branch); err != nil {
+		t.Fatalf("removing a husk: %v", err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatalf("expected %s to be gone", dir)
+	}
+	if out := run(t, here, "git", "worktree", "list", "--porcelain"); strings.Contains(out, "prunable") {
+		t.Fatalf("expected git to list no husk after the removal, got %q", out)
+	}
+}
+
+func TestWorktreesTellsAHuskFromAWorktree(t *testing.T) {
+	here, dir, _ := aStoryWorktree(t, "mw-gq6.w8")
+	w := rig.New()
+	if w.Husk(dir) {
+		t.Fatal("expected a worktree with its link to be no husk")
+	}
+	lostLink(t, dir)
+	if !w.Husk(dir) {
+		t.Fatal("expected a worktree whose .git file is gone to be a husk")
+	}
+	if w.Husk(filepath.Join(here, "nowhere")) {
+		t.Fatal("expected a directory that is not there to be no husk")
+	}
+}

@@ -61,6 +61,9 @@ type fakeWorktrees struct {
 	renamed        []string
 	RenameErr      error
 
+	// HuskDir, when set, is a worktree dir Husk says has lost its link to git.
+	HuskDir string
+
 	// FetchEntered, when set, is closed the instant Fetch is called, so a test
 	// can wait until a dispatch has claimed a story and reached the fetch
 	// before it cancels the context Fetch is blocking on.
@@ -96,6 +99,12 @@ func (f *fakeWorktrees) Leave(dir, branch string) {
 		f.dirs, f.branches = map[string]bool{}, map[string]bool{}
 	}
 	f.dirs[dir], f.branches[branch] = true, true
+}
+
+func (f *fakeWorktrees) Husk(dir string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.HuskDir != "" && dir == f.HuskDir
 }
 
 func (f *fakeWorktrees) Exists(_ context.Context, _, dir, branch string) (bool, error) {
@@ -1137,6 +1146,31 @@ func TestDispatchKeepsALeftoverBranchUnderItsAttemptBeforeCuttingFresh(t *testin
 	}
 	if printed := report.String(); !strings.Contains(printed, "mw/mw-gq6.1-attempt1") {
 		t.Errorf("expected the printed report to name the branch kept, got:\n%s", printed)
+	}
+}
+
+// mw-gq6.2012: a leftover worktree that is a husk (its link to git gone, from a
+// removal killed partway) is not read with git status, which would refuse 'not a
+// git repository' every tick: it is taken away and the branch kept as ever.
+func TestDispatchKeepsALeftoverBranchWhoseWorktreeIsAHuskWithoutReadingIt(t *testing.T) {
+	ctx := context.Background()
+	dispatch, _, worktrees, _ := aLeftover(t)
+	landing := &fakeRetryLanding{HuskDir: true}
+	dispatch.Landing = landing
+	worktrees.HuskDir = application.WorktreeDir("/rigs/millwright", "mw-gq6.1")
+
+	report, err := dispatch.Run(ctx)
+	if err != nil || len(report.Started) != 1 {
+		t.Fatalf("expected mw-gq6.1 started, got %+v, %v (failed: %+v)", report.Started, err, report.Failed)
+	}
+	if landing.uncommittedCalls != 0 {
+		t.Errorf("expected git status never to be run in the husk, it was run %d times", landing.uncommittedCalls)
+	}
+	if got := worktrees.renames(); len(got) != 1 {
+		t.Errorf("expected the old branch kept under its attempt, got %q", got)
+	}
+	if _, removed := worktrees.was(); len(removed) != 1 {
+		t.Errorf("expected the husk taken away, got %q", removed)
 	}
 }
 

@@ -81,6 +81,9 @@ type salvagedBranch struct {
 	// CommittedLeftovers says the worktree held work nobody had committed, and
 	// it was committed onto the branch before bundling.
 	CommittedLeftovers bool
+	// Husk says the worktree's directory had lost its link to git, so nothing
+	// in it was read (mw-gq6.2012).
+	Husk bool
 	// NothingAhead says the branch had no commits ahead of base, so bundling,
 	// committing and pushing were all skipped.
 	NothingAhead bool
@@ -145,7 +148,13 @@ func salvageBranch(ctx context.Context, worktrees Worktrees, landing Landing, fi
 	if err != nil {
 		return s, fmt.Errorf("checking whether the worktree %s is there: %w", dir, err)
 	}
-	if hasDir {
+	// A husk, the directory a killed 'git worktree remove' left with its link
+	// to git gone, is no worktree git can read: there are no leftovers to
+	// commit, and git status in it would refuse 'not a git repository'
+	// (lampas mw-u2w5klk.218, mw-gq6.2012). The removal below takes it away.
+	if hasDir && worktrees.Husk(dir) {
+		s.Husk = true
+	} else if hasDir {
 		committed, err := commitLeftovers(ctx, landing, dir, storyID, attempt)
 		s.CommittedLeftovers = committed
 		if err != nil {
@@ -412,6 +421,12 @@ type RetryReport struct {
 	// CommittedLeftovers says the worktree held work the session never
 	// committed, and this retry committed it onto the branch before bundling.
 	CommittedLeftovers bool
+
+	// WorktreeHusk says the worktree's directory had lost its link to git, as a
+	// 'git worktree remove' killed partway leaves it: nothing in it could be
+	// read, so no leftovers were committed, and the removal took it away by hand
+	// (mw-gq6.2012).
+	WorktreeHusk bool
 
 	// NothingAhead says the branch had no commits ahead of Target, so there was
 	// nothing to bundle: the bundle and the vault commit and push were both
@@ -724,6 +739,7 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 	base := StartPoint(r.remote(), path.Branch)
 	salvaged, err := salvageBranch(ctx, r.Worktrees, r.Landing, r.Files, r.Vault, rigDir, storyID, report.Worktree, report.Branch, base, attempt, keepBranch, keepWork, r.PushWait, r.RetryWait)
 	report.CommittedLeftovers = salvaged.CommittedLeftovers
+	report.WorktreeHusk = salvaged.Husk
 	report.NothingAhead = salvaged.NothingAhead
 	report.Bundled = salvaged.Bundled
 	report.BranchCommit = salvaged.BranchCommit
@@ -1355,6 +1371,9 @@ func (r RetryReport) String() string {
 	}
 	if r.CommittedLeftovers {
 		fmt.Fprintf(&b, "  commit  the worktree's uncommitted work was committed onto %s\n", r.Branch)
+	}
+	if r.WorktreeHusk {
+		fmt.Fprintf(&b, "  husk    the worktree %s had lost its link to git (a removal of it was cut short), so nothing in it was read or committed; it is taken away by hand\n", r.Worktree)
 	}
 	switch {
 	case r.NothingAhead:

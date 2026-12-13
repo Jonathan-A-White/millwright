@@ -2374,7 +2374,10 @@ func (d Dispatch) keepLeftover(ctx context.Context, rigDir, id string, started S
 	if err != nil {
 		return "", err
 	}
-	if hasDir {
+	// A husk (its link to git gone, from a removal killed partway) has nothing
+	// git can read: it is taken away below, which refuses it if a tracked file
+	// of it differs from the branch (mw-gq6.2012).
+	if hasDir && !d.Worktrees.Husk(started.Worktree) {
 		left, err := d.Landing.Uncommitted(ctx, started.Worktree)
 		if err != nil {
 			return "", fmt.Errorf("reading what the worktree %s left uncommitted: %w", started.Worktree, err)

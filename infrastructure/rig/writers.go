@@ -229,7 +229,10 @@ func withHolders(err error, dir string, found []holder) error {
 // holding dir are ended, git is asked to remove the worktree, a "Directory not
 // empty" is tried once more once the writers are gone again, and a directory git
 // no longer knows as a worktree (its link dead, as an earlier removal that
-// failed halfway leaves it) is taken away by hand (mw-gq6.876).
+// failed halfway leaves it) is taken away by hand (mw-gq6.876). So is one git
+// still knows but whose .git file is gone, which git refuses with 'validation
+// failed' even forced (lampas mw-u2w5klk.218, mw-gq6.2012); git is told to prune
+// its record of it once it is gone.
 func (w *Worktrees) takeAway(ctx context.Context, rigDir, dir string, force bool) error {
 	found := w.endWriters(dir)
 	args := []string{"worktree", "remove"}
@@ -243,7 +246,7 @@ func (w *Worktrees) takeAway(ctx context.Context, rigDir, dir string, force bool
 		found = append(found, newHolders(found, w.endWriters(dir))...)
 		_, err = w.git(ctx, rigDir, args...)
 	}
-	if err != nil && strings.Contains(err.Error(), "is not a working tree") && isHusk(dir) {
+	if err != nil && (strings.Contains(err.Error(), "is not a working tree") || strings.Contains(err.Error(), "validation failed")) && isHusk(dir) {
 		err = w.removeHusk(ctx, rigDir, dir, force, &found)
 	}
 	return withHolders(err, dir, found)
@@ -351,4 +354,13 @@ func (w *Worktrees) huskIsOnTheBranch(ctx context.Context, rigDir, dir string) e
 	}
 	sort.Strings(differ)
 	return fmt.Errorf("the worktree %s has lost its link to git and holds tracked files that are not as the branch %s has them (%s), so it was left as it was", dir, branch, strings.Join(differ, ", "))
+}
+
+// Husk implements application.Worktrees: dir is there but is no worktree git can
+// read, what a 'git worktree remove' killed partway leaves.
+func (w *Worktrees) Husk(dir string) bool {
+	if _, err := os.Stat(dir); err != nil {
+		return false
+	}
+	return isHusk(dir)
 }
