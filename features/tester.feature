@@ -21,7 +21,7 @@ Feature: A one-week Tester trial
     Then the work of "mw-l.1" is on "main" at the rig's origin
     And the story "mw-l.1" is closed
     And one Tester story "Test: The story mw-l.1" was filed under "mw-l", held and then let go
-    And that Tester story is labelled "tester" and pathed to "lampas", "main", "vps", "sonnet", "high", formula "tester"
+    And that Tester story is labelled "tester" and pathed to "lampas", "main", "auto", "sonnet", "high", formula "tester"
     And that Tester story's description names "mw-l.1" and quotes "2. Tap Needs you: the list opens."
     And the close-out report names that Tester story
     And that Tester story asks for no fuel line
