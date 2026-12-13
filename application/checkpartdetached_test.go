@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ type workerParts struct {
 	// script, when it is not empty, is what each run says in turn (a run says
 	// the part's one fixed line when it is).
 	script []application.Checked
+	// streamed, when it is not empty, is what each run prints to the progress
+	// writer its context carries, as it runs, ahead of what it says; %d is the
+	// run's number.
+	streamed string
 }
 
 func newWorkerParts(passed bool) *workerParts {
@@ -43,10 +48,14 @@ func (w *workerParts) Parts(string) []application.GatePart {
 	return []application.GatePart{{Name: "vitest 5/6", Command: "npx vitest run --shard=5/6"}}
 }
 
-func (w *workerParts) RunLine(_ context.Context, _, _, command string) (application.Checked, error) {
+func (w *workerParts) RunLine(ctx context.Context, _, _, command string) (application.Checked, error) {
 	w.mu.Lock()
 	w.ran++
+	run := w.ran
 	w.mu.Unlock()
+	if progress := application.RunProgressOf(ctx); progress != nil && w.streamed != "" {
+		fmt.Fprintf(progress, w.streamed, run)
+	}
 	w.started <- struct{}{}
 	<-w.release
 	w.mu.Lock()
@@ -74,6 +83,28 @@ type logRecords struct {
 }
 
 func (l *logRecords) RunFile(story, name string) string { return filepath.Join(l.dir, story, name) }
+
+// A part's progress file (.prog) is a file on disk, which the part's command line
+// appends to as it prints and mw empties and reads: here too, as it is in the run
+// (mw-gq6.2006). Every other run file is in the map.
+func (l *logRecords) PutRunFile(ctx context.Context, story, name, contents string) (string, error) {
+	if !strings.HasSuffix(name, ".prog") {
+		return l.mapRecords.PutRunFile(ctx, story, name, contents)
+	}
+	path := l.RunFile(story, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(contents), 0o644)
+}
+
+func (l *logRecords) ReadRunFile(ctx context.Context, story, name string) (string, error) {
+	if !strings.HasSuffix(name, ".prog") {
+		return l.mapRecords.ReadRunFile(ctx, story, name)
+	}
+	text, err := os.ReadFile(l.RunFile(story, name))
+	return string(text), err
+}
 
 // workerStarter stands in for the process mw starts the part in: it runs the same
 // Check as a part worker in a goroutine, which outlives the call that asked, and

@@ -31,6 +31,38 @@ func CheckPartFailedFileName(attempt, n, which int) string {
 	return fmt.Sprintf("check-%d-part-%d.failed-%d.log", attempt, n, which)
 }
 
+// CheckPartProgressFailedFileName is the name of the file that keeps the which-th
+// progress of part n of a story's attempt that did not pass, as the part's progress
+// file (CheckPartProgressFileName) held it when the part started again:
+// check-<attempt>-part-<n>.failed.prog for the first, .failed-2.prog for the second,
+// and so on, each its own file, never written over (mw-gq6.2006).
+func CheckPartProgressFailedFileName(attempt, n, which int) string {
+	if attempt < 1 {
+		attempt = 1
+	}
+	if which <= 1 {
+		return fmt.Sprintf("check-%d-part-%d.failed.prog", attempt, n)
+	}
+	return fmt.Sprintf("check-%d-part-%d.failed-%d.prog", attempt, n, which)
+}
+
+// keepLastProgress keeps what the part's last run streamed to its progress file,
+// which the next start of the part empties, in the next free
+// CheckPartProgressFailedFileName, unless that run passed (its record says so) or
+// the file is empty (mw-gq6.2006). It is read before the record is made to say that
+// the part is running.
+func (k Check) keepLastProgress(ctx context.Context, c *closeOut, attempt int) {
+	passed := false
+	if k.Records != nil {
+		if record, err := k.Records.ReadRunFile(ctx, c.id, CheckPartFileName(attempt, k.Part)); err == nil {
+			lines := strings.Split(record, "\n")
+			passed = len(lines) >= 2 && strings.TrimSpace(lines[1]) == partPassed
+		}
+	}
+	k.keepLastOut(ctx, c.id, CheckPartProgressFileName(attempt, k.Part), passed,
+		func(which int) string { return CheckPartProgressFailedFileName(attempt, k.Part, which) })
+}
+
 // partFailuresKept is the most failed runs of one part of one attempt that are kept
 // apart; a run past it is kept over the last.
 const partFailuresKept = 50

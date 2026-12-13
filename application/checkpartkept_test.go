@@ -196,3 +196,66 @@ func TestCheckPartKeepsAHungRun(t *testing.T) {
 		t.Errorf("expected the kept run to say it hung, got:\n%s", kept)
 	}
 }
+
+// mw-gq6.2006: the part's progress file was emptied when the part started again, so
+// what a failed run's progress said was lost with it. A failing part run twice in one
+// attempt keeps the first run's progress in a .failed file, and a run that passed
+// keeps none.
+func TestPartProgressKeptWhenRunAgain(t *testing.T) {
+	progress := func(t *testing.T, d *detachedPartRig, name string) (string, bool) {
+		t.Helper()
+		text, err := d.records.ReadRunFile(context.Background(), "mw-x.1", name)
+		return text, err == nil
+	}
+
+	t.Run("a failed run's progress is kept", func(t *testing.T) {
+		d := aDetachedPartRig(t, false)
+		d.parts.streamed = "progress of run %d: the shard got as far as page 7\n"
+		close(d.parts.release)
+
+		if err := d.check(30 * time.Second); err == nil {
+			t.Fatal("expected the first run to fail")
+		}
+		if err := d.check(30 * time.Second); err == nil {
+			t.Fatal("expected the second run to fail")
+		}
+		first, ok := progress(t, d, application.CheckPartProgressFailedFileName(1, 1, 1))
+		if !ok || !strings.Contains(first, "progress of run 1: the shard got as far as page 7") {
+			t.Errorf("expected the first run's progress in %s, got %q", application.CheckPartProgressFailedFileName(1, 1, 1), first)
+		}
+		if strings.Contains(first, "run 2") {
+			t.Errorf("expected only the first run's progress in the first file, got %q", first)
+		}
+		if _, ok := progress(t, d, application.CheckPartProgressFailedFileName(1, 1, 2)); ok {
+			t.Error("expected the second run's progress to be kept only when a third run starts")
+		}
+		live, _ := progress(t, d, application.CheckPartProgressFileName(1, 1))
+		if !strings.Contains(live, "run 2") || strings.Contains(live, "run 1") {
+			t.Errorf("expected the progress file to be the second run's, got %q", live)
+		}
+		if err := d.check(30 * time.Second); err == nil {
+			t.Fatal("expected the third run to fail")
+		}
+		if second, ok := progress(t, d, application.CheckPartProgressFailedFileName(1, 1, 2)); !ok || !strings.Contains(second, "run 2") {
+			t.Errorf("expected the second run's progress beside the first, got %q", second)
+		}
+		if again, _ := progress(t, d, application.CheckPartProgressFailedFileName(1, 1, 1)); again != first {
+			t.Errorf("expected the first file to stay as it was, got %q", again)
+		}
+	})
+
+	t.Run("a run that passed keeps none", func(t *testing.T) {
+		d := aDetachedPartRig(t, true)
+		d.parts.streamed = "progress of run %d\n"
+		close(d.parts.release)
+
+		for i := 0; i < 2; i++ {
+			if err := d.check(30 * time.Second); err != nil {
+				t.Fatalf("expected the part to pass, got %v", err)
+			}
+		}
+		if text, ok := progress(t, d, application.CheckPartProgressFailedFileName(1, 1, 1)); ok {
+			t.Errorf("expected no progress kept for a run that passed, got %q", text)
+		}
+	})
+}

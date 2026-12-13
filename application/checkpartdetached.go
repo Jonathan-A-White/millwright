@@ -204,11 +204,13 @@ func (k Check) checkPartDetached(ctx context.Context, report CheckReport, c *clo
 
 // startPart starts the process of the part. Its record is made to say that the
 // part is running, so that an old result at this commit is not read as the new
-// run's, and its output file is emptied.
+// run's, and its output file is emptied; so is its progress file, whose last
+// contents are kept in a .failed.prog file first when that run did not pass.
 func (k Check) startPart(ctx context.Context, report CheckReport, c *closeOut, label string, part GatePart, tip string) (partRun, error) {
 	if tip == "" {
 		tip = partNoTip
 	}
+	k.keepLastProgress(ctx, c, report.Attempt)
 	marker := fmt.Sprintf("%s %s\n%s\n", partTipWord, partNoTip, partRunning)
 	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), marker); err != nil {
 		return partRun{}, fmt.Errorf("%s could not be started: %w", label, err)
