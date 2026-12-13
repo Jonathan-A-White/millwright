@@ -24,7 +24,9 @@ func aKeptVitestFailure(afterwards int) application.Checked {
 	return application.Checked{Passed: false, Output: b.String()}
 }
 
-func aKeptPass() application.Checked { return application.Checked{Passed: true, Output: "all passed\n"} }
+func aKeptPass() application.Checked {
+	return application.Checked{Passed: true, Output: "all passed\n"}
+}
 
 func keptRunFile(t *testing.T, d *detachedPartRig, name string) string {
 	t.Helper()
