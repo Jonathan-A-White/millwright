@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
 	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostload"
@@ -126,6 +127,8 @@ func newCheckCmd() *cobra.Command {
 			"checkout is checked there instead (mw-gq6.1623): mw check <story> with the same --part, --wait and\n" +
 			"--no-slot is run on that host over ssh, as mw retry reaches it, and what it printed is shown; nothing is\n" +
 			"checked or kept here, and the exit is non-zero when the check there did not pass.\n\n" +
+			"check reads the tracker through the Builder's bd script (mw bd) with MW_BD_WAIT=0, so it does not wait for\n" +
+			"another session's bd to end before it starts, a --part N included (mw-gq6.1979).\n\n" +
 			"The formula's last step is normally still open when a session runs check, so a session runs it\n" +
 			"after committing and closes that step once nothing else is refused.",
 		Args: cobra.ExactArgs(1),
@@ -144,7 +147,7 @@ func newCheckCmd() *cobra.Command {
 			}
 			if background {
 				_, err := application.CheckBackground{
-					Tracker: mwGateway(dir, host),
+					Tracker: checkGateway(dir, host),
 					Logs:    mwVault(dir, host),
 					Starter: checkStarter{noSlot: noSlot, wait: checkBackgroundWait(cmd)},
 					Out:     cmd.OutOrStdout(),
@@ -209,7 +212,7 @@ func newCheckCmd() *cobra.Command {
 			waitLimit, handBackAtOnce, keepPlace := checkWaitLimit(cmd, part, call)
 			callBudget := checkCallBudget(cmd, keepPlace, call)
 			k := application.Check{
-				Tracker:        mwGateway(dir, host),
+				Tracker:        checkGateway(dir, host),
 				BdLocks:        hostBdLockNotes(),
 				Landing:        worktrees,
 				Checks:         checks,
@@ -282,6 +285,17 @@ func newCheckCmd() *cobra.Command {
 	cmd.Flags().Duration("wait", CheckWait, "the most a check queues for the rig's merge slot, this host's gate lock and a calm host together: nine minutes in the foreground (the call's budget in a rig's longer call), ending with the place kept and a line to run it again; a whole check given this (or --background, 40m) ends with the wait limit reached and, while the formula step of the gate is open, a line to close it as left to the close-out and end the turn (mw next runs the gate), else a line to hand back")
 	cmd.Flags().BoolVar(&noSlot, "no-slot", false, "run the rig's tests without taking the rig's merge slot, so without waiting for a close-out's gate")
 	return cmd
+}
+
+// checkGateway is the beads gateway mw check reads the tracker through. A
+// Builder's bd is a script that runs mw bd, which waits up to two minutes for
+// every other bd on the host to end before it runs one; a `bd list --parent ...`
+// of another session kept a check (a --part N too) from starting for that long
+// and then failed it (mw-gq6.1979). A check only reads, so its bd calls are told
+// to wait for nothing: mw bd still runs them again on a passing fault of the
+// beads server.
+func checkGateway(dir, host string) *beads.Gateway {
+	return mwGateway(dir, host, beads.WithEnviron(bdWaitEnv+"=0"))
 }
 
 // CheckWait is how long a whole mw check queues for the host's gate lock, the
