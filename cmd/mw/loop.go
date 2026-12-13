@@ -117,7 +117,9 @@ func newLoopRankCmd() *cobra.Command {
 			"fuel and speed (each down last), then a compounding change before one that does not, then the\n" +
 			"smallest size, then the ledger's own order. An idea missing a field, or whose Expect line\n" +
 			"mw report cannot read, is listed last as unscored with the field named; none is dropped.\n" +
-			"--top N prints the first N; --json prints them as a list. It changes nothing.",
+			"A last line gives the ranking stamp (each --json idea carries it as ranking): mw loop dismiss <n>\n" +
+			"takes it as --ranking, and refuses the numbers once the ranking has changed. --top N prints the first N\n" +
+			"(the stamp is of the whole ranking); --json prints them as a list. It changes nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if top < 0 {
@@ -141,13 +143,17 @@ func newLoopRankCmd() *cobra.Command {
 
 // newLoopDismissCmd builds `mw loop dismiss`: record ideas as filed or decided.
 func newLoopDismissCmd() *cobra.Command {
-	var bead, why string
+	var bead, why, ranking string
 	cmd := &cobra.Command{
-		Use:   "dismiss <n|words>... (--bead <id> | --why \"<reason>\")",
+		Use:   "dismiss (<n>... --ranking <stamp> | <words>...) (--bead <id> | --why \"<reason>\")",
 		Short: "Record improvement ideas as filed under a bead or decided, so the brief and rank drop them",
 		Long: "dismiss records ideas of plans/improvements/ledger.jsonl as dealt with, so mw loop brief and mw loop\n" +
 			"rank no longer list them. Name each idea by its number in mw loop rank, several at once\n" +
-			"(mw loop dismiss 3 5 9 --bead mw-x), or by words of its title (they must fit one open idea).\n" +
+			"(mw loop dismiss 3 5 9 --ranking <stamp> --bead mw-x), or by words of its title (they must fit one\n" +
+			"open idea). A number means the same idea only while the ranking is the one it was printed in, so\n" +
+			"mw loop rank prints a ranking stamp and numbers are taken only with it (--ranking); when the ranking\n" +
+			"changed since (an idea dismissed or added), they are refused, nothing is written, and the refusal\n" +
+			"names what to run. Words of a title need no stamp.\n" +
 			"--bead <id> records the idea as filed under that bead; --why \"<reason>\" records it as decided,\n" +
 			"with the reason. Give one of the two. The idea's line stays in the ledger, never deleted, with the\n" +
 			"bead or reason and the day (UTC) added; no other line changes. A later night's idea with the same\n" +
@@ -164,12 +170,13 @@ func newLoopDismissCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return application.LoopDismiss{Vault: mwVault(dir, here), Warn: cmd.ErrOrStderr(), Out: cmd.OutOrStdout()}.
+			return application.LoopDismiss{Vault: mwVault(dir, here), Ranking: ranking, Warn: cmd.ErrOrStderr(), Out: cmd.OutOrStdout()}.
 				Run(cmd.Context(), args, bead, why)
 		},
 	}
 	cmd.Flags().StringVar(&bead, "bead", "", "the bead the idea was filed under")
 	cmd.Flags().StringVar(&why, "why", "", "why the idea was decided against or already done")
+	cmd.Flags().StringVar(&ranking, "ranking", "", "the ranking stamp mw loop rank printed with the numbers (required for numbers)")
 	return cmd
 }
 
