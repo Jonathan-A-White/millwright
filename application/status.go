@@ -135,10 +135,10 @@ type BatchRefs interface {
 type Status struct {
 	Tracker WorkTracker
 	Vault   Vault
-	// Rigs are the rigs checked out on this host, by name, and Changes reads
-	// what a running story's branch in one has changed so far: a ready story
-	// that shares a file with a running one is shown waiting, as mw dispatch
-	// passes it over (mw-gq6.349). A nil Changes compares the files keys alone.
+	// Rigs are the rigs checked out on this host, by name, and Changes reads what a running
+	// story's branch in one has changed so far: a ready story that shares a file with a
+	// running one is shown waiting, as mw dispatch passes it over (mw-gq6.349). A nil Changes
+	// compares the files keys alone.
 	Rigs    map[string]string
 	Changes BranchChanges
 	// TestersPerRig is the [dampers] testers_per_rig key, which mw dispatch
@@ -158,9 +158,8 @@ type Status struct {
 	// every host asleep on no evidence.
 	Notes TrackerNotes
 
-	// SyncHalt is this host's own mark of a halted sync, read straight rather
-	// than through the tracker: the one thing a halted sync cannot carry is
-	// the word of its own halt. A nil SyncHalt leaves the local line out.
+	// SyncHalt is this host's own mark of a halted sync, read straight rather than through the
+	// tracker: a halted sync cannot carry the word of its own halt. Nil leaves the local line out.
 	SyncHalt SyncHaltMarker
 
 	// Host is which of the factory's hosts this report is for.
@@ -230,22 +229,21 @@ type Status struct {
 	// section out, as does a report with no alarm tripped.
 	Dampers DamperReader
 
-	// Graph is where the beads that look finished are found, for the DONE, STILL
-	// OPEN section. A nil Graph leaves the section out.
+	// Graph is where the beads that look finished are found, for the DONE, STILL OPEN
+	// section. A nil Graph leaves the section out.
 	Graph BeadGraph
+	Paced PacedLists // the paced lists, for the PACE section (mw-gq6.1977); nil leaves it out
 
 	// HostSilence is how long another host's recorded sync may be behind
 	// before its work is called stranded. Zero reads DefaultHostSilence.
 	HostSilence time.Duration
-	// Retired are the hosts the Governor retired (retired_hosts): each is one
-	// line under OTHER HOSTS, never called asleep, and its work is shown under
-	// the line that re-paths it (mw-6ww.163.1).
+	// Retired are the hosts the Governor retired (retired_hosts): each is one line under OTHER
+	// HOSTS, never called asleep, its work shown under the line that re-paths it (mw-6ww.163.1).
 	Retired []string
 	// GiveWayStale is giveway_stale: a host's give-way note not rewritten for twice
 	// this is not believed (mw-2891blf.3). Zero reads DefaultGiveWayStale.
 	GiveWayStale time.Duration
-	// hereGivesWay is this host's own give-way note as the run read it: the
-	// stories claimed here are frozen, not stranded or without a session.
+	// hereGivesWay is this host's give-way note as the run read it: claimed stories are frozen.
 	hereGivesWay GiveWayRead
 	// Signs is where another host's other signs of life are read, so that a
 	// host whose last sync is old but which has committed to the vault, or
@@ -707,9 +705,10 @@ type StatusReport struct {
 	WaitingOnMayor []PosternViewNeed
 	// HeldHands are the held beads that keep a hands step, in id order.
 	HeldHands []StoryDetail
-	// HeldFor are the held-for-<event> labels some bead not yet closed carries,
-	// each with those beads, in label order. Empty when no Graph was given.
+	// HeldFor are the held-for-<event> labels some bead not yet closed carries, each with
+	// those beads, in label order. Empty when no Graph was given.
 	HeldFor []domain.HeldFor
+	Pace    []PaceLine // each paced list with a story alive: its held, ready and running count
 	// Dampers are the alarms tripped: too much in progress, work left to age,
 	// his review queue too long. Empty when none is or it was not asked.
 	Dampers DampersReport
@@ -1078,6 +1077,7 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 	report.NoPath = s.noPath(report.Ready)
 	report.ClosingOut = s.closingOutWords(report.Ready)
 	report.Sharing = s.sharing(ctx, report.Running, report.Ready, away, work.Held, awayRuns)
+	report.Pace = s.paceLines(ctx, work)
 	report.TesterHolds = s.testerHolds(work, report.Ready, s.now())
 	report.HeldByFiles = s.heldByFiles(ctx, report.Ready)
 	report.UnderHandsStep = s.underHandsStep(ctx, report.Ready)
