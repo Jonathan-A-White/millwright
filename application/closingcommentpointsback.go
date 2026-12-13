@@ -1,31 +1,57 @@
 package application
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/domain"
 )
 
+// closingComments is the shared reader of a story's closing comments (mw-gq6.1966):
+// the positions of the comments that eligible accepts and isClosingComment
+// reads as a closing comment, newest first, those that only point back last (a
+// gate update's 'For the rig memory: nothing beyond the above', mw-gq6.1898).
+// One that points back stands when no other comment is one. Every reader of the
+// closing comment goes through it, or through sectionComments.
+func closingComments(comments []Comment, eligible func(Comment) bool) []int {
+	return sectionComments(comments, eligible,
+		func(text string) bool { return isClosingComment(text) },
+		func(text string) bool { return !memoryPointsBack(text) })
+}
+
+// sectionComments is the positions of the comments that eligible accepts and
+// that hold a section (has), newest first (a tie goes to the later position),
+// those whose section says something (says) before those that do not: a newer
+// comment that says nothing, or only that it adds nothing to an earlier one,
+// does not hide an older comment's lines (mw-gq6.1258, mw-gq6.1574,
+// mw-gq6.1581). A comment that says nothing stands when no other says
+// something, newest first.
+func sectionComments(comments []Comment, eligible func(Comment) bool, has, says func(text string) bool) []int {
+	var said, silent []int
+	for i := len(comments) - 1; i >= 0; i-- {
+		if !eligible(comments[i]) || !has(comments[i].Text) {
+			continue
+		}
+		if says(comments[i].Text) {
+			said = append(said, i)
+		} else {
+			silent = append(silent, i)
+		}
+	}
+	newestFirst := func(at []int) {
+		sort.SliceStable(at, func(a, b int) bool { return comments[at[a]].Created.After(comments[at[b]].Created) })
+	}
+	newestFirst(said)
+	newestFirst(silent)
+	return append(said, silent...)
+}
+
 // newestClosingComment is the position of the newest comment that eligible
 // accepts and isClosingComment reads as a closing comment, -1 when there is
-// none. A later comment that repeats the headings only to say it adds nothing
-// beyond the closing comment (a gate update's 'For the rig memory: nothing
-// beyond the above') is passed over for the comment it points to; when no other
-// comment is one, it stands (mw-gq6.1898).
+// none: the first of closingComments.
 func newestClosingComment(comments []Comment, eligible func(Comment) bool) int {
-	for _, skipPointingBack := range []bool{true, false} {
-		at := -1
-		for i, comment := range comments {
-			if !eligible(comment) || !isClosingComment(comment.Text) || skipPointingBack && memoryPointsBack(comment.Text) {
-				continue
-			}
-			if at < 0 || comment.Created.After(comments[at].Created) {
-				at = i
-			}
-		}
-		if at >= 0 {
-			return at
-		}
+	if at := closingComments(comments, eligible); len(at) > 0 {
+		return at[0]
 	}
 	return -1
 }

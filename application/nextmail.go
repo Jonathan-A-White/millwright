@@ -49,23 +49,15 @@ func (n Next) closingMail(ctx context.Context, c *closeOut, report *NextReport, 
 // comment holds a line the newest section is the block. It is empty when no
 // comment has the section; a line that does not parse is flagged in the block.
 func (n Next) rigMemoryProposals(ctx context.Context, c *closeOut, comments []Comment) string {
-	var newest *FactProposals
-	for i := len(comments) - 1; i >= 0; i-- {
-		proposals := ParseFactProposals(comments[i].Text)
-		if !proposals.Found {
-			continue
-		}
-		if proposals.saysSomething() {
-			return proposals.RigMemoryBlock(c.path.Rig, c.id, n.flatRigFile(ctx, c.path.Rig))
-		}
-		if newest == nil {
-			newest = &proposals
-		}
-	}
-	if newest == nil {
+	// The first of the shared reader's order: the newest section that holds a
+	// line and does not only point back, else the newest section.
+	at := sectionComments(comments, func(Comment) bool { return true },
+		func(text string) bool { return ParseFactProposals(text).Found },
+		func(text string) bool { return ParseFactProposals(text).saysSomething() && !memoryPointsBack(text) })
+	if len(at) == 0 {
 		return ""
 	}
-	return newest.RigMemoryBlock(c.path.Rig, c.id, n.flatRigFile(ctx, c.path.Rig))
+	return ParseFactProposals(comments[at[0]].Text).RigMemoryBlock(c.path.Rig, c.id, n.flatRigFile(ctx, c.path.Rig))
 }
 
 // saysSomething is whether the section holds a line that is not 'nothing':

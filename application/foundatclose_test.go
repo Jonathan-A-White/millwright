@@ -1271,3 +1271,15 @@ func TestAFinderBugUnderAClosedEpicGoesToItsOpenSuccessor(t *testing.T) {
 		}
 	})
 }
+
+// A sent-back attempt that says 'Found, not fixed: nothing' does not hide the
+// first attempt's findings (mw-gq6.1581), as its 'For the rig memory: nothing'
+// does not hide the first attempt's lines (mw-gq6.1258).
+func TestASentBackAttemptsNothingDoesNotHideTheFirstAttemptsFoundLines(t *testing.T) {
+	filed, _ := aSingleLandingSayingAll(t,
+		"Done.\nFound, not fixed:\nA is wrong (a.go:1). AC: go test ./x passes. By design? no\nFor the rig memory: nothing",
+		"Changed no code.\nFound, not fixed: nothing\nFor the rig memory: nothing")
+	if len(filed) != 1 || !strings.Contains(filed[0].Story.Title, "A is wrong (a.go:1)") {
+		t.Fatalf("expected the first attempt's finding filed, got %d: %+v", len(filed), filed)
+	}
+}

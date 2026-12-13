@@ -190,3 +190,88 @@ func TestAStoryWithAMarkedStepIsAHandsWaitInTheReport(t *testing.T) {
 		t.Errorf("the report does not say %q:\n%s", line, printed)
 	}
 }
+
+// guardCommits is the commits of a story's branch, as the guard reads them.
+type guardCommits struct{ at time.Time }
+
+func (g guardCommits) Commits(context.Context, string, string, string) ([]application.Commit, error) {
+	return []application.Commit{{Committed: g.at}}, nil
+}
+
+// aStoryWithItsStepsClosed is a story whose formula is done, in an epic that
+// gives it a full path, so that the guard can find the rig its branch is in.
+func aStoryWithItsStepsClosed(t *testing.T) *guardWorld {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-e", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-e", domain.Story{ID: "mw-e.1", Title: "The story"})
+	tracker.AddFormula("tdd-feature", application.FormulaStep{Title: "Understand the story"}, application.FormulaStep{Title: "Write the closing comment"})
+	molecule, err := tracker.PourFormula(context.Background(), "tdd-feature", "mw-e.1", "The story", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.SetStoryMetadata(context.Background(), "mw-e.1", map[string]string{application.MoleculeField: molecule.RootID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range molecule.Steps {
+		tracker.CloseStep(step.ID)
+	}
+	return &guardWorld{tracker: tracker, files: vault.New(t.TempDir()), steps: molecule.Steps}
+}
+
+// A Builder can close every step and end with no closing comment written after
+// its newest commit: the guard names the comment (mw-gq6.1679).
+func TestOpenStepsGuardBlocksAnEndWithNoClosingComment(t *testing.T) {
+	ctx := context.Background()
+	committed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	closing := "Done.\n\nInternal: nothing for the Governor to look at\n\nFor the rig memory: nothing"
+	w := aStoryWithItsStepsClosed(t)
+	// A closing comment written before the newest commit is not one.
+	if err := w.tracker.CommentOnStoryAt("mw-e.1", closing, committed.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	g := w.guard(&said)
+	g.Comments, g.Landing, g.Rigs = w.tracker, guardCommits{at: committed}, map[string]string{"millwright": "/rigs/millwright"}
+
+	blocked, err := g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || !blocked {
+		t.Fatalf("every step closed and no closing comment after the newest commit: blocked %v, err %v; want blocked", blocked, err)
+	}
+	for _, want := range []string{"closing comment", "HOW TO CHECK IT", "For the rig memory:", "block 1 of 3"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("the message does not say %q:\n%s", want, said.String())
+		}
+	}
+
+	// Written after the commit, it lets the session end.
+	if err := w.tracker.CommentOnStoryAt("mw-e.1", closing, committed.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	said.Reset()
+	blocked, err = g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || blocked || said.Len() != 0 {
+		t.Errorf("a closing comment after the newest commit: blocked %v, err %v, said %q; want a pass saying nothing", blocked, err, said.String())
+	}
+}
+
+// A comment that only points back is read as the closing comment is (the one
+// reader), and the guard keeps to its three blocks.
+func TestOpenStepsGuardBlocksAtMostThreeTimesForAMissingClosingComment(t *testing.T) {
+	committed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	w := aStoryWithItsStepsClosed(t)
+	var said strings.Builder
+	g := w.guard(&said)
+	g.Comments, g.Landing, g.Rigs = w.tracker, guardCommits{at: committed}, map[string]string{"millwright": "/rigs/millwright"}
+	for try := 1; try <= application.OpenStepsGuardMaxBlocks; try++ {
+		blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", try > 1)))
+		if err != nil || !blocked {
+			t.Fatalf("end %d: blocked %v, err %v; want blocked", try, blocked, err)
+		}
+	}
+	said.Reset()
+	blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", true)))
+	if err != nil || blocked || said.Len() != 0 {
+		t.Errorf("the fourth end: blocked %v, err %v, said %q; want it let through", blocked, err, said.String())
+	}
+}
