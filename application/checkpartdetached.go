@@ -140,9 +140,16 @@ func (k Check) noFigurePartLine(c *closeOut, label string) string {
 }
 
 // cannotDetachLine is the one line such a call ends with.
-func (k Check) cannotDetachLine(c *closeOut, label string, fit *callFit) string {
-	return fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
-		c.id, label, c.path.Rig, gateWaited(fit.expected), c.id, k.Part)
+func (k Check) cannotDetachLine(c *closeOut, label string, fit *callFit, why string) string {
+	return slotTry{noun: "part", why: why}.because2(fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
+		c.id, label, c.path.Rig, gateWaited(fit.expected), c.id, k.Part))
+}
+
+// takesSlotLine is the note a part that takes the rig's merge slot prints before
+// any wait: which piece of its command makes it take it, and what that costs
+// while a landing holds the slot (mw-gq6.2003).
+func (k Check) takesSlotLine(rig, label, why string) string {
+	return fmt.Sprintf("%s takes the merge slot of %s: %s; a landing holds that slot alone through its tests", label, rig, why)
 }
 
 // partRun is the process a call started for a part.

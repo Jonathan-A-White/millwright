@@ -170,23 +170,9 @@ var slotFreeRunners = []string{
 // taken out first (withoutReadOnlyListings, mw-gq6.2002), so the data scope's
 // part, which lists the tests that read the data, is slot-free when the rest of
 // its command is. Of the lampas gate, so, only a part running the screenshot
-// gate needs it.
+// gate needs it. PartSlotReason says which piece of a command decided it.
 func PartNeedsSlot(part GatePart) bool {
-	command, _ := withoutReadOnlyListings(strings.TrimSpace(part.Command))
-	if command == "" || strings.ContainsAny(command, ";|<>`$(){}\n") {
-		return true
-	}
-	for _, step := range strings.Split(command, "&&") {
-		fields := strings.Fields(step)
-		// A leading VAR=value belongs to the command that follows.
-		for len(fields) > 0 && strings.Contains(fields[0], "=") && !strings.HasPrefix(fields[0], "-") {
-			fields = fields[1:]
-		}
-		if !slotFreeStep(strings.Join(fields, " ")) {
-			return true
-		}
-	}
-	return false
+	return PartSlotReason(part) != ""
 }
 
 func slotFreeStep(step string) bool {
@@ -269,11 +255,16 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 	if fit != nil && k.refusedLate(ctx, c, report.Attempt) {
 		fit.refusedBefore = true
 	}
+	if why := PartSlotReason(part); why != "" && k.Slot != nil && k.Out != nil {
+		// Said before any wait, so that a Builder held up on the slot reads the cause
+		// as its own command's and not as a landing's (mw-gq6.2003).
+		fmt.Fprintf(k.Out, "  note    %s\n", k.takesSlotLine(c.path.Rig, label, why))
+	}
 	if k.detachesPart(part, fit, unknown) {
 		return k.checkPartDetached(ctx, report, c, label, part, tip)
 	}
 	if k.cannotHoldSlotPastCall(part, fit) {
-		return report, k.earlierPass(ctx, c, report.Attempt, tip).told(label, errors.New(k.cannotDetachLine(c, label, fit)))
+		return report, k.earlierPass(ctx, c, report.Attempt, tip).told(label, errors.New(k.cannotDetachLine(c, label, fit, PartSlotReason(part))))
 	}
 
 	if unknown && k.Slot != nil && PartNeedsSlot(part) && k.Out != nil {
@@ -304,6 +295,7 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 			record: CheckPartHeldFileName(report.Attempt, k.Part),
 			late:   CheckPartLateFileName(report.Attempt, k.Part),
 			again:  fmt.Sprintf("run the same part again with `mw check %s --part %d`", c.id, k.Part),
+			why:    PartSlotReason(part),
 		})
 		if err != nil {
 			return report, earlier.told(label, fmt.Errorf("checking %s: %w", c.id, err))
@@ -380,6 +372,7 @@ func (k Check) runPartWorker(ctx context.Context, report CheckReport, c *closeOu
 			noun:   "part",
 			record: CheckPartHeldFileName(report.Attempt, k.Part),
 			again:  fmt.Sprintf("run the same part again with `mw check %s --part %d`", c.id, k.Part),
+			why:    PartSlotReason(part),
 		})
 		if err != nil {
 			err = fmt.Errorf("checking %s: %w", c.id, err)
@@ -542,6 +535,23 @@ type slotTry struct {
 	// (CheckPartLateFileName).
 	late  string
 	again string
+	// why, when it is set, is why the part takes the slot (PartSlotReason): the
+	// lines a wait for it ends with say so (mw-gq6.2003).
+	why string
+}
+
+// because is what a line a slot wait ends with adds to say why the part took
+// the slot, empty when the try has no reason to give.
+func (t slotTry) because() string {
+	return t.because2("")
+}
+
+// because2 is line with that said at its end.
+func (t slotTry) because2(line string) string {
+	if t.why == "" {
+		return line
+	}
+	return line + "; the " + t.noun + " takes the slot because " + t.why
 }
 
 // takeSlotFor is takeSlotWithin for a wait of within.
@@ -608,19 +618,19 @@ func (k Check) slotRefusal(ctx context.Context, c *closeOut, try slotTry, err er
 		return errors.New(line)
 	}
 	if k.HandBackAtOnce {
-		return errors.New(k.limitReachedNoted(ctx, c, try.label, waited.Waited, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.path.Rig, waited.Holder, since), waited.Holder))
+		return errors.New(k.limitReachedNoted(ctx, c, try.label, waited.Waited, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.path.Rig, waited.Holder, since), waited.Holder) + try.because())
 	}
 	earlier := k.noteSlotWait(ctx, c.id, try.record, waited)
 	if earlier != "" {
 		// The line tells the Builder to hand back if the slot is held again: keep
 		// what the close-out reads that hand-back by (mw-gq6.1516).
 		k.noteLimit(ctx, c, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.path.Rig, waited.Holder, since), waited.Holder)
-		return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; it was held when this %s was tried at %s as well, which is counted once for this attempt and is not a failure of the %s%s",
+		return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; it was held when this %s was tried at %s as well, which is counted once for this attempt and is not a failure of the %s%s%s",
 			try.label, waited.Waited.Round(time.Second), c.path.Rig, waited.Holder, since, try.noun, earlier, try.noun,
-			k.repeatedWaitEnd(ctx, c, try.label, try.again, fmt.Sprintf(", and if the slot is held again, comment on the story naming this %s and who holds the slot, and hand back", try.noun)))
+			k.repeatedWaitEnd(ctx, c, try.label, try.again, fmt.Sprintf(", and if the slot is held again, comment on the story naming this %s and who holds the slot, and hand back", try.noun)), try.because())
 	}
-	return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; that is the landing's wait and not a failure of the %s: %s",
-		try.label, waited.Waited.Round(time.Second), c.path.Rig, waited.Holder, since, try.noun, try.again)
+	return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; that is the landing's wait and not a failure of the %s: %s%s",
+		try.label, waited.Waited.Round(time.Second), c.path.Rig, waited.Holder, since, try.noun, try.again, try.because())
 }
 
 // noteSlotWait keeps what a check waited on in the attempt, once for the record
