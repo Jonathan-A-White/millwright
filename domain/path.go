@@ -186,7 +186,8 @@ type Path struct {
 // size, bump, callers_ok, host_why and max_turns, are left empty, as mw path
 // set --from copies none of them (mw-gq6.672, mw-gq6.1195, mw-gq6.1227,
 // mw-gq6.1240). The rig, branch, host, model, effort and formula stay, and the
-// filing sets whatever else is its own.
+// filing sets whatever else is its own. A filing that keeps the host keeps it
+// with its host_why, or as host=auto: see application.FiledPath (mw-gq6.1716).
 func (p Path) WithoutSourceKeys() Path {
 	p.Size, p.Bump, p.CallersOK, p.HostWhy, p.MaxTurns = "", "", "", "", ""
 	return p

@@ -128,6 +128,10 @@ func (c *nextContext) theFiledBugHasThePathOf(id string) error {
 	// (mw-gq6.1640): sonnet at high, the default route.
 	want := landed.Merged()
 	want.Model, want.Effort = domain.ModelSonnet, domain.EffortHigh
+	// Its host stays only with its host_why, else it is host=auto (mw-gq6.1716).
+	if want.Host != "" && want.Host != domain.HostAuto && strings.TrimSpace(want.HostWhy) == "" {
+		want.Host = domain.HostAuto
+	}
 	if got := bug.Merged(); got != want {
 		return fmt.Errorf("the filed bug's path is %+v, expected %+v", got, want)
 	}

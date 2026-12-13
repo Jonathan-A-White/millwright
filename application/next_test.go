@@ -556,8 +556,10 @@ func TestALandingWhoseMergedMapIsOverTheCapByUnderTenPercentLandsAndFilesOneTrim
 				t.Errorf("expected an open P2 bug under mw-x, got status %q, P%d, labels %v, epic %q", bug.Status, bug.Priority, bug.Labels, bug.EpicID)
 			}
 			path := bug.Merged()
-			want := domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop",
+			want := domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: domain.HostAuto,
 				Files: "docs/codemap.md", Size: domain.SizeXS}
+			// The source is pinned to the laptop with no host_why, so its bug is not
+			// (mw-gq6.1716).
 			if path != want {
 				t.Errorf("expected the path %+v, got %+v", want, path)
 			}

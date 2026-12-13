@@ -240,3 +240,43 @@ func TestFileKeepsALaptopOnlyStoryOnHostAutoHeld(t *testing.T) {
 		}
 	}
 }
+
+// mw-ziz1ngu: a plan's story carries its host_why as its own key, the key mw file
+// --check tells it to add, and the plan reader takes it.
+func TestFileCheckTakesAHostWhyFromAPlan(t *testing.T) {
+	written := func(storyKeys string) []byte {
+		return []byte(`{"epic":{"key":"e","title":"Lampas","success_criteria":"It runs.",` +
+			`"defaults":{"rig":"lampas","branch":"main","harness":"claude","model":"sonnet","effort":"high","formula":"tdd-feature"}},` +
+			`"stories":[{"key":"s","title":"the rechoose","estimate":30,` +
+			`"acceptance":"1. npm run lxx:rechoose prints the table\nExpect: none, because a test plan",` +
+			`"path":{"host":"laptop"}` + storyKeys + `}]}`)
+	}
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	_, rules := aLaptopOnlyStory(t, "", "")
+
+	plan, err := domain.ParsePlan(written(`,"host_why":"the Morpheus cache"`))
+	if err != nil {
+		t.Fatalf("the plan reader refused a story's host_why: %v", err)
+	}
+	if err := (application.File{Tracker: tracker, Rules: rules, Out: &strings.Builder{}}).Check(context.Background(), plan); err != nil {
+		t.Fatalf("mw file --check refused a laptop-only story pinned with its host_why: %v", err)
+	}
+	filed, err := application.File{Tracker: tracker, Rules: rules, Out: &strings.Builder{}}.Run(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("filing: %v", err)
+	}
+	if got := tracker.Metadata(filed.Stories[0].ID)["host_why"]; got != "the Morpheus cache" {
+		t.Errorf("expected the story filed with host_why %q, got %q", "the Morpheus cache", got)
+	}
+
+	// Without it the check still refuses, naming the key to add.
+	bare, err := domain.ParsePlan(written(``))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = application.File{Tracker: tracker, Rules: rules, Out: &strings.Builder{}}.Check(context.Background(), bare)
+	if err == nil || !strings.Contains(err.Error(), "host_why") {
+		t.Errorf("expected a refusal naming host_why for a pin with none, got %v", err)
+	}
+}
