@@ -33,7 +33,7 @@ const FailingTestsInLedger = 3
 // `(0.00s)`) is left out, because the same failure printed twice differs only
 // by it.
 var (
-	failingTest  = regexp.MustCompile(`^\s*(FAIL +\S.*|× .*|✘ .*|--- FAIL: .*)$`)
+	failingTest  = regexp.MustCompile(`^\s*(FAIL +\S.*|[×✗✕] .*|✘ .*|--- FAIL: .*)$`)
 	trailingTime = regexp.MustCompile(`\s+(\(\d+(\.\d+)?m?s\)|\d+(\.\d+)?m?s)$`)
 )
 
