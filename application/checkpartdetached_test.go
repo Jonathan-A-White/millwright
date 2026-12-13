@@ -27,6 +27,9 @@ type workerParts struct {
 	passed  bool
 	// command is what the part is, a vitest shard when it is empty.
 	command string
+	// script, when it is not empty, is what each run says in turn (a run says
+	// the part's one fixed line when it is).
+	script []application.Checked
 }
 
 func newWorkerParts(passed bool) *workerParts {
@@ -46,6 +49,15 @@ func (w *workerParts) RunLine(_ context.Context, _, _, command string) (applicat
 	w.mu.Unlock()
 	w.started <- struct{}{}
 	<-w.release
+	w.mu.Lock()
+	if len(w.script) > 0 {
+		next := w.script[0]
+		w.script = w.script[1:]
+		w.mu.Unlock()
+		next.Command = command
+		return next, nil
+	}
+	w.mu.Unlock()
 	return application.Checked{Command: command, Passed: w.passed, Output: "the part said this"}, nil
 }
 
