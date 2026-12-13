@@ -14,6 +14,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/infrastructure/cloud"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
+	"github.com/Jonathan-A-White/millwright/infrastructure/peekremote"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
 
 	"github.com/spf13/cobra"
@@ -69,6 +70,7 @@ func newCloudCmd() *cobra.Command {
 	cmd.AddCommand(newCloudDrainCmd(false))
 	cmd.AddCommand(newCloudDrainCmd(true))
 	cmd.AddCommand(newCloudDownCmd())
+	cmd.AddCommand(newCloudRunCmd())
 	return cmd
 }
 
@@ -106,6 +108,94 @@ func newCloudDownCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "destroy the box without saving its kept worktrees: the work not yet in the vault is lost")
 	return cmd
+}
+
+// sshBoxRunner is application.BoxRunner over ssh, reaching a box as mw retry and
+// mw next --met-by-mayor reach it. The reach is read when a command is run.
+type sshBoxRunner struct{ out io.Writer }
+
+var _ application.BoxRunner = sshBoxRunner{}
+
+// RunOn implements application.BoxRunner.
+func (s sshBoxRunner) RunOn(ctx context.Context, box string, argv []string) (string, int, error) {
+	reach, gaps, err := storyReach(ctx, s.out)
+	if err != nil {
+		return "", 0, err
+	}
+	return peekremote.Remote{Reach: reach, Gaps: gaps}.RunOn(ctx, box, argv)
+}
+
+// boxCommandExit is a command run on a box that exited non-zero: mw leaves with
+// the same status.
+type boxCommandExit struct{ code int }
+
+func (e *boxCommandExit) Error() string {
+	return fmt.Sprintf("the command exited with status %d on the box", e.code)
+}
+
+// cloudRunArgs reads `<box> -- <cmd>`: the box before the dash, the command after it.
+func cloudRunArgs(cmd *cobra.Command, args []string) (box string, argv []string, err error) {
+	at := cmd.ArgsLenAtDash()
+	if at < 0 {
+		return "", nil, fmt.Errorf("give the command after --: mw cloud run <box> -- <cmd>")
+	}
+	if at != 1 {
+		return "", nil, fmt.Errorf("give one box before --: mw cloud run <box> -- <cmd>")
+	}
+	if len(args) == at {
+		return "", nil, fmt.Errorf("no command after --: mw cloud run %s -- <cmd>", args[0])
+	}
+	return args[0], args[at:], nil
+}
+
+// newCloudRunCmd builds `mw cloud run <box> -- <cmd>`: a command run on a cloud box.
+func newCloudRunCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "run <box> -- <cmd>",
+		Short: "Run a command on a cloud box, in its worktree directory, and exit with its status",
+		Long: "run runs cmd on the box (cloud1, cloud2, ...) over ssh, as mw retry and mw next reach the host a\n" +
+			"story was worked on, in the box's worktree directory (~/.mw-worktrees, where each story's worktree\n" +
+			"is a directory named by it). It prints what the command printed and exits with its status. It is how\n" +
+			"a story whose branch lives on a box alone is checked from here: mw cloud run cloud1 -- sh -c\n" +
+			"'cd mw-x.1 && go test ./...'. A box the book does not hold is refused, naming the boxes it does,\n" +
+			"and nothing is run. It runs on the home only.",
+		Args: func(cmd *cobra.Command, args []string) error {
+			_, _, err := cloudRunArgs(cmd, args)
+			return err
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			box, argv, err := cloudRunArgs(cmd, args)
+			if err != nil {
+				return err
+			}
+			dir, err := config.Vault()
+			if err != nil {
+				return err
+			}
+			host, err := config.Host()
+			if err != nil {
+				return err
+			}
+			if home, err := application.IsHome(cmd.Context(), mwVault(dir, host), host); err != nil || !home {
+				if err != nil {
+					return err
+				}
+				return fmt.Errorf("this host is not home: mw cloud run runs on the home only")
+			}
+			got, err := application.CloudRun{
+				Book:   vault.CloudBook{Vault: mwVault(dir, host)},
+				Runner: sshBoxRunner{out: cmd.ErrOrStderr()},
+			}.Run(cmd.Context(), box, argv)
+			fmt.Fprint(cmd.OutOrStdout(), got.Output)
+			if err != nil {
+				return err
+			}
+			if got.Status != 0 {
+				return &boxCommandExit{code: got.Status}
+			}
+			return nil
+		},
+	}
 }
 
 // downCloudBox destroys one box under the cloud lock, so that it does not run

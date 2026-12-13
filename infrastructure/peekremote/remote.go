@@ -5,6 +5,7 @@ package peekremote
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -31,6 +32,7 @@ var (
 	_ application.NamedElsewhere = Remote{}
 	_ application.MayorAnswers   = Remote{}
 	_ application.CheckElsewhere = Remote{}
+	_ application.BoxRunner      = Remote{}
 )
 
 // unattendedSSH keeps ssh from stopping to ask a question nobody is there to
@@ -141,6 +143,34 @@ func (r Remote) NightlyArgv(host, kind, rig string) ([]string, error) {
 		return r.argv(host, "mw timing "+quote(rig))
 	}
 	return nil, fmt.Errorf("no nightly run of the kind %q to run on %s", kind, host)
+}
+
+// RunOn implements application.BoxRunner: it runs argv on box in a login shell,
+// in the box's worktree directory (~/.mw-worktrees), and returns what it printed
+// (standard output and standard error together) and its exit status. A command
+// that exits non-zero is no error here; one that cannot be run at all (no way to
+// reach the box, ssh itself failing with its status 255 aside) is.
+func (r Remote) RunOn(ctx context.Context, box string, argv []string) (string, int, error) {
+	words := make([]string, len(argv))
+	for i, a := range argv {
+		words[i] = quote(a)
+	}
+	command := `cd "$HOME/.mw-worktrees" && ` + strings.Join(words, " ")
+	args, err := r.argv(box, command)
+	if err != nil {
+		return "", 0, err
+	}
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return out.String(), exit.ExitCode(), nil
+		}
+		return out.String(), 0, fmt.Errorf("%s: %w", strings.Join(strings.Fields(r.Reach[box]), " "), err)
+	}
+	return out.String(), 0, nil
 }
 
 // argv is the ssh command that runs command on host, in a login shell.

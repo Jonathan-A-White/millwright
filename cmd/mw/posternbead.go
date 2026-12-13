@@ -20,6 +20,10 @@ func exitStatus(err error) int {
 	if errors.As(err, &handedOff) {
 		return handedOff.code
 	}
+	var ran *boxCommandExit
+	if errors.As(err, &ran) {
+		return ran.code
+	}
 	if application.PosternBeadIsMissing(err) {
 		return application.PosternBeadMissingExit
 	}
