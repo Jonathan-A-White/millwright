@@ -7,11 +7,6 @@ import (
 	"strings"
 )
 
-// BeadReader is the one part of the tracker OpenParent reads: any bead, by id.
-type BeadReader interface {
-	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
-}
-
 // movedToWords reads the id a closed epic's close reason says its open work
 // moved to ('open work moved to mw-fnvjof.17').
 var movedToWords = regexp.MustCompile(`(?i)\bmoved to ([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+(?:\.[0-9]+)*)`)
@@ -27,7 +22,9 @@ const openParentHops = 6
 // true and parent empty). why is empty when the parent stands, and otherwise
 // names the closed epic and the bead chosen (mw-gq6.1720). A tracker that
 // cannot be read leaves the parent as it was.
-func OpenParent(ctx context.Context, tracker BeadReader, parent string) (chosen string, standalone bool, why string) {
+func OpenParent(ctx context.Context, tracker interface {
+	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
+}, parent string) (chosen string, standalone bool, why string) {
 	if parent == "" {
 		return "", false, ""
 	}

@@ -46,8 +46,8 @@ Each pick goes to the Governor as a decision card. A pull request is public: not
 type ContributeBackFiler interface {
 	CreateStory(ctx context.Context, story NewStory) (string, error)
 	ReleaseStory(ctx context.Context, id string) error
-	// BeadReader is how the review finds the open successor of a closed epic.
-	BeadReader
+	// ShowBeads is how the review finds the open successor of a closed epic.
+	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
 }
 
 // ContributeBackNotes is the part of the tracker's key-value store that
