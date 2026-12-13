@@ -47,6 +47,7 @@ const (
 	BuilderCallKey         = "builder_call"
 	DataHostsKey           = "data_hosts"
 	DataFilesKey           = "data_files"
+	BatchHostsKey          = "batch_hosts"
 	LaptopOnlyTermsKey     = "laptop_only_terms"
 	NamedTestsLinkKey      = "named_tests_link"
 
@@ -108,6 +109,7 @@ var beadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 //	suite_host             = "desktop"
 //	builder_call           = "55m"   # one Bash call for a Builder, 10m to 55m
 //	data_hosts             = ["laptop", "desktop"]  # with data_files: only these hosts start a story whose files key covers one
+//	batch_hosts            = ["cloud1", "cloud2"]   # the hosts a busy home's batch may be handed to; data_hosts when absent
 //	level_data             = [{ from = "laptop:/home/me/rig/data/raw/", to = "~/data/raw/" }]  # rsync'd level before a batch's gate on any other host
 //	data_files             = ["docs/lxx-report.md", "docs/lxx-align/**"]
 //	named_tests_link       = "npm run lxx:link"  # run in a landing before the named tests of a main-alone run, to make the data link a bare landing lacks
@@ -167,7 +169,7 @@ func (v *Vault) readRigFile(_ context.Context, rig string, lenient bool) (domain
 // knownKeys are the keys a rig's file has.
 var knownKeys = map[string]bool{
 	EpicSectionsKey: true, EpicLastStoryLabelsKey: true, GuestKey: true, VersionFilesKey: true, ChangelogFilesKey: true, ChangelogCheckKey: true, UnionMergeFilesKey: true, RegeneratedFilesKey: true, TimingTestsKey: true,
-	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, LaptopOnlyTermsKey: true, NamedTestsLinkKey: true, LevelDataKey: true,
+	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, BatchHostsKey: true, LaptopOnlyTermsKey: true, NamedTestsLinkKey: true, LevelDataKey: true,
 	LandingKey: true, BatchEveryKey: true, BatchMinKey: true, BatchMaxKey: true,
 	BatchFixerModelKey: true, BatchFixerEffortKey: true, BatchFixerTurnsKey: true,
 	CapacityViewersKey: true, CapacitySSECapKey: true, CapacityNginxConnectionsKey: true, CapacityMemoryFreeKey: true,
@@ -434,13 +436,17 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 				}
 			}
 			requirements.LaptopOnlyTerms = names
-		case DataHostsKey:
+		case DataHostsKey, BatchHostsKey:
 			for _, name := range names {
 				if !beadID.MatchString(name) {
 					return requirements, nil, fmt.Errorf("the list for %s: %q is not a host name", key, name)
 				}
 			}
-			requirements.DataHosts = names
+			if key == BatchHostsKey {
+				requirements.BatchHosts = names
+			} else {
+				requirements.DataHosts = names
+			}
 		case VersionFilesKey, ChangelogFilesKey, UnionMergeFilesKey, TimingTestsKey, DataFilesKey:
 			for _, name := range names {
 				if path.IsAbs(name) || name != path.Clean(name) || name == ".." || strings.HasPrefix(name, "../") {
@@ -471,8 +477,8 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 				requirements.VersionFiles = names
 			}
 		default:
-			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
-				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, LaptopOnlyTermsKey, NamedTestsLinkKey, LevelDataKey,
+			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
+				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, BatchHostsKey, LaptopOnlyTermsKey, NamedTestsLinkKey, LevelDataKey,
 				CapacityViewersKey, CapacitySSECapKey, CapacityNginxConnectionsKey, CapacityMemoryFreeKey, RegeneratedFilesKey,
 				FeatureShareKey, FeatureShareMinKey, FeatureShareMaxKey, FeatureFloorKey,
 				LandingKey, BatchEveryKey, BatchMinKey, BatchMaxKey, BatchFixerModelKey, BatchFixerEffortKey, BatchFixerTurnsKey)

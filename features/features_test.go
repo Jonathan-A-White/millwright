@@ -197,6 +197,7 @@ func initializeScenarios(ctx *godog.ScenarioContext) {
 	steps.InitializePauseScenario(ctx)
 	steps.InitializeAfterLandingScenario(ctx)
 	steps.InitializeBatchLandHeldScenario(ctx)
+	steps.InitializeBatchLandHostsScenario(ctx)
 	steps.InitializePeekScenario(ctx)
 	steps.InitializePosternBeadScenario(ctx)
 	steps.InitializePosternInboxScenario(ctx)

@@ -114,8 +114,18 @@ the gates already waiting, and a batch that joined that queue waited behind them
 for hours (batch 943, 2h40m) while another host sat idle. A busy home hands the
 batch to the host of the book with room and the lowest load for its cores (a room
 with its gate lock held, or gates queued for it, is no room: mw-gq6.1918), among
-the rig's `data_hosts` when it names any (`mw land <rig> --room` asks each host);
+the rig's `batch_hosts` when it names any, else its `data_hosts` when it names any
+(`mw land <rig> --room` asks each host);
 with no host that has room it lands at home and waits at the gate, as before.
+
+`batch_hosts` (mw-gq6.2009) is an optional key of the rig's file, a list of host
+names, and it defaults to `data_hosts`. It exists because `data_hosts` does two
+jobs: it also keeps a story that names the rig's data files off a host that holds
+none (the dispatch gate `data-host`), while a batch's gate gets that data from
+`level_data` and may be landed on a cloud host. Only this handing-on of a busy
+home's batch reads `batch_hosts`: the home still lands its own batch when it is
+not busy, dispatch's data-host gate and the nightly run's placement still read
+`data_hosts`, and a rig that names no `batch_hosts` behaves as it did.
 
 While a landing at home runs, the follower looks at the room again every three
 minutes, for two hours at most (mw-gq6.1917): a batch begun with the home calm

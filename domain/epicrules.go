@@ -104,6 +104,13 @@ type EpicRequirements struct {
 	// requirement of an epic either, so Any does not count them.
 	DataHosts []string
 	DataFiles []string
+	// BatchHosts (batch_hosts) are the hosts a busy home's batch may be handed to
+	// by mw land, when they are not the rig's data hosts: data_hosts also keeps a
+	// data story off a host that holds no data, which a batch's gate need not wait
+	// for once level_data brings the data there (mw-gq6.2009). Absent, the batch
+	// goes where data_hosts says: see BatchLandHosts. Only that handing-on reads
+	// it. It is no requirement of an epic, so Any does not count it.
+	BatchHosts []string
 	// LevelData (level_data) are the pairs of rig data a gate reads that is not in
 	// git, each brought level from its source host to every other host that lands
 	// the rig, before a batch's gate there (mw-gq6.1957). It is no requirement of
@@ -236,6 +243,15 @@ func (r EpicRequirements) LandingSettings() LandingSettings {
 		s.FixerTurns = DefaultFixerTurns
 	}
 	return s
+}
+
+// BatchLandHosts are the hosts a busy home's batch may be handed to: BatchHosts
+// when the rig names any, else DataHosts. None means every host with room.
+func (r EpicRequirements) BatchLandHosts() []string {
+	if len(r.BatchHosts) > 0 {
+		return r.BatchHosts
+	}
+	return r.DataHosts
 }
 
 // NeedsDataHost says a story whose files key is files names data only the rig's

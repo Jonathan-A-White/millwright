@@ -752,3 +752,15 @@ Feature: mw land lands a batch rig's queue under one gate run
     And the parts that ran, in order, were: lint, unit-1
     And the last ledger line holds:
       | mw next re-ran the rig's tests: pass |
+
+  # mw-gq6.2009: batch_hosts names the hosts a busy home's batch may be handed
+  # to, apart from data_hosts, which also keeps a data story off a host with no
+  # data. Only this handing-on reads it.
+  Scenario: A busy home hands its batch to a batch_hosts host, though it is no data host (mw-gq6.2009)
+    Given lampas lands in batches, its file naming data_hosts "laptop,desktop" and batch_hosts "cloud1,cloud2", with two stories queued
+    And the home "laptop" is at a load of 26 on 20 cores
+    And these hosts say they have room, each at a load of its own: desktop at 0.1, cloud2 at 3, cloud1 at 4, cloud3 at 0.2
+    When the batch-land job runs on the busy home
+    Then the batch was landed on "cloud2", and not on the home
+    And no batch was landed on "desktop"
+    And no batch was landed on "cloud3"

@@ -191,7 +191,8 @@ func homeBusyWithQueue(ctx context.Context, load HostLoad, gateHolder func() str
 // freeHost is the host a due batch of rig is landed on instead of the home's wait
 // (mw-gq6.1616): when the home is busy (its load at its cores, its gate lock held,
 // or gates queued for it: mw-gq6.1915), the host of the book with room that has
-// the lowest load for its cores, among the rig's data_hosts when it names any.
+// the lowest load for its cores, among the rig's batch_hosts, or its data_hosts
+// when it names none, when it names any.
 // None, and so the home's own landing as before, when the home is not busy, the
 // book is not there or cannot be read, or no host has room.
 func (b *BatchLandings) freeHost(ctx context.Context, d batchDue) (string, bool) {
@@ -211,8 +212,9 @@ func (b *BatchLandings) freeHost(ctx context.Context, d batchDue) (string, bool)
 }
 
 // onDataHosts is the rooms of the hosts the rig's batch may be landed on: when
-// the rig's file names data_hosts, only those, since the other hosts hold none of
-// its data and its tests fail there (mw-gq6.1909); every room when it names none.
+// the rig's file names batch_hosts, only those (mw-gq6.2009); else when it names
+// data_hosts, only those, since the other hosts hold none of its data and its
+// tests fail there (mw-gq6.1909); every room when it names neither.
 // A rig whose file cannot be read is an error, so that the batch is not handed to
 // a host on a guess: the home lands it itself.
 func (b *BatchLandings) onDataHosts(ctx context.Context, rig string, rooms []BatchRoom) ([]BatchRoom, error) {
@@ -223,12 +225,13 @@ func (b *BatchLandings) onDataHosts(ctx context.Context, rig string, rooms []Bat
 	if err != nil {
 		return nil, err
 	}
-	if len(required.DataHosts) == 0 {
+	hosts := required.BatchLandHosts()
+	if len(hosts) == 0 {
 		return rooms, nil
 	}
 	var kept []BatchRoom
 	for _, r := range rooms {
-		if slices.Contains(required.DataHosts, r.Host) {
+		if slices.Contains(hosts, r.Host) {
 			kept = append(kept, r)
 		}
 	}

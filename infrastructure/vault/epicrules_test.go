@@ -899,3 +899,57 @@ func TestARigsFileNamesTheLinkLineRunBeforeItsNamedTests(t *testing.T) {
 		}
 	}
 }
+
+func TestEpicRulesReadBatchHosts(t *testing.T) {
+	dir := aVault(t)
+	v := vault.New(dir)
+	ctx := context.Background()
+
+	writeRigFile(t, dir, "lampas", "data_hosts = [\"laptop\", \"desktop\"]\ndata_files = [\"docs/lxx-report.md\"]\nbatch_hosts = [\"cloud1\", \"cloud2\"]\n")
+	got, err := v.EpicRequirements(ctx, "lampas")
+	if err != nil {
+		t.Fatalf("reading the rig's file: %v", err)
+	}
+	if want := []string{"cloud1", "cloud2"}; !reflect.DeepEqual(got.BatchHosts, want) {
+		t.Errorf("batch hosts = %v, want %v", got.BatchHosts, want)
+	}
+	if want := []string{"laptop", "desktop"}; !reflect.DeepEqual(got.DataHosts, want) {
+		t.Errorf("data hosts = %v, want %v (batch_hosts must leave them alone)", got.DataHosts, want)
+	}
+	if want := []string{"cloud1", "cloud2"}; !reflect.DeepEqual(got.BatchLandHosts(), want) {
+		t.Errorf("hosts a batch may land on = %v, want %v", got.BatchLandHosts(), want)
+	}
+	if got.Any() {
+		t.Errorf("batch_hosts is no requirement of an epic, but Any() = true")
+	}
+	landing, _, err := v.LandingRequirements(ctx, "lampas")
+	if err != nil || !reflect.DeepEqual(landing.BatchHosts, []string{"cloud1", "cloud2"}) {
+		t.Errorf("a landing read %+v, %v", landing, err)
+	}
+
+	// Absent, it defaults to data_hosts.
+	writeRigFile(t, dir, "lampas", "data_hosts = [\"laptop\", \"desktop\"]\ndata_files = [\"docs/lxx-report.md\"]\n")
+	got, err = v.EpicRequirements(ctx, "lampas")
+	if err != nil {
+		t.Fatalf("reading the rig's file: %v", err)
+	}
+	if len(got.BatchHosts) != 0 {
+		t.Errorf("batch hosts = %v, want none named", got.BatchHosts)
+	}
+	if want := []string{"laptop", "desktop"}; !reflect.DeepEqual(got.BatchLandHosts(), want) {
+		t.Errorf("hosts a batch may land on = %v, want data_hosts %v", got.BatchLandHosts(), want)
+	}
+
+	// batch_hosts does not need data_hosts or data_files.
+	writeRigFile(t, dir, "lampas", "batch_hosts = [\"cloud1\"]\n")
+	if got, err = v.EpicRequirements(ctx, "lampas"); err != nil || !reflect.DeepEqual(got.BatchLandHosts(), []string{"cloud1"}) {
+		t.Errorf("batch_hosts alone: %+v, %v", got, err)
+	}
+
+	for _, bad := range []string{"batch_hosts = [\"lap top\"]\n", "batch_hosts = \"cloud1\"\n"} {
+		writeRigFile(t, dir, "lampas", bad)
+		if _, err := v.EpicRequirements(ctx, "lampas"); err == nil || !strings.Contains(err.Error(), "batch_hosts") {
+			t.Errorf("%q: err = %v, want a refusal naming batch_hosts", bad, err)
+		}
+	}
+}

@@ -421,6 +421,64 @@ func TestADueBatchOfARigWithNoDataHostsLandsOnTheFreestBoxAsBefore(t *testing.T)
 	}
 }
 
+// mw-gq6.2009: batch_hosts, the hosts a batch may be landed on, defaulting to
+// data_hosts: a lampas batch may be landed on a cloud host once level_data
+// brings the data there, while a data story is still kept to data_hosts.
+
+func lampasWithBatchHosts(a *aBatchWithRoomElsewhere, batchHosts ...string) {
+	a.rules.Require("lampas", domain.EpicRequirements{
+		Landing:    domain.LandingSettings{Mode: domain.LandingBatch},
+		DataHosts:  []string{"laptop", "desktop"},
+		DataFiles:  []string{"docs/lxx-report.md"},
+		BatchHosts: batchHosts,
+	})
+}
+
+func TestOnDataHostsReadsBatchHosts(t *testing.T) {
+	t.Run("a rig that names batch_hosts has its busy home's batch offered to those hosts", func(t *testing.T) {
+		a := newBatchWithRoomElsewhere(t)
+		lampasWithBatchHosts(a, "cloud1", "cloud2")
+		a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+		a.elsewhere.Hosts = []application.BatchRoom{free("laptop", 0.1), free("cloud2", 3), free("cloud1", 4), free("cloud3", 0.2)}
+		a.run()
+		if got, want := a.elsewhere.Landed(), []string{"cloud2 lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected the batch landed on the freest batch host, got %v", got)
+		}
+	})
+	t.Run("a rig that names batch_hosts does not offer its data hosts", func(t *testing.T) {
+		a := newBatchWithRoomElsewhere(t)
+		lampasWithBatchHosts(a, "cloud1")
+		a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+		a.elsewhere.Hosts = []application.BatchRoom{free("laptop", 0.1)}
+		a.run()
+		if got := a.elsewhere.Landed(); len(got) != 0 {
+			t.Fatalf("expected no landing outside batch_hosts, got %v", got)
+		}
+		if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+			t.Fatalf("expected the home to land it itself, got %v", a.local)
+		}
+	})
+	t.Run("a rig that names only data_hosts behaves as before", func(t *testing.T) {
+		a := newBatchWithRoomElsewhere(t)
+		lampasWithDataHosts(a)
+		a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+		a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("laptop", 5)}
+		a.run()
+		if got, want := a.elsewhere.Landed(), []string{"laptop lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected the data host, got %v", got)
+		}
+	})
+	t.Run("a rig that names neither offers every room", func(t *testing.T) {
+		a := newBatchWithRoomElsewhere(t)
+		a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+		a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("desktop", 5)}
+		a.run()
+		if got, want := a.elsewhere.Landed(), []string{"cloud1 lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected the freest host, got %v", got)
+		}
+	})
+}
+
 // mw-gq6.1918: a host whose gate lock is free at the look but has gates queued
 // for it is not free: a batch handed there waits behind them as it would at home.
 func TestABatchRoomWithAQueueOnItsGateLockIsNotFree(t *testing.T) {
