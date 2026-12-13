@@ -122,6 +122,24 @@ type OpenStepsGuard struct {
 	Out io.Writer
 	// Vault is the directory bd is pointed at in the message's close command.
 	Vault string
+	// Comments, Landing and Rigs let the guard read whether the story carries a
+	// closing comment written after its branch's newest commit (mw-gq6.1679);
+	// when any is missing the guard reads the open steps only. Remote is the
+	// rig's remote (DefaultRemote when empty).
+	Comments GuardComments
+	Landing  GuardCommits
+	Rigs     map[string]string
+	Remote   string
+}
+
+// GuardComments is the story's comments, as the guard reads them.
+type GuardComments interface {
+	StoryComments(ctx context.Context, id string) ([]Comment, error)
+}
+
+// GuardCommits is the commits of a story's branch, as the guard reads them.
+type GuardCommits interface {
+	Commits(ctx context.Context, rigDir, branch, base string) ([]Commit, error)
 }
 
 // guardInput is what the hook is given on its standard input (the Stop event's
@@ -169,8 +187,12 @@ func (g OpenStepsGuard) Run(ctx context.Context, story string, stdin io.Reader) 
 			left = append(left, step)
 		}
 	}
+	missing := ""
 	if len(left) == 0 {
-		return false, nil
+		var err error
+		if missing, err = g.missingClosingComment(ctx, story, root); err != nil || missing == "" {
+			return false, err
+		}
 	}
 
 	name := guardCountFile(input.SessionID)
@@ -184,8 +206,59 @@ func (g OpenStepsGuard) Run(ctx context.Context, story string, stdin io.Reader) 
 	if _, err := g.Records.PutRunFile(ctx, story, name, strconv.Itoa(blocks+1)+"\n"); err != nil {
 		return false, fmt.Errorf("counting the guard's blocks of %s: %w", story, err)
 	}
+	if missing != "" {
+		fmt.Fprint(g.Out, missing+fmt.Sprintf("(block %d of %d; after the last the session may end and the close-out refuses it).\n", blocks+1, OpenStepsGuardMaxBlocks))
+		return true, nil
+	}
 	fmt.Fprint(g.Out, g.message(story, root, left, blocks+1))
 	return true, nil
+}
+
+// missingClosingComment is the message to a session whose formula steps are all
+// closed or marked but whose story carries no closing comment written after its
+// branch's newest commit, read through the one reader of the closing comments
+// (closingComments, mw-gq6.1679); empty when it has one, has no formula, or the
+// guard cannot read the commits or the comments: a session is not kept from
+// ending for what mw could not see, and the close-out refuses it as it always did.
+func (g OpenStepsGuard) missingClosingComment(ctx context.Context, story, root string) (string, error) {
+	if root == "" || g.Comments == nil || g.Landing == nil {
+		return "", nil
+	}
+	detail, err := g.Tracker.ShowStory(ctx, story)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", story, err)
+	}
+	path, err := detail.Path()
+	if err != nil {
+		return "", nil
+	}
+	rigDir, ok := g.Rigs[path.Rig]
+	if !ok {
+		return "", nil
+	}
+	remote := g.Remote
+	if remote == "" {
+		remote = DefaultRemote
+	}
+	commits, err := g.Landing.Commits(ctx, rigDir, StoryBranch(story), StartPoint(remote, path.Branch))
+	if err != nil || len(commits) == 0 {
+		return "", nil
+	}
+	comments, err := g.Comments.StoryComments(ctx, story)
+	if err != nil {
+		return "", nil
+	}
+	newest := newestMade(commits)
+	if len(closingComments(comments, func(comment Comment) bool { return comment.Created.After(newest) })) > 0 {
+		return "", nil
+	}
+	bd := "bd"
+	if g.Vault != "" {
+		bd = "bd -C " + g.Vault
+	}
+	return fmt.Sprintf("Do not end yet: every formula step of %s is closed, but %s has no closing comment written after the newest commit of %s. "+
+		"Write it on the story, after the last commit: HOW TO CHECK IT, for the Governor (or the line 'Internal: nothing for the Governor to look at') and 'For the rig memory:' "+
+		"(`%s comments add %s -f <file>`) ", root, story, StoryBranch(story), bd, story), nil
 }
 
 // message is what the session is told: each open step by id and title, and the

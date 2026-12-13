@@ -673,3 +673,21 @@ func TestTheMailsAddLineCarriesMakeRoomAndRoundTrips(t *testing.T) {
 		t.Errorf("a proposal with --make-room: got %+v, want %+v", got.Lines, want)
 	}
 }
+
+// A Mayor's comment that says only that it agrees with the Builder's rig-memory
+// lines does not hide them (mw-gq6.1574); one with a line of its own does.
+func TestRigMemoryProposalsPassOverAMayorsCommentThatAgreesWithTheBuilders(t *testing.T) {
+	body := theLandedMailOfAStoryWithComments(t, firstAttemptMemory,
+		"Re-scoped: the acceptance is met.\n\nFor the rig memory: as the Builder's comment proposes\n")
+	if !strings.Contains(body, "The first attempt fact.") || strings.Contains(body, "Malformed") {
+		t.Errorf("the Mayor's agreeing comment hid the Builder's memory line:\n%s", body)
+	}
+}
+
+func TestRigMemoryProposalsKeepAMayorsCommentWithALineOfItsOwn(t *testing.T) {
+	body := theLandedMailOfAStoryWithComments(t, firstAttemptMemory,
+		"Re-scoped.\n\nFor the rig memory:\nmw memory add millwright --kind decision --subject nextmail --source mw-x.1 \"The Mayor's own fact.\"\n")
+	if !strings.Contains(body, "own fact.") || strings.Contains(body, "The first attempt fact.") {
+		t.Errorf("a Mayor's comment with a line of its own does not win:\n%s", body)
+	}
+}

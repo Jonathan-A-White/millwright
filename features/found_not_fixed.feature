@@ -49,11 +49,19 @@ Feature: A landing whose closing comment lists what the Builder found and did no
     Then the story "mw-gq6.1" is closed
     And exactly 0 bugs were filed under "mw-gq6"
 
-  Scenario: The newest closing comment is the one read
+  Scenario: A newer comment that says nothing does not hide an older comment's finding
     Given the story "mw-gq6.1" carries the closing comment "Found, not fixed:\nAn old finding (application/old.go:1)\nFor the rig memory: nothing"
     And the story "mw-gq6.1" carries the closing comment "Done again.\nFound, not fixed: nothing\nFor the rig memory: nothing"
     When mw closes out "mw-gq6.1"
-    Then exactly 0 bugs were filed under "mw-gq6"
+    Then exactly 1 bug was filed under "mw-gq6"
+    And a bug filed under "mw-gq6" quotes: An old finding (application/old.go:1)
+
+  Scenario: The newest closing comment with a finding is the one read
+    Given the story "mw-gq6.1" carries the closing comment "Found, not fixed:\nAn old finding (application/old.go:1)\nFor the rig memory: nothing"
+    And the story "mw-gq6.1" carries the closing comment "Done again.\nFound, not fixed:\nA new finding (application/new.go:2)\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 1 bug was filed under "mw-gq6"
+    And a bug filed under "mw-gq6" quotes: A new finding (application/new.go:2)
 
   Scenario: Closing out the same landing twice files nothing new
     Given the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nThe parser drops a trailing line (application/parse.go:12)\nThe loader reads the file twice (application/load.go:40)\nFor the rig memory: nothing"
