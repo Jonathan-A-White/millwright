@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +254,46 @@ func TestALandedLineStillLandsTheStoryBesideRefusedOnesOfEitherKind(t *testing.T
 	}
 	if landsIt != 1 {
 		t.Errorf("expected exactly the landed line among an old refusal, a coded one and a landing to land the story, %d did", landsIt)
+	}
+}
+
+// mw-gq6.1969: Next.ledger appends no refusal line whose cause is unset: it
+// names the cause from the kind of the refusal, or refuses the write with the kind.
+func TestLedgerRefusesALineWithNoCause(t *testing.T) {
+	ctx := context.Background()
+	next, tracker, _ := aNextWithNothingToLand(t)
+
+	// A kind with no place in the table has no class to name.
+	err := next.LedgerForTest(ctx, "mw-x.1", application.NotLanded("a-kind-with-no-row", "something"))
+	if err == nil || !strings.Contains(err.Error(), "a-kind-with-no-row") {
+		t.Fatalf("expected the write refused with the kind, got %v", err)
+	}
+	if lines, _ := next.Vault.ReadLedger(ctx, "builder"); len(lines) != 0 {
+		t.Errorf("expected no line appended, got %q", lines)
+	}
+
+	// A kind with a class is named, and its line is written.
+	if err := next.LedgerForTest(ctx, "mw-x.1", application.NotLanded(application.ReasonHostBusy, "busy")); err != nil {
+		t.Fatal(err)
+	}
+	detail := causeOf(t, tracker, "mw-x.1")
+	if detail.Cause != application.CauseTooling || detail.CauseWhy != application.InferredCausePrefix+"host-busy" {
+		t.Errorf("expected tooling named from the kind, got %q (%q)", detail.Cause, detail.CauseWhy)
+	}
+	if lines, _ := next.Vault.ReadLedger(ctx, "builder"); len(lines) != 1 || !strings.Contains(lines[0], "not landed (host-busy)") {
+		t.Errorf("expected the refusal line appended, got %q", lines)
+	}
+
+	// A cause a hand named is kept, and a line that is not a refusal needs none.
+	next, tracker, _ = aNextWithNothingToLand(t)
+	mustDo(t, tracker.SetStoryMetadata(ctx, "mw-x.1", map[string]string{application.CauseField: "test", application.CauseWhyField: "flaky"}))
+	if err := next.LedgerForTest(ctx, "mw-x.1", application.NotLanded(application.ReasonOpenSteps, "open")); err != nil {
+		t.Fatal(err)
+	}
+	if detail := causeOf(t, tracker, "mw-x.1"); detail.Cause != "test" || detail.CauseWhy != "flaky" {
+		t.Errorf("expected the named cause kept, got %q (%q)", detail.Cause, detail.CauseWhy)
+	}
+	if err := next.LedgerForTest(ctx, "mw-x.1", "landed on main"); err != nil {
+		t.Errorf("expected a landed line written with no cause, got %v", err)
 	}
 }

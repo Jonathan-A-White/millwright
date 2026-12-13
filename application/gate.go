@@ -517,7 +517,7 @@ func (n Next) mergedResultGate(ctx context.Context, c *closeOut, report *NextRep
 
 	if m.failed {
 		again, err := n.timedChecks(ctx, c, report, dir, span)
-		c.gate.settle(again, err, m.busy)
+		c.gate.settleRerun(again, err, m.busy)
 		m.calmed, m.failed = false, false
 		if over := n.failedFarOver(ctx, onMerged, again, err); over != nil {
 			return gated{Err: over}, ""
@@ -700,7 +700,7 @@ func (n Next) gateOnACalmHostHolding(ctx context.Context, c *closeOut, report *N
 		return gated{Err: err}
 	}
 	again, err := n.timedChecks(ctx, c, report, dir, span)
-	c.gate.settle(again, err, busy)
+	c.gate.settleRerun(again, err, busy)
 	if over := n.failedFarOver(ctx, what, again, err); over != nil {
 		return gated{Err: over}
 	}

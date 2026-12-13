@@ -27,6 +27,10 @@ type gateRecord struct {
 	// its core count, and at is the reading that said it was.
 	timeout bool
 	at      LoadReading
+	// reran says the last gate ran its tests a second time, at the same commit,
+	// and rerunPassed that the second run passed (mw-gq6.1969): a failure that
+	// passes again at the same commit is the test's, not the code's.
+	reran, rerunPassed bool
 	// lockWaited and calmWaited are how long the close-out's gates waited for the
 	// host's gate lock and for the host to calm, in all (mw-gq6.1420).
 	lockWaited, calmWaited time.Duration
@@ -88,9 +92,17 @@ func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, 
 // judged against: tests that failed, naming a timeout, with the host busy.
 func (g *gateRecord) settle(checked Checked, err error, reading LoadReading) {
 	g.timeout, g.at = false, reading
+	g.reran, g.rerunPassed = false, false
 	if err == nil && !checked.NotRun && !checked.Passed && TimeoutUnderLoad(checked.Output, reading) {
 		g.timeout = true
 	}
+}
+
+// settleRerun is settle for the run made again at the same commit: it also says
+// whether the run again passed (refusalcause.go reads it).
+func (g *gateRecord) settleRerun(checked Checked, err error, reading LoadReading) {
+	g.settle(checked, err, reading)
+	g.reran, g.rerunPassed = true, err == nil && !checked.NotRun && checked.Passed
 }
 
 // recordBenchmark writes the close-out's benchmark into the story's result file

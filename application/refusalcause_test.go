@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Jonathan-A-White/millwright/application"
@@ -97,9 +98,21 @@ func TestRefusalCauseInferredTableHoldsEveryKind(t *testing.T) {
 			t.Errorf("%s: expected process, inferred, got %+v", reason, got)
 		}
 	}
-	for _, reason := range []application.Reason{application.ReasonTestsFail, application.ReasonMergedTestsFail, application.ReasonUnmetCriterion} {
-		if got := table[reason]; got != (application.RefusalCause{}) {
-			t.Errorf("%s: expected to be left for a hand cause, got %+v", reason, got)
+	// mw-gq6.1969: the kinds that name their own cause, by class.
+	for class, reasons := range map[string][]application.Reason{
+		application.CauseTooling: {application.ReasonGateWait, application.ReasonMergeSlot, application.ReasonHostBusy, application.ReasonUnreachable, application.ReasonLoginExpired},
+		application.CauseProcess: {application.ReasonOpenSteps, application.ReasonNoClosingComment, application.ReasonUnmetCriterion},
+	} {
+		for _, reason := range reasons {
+			if got := table[reason].Class; got != class {
+				t.Errorf("%s: expected the class %s, got %q", reason, class, got)
+			}
+		}
+	}
+	// Every kind is named, by class or by its rerun: none is left for a hand.
+	for reason, kind := range table {
+		if kind.Class == "" && !kind.ByRerun {
+			t.Errorf("%s has no class and is not named by its rerun, so its refusal is written with its cause unset", reason)
 		}
 	}
 }
@@ -196,8 +209,22 @@ func TestRefusalCauseInferredIsReplacedByAHandCauseAndListed(t *testing.T) {
 	}
 }
 
-// A refusal of another kind stays without a cause, so mw retry still says so.
-func TestRefusalCauseInferredLeavesATestFailureToAHand(t *testing.T) {
+// mw-gq6.1969: tests-fail is named test when the tests, run again at the same
+// commit, passed, and code when they did not.
+func TestRefusalCauseTestsFailByRerun(t *testing.T) {
+	for _, reason := range []application.Reason{application.ReasonTestsFail, application.ReasonMergedTestsFail} {
+		if got := application.RefusalClass(reason, true); got != application.CauseTest {
+			t.Errorf("%s with a rerun that passed: expected test, got %q", reason, got)
+		}
+		if got := application.RefusalClass(reason, false); got != application.OwnCause {
+			t.Errorf("%s with a rerun that failed: expected code, got %q", reason, got)
+		}
+	}
+	if got := application.RefusalClass(application.ReasonOpenSteps, true); got != application.CauseProcess {
+		t.Errorf("a kind not named by its rerun keeps its class, got %q", got)
+	}
+
+	// A refusal for a failing test, with no run that passed again, is code.
 	next, tracker, _ := aNextWithNothingToLand(t)
 	lands := &fakeRetryLanding{AheadCount: 1}
 	next.Worktrees, next.Landing = lands, lands
@@ -208,7 +235,33 @@ func TestRefusalCauseInferredLeavesATestFailureToAHand(t *testing.T) {
 		t.Fatalf("expected a refusal for tests-fail, got %v and reason %q", err, report.Reason)
 	}
 	detail := causeOf(t, tracker, "mw-x.1")
-	if detail.Cause != "" || detail.CauseWhy != "" || len(detail.AttemptCauses) != 0 {
-		t.Errorf("expected no cause named for a failing test, got %+v", detail)
+	if detail.Cause != "code" || detail.CauseWhy != "inferred from the refusal kind: tests-fail" {
+		t.Errorf("expected code, inferred from the refusal kind: tests-fail, got %q (%q)", detail.Cause, detail.CauseWhy)
+	}
+}
+
+// mw-gq6.1969: the landing (mw land's merge, the push) refuses with its cause on
+// the story and its line in the ledger.
+func TestLandWritesTheCauseOnARefusalLine(t *testing.T) {
+	ctx := context.Background()
+	id := "mw-x.7"
+	next := aCloseOutOn("laptop", id, aSlot{}, aCrossSlotOn(apptest.NewFakeTracker(), "laptop", new(atomic.Int32)), &aLandingConflictedIn{fakeRetryLanding{AheadCount: 1}}, &scriptedChecks{passes: []bool{true}})
+	next.Runner = nil
+
+	report, _ := next.Run(ctx, id)
+	if report.Reason != application.ReasonMergeConflict {
+		t.Fatalf("expected a merge conflict, got %+v", report)
+	}
+	detail := causeOf(t, next.Tracker.(*apptest.FakeTracker), id)
+	if detail.Cause != application.OwnCause || detail.CauseWhy != application.InferredCausePrefix+"merge-conflict" {
+		t.Errorf("expected code, inferred from the refusal kind: merge-conflict, got %q (%q)", detail.Cause, detail.CauseWhy)
+	}
+	lines, _ := next.Vault.ReadLedger(ctx, next.Seat)
+	var written bool
+	for _, line := range lines {
+		written = written || strings.Contains(line, "not landed (merge-conflict)")
+	}
+	if !written {
+		t.Errorf("expected the refusal line in the ledger, got %q", lines)
 	}
 }
