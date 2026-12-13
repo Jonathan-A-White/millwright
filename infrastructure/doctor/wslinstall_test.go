@@ -141,7 +141,7 @@ func TestAWSLHostMissingBothInstallsWritesTheMayorOneNoteEachDamperWait(t *testi
 // The DAMPERS alarm of a stale report names a check by the same name the
 // doctor logs it under.
 func TestTheInstallChecksAreTheOnesDampersKeepsAlarmingFrom(t *testing.T) {
-	want := []string{doctor.WSLTrimName, doctor.WSLDriveFreeName}
+	want := []string{doctor.WSLTrimName, doctor.WSLDriveFreeName, doctor.WindowsStateName}
 	got := application.DoctorInstallChecks
 	if len(got) != len(want) {
 		t.Fatalf("expected %v, got %v", want, got)

@@ -93,7 +93,7 @@ func TestGiveWayNoteSurvivesATrackerThatErrorsOrTimesOut(t *testing.T) {
 			if err := way.On(context.Background(), application.GiveWayRequest{}); err != nil {
 				t.Fatalf("on failed because the note did: %v", err)
 			}
-			if time.Since(start) > 2*time.Second {
+			if time.Since(start) > hangGuard {
 				t.Fatalf("on waited %s on the tracker", time.Since(start))
 			}
 			if host.Marker == nil || len(host.Stopped()) != 5 {
@@ -290,5 +290,16 @@ func TestStuckSurveyPassesOverAClaimOnAHostThatGivesWay(t *testing.T) {
 				t.Fatalf("roots = %v with a note standing: %v", rootIDs(report), noted)
 			}
 		})
+	}
+}
+
+// The give-way note tests wait on a tracker call that hangs until the note's
+// timeout (20 ms) cuts it, and then bound how long that took. A bound of
+// seconds read off the host's clock fails on a loaded host though nothing is
+// wrong (mw-gq6.1983), so this file holds none under realClockBoundFloor: the
+// bound is hangGuard, which only a test that never returns meets.
+func TestTheGiveWayNoteTestsReadNoRealClockBoundUnderTheFloor(t *testing.T) {
+	for _, line := range realClockBoundsUnderTheFloor(t, "givewaynote_test.go") {
+		t.Error(line)
 	}
 }

@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -67,9 +69,40 @@ type LoopDismiss struct {
 	Warn  io.Writer
 	Now   func() time.Time
 	Out   io.Writer
+	// Ranking is the stamp mw loop rank printed with the numbers (RankingStamp).
+	// Numbers are taken only against it; words need none.
+	Ranking string
 }
 
-// Run dismisses the ideas refs name, each the number mw loop rank gives it or,
+// RankingStamp is a short stamp of the ranking: the ids of the open ideas in
+// rank order, hashed. A number means the same idea only while the stamp is the
+// same, so mw loop rank prints it and mw loop dismiss refuses a number whose
+// stamp is not the ranking's now.
+func RankingStamp(ranked []RankedIdea) string {
+	ids := make([]string, len(ranked))
+	for n, r := range ranked {
+		ids[n] = r.ID
+	}
+	sum := sha256.Sum256([]byte(strings.Join(ids, "\n")))
+	return hex.EncodeToString(sum[:])[:8]
+}
+
+// staleRank is the refusal of numbers whose ranking is not the current one (or
+// was not named): it says what to run to get a number that holds, or to name
+// the idea by its words instead.
+func staleRank(given, current string) error {
+	why := "the ranking has changed since those numbers were printed"
+	if strings.TrimSpace(given) == "" {
+		why = "a number is taken only with the stamp of the ranking it was printed in"
+	}
+	return fmt.Errorf("%s, so no idea was dismissed: run mw loop rank for the current numbers and its stamp "+
+		"(now %s), then mw loop dismiss <n>... --ranking <stamp> (--bead <id> | --why \"<reason>\"); "+
+		"or name the idea by words of its title, which need no stamp: mw loop dismiss <words of its title> (--bead <id> | --why \"<reason>\")",
+		why, current)
+}
+
+// Run dismisses the ideas refs name, each the number mw loop rank gives it
+// (taken only when d.Ranking is the stamp of the ranking as it stands now) or,
 // when a ref is not a number, the words of its title (all refs together, which
 // must match one open idea). Exactly one of bead and why is given. Every ref is
 // placed before anything is written.
@@ -92,6 +125,11 @@ func (d LoopDismiss) Run(ctx context.Context, refs []string, bead, why string) e
 		return fmt.Errorf("mw loop dismiss: %w", err)
 	}
 	ranked := RankIdeas(entries)
+	if allNumbers(refs) {
+		if current := RankingStamp(ranked); strings.TrimSpace(d.Ranking) != current {
+			return fmt.Errorf("mw loop dismiss: %w", staleRank(d.Ranking, current))
+		}
+	}
 	ids, err := placeIdeas(ranked, refs)
 	if err != nil {
 		return fmt.Errorf("mw loop dismiss: %w", err)
@@ -128,6 +166,16 @@ func (d LoopDismiss) Run(ctx context.Context, refs []string, bead, why string) e
 	return nil
 }
 
+// allNumbers is whether every ref is a rank number.
+func allNumbers(refs []string) bool {
+	for _, ref := range refs {
+		if _, err := strconv.Atoi(ref); err != nil {
+			return false
+		}
+	}
+	return len(refs) > 0
+}
+
 // placeIdeas names the ledger ids refs point at among the ranked open ideas:
 // numbers when every ref is one, else the one idea whose title holds all the
 // words (an exact title first). One that matches none, or more than one, is
@@ -141,13 +189,7 @@ func placeIdeas(ranked []RankedIdea, refs []string) ([]string, error) {
 			ids = append(ids, id)
 		}
 	}
-	numbers := true
-	for _, ref := range refs {
-		if _, err := strconv.Atoi(ref); err != nil {
-			numbers = false
-		}
-	}
-	if numbers {
+	if allNumbers(refs) {
 		for _, ref := range refs {
 			n, _ := strconv.Atoi(ref)
 			if n < 1 || n > len(ranked) {

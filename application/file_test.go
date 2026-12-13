@@ -610,3 +610,129 @@ func TestAPlanWhoseWaitsAlwaysTimeOutIsFiledHeldAndSaysWhichWaitsAreUnwritten(t 
 		}
 	}
 }
+
+// mw-gq6.1703: a story a plan pins to a named host with no host_why is warned of,
+// as mw path set and mw release warn of it, in mw file and in mw file --check.
+// Run names the story by the id it was filed under, and Check by its plan key.
+func TestFileWarnsOfAHostPinWithNoHostWhy(t *testing.T) {
+	plan := func(hostWhy string) domain.Plan {
+		p := twoStoryPlan()
+		p.Epic.Defaults.Host = ""
+		p.Stories[0].Overrides.Host = "desktop"
+		p.Stories[0].HostWhy = hostWhy
+		return p
+	}
+	cases := []struct {
+		name  string
+		label string
+		run   func(application.File, domain.Plan) error
+	}{
+		{"mw file", "f-1.1", func(f application.File, p domain.Plan) error { _, err := f.Run(context.Background(), p); return err }},
+		{"mw file --check", "module", func(f application.File, p domain.Plan) error { return f.Check(context.Background(), p) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			want := "WARN: " + c.label + ": pinned to host=desktop with no host_why"
+			tracker := apptest.NewFakeTracker()
+			tracker.AddFormula("tdd-feature")
+			var warned strings.Builder
+			if err := c.run(application.File{Tracker: tracker, Err: &warned, Out: &strings.Builder{}}, plan("")); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(warned.String(), want) {
+				t.Errorf("expected a warning %q, got %q", want, warned.String())
+			}
+			if n := strings.Count(warned.String(), "no host_why"); n != 1 {
+				t.Errorf("expected one story warned of (the other has no pin), got %d: %q", n, warned.String())
+			}
+
+			warned.Reset()
+			if err := c.run(application.File{Tracker: tracker, Err: &warned, Out: &strings.Builder{}}, plan("the desktop has the GPU")); err != nil {
+				t.Fatalf("with a why: %v", err)
+			}
+			if strings.Contains(warned.String(), "no host_why") {
+				t.Errorf("a pin with its host_why was warned of: %q", warned.String())
+			}
+		})
+	}
+}
+
+// mw-gq6.1165, mw-gq6.1703: a story's host is written host=auto when its host is
+// retired, and its host_why goes with it: a story on host=auto has no pin to explain.
+func TestFileWritesNoHostWhyWithAHostItMendedToAuto(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	plan := twoStoryPlan()
+	plan.Epic.Defaults.Host = ""
+	plan.Stories[0].Overrides.Host = "old-box"
+	plan.Stories[0].HostWhy = "it had the GPU"
+
+	filed, err := application.File{Tracker: tracker, Retired: []string{"old-box"}, Out: &strings.Builder{}, Err: &strings.Builder{}}.Run(context.Background(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := tracker.Metadata(filed.Stories[0].ID)
+	if meta["host"] != domain.HostAuto || meta["host_why"] != "" {
+		t.Errorf("expected host=auto and no host_why, got host=%q host_why=%q", meta["host"], meta["host_why"])
+	}
+}
+
+// mw-gq6.1973: a plan story that lists its member bugs is filed with a 'Folded
+// bugs' line and one '• <id>: <text>' bullet per bug, the shape mw fold
+// supersede reads.
+func foldPlan() domain.Plan {
+	plan := twoStoryPlan()
+	plan.Stories = append(plan.Stories, domain.PlanStory{
+		Key: "fold", Title: "[bug] millwright: Fold: Talk", Description: "Folds the talk faults.",
+		Acceptance: "1. Each folded bug's own check passes:\n• mw-b.1: go test ./a\n• mw-b.2: go test ./b\nSweep: none, because a test plan\nExpect: none, because a test plan",
+		FoldedBugs: []domain.PlanFoldedBug{{ID: "mw-b.1", Text: "[bug] Talk: fault 1"}, {ID: "mw-b.2", Text: "[bug] Talk: fault 2"}},
+	})
+	return plan
+}
+
+func TestFilePlanFoldedBugs(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	filed, err := application.File{Tracker: tracker}.Run(context.Background(), foldPlan())
+	if err != nil {
+		t.Fatalf("filing: %v", err)
+	}
+	d, err := tracker.ShowStory(context.Background(), filed.Stories[2].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Folds the talk faults.\n\nFolded bugs:\n• mw-b.1: [bug] Talk: fault 1\n• mw-b.2: [bug] Talk: fault 2"
+	if d.Description != want {
+		t.Errorf("description = %q, want %q", d.Description, want)
+	}
+	// A story with no member list is filed as written.
+	plain, _ := tracker.ShowStory(context.Background(), filed.Stories[0].ID)
+	if strings.Contains(plain.Description, "Folded bugs") {
+		t.Errorf("a story with no members got a list: %q", plain.Description)
+	}
+}
+
+func TestFoldSupersedeFiledPlan(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	tracker.AddEpic("mw-e", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: domain.ModelSonnet, Effort: domain.EffortHigh, Host: "vps", Formula: "tdd-feature"})
+	tracker.AddStory("mw-e", domain.Story{ID: "mw-b.1", Title: "[bug] Talk: fault 1"})
+	tracker.AddStory("mw-e", domain.Story{ID: "mw-b.2", Title: "[bug] Talk: fault 2"})
+	filed, err := application.File{Tracker: tracker}.Run(context.Background(), foldPlan())
+	if err != nil {
+		t.Fatalf("filing: %v", err)
+	}
+	fold := filed.Stories[2].ID
+	report, err := application.FoldSupersede{Tracker: tracker, Fold: fold, Out: &strings.Builder{}}.Run(context.Background())
+	if err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+	if len(report.Bugs) != 2 {
+		t.Fatalf("report names %d bugs, want 2: %+v", len(report.Bugs), report.Bugs)
+	}
+	for _, id := range []string{"mw-b.1", "mw-b.2"} {
+		if tracker.SupersededBy(id) != fold {
+			t.Errorf("%s superseded by %q, want %s", id, tracker.SupersededBy(id), fold)
+		}
+	}
+}

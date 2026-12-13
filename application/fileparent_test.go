@@ -177,3 +177,41 @@ type parentRules struct{ required domain.EpicRequirements }
 func (r parentRules) EpicRequirements(context.Context, string) (domain.EpicRequirements, error) {
 	return r.required, nil
 }
+
+// mw-gq6.1724: a plan filed under an epic that is closed goes where its close
+// reason says its open work moved, as every other filer of a story does
+// (OpenParent), and says so.
+func TestFileUnderAClosedEpicUsesItsOpenSuccessor(t *testing.T) {
+	tracker := aParentEpic()
+	tracker.AddEpic("mw-live", domain.Path{})
+	tracker.DescribeEpic("mw-live", "The epic the work moved to", apptest.StatusOpen, 2)
+	tracker.ShutEpic("mw-parent", "first demo accepted, open work moved to mw-live")
+	var out, said strings.Builder
+
+	filed, err := application.File{Tracker: tracker, Parent: "mw-parent", Out: &out, Err: &said}.Run(context.Background(), parentPlan())
+	if err != nil {
+		t.Fatalf("filing under the closed epic: %v\n%s", err, &out)
+	}
+	if filed.EpicID != "mw-live" || len(filed.Stories) != 2 {
+		t.Fatalf("expected two stories filed under mw-live, got %+v", filed)
+	}
+	for _, story := range filed.Stories {
+		if !strings.HasPrefix(story.ID, "mw-live.") {
+			t.Errorf("expected %s to be a child of mw-live", story.ID)
+		}
+	}
+	all := out.String() + said.String()
+	if !strings.Contains(all, "under mw-live, not under mw-parent") {
+		t.Errorf("expected the filing to say it went under mw-live and not mw-parent, got %q", all)
+	}
+
+	// mw file --check says the same, and files nothing.
+	out.Reset()
+	said.Reset()
+	if err := (application.File{Tracker: tracker, Parent: "mw-parent", Out: &out, Err: &said}).Check(context.Background(), parentPlan()); err != nil {
+		t.Fatalf("checking under the closed epic: %v", err)
+	}
+	if all := out.String() + said.String(); !strings.Contains(all, "under mw-live, not under mw-parent") {
+		t.Errorf("expected the check to say where the stories would go, got %q", all)
+	}
+}

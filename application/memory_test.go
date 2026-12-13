@@ -2441,3 +2441,106 @@ func TestMigrateOverBudgetWhenMakeRoomCanTakeNothingSaysSo(t *testing.T) {
 		t.Errorf("migrate points at a make-room that frees nothing:\n%s", out)
 	}
 }
+
+// manyLampasFacts is a rig of n filler facts of the subject lampas, each with
+// words of its own, and the named extra facts besides.
+func manyLampasFacts(n int, extra map[string]string) map[string]string {
+	files := map[string]string{}
+	for i := 0; i < n; i++ {
+		files[fmt.Sprintf("filler-%d.md", i)] = queryFact("lampas", fmt.Sprintf("Remark%d concerns widget%d and sprocket%d only.", i, i, i))
+	}
+	for slug, sentence := range extra {
+		files[slug+".md"] = queryFact("lampas", sentence)
+	}
+	return files
+}
+
+func TestMemoryAddNearRanked(t *testing.T) {
+	files := &editableFiles{files: manyLampasFacts(120, map[string]string{
+		"gate-lock-queue":   "Batch tables move under the gatelock when something else happens.",
+		"tables-elsewhere":  "Tables are elsewhere in the cellar.",
+		"batch-and-nothing": "Batch alone is not enough here.",
+	})}
+	var out bytes.Buffer
+	err := anEditableMemory(files, &recordingVault{}, &out).Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "lampas", Source: "mw-2", Kind: application.FactGotcha, Slug: "batch-tables-new",
+		Sentence: "Batch tables move under the gatelock while landing proceeds quickly.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var near []string
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "near: ") {
+			near = append(near, line)
+		}
+	}
+	if len(near) != 5 {
+		t.Fatalf("add should print at most 5 near lines, got %d:\n%s", len(near), out.String())
+	}
+	if !strings.HasPrefix(near[0], "near: gate-lock-queue ") {
+		t.Errorf("the most similar fact comes first:\n%s", out.String())
+	}
+	rest := strings.Join(near[1:3], "\n")
+	if !strings.Contains(rest, "tables-elsewhere") || !strings.Contains(rest, "batch-and-nothing") {
+		t.Errorf("the next most similar come after it:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "added batch-tables-new (near: gate-lock-queue, ") || strings.Count(out.String(), ", ") > 4 {
+		t.Errorf("the added line names the same five:\n%s", out.String())
+	}
+}
+
+const twinSentence = "The batch table moves under the gatelock while landing proceeds quickly."
+
+func aTwinRig() *editableFiles {
+	return &editableFiles{files: map[string]string{
+		"the-batch-table-moves-under.md": queryFact("lampas", "The batch table moves under the gatelock while landing proceeds quickly."),
+		"other.md":                       queryFact("lampas", "Something else entirely."),
+	}}
+}
+
+func addTwin(files *editableFiles, notTwin *string, out *bytes.Buffer) error {
+	return anEditableMemory(files, &recordingVault{}, out).Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "lampas", Source: "mw-2", Kind: application.FactGotcha, Slug: "a-new-slug",
+		Sentence: "The batch table moves under the gatelock while landing proceeds quickly now.", NotTwin: notTwin,
+	})
+}
+
+func TestMemoryAddRefusesTwin(t *testing.T) {
+	files := aTwinRig()
+	var out bytes.Buffer
+	err := addTwin(files, nil, &out)
+	if err == nil {
+		t.Fatalf("a twin should be refused:\n%s", out.String())
+	}
+	for _, want := range []string{"not added:", "the-batch-table-moves-under", twinSentence, "--not-twin"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the refusal should contain %q:\n%s", want, out.String())
+		}
+	}
+	if len(files.wrote) != 0 {
+		t.Errorf("nothing should be written: %v", files.wrote)
+	}
+}
+
+func TestMemoryAddNotTwin(t *testing.T) {
+	why := "it is the other half of the rule"
+	files := aTwinRig()
+	var out bytes.Buffer
+	if err := addTwin(files, &why, &out); err != nil {
+		t.Fatalf("--not-twin with a why should write the fact: %v\n%s", err, out.String())
+	}
+	if _, ok := files.files["a-new-slug.md"]; !ok {
+		t.Errorf("the fact was not written: %v", files.wrote)
+	}
+	for _, empty := range []string{"", "   "} {
+		files := aTwinRig()
+		var out bytes.Buffer
+		if err := addTwin(files, &empty, &out); err == nil {
+			t.Errorf("an empty why %q should be refused:\n%s", empty, out.String())
+		}
+		if len(files.wrote) != 0 {
+			t.Errorf("nothing should be written for an empty why: %v", files.wrote)
+		}
+	}
+}

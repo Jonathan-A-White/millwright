@@ -57,6 +57,44 @@ type PlanStory struct {
 	// --check's failure for it and is written to the filed story's metadata
 	// (mw-gq6.672). Empty waives nothing.
 	CallersOK string `json:"callers_ok,omitempty"`
+	// HostWhy is why the story's host key must stay as it is (mw-gq6.1165): the
+	// Mayor's reason, which a plan writes as the story's own key because a Path's
+	// host_why is no key of its path. Empty says none.
+	HostWhy string `json:"host_why,omitempty"`
+	// FoldedBugs are the member bugs of a fold story (mw-gq6.1973): each id with
+	// its text. They are filed into the description as a 'Folded bugs' line and
+	// one '• <id>: <text>' bullet per bug, the list mw fold supersede reads.
+	// Empty files the description as written.
+	FoldedBugs []PlanFoldedBug `json:"folded_bugs,omitempty"`
+}
+
+// PlanFoldedBug is one member bug of a fold story: its id and its text.
+type PlanFoldedBug struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// FoldedBugsHeading is the line that opens the list of a fold's member bugs in
+// its description, as mw fold supersede finds it.
+const FoldedBugsHeading = "Folded bugs:"
+
+// FiledDescription is the story's description as it is filed: the plan's own,
+// then, when the story lists member bugs, a blank line, the 'Folded bugs' line
+// and one '• <id>: <text>' bullet per bug.
+func (s PlanStory) FiledDescription() string {
+	if len(s.FoldedBugs) == 0 {
+		return s.Description
+	}
+	var b strings.Builder
+	if strings.TrimSpace(s.Description) != "" {
+		b.WriteString(strings.TrimRight(s.Description, "\n"))
+		b.WriteString("\n\n")
+	}
+	b.WriteString(FoldedBugsHeading)
+	for _, bug := range s.FoldedBugs {
+		b.WriteString("\n• " + strings.TrimSpace(bug.ID) + ": " + strings.Join(strings.Fields(bug.Text), " "))
+	}
+	return b.String()
 }
 
 // The priorities a plan may give, as the tracker holds them: 0 is the most
@@ -92,6 +130,11 @@ func (s PlanStory) PathOverrides() Path {
 	// later mw path set on it stays quiet too (mw-gq6.672).
 	if why := strings.TrimSpace(s.CallersOK); why != "" {
 		overrides.CallersOK = why
+	}
+	// Likewise the plan's host_why, which wins over the path's own, as files does
+	// (mw-ziz1ngu).
+	if why := strings.TrimSpace(s.HostWhy); why != "" {
+		overrides.HostWhy = why
 	}
 	return overrides
 }
@@ -264,6 +307,11 @@ func (p Plan) validate(underParent bool) error {
 		}
 		if strings.TrimSpace(story.Acceptance) == "" {
 			reasons = append(reasons, name+" has no acceptance criteria, so nobody could say it was done")
+		}
+		for _, bug := range story.FoldedBugs {
+			if strings.TrimSpace(bug.ID) == "" || strings.ContainsAny(bug.ID, " \t\n:") {
+				reasons = append(reasons, fmt.Sprintf("%s lists a folded bug with the id %q, and an id is one word with no colon", name, bug.ID))
+			}
 		}
 		if _, err := story.PathFrom(p.Epic.Defaults); err != nil {
 			reasons = append(reasons, fmt.Sprintf("%s has no path: %s", name, err))

@@ -219,13 +219,31 @@ func (p hostFitProbes) WindowsState(ctx context.Context) (bool, string, error) {
 
 // FstrimLastRun implements application.HostFitProbes.
 func (p hostFitProbes) FstrimLastRun(ctx context.Context) (time.Time, error) {
-	cmd := exec.CommandContext(ctx, "systemctl", "show", "fstrim.timer", "-p", "LastTriggerUSec", "--value", "--timestamp=unix")
+	cmd := exec.CommandContext(ctx, "systemctl", "show", "fstrim.timer", "-p", "LoadState", "-p", "LastTriggerUSec", "--timestamp=unix")
 	cmd.Env = append(os.Environ(), "TZ=UTC")
 	out, err := cmd.Output()
 	if err != nil {
 		return time.Time{}, fmt.Errorf("systemctl show fstrim.timer: %w", err)
 	}
-	at, _ := doctor.SystemdTime(strings.TrimSpace(string(out)))
+	return fstrimLastRunFrom(string(out))
+}
+
+// fstrimLastRunFrom reads what `systemctl show fstrim.timer -p LoadState -p
+// LastTriggerUSec` printed: ErrNoFstrimTimer when systemd has no such unit
+// (LoadState=not-found), else when the timer last fired, zero for never.
+func fstrimLastRunFrom(show string) (time.Time, error) {
+	var last string
+	for _, line := range strings.Split(show, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		switch {
+		case !ok:
+		case key == "LoadState" && value == "not-found":
+			return time.Time{}, application.ErrNoFstrimTimer
+		case key == "LastTriggerUSec":
+			last = value
+		}
+	}
+	at, _ := doctor.SystemdTime(last)
 	return at, nil
 }
 

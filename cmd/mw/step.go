@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
+	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 )
 
 // stepGuardExit leaves with the status Claude Code reads as "keep going": a
@@ -51,7 +52,9 @@ func newStepGuardCmd() *cobra.Command {
 			"them on standard error, each by id and title, and exits 2: the session goes on and reads\n" +
 			"them. It holds one session back at most 3 times, counted in runs/<story>/ of the vault,\n" +
 			"and then exits 0, and the close-out refuses the open steps as it always did. A step list\n" +
-			"it cannot read is said on standard error and does not hold the session.",
+			"it cannot read is said on standard error and does not hold the session. When every step is\n" +
+			"closed or marked, it also holds the session back, by the same count, if the story has no\n" +
+			"closing comment written after its branch's newest commit.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			gateway, _, err := posternGateway()
@@ -69,8 +72,12 @@ func newStepGuardCmd() *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "mw step guard: not run, the session is let end: %v\n", err)
 				return nil
 			}
+			// The rigs and the commits let the guard read the closing comment too
+			// (mw-gq6.1679); rigs it cannot read leave it reading the steps only.
+			rigs, _ := config.Rigs()
 			blocked, err := application.OpenStepsGuard{
 				Tracker: gateway, Notes: gateway, Records: mwVault(dir, host), Out: cmd.ErrOrStderr(), Vault: dir,
+				Comments: gateway, Landing: rig.New(), Rigs: rigs,
 			}.Run(cmd.Context(), args[0], cmd.InOrStdin())
 			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "mw step guard: not run, the session is let end: %v\n", err)

@@ -105,3 +105,31 @@ func (f File) pathOverrides(story domain.PlanStory, path domain.Path) domain.Pat
 	}
 	return path
 }
+
+// filedUnder is the epic a plan filed under File.Parent is filed under, and says
+// so on Out. An open parent is the parent. A closed one drops its open children
+// out of mw brief and the weighing by vision, so the plan goes where OpenParent
+// sends any other story filed under it: where the epic's close reason says its
+// open work moved, else the nearest open ancestor, else under none (standalone
+// true, epicID empty). title is the epic's own title when it is not the parent
+// the plan was read with (mw-gq6.1724). would says the plan is checked, not filed.
+func (f File) filedUnder(ctx context.Context, parent parentRead, would bool) (epicID string, standalone bool, title string) {
+	epicID, title = f.Parent, parent.Title
+	if f.Parent == "" || f.Tracker == nil {
+		return epicID, false, title
+	}
+	chosen, alone, why := OpenParent(ctx, f.Tracker, f.Parent)
+	if why == "" {
+		return epicID, false, title
+	}
+	verb := "is filed"
+	if would {
+		verb = "would be filed"
+	}
+	f.sayOut("the plan %s %s\n", verb, why)
+	title = ""
+	if beads, err := f.Tracker.ShowBeads(ctx, []string{chosen}); err == nil && len(beads) > 0 {
+		title = beads[0].Story.Title
+	}
+	return chosen, alone, title
+}

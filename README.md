@@ -989,14 +989,17 @@ from, a line each: rank, title, the four axes as arrows (`quality`, `his_time`, 
 `expect` line. Quality up comes first, then his time, fuel and speed (down last), then a compounding change, then the
 smallest size, then the ledger's own order. An idea missing a field, or whose Expect line `mw report` cannot read, is
 listed last as `unscored` with the field named. The sleep pass writes each idea with these fields in the `ideas` of its
-`recommendations.json`. `--top N` prints the first N; `--json` prints a list.
+`recommendations.json`. A last line gives the ranking stamp (each `--json` idea carries it as `ranking`), which
+`mw loop dismiss <n>` takes as `--ranking`. `--top N` prints the first N; `--json` prints a list.
 
 ```sh
-bin/mw loop dismiss <n|words>... (--bead <id> | --why "<reason>")
+bin/mw loop dismiss (<n>... --ranking <stamp> | <words>...) (--bead <id> | --why "<reason>")
 ```
 Records ideas of the ledger as filed under a bead or decided, so `mw loop brief` and `mw loop rank` drop them. `<n>` is
-the idea's number in `mw loop rank`; several may be given at once (`mw loop dismiss 3 5 9 --bead mw-x`), or words of
-one open idea's title. The line stays in the ledger with its `bead` or `decided` reason and the `dismissed` day, never
+the idea's number in `mw loop rank`, taken only with the ranking stamp that list printed (`--ranking`): once the
+ranking has changed (an idea dismissed or added) the numbers are refused, nothing is written, and the refusal names
+what to run. Several may be given at once (`mw loop dismiss 3 5 9 --ranking <stamp> --bead mw-x`), or words of
+one open idea's title, which need no stamp. The line stays in the ledger with its `bead` or `decided` reason and the `dismissed` day, never
 deleted. A later night's idea with the same title (lower-cased and trimmed, no fuzzier match) is dropped too, and
 `mw loop brief` says under IDEAS how many were dropped as filed or decided.
 
@@ -1162,6 +1165,14 @@ one helper) or size up` goes to stderr, and `mw file --check` exits non-zero for
 it unless the plan's story carries `"callers_ok": "<why>"`. Filing and
 `mw path set` only warn. A story with no size, no plain file in its files key,
 or a rig not checked out here is not counted. See `features/file_callers.feature`.
+
+**Folded bugs (mw-gq6.1973).** A plan story of a fold may carry
+`"folded_bugs": [{"id": "<bug id>", "text": "<its text>"}]`. `mw file` writes
+them into its description as a `Folded bugs:` line and one `• <id>: <text>`
+bullet per bug, the list `mw fold supersede <fold>` reads; each id must still
+be named in the fold's acceptance criteria. A story with no list is filed as
+written. The `Landed story: <id>` line of a Tester story is written in the
+plan story's description and checked by `mw file --check`.
 
 **Files named (mw-gq6.839).** A story that names many files is often several
 surfaces at once and runs out of turns whatever its tests are. `mw path set`,

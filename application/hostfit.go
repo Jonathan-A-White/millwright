@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -112,13 +113,18 @@ type HostFitProbes interface {
 	// WindowsState is whether the windows-state check finds the Windows side as
 	// it must be, and what it says.
 	WindowsState(ctx context.Context) (ok bool, text string, err error)
-	// FstrimLastRun is when fstrim last ran on this WSL host, zero for never.
+	// FstrimLastRun is when fstrim last ran on this WSL host, zero for never;
+	// ErrNoFstrimTimer when the host has no fstrim.timer at all.
 	FstrimLastRun(ctx context.Context) (time.Time, error)
 	// GiveWay says whether this host gives way, and when the Windows half last
 	// renewed it.
 	GiveWay(ctx context.Context) (gives bool, renewed time.Time, err error)
 	Limits(ctx context.Context) (HostFitLimits, error)
 }
+
+// ErrNoFstrimTimer is what FstrimLastRun answers for a host with no fstrim.timer
+// unit: not a host whose fstrim never ran, which has a timer that never fired.
+var ErrNoFstrimTimer = errors.New("this host has no fstrim.timer")
 
 // HostFit says what a fit Boost has, of the host it runs on.
 type HostFit struct {
@@ -250,6 +256,10 @@ func (h HostFit) wslItems(ctx context.Context, now time.Time) []HostFitItem {
 		items = append(items, HostFitItem{Name: "windows-state", OK: true, Detail: text})
 	}
 	switch at, err := h.Probes.FstrimLastRun(ctx); {
+	case errors.Is(err, ErrNoFstrimTimer):
+		// A host that has no fstrim.timer does not trim by timer: no gap, not a
+		// fault (mw-6ww.185.25). Whether it needs one is the wsl-trim check's to say.
+		items = append(items, HostFitItem{Name: "fstrim", OK: true, Detail: "this host has no fstrim.timer, so no fstrim run is looked for"})
 	case err != nil:
 		items = append(items, unread("fstrim", err, HostFitCureTrim))
 	case at.IsZero():

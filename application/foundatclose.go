@@ -208,32 +208,29 @@ func endsFoundSection(line string) bool {
 // both a 'For the rig memory:' section and the 'Found, not fixed:' heading, else
 // the newest that has the heading. A newer comment with a rig-memory line and no
 // Found section (the Mayor's re-scope) answers the acceptance and does not
-// withdraw the Builder's finds (mw-gq6.1547).
+// withdraw the Builder's finds (mw-gq6.1547). A newer comment whose section
+// holds no finding ('Found, not fixed: nothing', or only that it adds nothing to
+// an earlier comment, mw-gq6.1897) is passed over for an older comment's
+// findings, as one for the rig memory is (mw-gq6.1581); when no comment holds a
+// finding, the newest section stands. The comments are ordered by the shared
+// reader of the closing comments (sectionComments).
 func closingFoundNotFixed(comments []Comment) FoundNotFixed {
-	// A later comment that repeats the headings only to say it adds nothing
-	// beyond the closing comment is passed over for the comment it points to
-	// (mw-gq6.1897); when no older comment has the section, it stands.
-	for _, skipPointingBack := range []bool{true, false} {
-		for i := len(comments) - 1; i >= 0; i-- {
-			if ParseFactProposals(comments[i].Text).Found {
-				if found := ParseFoundNotFixed(comments[i].Text); found.Found && !(skipPointingBack && found.pointsBackOnly()) {
-					return found
+	sectionOf := func(i int) FoundNotFixed { return ParseFoundNotFixed(comments[i].Text) }
+	order := sectionComments(comments, func(Comment) bool { return true },
+		func(text string) bool { return ParseFoundNotFixed(text).Found },
+		func(text string) bool { return len(ParseFoundNotFixed(text).Lines) > 0 })
+	for _, withFindings := range []bool{true, false} {
+		for _, withMemory := range []bool{true, false} {
+			for _, i := range order {
+				found := sectionOf(i)
+				if (len(found.Lines) > 0) != withFindings || withMemory && !ParseFactProposals(comments[i].Text).Found {
+					continue
 				}
-			}
-		}
-		for i := len(comments) - 1; i >= 0; i-- {
-			if found := ParseFoundNotFixed(comments[i].Text); found.Found && !(skipPointingBack && found.pointsBackOnly()) {
 				return found
 			}
 		}
 	}
 	return FoundNotFixed{}
-}
-
-// pointsBackOnly is whether the section says it adds nothing to an earlier
-// comment and holds no finding of its own.
-func (f FoundNotFixed) pointsBackOnly() bool {
-	return f.PointsBack && len(f.Lines) == 0
 }
 
 // NoACReason is the reason a bug filed from a finding with no AC is held for

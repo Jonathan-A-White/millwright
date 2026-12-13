@@ -84,6 +84,9 @@ type RankedIdea struct {
 	// Unscored says a field is missing or unreadable; Missing names them.
 	Unscored bool     `json:"unscored"`
 	Missing  []string `json:"missing,omitempty"`
+	// Ranking is the stamp of the whole ranking this rank was printed in
+	// (RankingStamp); mw loop dismiss <n> takes it as --ranking.
+	Ranking string `json:"ranking,omitempty"`
 
 	key [6]int
 }
@@ -210,6 +213,10 @@ func (l LoopRank) Run(ctx context.Context) error {
 		return fmt.Errorf("mw loop rank: %w", err)
 	}
 	ranked := RankIdeas(entries)
+	stamp := RankingStamp(ranked)
+	for n := range ranked {
+		ranked[n].Ranking = stamp
+	}
 	if l.Top > 0 && len(ranked) > l.Top {
 		ranked = ranked[:l.Top]
 	}
@@ -228,5 +235,6 @@ func (l LoopRank) Run(ctx context.Context) error {
 	for _, r := range ranked {
 		fmt.Fprintln(l.Out, r)
 	}
+	fmt.Fprintf(l.Out, "ranking %s (mw loop dismiss <n>... --ranking %s ...)\n", stamp, stamp)
 	return nil
 }

@@ -777,3 +777,227 @@ func TestNoOrphanHalfSentenceDocCommentInApplication(t *testing.T) {
 		}
 	}
 }
+
+// foldList is mw fold's list of a rig with groups groups of bugs, each group a
+// line of about 1,250 bytes, so 28 of them come to about 35,000 bytes, as lampas
+// did on 2026-12-13.
+func foldList(rig string, groups int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %d groups of 3 or more\n", rig, groups)
+	for i := 0; i < groups; i++ {
+		fmt.Fprintf(&b, "screen:%s group %02d of its bugs (3): %s\n", rig, i, strings.Repeat("a bug, said in a few words; ", 42))
+	}
+	return b.String()
+}
+
+func foldGather(rigs map[string]int) application.SleepGather {
+	g := gatherFixture()
+	var dump []string
+	for rig := range rigs {
+		dump = append(dump, fmt.Sprintf(`{"id":"%s-1","type":"bug","status":"open","rig":"%s"}`, rig, rig))
+	}
+	g.Dump = func(_ context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, strings.Join(dump, "\n")+"\n")
+		return err
+	}
+	g.Mw = func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "fold" {
+			return foldList(args[1], rigs[args[1]]), nil
+		}
+		return "", nil
+	}
+	return g
+}
+
+func TestTheSundayFoldsHoldEveryRigsWholeListWhereANightlyOneIsCut(t *testing.T) {
+	g := foldGather(map[string]int{"lampas": 28, "millwright": 12, "septuagint": 6})
+	whole := len(foldList("lampas", 28))
+	if whole < 33_000 || whole > 37_000 {
+		t.Fatalf("the fixture's lampas list is %d bytes, want about 35,000", whole)
+	}
+
+	sunday, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-13", Deep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := partsByFile(sunday)[application.SleepFoldsFile]
+	if part.Cut != "" || strings.Contains(part.Text, "mw cut this") {
+		t.Errorf("the Sunday folds are cut (%d of %d bytes): %s", len(part.Text), part.Budget, part.Cut)
+	}
+	for _, rig := range []string{"lampas", "millwright", "septuagint"} {
+		if !strings.Contains(part.Text, foldList(rig, map[string]int{"lampas": 28, "millwright": 12, "septuagint": 6}[rig])) {
+			t.Errorf("the Sunday folds lack %s's whole list", rig)
+		}
+	}
+
+	nightly, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part = partsByFile(nightly)[application.SleepFoldsFile]
+	if part.Budget != 12_000 || len(part.Text) > 12_000 || !strings.Contains(part.Text, "(mw cut this list") {
+		t.Errorf("the nightly folds are %d bytes of %d, cut %q: want them cut at 12,000", len(part.Text), part.Budget, part.Cut)
+	}
+}
+
+func TestTheSundayStuckPartHoldsItsWholeListWhereANightlyOneIsCut(t *testing.T) {
+	g := gatherFixture()
+	roots := strings.Repeat("mw-a.9 (iced): 3 behind: mw-a.1 mw-a.2 mw-a.3\n", 300) // about 14,000 bytes
+	g.Mw = func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "stuck" {
+			return roots, nil
+		}
+		return "", nil
+	}
+	sunday, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-13", Deep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := partsByFile(sunday)[application.SleepStuckFile]
+	if part.Cut != "" || !strings.Contains(part.Text, roots) {
+		t.Errorf("the Sunday stuck part is cut (%d of %d bytes): %s", len(part.Text), part.Budget, part.Cut)
+	}
+	nightly, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if part := partsByFile(nightly)[application.SleepStuckFile]; part.Cut == "" || len(part.Text) > 6_000 {
+		t.Errorf("the nightly stuck part is %d bytes, cut %q: want it cut at 6,000", len(part.Text), part.Cut)
+	}
+}
+
+// heldDump is a dump of open beads and of held ones, each with a description of
+// 500 characters whose first 160 are its own reason.
+func heldDump(open, held int) (dump string, reasons map[string]string) {
+	reasons = map[string]string{}
+	var b strings.Builder
+	for i := 0; i < open; i++ {
+		fmt.Fprintf(&b, `{"id":"mw-o.%d","title":"Open bead number %d, said in a line","type":"task","status":"open","priority":%d,"labels":["x"],"rig":"alpha","size":"S","parent":"mw-o","created":"2026-10-01T00:00:00Z","updated":"2026-10-15T00:00:00Z","days_since_update":%d,"ready":false,"days_ready":0,"deps":["mw-o.1"],"dependents":["mw-o.2"],"description":"%s"}`+"\n",
+			i, i, i%5, i%9, strings.Repeat("o", 500))
+	}
+	for i := 0; i < held; i++ {
+		id := fmt.Sprintf("mw-h.%d", i)
+		reason := fmt.Sprintf("Held until the Kestrel path %d is decided by him; %s", i, strings.Repeat("because. ", 20))[:160]
+		reasons[id] = reason
+		fmt.Fprintf(&b, `{"id":"%s","title":"Held bead number %d","type":"task","status":"deferred","priority":2,"labels":["x"],"rig":"alpha","size":"S","parent":"mw-h","days_since_update":3,"deps":[],"dependents":[],"description":"%s%s"}`+"\n",
+			id, i, reason, strings.Repeat("z", 340))
+	}
+	return b.String(), reasons
+}
+
+func TestAHeldBeadKeepsItsReasonAtEveryStepTheSundayDumpIsCompactedTo(t *testing.T) {
+	steps := map[string]int{
+		"descriptions cut to 160 characters": 0, "descriptions cut to 80 characters": 0, "descriptions cut to 0 characters": 0,
+		"titles kept": 0, "most urgent beads": 0,
+	}
+	for _, open := range []int{300, 400, 500, 600, 750, 900, 1000, 1100, 1200, 1300, 1500} {
+		dump, reasons := heldDump(open, 13)
+		g := gatherFixture()
+		g.Dump = func(_ context.Context, w io.Writer) error { _, err := io.WriteString(w, dump); return err }
+		bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-13", Deep: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		part := partsByFile(bundle)[application.SleepTriageFile]
+		for step := range steps {
+			if strings.Contains(part.Cut, step) {
+				steps[step]++
+			}
+		}
+		if len(part.Text) > part.Budget {
+			t.Errorf("%d open beads: the dump is %d bytes, over its budget of %d", open, len(part.Text), part.Budget)
+		}
+		found := 0
+		for _, line := range strings.Split(strings.TrimSpace(part.Text), "\n") {
+			var bead struct{ ID, Status, Description string }
+			if err := json.Unmarshal([]byte(line), &bead); err != nil || bead.Status != "deferred" {
+				continue
+			}
+			found++
+			if !strings.HasPrefix(bead.Description, reasons[bead.ID]) {
+				t.Errorf("%d open beads (%.60s): %s keeps %q, want its reason", open, part.Cut, bead.ID, bead.Description)
+				break
+			}
+		}
+		if found != 13 {
+			t.Errorf("%d open beads (%s): the dump keeps %d of 13 held beads", open, part.Cut, found)
+		}
+	}
+	for step, n := range steps {
+		if n == 0 {
+			t.Errorf("no dump reached the step %q: widen the sizes this test tries (%v)", step, steps)
+		}
+	}
+}
+
+func TestANightlyDumpIsCompactedAsItWasWhateverTheBeadsStatus(t *testing.T) {
+	dump, _ := heldDump(300, 13)
+	g := gatherFixture()
+	g.Dump = func(_ context.Context, w io.Writer) error { _, err := io.WriteString(w, dump); return err }
+	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := partsByFile(bundle)[application.SleepTriageFile]
+	if len(part.Text) > part.Budget {
+		t.Errorf("the nightly dump is %d bytes, over its budget of %d", len(part.Text), part.Budget)
+	}
+	if strings.Contains(part.Cut, "titles kept") {
+		t.Errorf("the nightly dump took the Sunday's step: %s", part.Cut)
+	}
+}
+
+func gitLogGather(log string) application.SleepGather {
+	g := gatherFixture()
+	g.Rigs = map[string]string{"alpha": "/rigs/alpha"}
+	g.Git = func(context.Context, string, int) (string, error) { return log, nil }
+	return g
+}
+
+func TestTheSundayGitLogLeavesOutTheVersionCommitsAndAnyOtherCommitStays(t *testing.T) {
+	log := "a1b2c3d 2026-12-13 Version 0.7.614 (batch 976 of lampas)\n" +
+		"b2c3d4e 2026-12-13 land: a story (mw-x.1)\n" +
+		"c3d4e5f 2026-12-12 Version 0.7.613 (batch 975 of lampas)\n" +
+		"d4e5f60 2026-12-12 fix a Version label that reads wrong\n" +
+		"e5f6071 2026-12-11 Versioned config: a commit that is not a version commit\n"
+	g := gitLogGather(log)
+
+	sunday, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-13", Deep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := partsByFile(sunday)[application.SleepGitFile]
+	for _, line := range strings.Split(part.Text, "\n") {
+		if fields := strings.SplitN(line, " ", 3); len(fields) == 3 && strings.HasPrefix(fields[2], "Version ") {
+			t.Errorf("the Sunday git log keeps a version commit: %q", line)
+		}
+	}
+	for _, want := range []string{"land: a story (mw-x.1)", "fix a Version label that reads wrong", "Versioned config: a commit that is not"} {
+		if !strings.Contains(part.Text, want) {
+			t.Errorf("the Sunday git log lost %q:\n%s", want, part.Text)
+		}
+	}
+
+	nightly, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := partsByFile(nightly)[application.SleepGitFile].Text; got != "## alpha\n"+log {
+		t.Errorf("the nightly git log is changed:\n%s", got)
+	}
+	if w, n := application.SleepBudgetFor(true, application.SleepGitFile), application.SleepBudgetFor(false, application.SleepGitFile); w != n || n != 20_000 {
+		t.Errorf("the git log's budgets are %d weekly and %d nightly, want both 20,000", w, n)
+	}
+}
+
+func TestARigWhoseCommitsWereAllVersionCommitsHasNoCommitOnTheSunday(t *testing.T) {
+	g := gitLogGather("a1b2c3d 2026-12-13 Version 0.7.614 (batch 976 of lampas)\nc3d4e5f 2026-12-12 Version 0.7.613 (batch 975 of lampas)\n")
+	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-12-13", Deep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := partsByFile(bundle)[application.SleepGitFile].Text
+	if !strings.Contains(got, "## alpha\n(no commit in 10 days") || strings.Contains(got, "Version 0.7") {
+		t.Errorf("the Sunday git log of a rig with only version commits:\n%s", got)
+	}
+}

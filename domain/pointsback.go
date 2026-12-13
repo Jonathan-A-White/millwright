@@ -12,6 +12,8 @@ var pointsBackPhrases = []string{
 	"none beyond", "none new", "none further", "none additional",
 	"as in my closing comment", "as in the closing comment", "same as my closing comment", "same as the closing comment",
 	"same as above", "as above", "see my closing comment", "see the closing comment", "see above",
+	// A Mayor's comment that agrees with the Builder's section (mw-gq6.1574).
+	"as the builder's comment proposes",
 }
 
 // PointsBack says whether text, the words of a section line, says the section
