@@ -48,6 +48,13 @@ type Worktrees interface {
 	// Add refuses it (mw-gq6.107).
 	Exists(ctx context.Context, rigDir, dir, branch string) (bool, error)
 
+	// Husk reports whether dir is there but is no worktree git can read: its
+	// .git link is gone, or points at a git directory that is gone, as a 'git
+	// worktree remove' killed partway leaves it. Git run in it fails 'not a git
+	// repository', so a caller that would read or commit its leftovers does not;
+	// RemoveWithoutForce and Remove take it away by hand (mw-gq6.2012).
+	Husk(dir string) bool
+
 	// Remove takes a worktree and its branch away again, as if they had never
 	// been made. Removing what is not there is not an error — it is how a
 	// dispatch that failed halfway tidies up after itself.

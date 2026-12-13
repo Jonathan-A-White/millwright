@@ -113,8 +113,12 @@ func (w WorktreeHere) Run(ctx context.Context, storyID string) (WorktreeState, e
 	var state WorktreeState
 	if there {
 		state.Path = dir
-		if state.Left, err = w.Landing.Uncommitted(ctx, dir); err != nil {
-			return WorktreeState{}, fmt.Errorf("reading the worktree of %s: reading what %s left uncommitted: %w", storyID, dir, err)
+		// A husk has lost its link to git: git status in it would refuse, and
+		// there is nothing it can read (mw-gq6.2012).
+		if !w.Worktrees.Husk(dir) {
+			if state.Left, err = w.Landing.Uncommitted(ctx, dir); err != nil {
+				return WorktreeState{}, fmt.Errorf("reading the worktree of %s: reading what %s left uncommitted: %w", storyID, dir, err)
+			}
 		}
 	}
 	if w.Out != nil {

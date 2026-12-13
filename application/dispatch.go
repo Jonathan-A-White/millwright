@@ -2374,7 +2374,7 @@ func (d Dispatch) keepLeftover(ctx context.Context, rigDir, id string, started S
 	if err != nil {
 		return "", err
 	}
-	if hasDir {
+	if hasDir && !d.Worktrees.Husk(started.Worktree) {
 		left, err := d.Landing.Uncommitted(ctx, started.Worktree)
 		if err != nil {
 			return "", fmt.Errorf("reading what the worktree %s left uncommitted: %w", started.Worktree, err)

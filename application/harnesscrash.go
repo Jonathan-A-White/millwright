@@ -118,7 +118,9 @@ func (n Next) keepCrashedWork(ctx context.Context, c *closeOut, report *NextRepo
 		return "The session left no worktree or branch, so there was no work to keep.", nil
 	}
 	said := ""
-	if hasDir {
+	if hasDir && n.Worktrees.Husk(c.worktree) {
+		said = fmt.Sprintf("The worktree %s had lost its link to git, so nothing in it was read or committed. ", c.worktree)
+	} else if hasDir {
 		committed, err := commitLeftovers(ctx, n.Landing, c.worktree, c.id, c.attempt())
 		if err != nil {
 			return "", err

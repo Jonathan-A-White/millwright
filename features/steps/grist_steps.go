@@ -628,6 +628,7 @@ type noWorktrees struct{}
 func (noWorktrees) Fetch(context.Context, string) error                          { return nil }
 func (noWorktrees) Add(context.Context, string, string, string, string) error    { return nil }
 func (noWorktrees) Exists(context.Context, string, string, string) (bool, error) { return false, nil }
+func (noWorktrees) Husk(string) bool                                             { return false }
 func (noWorktrees) Remove(context.Context, string, string, string) error         { return nil }
 func (noWorktrees) RemoveWithoutForce(context.Context, string, string) error     { return nil }
 func (noWorktrees) DeleteBranch(context.Context, string, string) error           { return nil }

@@ -55,6 +55,10 @@ type fakeRetryLanding struct {
 	RemoveErr error
 	DeleteErr error
 
+	// HuskDir makes Husk say the worktree is a husk: its link to git is gone, so
+	// Uncommitted, run in it, fails as git does ('not a git repository').
+	HuskDir bool
+
 	// NoWorktree makes Exists say neither the worktree nor the branch is there.
 	NoWorktree bool
 
@@ -68,6 +72,8 @@ type fakeRetryLanding struct {
 	NoBranch bool
 
 	bundled, removed, branchDeleted bool
+	// uncommittedCalls is how many times Uncommitted was asked.
+	uncommittedCalls int
 }
 
 var (
@@ -83,6 +89,7 @@ func (f *fakeRetryLanding) Exists(context.Context, string, string, string) (bool
 	return !f.NoWorktree, nil
 }
 func (f *fakeRetryLanding) Remove(context.Context, string, string, string) error { return nil }
+func (f *fakeRetryLanding) Husk(string) bool                                     { return f.HuskDir }
 
 func (f *fakeRetryLanding) RemoveWithoutForce(context.Context, string, string) error {
 	f.mu.Lock()
@@ -132,6 +139,10 @@ func (f *fakeRetryLanding) MergedInto(context.Context, string, string, string) (
 func (f *fakeRetryLanding) Uncommitted(context.Context, string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.uncommittedCalls++
+	if f.HuskDir {
+		return nil, errors.New("fatal: not a git repository (or any of the parent directories): .git")
+	}
 	if f.UncommittedErr != nil {
 		return nil, f.UncommittedErr
 	}
@@ -1398,5 +1409,40 @@ func TestAGateWaitRefusalLeavesTheAttemptCounterAsItWas(t *testing.T) {
 	}
 	if after.AttemptCauses[after.Attempts] != application.CauseTooling {
 		t.Errorf("expected attempt %d named %s, got causes %v", after.Attempts, application.CauseTooling, after.AttemptCauses)
+	}
+}
+
+// mw-gq6.2012: a 'git worktree remove' killed partway left the worktree's
+// directory without its link to git, and the next retry ran git status in it and
+// refused 'not a git repository'. A husk holds nothing git can read: the retry
+// commits no leftovers, says so, bundles the branch and takes the husk away.
+func TestRetryOfAStoryWhoseWorktreeIsAHuskReadsNothingInItAndBundlesTheBranch(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	aRetryStory(t, tracker, "mw-gq6.1")
+	landing := &fakeRetryLanding{AheadCount: 2, BundleSHA: "abc123", HuskDir: true}
+	files := &apptest.FakeVaultFiles{}
+	var out strings.Builder
+
+	report, err := aRetry(tracker, landing, files, &out).Run(context.Background(), "mw-gq6.1")
+	if err != nil {
+		t.Fatalf("expected the retry to succeed, got: %v\n%s", err, out.String())
+	}
+	if landing.uncommittedCalls != 0 {
+		t.Errorf("expected git status never to be run in the husk, it was run %d times", landing.uncommittedCalls)
+	}
+	if report.CommittedLeftovers || len(landing.leftoverMessages) != 0 {
+		t.Errorf("expected no leftovers committed, got %+v", report)
+	}
+	if !report.WorktreeHusk {
+		t.Errorf("expected the report to say the worktree was a husk, got %+v", report)
+	}
+	if !report.Bundled || !landing.bundled {
+		t.Errorf("expected the branch bundled, got %+v", report)
+	}
+	if !landing.removed {
+		t.Errorf("expected the husk taken away")
+	}
+	if !strings.Contains(out.String(), "lost its link to git") {
+		t.Errorf("expected the report to say the worktree had lost its link to git, got:\n%s", out.String())
 	}
 }
