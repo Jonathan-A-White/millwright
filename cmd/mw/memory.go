@@ -63,7 +63,7 @@ func landedStories(dir string) func(context.Context, []string) (map[string]bool,
 		if err != nil {
 			return nil, err
 		}
-		details, err := mwGateway(dir, host).ShowBeads(ctx, ids)
+		details, err := readOnlyGateway(dir, host).ShowBeads(ctx, ids)
 		if err != nil {
 			return nil, err
 		}

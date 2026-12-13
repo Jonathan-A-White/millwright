@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 )
 
@@ -32,7 +33,7 @@ func newLintCheckItCmd() *cobra.Command {
 			"labels its story adds.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			gateway, _, err := posternGateway()
+			gateway, err := lintCheckItGateway()
 			if err != nil {
 				return err
 			}
@@ -105,4 +106,18 @@ func (sourceFiles) ContainsInOrder(dir string, pieces []string) (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+// lintCheckItGateway is the tracker mw lint-checkit reads a bead's comments
+// through: it only reads, so it waits for no other bd (mw-gq6.1999).
+func lintCheckItGateway() (*beads.Gateway, error) {
+	dir, err := config.Vault()
+	if err != nil {
+		return nil, err
+	}
+	host, err := config.Host()
+	if err != nil {
+		return nil, err
+	}
+	return readOnlyGateway(dir, host), nil
 }

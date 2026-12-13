@@ -65,7 +65,7 @@ func newBriefCmd() *cobra.Command {
 func keptBriefTracker(dir, host string, said io.Writer) (*beads.Gateway, func()) {
 	stop, served := keepBeadsConnectionIfServed(dir, said)
 	if !served {
-		return mwGateway(dir, host), stop
+		return readOnlyGateway(dir, host), stop
 	}
-	return mwGateway(dir, host, beads.WithRunCache()), stop
+	return readOnlyGateway(dir, host, beads.WithRunCache()), stop
 }
