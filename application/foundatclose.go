@@ -570,16 +570,24 @@ func (n Next) foundPlace(lines []string, finder domain.Path, beads []StoryDetail
 	return foundPlacing{elsewhere: true, path: foundNoRigPlace(foundFiles(lines, ""), finder)}
 }
 
+// foundSlashPath finds a path with a '/' in it, with or without an extension:
+// absolute (/home/jwhite/millwright/contrib/mw-under-load), under the home
+// (~/millwright/x) or relative (millwright/contrib/x).
+var foundSlashPath = regexp.MustCompile(`[A-Za-z0-9_.~\-]*(?:/[A-Za-z0-9_.~\-]+)+/?`)
+
 // foundWithoutFiles is text with each file it names (and its ':line') replaced
-// by a space.
+// by a space, and then each other path joined by '/' (a command's absolute path
+// has no extension), so a rig's name inside a path is not read as a word about
+// that rig (mw-gq6.1754, mw-gq6.2011).
 func foundWithoutFiles(text string) string {
-	return foundPathPattern.ReplaceAllStringFunc(text, func(match string) string {
+	text = foundPathPattern.ReplaceAllStringFunc(text, func(match string) string {
 		path, _, _ := strings.Cut(match, ":")
 		if dot := strings.LastIndex(path, "."); dot < 0 || (!strings.Contains(path, "/") && !foundBareExtensions[path[dot+1:]]) {
 			return match
 		}
 		return " "
 	})
+	return foundSlashPath.ReplaceAllString(text, " ")
 }
 
 var (

@@ -697,6 +697,17 @@ func TestAFoundStoryOfAnEpicWithAHostWhyKeepsTheEpicsHost(t *testing.T) {
 // branch, formula and model, as the only place the rig's defaults are read from.
 func aFindingOfAnotherRigRun(t *testing.T, finding string) []domain.Path {
 	t.Helper()
+	var paths []domain.Path
+	for _, d := range aFindingOfAnotherRigFiled(t, finding) {
+		paths = append(paths, d.Merged())
+	}
+	return paths
+}
+
+// aFindingOfAnotherRigFiled is aFindingOfAnotherRigRun's bugs as filed, with the
+// epic each sits under.
+func aFindingOfAnotherRigFiled(t *testing.T, finding string) []application.StoryDetail {
+	t.Helper()
 	ctx := context.Background()
 	tracker := apptest.NewFakeTracker()
 	tracker.AddEpic("mw-c", domain.Path{Rig: "cairn", Branch: "trunk", Harness: domain.HarnessClaude, Model: "opus", Effort: "medium", Formula: "plain", Host: "laptop"})
@@ -712,15 +723,11 @@ func aFindingOfAnotherRigRun(t *testing.T, finding string) []domain.Path {
 		Tracker: tracker, Vault: newFakeVault(), Worktrees: lands, Landing: lands,
 		Checks: checkStub{}, Slot: slotStub{}, Mailbox: apptest.NewFakeMailbox(),
 		Seat: "builder", Host: "laptop",
-		Rigs: map[string]string{"lampas": "/rigs/lampas", "cairn": "/rigs/Cairn", "legend": "/rigs/legend"},
+		Rigs: map[string]string{"lampas": "/rigs/lampas", "cairn": "/rigs/Cairn", "legend": "/rigs/legend", "millwright": "/home/jwhite/millwright"},
 		Out:  io.Discard, Err: io.Discard,
 	}.Run(ctx, "mw-x.1")
 	mustDo(t, err)
-	var paths []domain.Path
-	for _, d := range theTestersFiled(t, tracker, before) {
-		paths = append(paths, d.Merged())
-	}
-	return paths
+	return theTestersFiled(t, tracker, before)
 }
 
 // A finding that names a file of another rig by that rig's directory is filed
@@ -804,6 +811,47 @@ func TestFoundAtCloseRigNameInsideAFilesPathDoesNotMoveTheBug(t *testing.T) {
 				t.Errorf("expected rig=lampas files=%s branch=main, got %s", c.files, got.Summary())
 			}
 		})
+	}
+}
+
+// A path with a '/' and no extension in a finding's words (the command
+// /home/jwhite/millwright/contrib/mw-under-load) is a path and not a word about
+// the rig named inside it, so a finding of a lampas story naming a lampas file is
+// filed in lampas under the finder's epic (mw-gq6.2011, seen on mw-dlec0x0, whose
+// rig came out millwright and its parent none).
+func TestFoundAtCloseRigNameInsideAnExtensionlessPathDoesNotMoveTheBug(t *testing.T) {
+	for name, said := range map[string]string{
+		"an absolute path": "The flake fails under /home/jwhite/millwright/contrib/mw-under-load npx vitest run (tests/unit/late-traversal.test.ts:30).",
+		"a home path":      "The flake fails under ~/millwright/contrib/mw-under-load npx vitest run (tests/unit/late-traversal.test.ts:30).",
+		"a relative path":  "The flake fails under millwright/contrib/mw-under-load npx vitest run (tests/unit/late-traversal.test.ts:30).",
+		"a dotted path":    "The flake fails under ./millwright/contrib/mw-under-load npx vitest run (tests/unit/late-traversal.test.ts:30).",
+		"in the AC too":    "The flake fails (tests/unit/late-traversal.test.ts:30). AC: /home/jwhite/millwright/contrib/mw-under-load npx vitest run tests/unit/late-traversal.test.ts passes.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			filed := aFindingOfAnotherRigFiled(t, said+" By design? no")
+			if len(filed) != 1 {
+				t.Fatalf("expected 1 bug filed, got %d", len(filed))
+			}
+			got := filed[0]
+			if m := got.Merged(); m.Rig != "lampas" || m.Files != "tests/unit/late-traversal.test.ts" {
+				t.Errorf("expected rig=lampas files=tests/unit/late-traversal.test.ts, got %s (files %q)", m.Summary(), m.Files)
+			}
+			if got.EpicID != "mw-x" {
+				t.Errorf("expected the bug under the finder's epic mw-x, got epic %q", got.EpicID)
+			}
+		})
+	}
+}
+
+// A rig named in a finding's words, not inside a path, still moves the bug there
+// when the finding also names a path with no extension.
+func TestFoundAtCloseRigNamedBesideAnExtensionlessPathStillMovesTheBug(t *testing.T) {
+	filed := aFindingOfAnotherRigRun(t, "In legend the run under /home/jwhite/millwright/contrib/mw-under-load drops the base (vite.config.ts:31). AC: go test ./application passes. By design? no")
+	if len(filed) != 1 {
+		t.Fatalf("expected 1 bug filed, got %d", len(filed))
+	}
+	if got := filed[0]; got.Rig != "legend" || got.Files != "vite.config.ts" {
+		t.Errorf("expected rig=legend files=vite.config.ts, got %s", got.Summary())
 	}
 }
 
