@@ -275,3 +275,129 @@ func TestOpenStepsGuardBlocksAtMostThreeTimesForAMissingClosingComment(t *testin
 		t.Errorf("the fourth end: blocked %v, err %v, said %q; want it let through", blocked, err, said.String())
 	}
 }
+
+// guardWithAClosingComment is a story whose steps are closed and whose closing
+// comment, written after its newest commit, says text of the criteria.
+func guardWithAClosingComment(t *testing.T, text string) (application.OpenStepsGuard, *strings.Builder) {
+	t.Helper()
+	committed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	w := aStoryWithItsStepsClosed(t)
+	if err := w.tracker.SetAcceptance("mw-e.1", "1. One passes.\n2. Two passes.\n3. Three passes.\n4. Four passes."); err != nil {
+		t.Fatal(err)
+	}
+	comment := text + "\n\nInternal: nothing for the Governor to look at\n\nFor the rig memory: nothing"
+	if err := w.tracker.CommentOnStoryAt("mw-e.1", comment, committed.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	said := &strings.Builder{}
+	g := w.guard(said)
+	g.Comments, g.Landing, g.Rigs = w.tracker, guardCommits{at: committed}, map[string]string{"millwright": "/rigs/millwright"}
+	return g, said
+}
+
+// A closing comment that says a criterion is not run, with no reason of an
+// allowed kind, holds the session back, as the close-out would refuse it after
+// the session was over (mw-gq6.1968).
+func TestOpenStepsGuardBlocksOnAnUnmetCriterion(t *testing.T) {
+	ctx := context.Background()
+	g, said := guardWithAClosingComment(t, "AC 1 holds. AC 2 not run.")
+
+	for try := 1; try <= application.OpenStepsGuardMaxBlocks; try++ {
+		said.Reset()
+		blocked, err := g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", try > 1)))
+		if err != nil || !blocked {
+			t.Fatalf("end %d: blocked %v, err %v; want blocked for AC 2 not run", try, blocked, err)
+		}
+		for _, want := range []string{"AC 2 not run", "block " + string(rune('0'+try)) + " of 3"} {
+			if !strings.Contains(said.String(), want) {
+				t.Errorf("end %d: the message does not say %q:\n%s", try, want, said.String())
+			}
+		}
+		if strings.Contains(said.String(), "AC 1 holds") {
+			t.Errorf("end %d: the message names a sentence that says no criterion unmet:\n%s", try, said.String())
+		}
+	}
+	said.Reset()
+	blocked, err := g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", true)))
+	if err != nil || blocked || said.Len() != 0 {
+		t.Errorf("the fourth end: blocked %v, err %v, said %q; want it let through, as the count of blocks is shared", blocked, err, said.String())
+	}
+}
+
+func TestOpenStepsGuardNamesEachUnmetSentence(t *testing.T) {
+	g, said := guardWithAClosingComment(t, "AC 2 not run.\nAC 3 NOT met.\nAC 4 holds.")
+	blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || !blocked {
+		t.Fatalf("blocked %v, err %v; want blocked", blocked, err)
+	}
+	for _, want := range []string{"AC 2 not run", "AC 3 NOT met"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("the message does not name %q:\n%s", want, said.String())
+		}
+	}
+}
+
+// A criterion not run for a reason of an allowed kind does not hold the session.
+func TestOpenStepsGuardLetsAnAllowedReasonEnd(t *testing.T) {
+	for name, text := range map[string]string{
+		"needs his phone":       "AC 2 not run: it needs his phone.",
+		"needs another host":    "AC 2 not run: it needs another host, the laptop.",
+		"hitl":                  "AC 2 not run: hitl.",
+		"HITL after":            "AC 3 NOT verified, the step is HITL for the Governor.",
+		"the phone of his":      "AC 2 not run because it needs the Governor's phone.",
+		"the criteria all hold": "AC 1, AC 2 and AC 3 hold; each was run and passes.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, said := guardWithAClosingComment(t, text)
+			blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+			if err != nil || blocked || said.Len() != 0 {
+				t.Errorf("blocked %v, err %v, said %q; want a pass saying nothing", blocked, err, said.String())
+			}
+		})
+	}
+}
+
+// A criterion handed to the Mayor where the criterion names him as its runner is
+// left out, as the close-out leaves it out (UnmetCriteriaAfterHandoff).
+func TestOpenStepsGuardLetsACriterionHandedToTheMayorEnd(t *testing.T) {
+	committed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	w := aStoryWithItsStepsClosed(t)
+	if err := w.tracker.SetAcceptance("mw-e.1", "1. One passes.\n2. The Mayor runs mw verify and it passes."); err != nil {
+		t.Fatal(err)
+	}
+	comment := "AC 2 NOT run; handed to the Mayor.\n\nInternal: nothing for the Governor to look at\n\nFor the rig memory: nothing"
+	if err := w.tracker.CommentOnStoryAt("mw-e.1", comment, committed.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	g := w.guard(&said)
+	g.Comments, g.Landing, g.Rigs = w.tracker, guardCommits{at: committed}, map[string]string{"millwright": "/rigs/millwright"}
+	blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || blocked {
+		t.Errorf("blocked %v, err %v, said %q; want a pass", blocked, err, said.String())
+	}
+}
+
+// A comment written before the newest commit is not read: the guard names the
+// missing comment, as it did (mw-gq6.1679).
+func TestOpenStepsGuardReadsOnlyTheCommentAfterTheNewestCommit(t *testing.T) {
+	committed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	w := aStoryWithItsStepsClosed(t)
+	old := "AC 2 not run.\n\nInternal: nothing for the Governor to look at\n\nFor the rig memory: nothing"
+	fresh := "AC 2 holds, run and passed.\n\nInternal: nothing for the Governor to look at\n\nFor the rig memory: nothing"
+	for _, c := range []struct {
+		text string
+		at   time.Time
+	}{{old, committed.Add(-time.Minute)}, {fresh, committed.Add(time.Minute)}} {
+		if err := w.tracker.CommentOnStoryAt("mw-e.1", c.text, c.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var said strings.Builder
+	g := w.guard(&said)
+	g.Comments, g.Landing, g.Rigs = w.tracker, guardCommits{at: committed}, map[string]string{"millwright": "/rigs/millwright"}
+	blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || blocked {
+		t.Errorf("blocked %v, err %v, said %q; want a pass: the comment after the commit says every criterion holds", blocked, err, said.String())
+	}
+}

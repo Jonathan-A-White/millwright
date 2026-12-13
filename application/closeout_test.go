@@ -183,7 +183,18 @@ func TestUnmetCriteriaTellsAPhraseSaidFromOneOnlyNamed(t *testing.T) {
 		"test outcome not done":     {"3. the retry is spent => not done (AC 3)", false},
 		"test outcome not verified": {"5. the key is missing \u2192 not verified (AC 5)", false},
 		"criterion before arrow":    {"AC 4 -> not run", true},
-		"colon after the criterion": {"AC 4: not run: this host has no age key", true},
+		// Plain prose naming what a test expects is no criterion unmet (mw-gq6.1652).
+		"test expects not run":       {"test 4 expects not run (AC 4)", false},
+		"test expects not met":       {"test 2 expects not met (AC 2)", false},
+		"test expects only in part":  {"The case expects only in part (AC 1).", false},
+		"test expects not done":      {"test 3 expects not done (AC 3)", false},
+		"test expects not verified":  {"test 5 expects the key not verified (AC 5)", false},
+		"test asserts not run":       {"test 4 asserts not run (AC 4)", false},
+		"the test expected not run":  {"The first test expected not run (AC 4).", false},
+		"criterion before expects":   {"AC 4 expects not run", true},
+		"the phrase before the verb": {"AC 4 not run; the test expects a pass", true},
+		"expects, then a real one":   {"test 4 expects not run (AC 4), and AC 2 was not run", true},
+		"colon after the criterion":  {"AC 4: not run: this host has no age key", true},
 		// A phrase whose last word is followed straight by a colon and a word
 		// character is a label or key (run:queued), not the phrase (mw-gq6.1835).
 		"label after not run":      {"AC1: application/batchconflictlanded_test.go (stub landing): a branch set aside for a conflict is handed back in the same landing (not run:queued, claim given back, comment left); passes.", false},

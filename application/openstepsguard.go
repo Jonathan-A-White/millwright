@@ -187,10 +187,10 @@ func (g OpenStepsGuard) Run(ctx context.Context, story string, stdin io.Reader) 
 			left = append(left, step)
 		}
 	}
-	missing := ""
+	missing, unmet := "", []string(nil)
 	if len(left) == 0 {
 		var err error
-		if missing, err = g.missingClosingComment(ctx, story, root); err != nil || missing == "" {
+		if missing, unmet, err = g.readClosingComment(ctx, story, root); err != nil || (missing == "" && len(unmet) == 0) {
 			return false, err
 		}
 	}
@@ -210,31 +210,38 @@ func (g OpenStepsGuard) Run(ctx context.Context, story string, stdin io.Reader) 
 		fmt.Fprint(g.Out, missing+fmt.Sprintf("(block %d of %d; after the last the session may end and the close-out refuses it).\n", blocks+1, OpenStepsGuardMaxBlocks))
 		return true, nil
 	}
+	if len(unmet) > 0 {
+		fmt.Fprint(g.Out, g.unmetMessage(story, unmet, blocks+1))
+		return true, nil
+	}
 	fmt.Fprint(g.Out, g.message(story, root, left, blocks+1))
 	return true, nil
 }
 
-// missingClosingComment is the message to a session whose formula steps are all
-// closed or marked but whose story carries no closing comment written after its
-// branch's newest commit, read through the one reader of the closing comments
-// (closingComments, mw-gq6.1679); empty when it has one, has no formula, or the
-// guard cannot read the commits or the comments: a session is not kept from
-// ending for what mw could not see, and the close-out refuses it as it always did.
-func (g OpenStepsGuard) missingClosingComment(ctx context.Context, story, root string) (string, error) {
+// readClosingComment reads a session whose formula steps are all closed or
+// marked: missing is the message to one whose story carries no closing comment
+// written after its branch's newest commit, read through the one reader of the
+// closing comments (closingComments, mw-gq6.1679); unmet is the sentences of the
+// closing comment it does carry that say an acceptance criterion unmet with no
+// reason of an allowed kind (unmetWithoutReason, mw-gq6.1968). Both are empty when
+// the story has a comment that says none, has no formula, or the guard cannot read
+// the commits or the comments: a session is not kept from ending for what mw could
+// not see, and the close-out refuses it as it always did.
+func (g OpenStepsGuard) readClosingComment(ctx context.Context, story, root string) (missing string, unmet []string, err error) {
 	if root == "" || g.Comments == nil || g.Landing == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	detail, err := g.Tracker.ShowStory(ctx, story)
 	if err != nil {
-		return "", fmt.Errorf("reading %s: %w", story, err)
+		return "", nil, fmt.Errorf("reading %s: %w", story, err)
 	}
 	path, err := detail.Path()
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	rigDir, ok := g.Rigs[path.Rig]
 	if !ok {
-		return "", nil
+		return "", nil, nil
 	}
 	remote := g.Remote
 	if remote == "" {
@@ -242,15 +249,15 @@ func (g OpenStepsGuard) missingClosingComment(ctx context.Context, story, root s
 	}
 	commits, err := g.Landing.Commits(ctx, rigDir, StoryBranch(story), StartPoint(remote, path.Branch))
 	if err != nil || len(commits) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	comments, err := g.Comments.StoryComments(ctx, story)
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	newest := newestMade(commits)
-	if len(closingComments(comments, func(comment Comment) bool { return comment.Created.After(newest) })) > 0 {
-		return "", nil
+	if written := closingComments(comments, func(comment Comment) bool { return comment.Created.After(newest) }); len(written) > 0 {
+		return "", unmetWithoutReason(comments[written[0]].Text, detail.Acceptance), nil
 	}
 	bd := "bd"
 	if g.Vault != "" {
@@ -258,7 +265,38 @@ func (g OpenStepsGuard) missingClosingComment(ctx context.Context, story, root s
 	}
 	return fmt.Sprintf("Do not end yet: every formula step of %s is closed, but %s has no closing comment written after the newest commit of %s. "+
 		"Write it on the story, after the last commit: HOW TO CHECK IT, for the Governor (or the line 'Internal: nothing for the Governor to look at') and 'For the rig memory:' "+
-		"(`%s comments add %s -f <file>`) ", root, story, StoryBranch(story), bd, story), nil
+		"(`%s comments add %s -f <file>`) ", root, story, StoryBranch(story), bd, story), nil, nil
+}
+
+// allowedUnmetReason is a reason of an allowed kind for a criterion left unmet:
+// it needs the Governor's phone, needs another host, or is hitl, a step only a
+// person can do. A sentence that gives one is not held back by the guard.
+var allowedUnmetReason = regexp.MustCompile(`(?i)\bneeds?\s+(?:his|the\s+governor['\x{2019}]s|a|the)\s+phone\b|\bneeds?\s+(?:another|a\s+different|the\s+other)\s+host\b|\bhitl\b`)
+
+// unmetWithoutReason is the sentences of a closing comment that the close-out
+// would refuse as an acceptance criterion unmet (UnmetCriteriaAfterHandoff, the
+// one reader), less those that give a reason of an allowed kind.
+func unmetWithoutReason(comment, acceptance string) []string {
+	unmet, _ := UnmetCriteriaAfterHandoff(comment, acceptance)
+	var held []string
+	for _, sentence := range unmet {
+		if !allowedUnmetReason.MatchString(sentence) {
+			held = append(held, sentence)
+		}
+	}
+	return held
+}
+
+// unmetMessage is what a session whose closing comment says a criterion unmet is
+// told: each sentence, and the two ways out.
+func (g OpenStepsGuard) unmetMessage(story string, unmet []string, block int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Do not end yet: the closing comment of %s says an acceptance criterion is not met or was not run (block %d of %d; after the last the session may end and the close-out refuses it).\n",
+		story, block, OpenStepsGuardMaxBlocks)
+	b.WriteString(bulletList(unmet) + "\n\n")
+	b.WriteString("A story lands when every acceptance criterion holds when run. Run the criterion now, and write the closing comment again, after the last commit, saying it holds. ")
+	b.WriteString("If it cannot be run here, say why in the same sentence: it needs his phone, it needs another host, or it is hitl.\n")
+	return b.String()
 }
 
 // message is what the session is told: each open step by id and title, and the

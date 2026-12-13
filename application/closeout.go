@@ -148,6 +148,8 @@ var (
 	labelAfter = regexp.MustCompile(`^:\w`)
 	// outcomeArrow is the arrow of a test listed 'case -> outcome (AC n)'.
 	outcomeArrow = regexp.MustCompile(`->|=>|\x{2192}|\x{21d2}`)
+	// expectation is a verb that says what a test expects or asserts of a case.
+	expectation = regexp.MustCompile(`(?i)\b(expects?|expected|expecting|asserts?|asserted|asserting)\b`)
 )
 
 func unmetPhraseAlternatives() string {
@@ -235,7 +237,7 @@ func saysUnmetExcept(masked, skip string) bool {
 		if negation.MatchString(masked[clauseStart:at[0]]) || nothingAfter.MatchString(masked[at[1]:]) {
 			continue
 		}
-		if expectedOutcome(masked, at[0]) || labelAfter.MatchString(masked[at[1]:]) {
+		if expectedOutcome(masked, at[0]) || labelAfter.MatchString(masked[at[1]:]) || expectedByATest(masked[clauseStart:at[0]]) {
 			continue
 		}
 		return true
@@ -254,6 +256,16 @@ func expectedOutcome(masked string, at int) bool {
 		return false
 	}
 	return !criterionRef.MatchString(masked[:arrows[len(arrows)-1][0]])
+}
+
+// expectedByATest reports whether before, the words of a phrase's clause up to
+// the phrase, say what a test expects, 'test 4 expects not run (AC 4)': a verb of
+// expectation and no criterion named between the clause's start and the phrase.
+// That is plain prose naming an outcome a test checks, not a criterion left unmet
+// (mw-gq6.1652); 'AC 4 expects not run' names the criterion first and is still
+// said, as is a phrase before the verb, 'AC 4 not run; the test expects a pass'.
+func expectedByATest(before string) bool {
+	return expectation.MatchString(before) && !criterionRef.MatchString(before)
 }
 
 // maskQuoted is text with every quoted span (double, curly or single quotes,
