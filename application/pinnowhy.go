@@ -39,6 +39,13 @@ func pinRules(ctx context.Context, rules EpicRules, path domain.Path) domain.Epi
 // host has had no room for limit (zero is DefaultRepathNoRoom), so the pin's
 // reason has to be written to keep it. A warning only; nothing is refused.
 func pinNoWhyWarning(ctx context.Context, rules EpicRules, limit time.Duration, id string, path domain.Path) string {
+	return pinNoWhyWarningFix(ctx, rules, limit, id, path, "mw path set "+id+" host_why=\"<why>\"")
+}
+
+// pinNoWhyWarningFix is pinNoWhyWarning with the remedy fix: mw path set <id>
+// for a story filed, and for a story still only a plan's key, the plan's own
+// host_why key, which no mw path set takes (mw-gq6.1982).
+func pinNoWhyWarningFix(ctx context.Context, rules EpicRules, limit time.Duration, id string, path domain.Path, fix string) string {
 	if !pinNeedsWhy(path, pinRules(ctx, rules, path)) {
 		return ""
 	}
@@ -46,7 +53,7 @@ func pinNoWhyWarning(ctx context.Context, rules EpicRules, limit time.Duration, 
 		limit = DefaultRepathNoRoom
 	}
 	return fmt.Sprintf("WARN: %s: pinned to host=%s with no host_why, so mw dispatch moves it to host=auto once %s has had no room for %s (repath_no_room_minutes); "+
-		"add host_why=\"<why>\" to keep it there: mw path set %s host_why=\"<why>\"", id, path.Host, path.Host, elapsed(limit), id)
+		"add host_why=\"<why>\" to keep it there: %s", id, path.Host, path.Host, elapsed(limit), fix)
 }
 
 // warnPinNoWhy prints pinNoWhyWarning for each story of details a release lets

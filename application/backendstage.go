@@ -531,6 +531,9 @@ func (b BackendStage) fileSwap(ctx context.Context, epic string, story NewStory)
 	story.Standalone = epic == ""
 	story.Priority = 1
 	story.Labels = []string{LabelHitl}
+	// A closed epic drops its open children off the maps: the swap goes where
+	// the epic said its work moved (mw-gq6.1982).
+	UnderOpenParent(ctx, b.Tracker, &story)
 	bead, err := b.Tracker.CreateStory(ctx, story)
 	if err != nil {
 		if epic == "" {

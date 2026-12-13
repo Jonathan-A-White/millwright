@@ -22,7 +22,9 @@ const openParentHops = 6
 // true and parent empty). why is empty when the parent stands, and otherwise
 // names the closed epic and the bead chosen (mw-gq6.1720). A tracker that
 // cannot be read leaves the parent as it was.
-func OpenParent(ctx context.Context, tracker WorkTracker, parent string) (chosen string, standalone bool, why string) {
+func OpenParent(ctx context.Context, tracker interface {
+	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
+}, parent string) (chosen string, standalone bool, why string) {
 	if parent == "" {
 		return "", false, ""
 	}
