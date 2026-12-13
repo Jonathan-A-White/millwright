@@ -1062,8 +1062,11 @@ func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, re
 		Labels:     []string{LabelBug},
 	}
 	if gap := red.Gap; gap != nil {
-		// The fix is on the host (a tool it lacks), so the bug is pathed to it.
+		// The fix is on the host (a tool it lacks), so the bug is pathed to it, with
+		// the why: a pin with no host_why is one dispatch moves to auto once the host
+		// is full (mw-gq6.1996).
 		path.Host = gap.Host
+		path.HostWhy = fmt.Sprintf("the fix is a tool %s lacks, and only a session on %s can install and check it", gap.Host, gap.Host)
 		story = NewStory{
 			EpicID:     c.detail.EpicID,
 			Standalone: c.detail.EpicID == "",
