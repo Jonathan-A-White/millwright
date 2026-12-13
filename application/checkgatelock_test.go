@@ -1769,6 +1769,7 @@ type aForegroundCheckOnAGateLongerThanTheCall struct {
 	gate    *heldGate
 	starter *gateStarter
 	records *logRecords
+	landing *movableTip
 	check   func() (application.CheckReport, error)
 	// expected is the figure GateExpected gives, cloud8's usual gate unless a test
 	// says another (0 is a host with no figure for the rig's gate).
@@ -1789,8 +1790,9 @@ func newForegroundCheckOnAGateLongerThanTheCall(t *testing.T, passed bool) *aFor
 		starter:  &gateStarter{},
 		records:  &logRecords{dir: t.TempDir()},
 		expected: cloud8sUsualGate,
+		landing:  &movableTip{fakeRetryLanding: &fakeRetryLanding{AheadCount: 1}, tip: "abc1234"},
 	}
-	landing := aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"}
+	landing := f.landing
 	build := func(worker bool, out io.Writer) application.Check {
 		k := application.Check{
 			Tracker: aStoryOnTheLaptop(), Landing: landing,

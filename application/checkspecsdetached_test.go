@@ -59,6 +59,7 @@ type detachedSpecsRig struct {
 	checks  *slowChecks
 	records *logRecords
 	starter *specsStarter
+	landing *movableTip
 	told    *lockedBuffer
 	clock   *callClock
 	check   func() (application.CheckReport, error)
@@ -76,10 +77,11 @@ func aWholeCheckWhoseSpecsOutrunTheCall(t *testing.T, passed bool) *detachedSpec
 		checks:  &slowChecks{pass: true},
 		records: &logRecords{dir: t.TempDir()},
 		starter: &specsStarter{},
+		landing: &movableTip{fakeRetryLanding: &fakeRetryLanding{AheadCount: 1}, tip: "abc1234"},
 		told:    &lockedBuffer{},
 		clock:   newCallClock(),
 	}
-	landing := aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"}
+	landing := d.landing
 	build := func(worker bool, out *lockedBuffer) application.Check {
 		k := application.Check{
 			Tracker: aStoryOnTheLaptop(), Landing: landing, Checks: d.checks, SpecChecks: d.specs,

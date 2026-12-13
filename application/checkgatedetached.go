@@ -160,8 +160,13 @@ func (k Check) detachedGate(ctx context.Context, report CheckReport, c *closeOut
 
 // startGate starts the process of the whole check. Its record is made to say that
 // it is running, so that an old verdict is not read as the new run's, and the file
-// the process writes to is emptied.
+// the process writes to is emptied, its last output kept in a .failed file first
+// when that run did not pass.
 func (k Check) startGate(ctx context.Context, c *closeOut, attempt int, fit *callFit) (partRun, error) {
+	// What the run before printed is kept, unless it passed, before it is emptied.
+	before, had := k.gateRecordOf(ctx, c.id, attempt)
+	k.keepLastOut(ctx, c.id, CheckGateOutFileName(attempt), had && !before.Running && len(before.Refusals) == 0,
+		func(which int) string { return CheckGateFailedFileName(attempt, which) })
 	if err := k.putGateRecord(ctx, c.id, attempt, gateVerdict{Tip: partNoTip, Running: true}); err != nil {
 		return partRun{}, fmt.Errorf("the check could not be started as a process of its own: %w", err)
 	}
