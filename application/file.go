@@ -393,7 +393,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 	f.filesNamed(plan, func(key string) string { return ids[key] })
 	f.mechanisms(plan, func(key string) string { return ids[key] })
 	f.warnNotRunnable(ctx, plan, func(key string) string { return ids[key] })
-	f.warnPinNoWhy(ctx, plan, func(key string) string { return ids[key] })
+	f.warnPinNoWhy(ctx, plan, false, func(key string) string { return ids[key] })
 	f.warnSmokeWithoutRef(plan, func(key string) string { return ids[key] })
 	f.warnRemoteShell(plan, func(key string) string { return ids[key] })
 	f.warnBranches(plan)
@@ -518,7 +518,7 @@ func (f File) Check(ctx context.Context, plan domain.Plan) error {
 	f.filesNamed(plan, func(key string) string { return key })
 	f.mechanisms(plan, func(key string) string { return key })
 	f.warnNotRunnable(ctx, plan, func(key string) string { return key })
-	f.warnPinNoWhy(ctx, plan, func(key string) string { return key })
+	f.warnPinNoWhy(ctx, plan, true, func(key string) string { return key })
 	if over := f.testCallers(plan, func(key string) string { return key }); len(over) > 0 {
 		return fmt.Errorf("%s: more test callers than the size allows: split the story, size it up, or say why not with \"callers_ok\" (mw-gq6.661)",
 			strings.Join(over, ", "))
@@ -607,8 +607,10 @@ func (f File) warnNotRunnable(ctx context.Context, plan domain.Plan, label func(
 // mw-gq6.1703): a dispatch tick moves such a story to host=auto once the host has
 // had no room for a while. Only a host the story names itself is judged: the
 // epic's is the epic's to explain, as mw path set leaves it. A warning only, in
-// Run and in Check. label names a story by its plan key.
-func (f File) warnPinNoWhy(ctx context.Context, plan domain.Plan, label func(key string) string) {
+// Run and in Check. label names a story by its plan key. inPlan is true in Check,
+// where a story has no id yet and mw path set cannot name it: the remedy is then
+// the plan's own host_why key (mw-gq6.1982).
+func (f File) warnPinNoWhy(ctx context.Context, plan domain.Plan, inPlan bool, label func(key string) string) {
 	if f.Err == nil {
 		return
 	}
@@ -620,7 +622,12 @@ func (f File) warnPinNoWhy(ctx context.Context, plan domain.Plan, label func(key
 		if err != nil {
 			continue
 		}
-		if line := pinNoWhyWarning(ctx, f.Rules, 0, label(story.Key), path); line != "" {
+		name := label(story.Key)
+		fix := "mw path set " + name + " host_why=\"<why>\""
+		if inPlan {
+			fix = fmt.Sprintf("write \"host_why\": \"<why>\" on the story %q in the plan", story.Key)
+		}
+		if line := pinNoWhyWarningFix(ctx, f.Rules, 0, name, path, fix); line != "" {
 			fmt.Fprintln(f.Err, line)
 		}
 	}
