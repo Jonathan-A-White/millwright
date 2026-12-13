@@ -875,11 +875,13 @@ type ownCheck struct {
 }
 
 // failingTestFile is a line of a run's output that names a failing test by its
-// file: vitest's `FAIL <file> > <test>` and the `×` and `✘` lines of its list
-// and Playwright's. The file is the first word that looks like a path with an
+// file: vitest's `FAIL <file> > <test>` and the `×`, `✗`, `✕` and `✘` lines of
+// its list and Playwright's, and the indented `x` of a reporter with no unicode
+// (the same lines failingTest reads, mw-gq6.1994). The file is the first word
+// that looks like a path with an
 // extension; go test's `--- FAIL: TestX` names none.
 var (
-	failingTestFile = regexp.MustCompile(`^\s*(?:FAIL +|× +|✘ +)`)
+	failingTestFile = regexp.MustCompile(`^(?:\s*(?:FAIL +|[×✗✕] +|✘ +)|\s+x +)`)
 	testFilePath    = regexp.MustCompile(`[A-Za-z0-9_@.\-]+(?:/[A-Za-z0-9_@.\-]+)*\.[A-Za-z][A-Za-z0-9]*`)
 	lineColumn      = regexp.MustCompile(`(?::\d+)+$`)
 )
