@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
@@ -159,5 +161,51 @@ func TestCloudPlanSaysBoxesAreMadeFromTheSnapshotOfTheConfig(t *testing.T) {
 		if plan.Snapshot != want {
 			t.Errorf("plan.Snapshot is %v for %q, want %v", plan.Snapshot, text, want)
 		}
+	}
+}
+
+func TestCloudRunParsesTheBoxAndTheCommandAfterTheDash(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		args      []string
+		box, cmd  string
+		wantError string
+	}{
+		{"a box and a command", []string{"cloud1", "--", "ls", "-l"}, "cloud1", "ls -l", ""},
+		{"a command with its own dashes", []string{"cloud2", "--", "git", "log", "--oneline"}, "cloud2", "git log --oneline", ""},
+		{"no command after the dash", []string{"cloud1", "--"}, "", "", "no command"},
+		{"no dash", []string{"cloud1", "ls"}, "", "", "after --"},
+		{"no box", []string{"--", "ls"}, "", "", "one box"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := newCloudRunCmd()
+			var box string
+			var argv []string
+			var perr error
+			cmd.Args = func(cmd *cobra.Command, args []string) error {
+				box, argv, perr = cloudRunArgs(cmd, args)
+				return perr
+			}
+			cmd.RunE = func(*cobra.Command, []string) error { return nil }
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(c.args)
+			err := cmd.Execute()
+			if c.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantError) {
+					t.Fatalf("expected a refusal containing %q, got %v", c.wantError, err)
+				}
+				return
+			}
+			if err != nil || box != c.box || strings.Join(argv, " ") != c.cmd {
+				t.Fatalf("parsed box %q, command %q, err %v; want %q, %q", box, argv, err, c.box, c.cmd)
+			}
+		})
+	}
+}
+
+func TestCloudRunLeavesWithTheCommandsStatus(t *testing.T) {
+	if got := exitStatus(&boxCommandExit{code: 7}); got != 7 {
+		t.Fatalf("exit status %d, want the command's 7", got)
 	}
 }

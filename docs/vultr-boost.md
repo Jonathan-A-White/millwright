@@ -393,6 +393,13 @@ ever. A second drain keeps the first old value. `mw cloud undrain` puts `max_box
 kept value in both files and clears the holds; on a cloud that is not drained it says so and changes
 nothing. `mw doctor boost-config` never reads `[cloud]`, so it does not alarm on a drained cloud.
 
+**`mw cloud run <box> -- <cmd>`** (the home only) runs `cmd` on a box over ssh, as `mw retry` and `mw next`
+reach the host a story was worked on, in the box's worktree directory (`~/.mw-worktrees`, where each story's
+worktree is a directory named by it), prints what it printed and exits with its status. It is the route to a
+story whose branch lives on a box alone, which the Mayor cannot otherwise check:
+`mw cloud run cloud1 -- sh -c 'cd mw-x.1 && go test ./...'`. A name the book does not hold is refused,
+naming the boxes it does, and nothing is run; so is a box still being made or restored.
+
 ### Stories pathed to a box that goes down
 
 A story pathed to a host that is gone is never dispatched. Whenever a box is destroyed (idle, the

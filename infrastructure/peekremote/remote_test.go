@@ -239,3 +239,25 @@ func TestCheckThereRunsMwCheckWithItsFlagsOnTheHostAndReturnsWhatItPrints(t *tes
 		t.Fatalf("expected ssh's stderr in the error and what it printed, got %q, %v", out, err)
 	}
 }
+
+func TestRunOnRunsTheCommandInTheWorktreeDirectoryAndKeepsItsStatus(t *testing.T) {
+	log := standIn(t, 3)
+	out, status, err := Remote{Reach: map[string]string{"cloud1": "ssh mw@10.0.0.2"}}.RunOn(context.Background(), "cloud1", []string{"ls", "it's"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != 3 || !strings.Contains(out, "host: desktop") || !strings.Contains(out, "oops") {
+		t.Fatalf("got %q, status %d: want the output of both streams and the command's status 3", out, status)
+	}
+	args, _ := os.ReadFile(log)
+	want := "-o\nBatchMode=yes\nmw@10.0.0.2\nbash -lc 'cd \"$HOME/.mw-worktrees\" && '\\''ls'\\'' '\\''it'\\''\\'\\'''\\''s'\\'''\n"
+	if string(args) != want {
+		t.Fatalf("ssh got\n%s\nwant\n%s", args, want)
+	}
+}
+
+func TestRunOnSaysWhenABoxCannotBeReached(t *testing.T) {
+	if _, _, err := (Remote{}).RunOn(context.Background(), "cloud1", []string{"ls"}); err == nil || !strings.Contains(err.Error(), "no way to reach cloud1") {
+		t.Fatalf("expected a refusal, got %v", err)
+	}
+}
