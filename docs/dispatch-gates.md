@@ -483,7 +483,14 @@ runs tools in the worktree takes no merge slot at all (`PartNeedsSlot`, mw-gq6.8
 so that a landing does not hold it back; a `$( )` that only lists files, one `grep` or one
 `git ls-files` with nothing in it that expands, redirects, chains or escapes, is taken out
 before that is judged (mw-gq6.2002), so the data scope's part, which lists the tests that
-read the data, is slot-free when the rest of its command is. Putting a part behind a gate
+read the data, is slot-free when the rest of its command is. A part that does take the slot
+says why (`PartSlotReason`, mw-gq6.2003): before any wait it prints "note    <part> takes the
+merge slot of <rig>: <reason>; a landing holds that slot alone through its tests", and the
+lines a wait for the slot ends with (handed back, place kept, the one a repeat gets, and the
+too-late and cannot-detach lines) end with "the part takes the slot because <reason>", the
+reason naming the first forbidden character, the `$( )` left whole, or the first step that is
+none of `slotFreeRunners`. The data scope's "data scope" line is not changed: mw next reads
+it. Putting a part behind a gate
 that holds the lock for 9 to 25 minutes would reverse that with no measurement of parts to say it
 should: the bench above is of the whole check of an unsplit rig, and the parts' records
 keep no times. Measuring parts is reported to the Mayor to file as a follow-up.

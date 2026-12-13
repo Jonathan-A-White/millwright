@@ -1,6 +1,9 @@
 package application
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // withoutReadOnlyListings takes out of a command line each command substitution
 // that only lists files, so that the rest can be judged as PartNeedsSlot judges
@@ -70,4 +73,52 @@ func listsFiles(content string) bool {
 		return true
 	}
 	return false
+}
+
+// PartSlotReason says why a part takes the rig's merge slot, in words that name
+// the piece of its command that decided it, and is empty exactly when PartNeedsSlot
+// is false (mw-gq6.2003): the first forbidden character outside a read-only
+// listing, or the first step that begins with none of slotFreeRunners. A Builder
+// told only that the slot is held by a landing reads it as the landing's wait; one
+// told that its command holds a $( knows the cause is its own.
+func PartSlotReason(part GatePart) string {
+	command, _ := withoutReadOnlyListings(strings.TrimSpace(part.Command))
+	if command == "" {
+		return "it has no command to judge"
+	}
+	if at := strings.IndexAny(command, ";|<>`$(){}\n"); at >= 0 {
+		return "its command holds " + forbiddenPiece(command, at)
+	}
+	for _, step := range strings.Split(command, "&&") {
+		fields := strings.Fields(step)
+		// A leading VAR=value belongs to the command that follows.
+		for len(fields) > 0 && strings.Contains(fields[0], "=") && !strings.HasPrefix(fields[0], "-") {
+			fields = fields[1:]
+		}
+		if joined := strings.Join(fields, " "); !slotFreeStep(joined) {
+			if joined == "" {
+				return "its command has an empty step beside a &&"
+			}
+			return fmt.Sprintf("its step `%s` is not one known to leave the merge target alone", clippedTo(joined, 80))
+		}
+	}
+	return ""
+}
+
+// forbiddenPiece names the character at command[at], which PartNeedsSlot will
+// not let a slot-free command hold: a substitution is named whole, as far as its
+// closing parenthesis.
+func forbiddenPiece(command string, at int) string {
+	switch c := command[at]; {
+	case c == '\n':
+		return "a newline"
+	case c == '$' && strings.HasPrefix(command[at:], "$("):
+		piece := command[at:]
+		if end := strings.IndexByte(piece, ')'); end >= 0 {
+			piece = piece[:end+1]
+		}
+		return "`" + clippedTo(piece, 80) + "`"
+	default:
+		return "`" + string(c) + "`"
+	}
 }
