@@ -313,7 +313,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 		}
 		needs = append(needs, parent.Outside[story.Key]...)
 
-		description := story.Description
+		description := story.FiledDescription()
 		if hasLabel(story.Labels, LabelHitlTodo) {
 			description = TextNumbers{Book: f.Contacts, Say: f.Out}.Fill(ctx, description)
 		}
@@ -431,7 +431,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 	descriptions := make(map[string]string, len(plan.Stories))
 	for _, story := range plan.Stories {
 		acceptances[story.Key] = story.Acceptance
-		descriptions[story.Key] = story.Description
+		descriptions[story.Key] = story.FiledDescription()
 	}
 	for _, story := range filed.Stories {
 		// A web source crawled with no TERMS: line in its description stays held

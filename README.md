@@ -1163,6 +1163,14 @@ it unless the plan's story carries `"callers_ok": "<why>"`. Filing and
 `mw path set` only warn. A story with no size, no plain file in its files key,
 or a rig not checked out here is not counted. See `features/file_callers.feature`.
 
+**Folded bugs (mw-gq6.1973).** A plan story of a fold may carry
+`"folded_bugs": [{"id": "<bug id>", "text": "<its text>"}]`. `mw file` writes
+them into its description as a `Folded bugs:` line and one `• <id>: <text>`
+bullet per bug, the list `mw fold supersede <fold>` reads; each id must still
+be named in the fold's acceptance criteria. A story with no list is filed as
+written. The `Landed story: <id>` line of a Tester story is written in the
+plan story's description and checked by `mw file --check`.
+
 **Files named (mw-gq6.839).** A story that names many files is often several
 surfaces at once and runs out of turns whatever its tests are. `mw path set`,
 `mw file` and `mw file --check` also count the files the key names (a glob or a
