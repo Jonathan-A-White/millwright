@@ -124,6 +124,15 @@ func TestFailingTestFilesAreTheFilesAFailingRunNamesEachOnce(t *testing.T) {
 	}
 }
 
+func TestFailingTestFilesReadsTheOtherMarks(t *testing.T) {
+	output := "  ✗ tests/unit/a.test.ts > one\n  ✕ tests/unit/b.test.ts > two\n" +
+		"    x tests/unit/c.test.ts > three\n    x is not defined\n    x = f(a)\n"
+	want := []string{"tests/unit/a.test.ts", "tests/unit/b.test.ts", "tests/unit/c.test.ts"}
+	if got := application.FailingTestFiles(output); !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+}
+
 func TestABatchesRelatedGateIsGivenTheTestFilesEveryMembersOwnCheckFailed(t *testing.T) {
 	related := &aRelatedLine{scans: "tests/unit/one-scheme.test.ts"}
 	vault := newFakeVault()
