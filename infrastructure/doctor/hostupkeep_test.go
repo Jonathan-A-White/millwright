@@ -304,3 +304,73 @@ func TestHostUpkeepRecordsARun(t *testing.T) {
 		t.Fatalf("mark time %v, want %v", info.ModTime(), later)
 	}
 }
+
+// mw-6ww.185.15: the first sweep of a host that has left 255 closed worktrees is
+// longer than the run the doctor gives its cure, so the sweep is cut by the run's
+// end, each run having removed a share of them. The cure that is cut after it made
+// progress says what it did and what is left, and is no failure, so the damper's
+// cap of 6 cures an episode is not spent on it: within 6 runs the check is ok.
+func TestHostUpkeepOverTwoHundredFiftyFiveClosedWorktreesIsOkWithinSixRuns(t *testing.T) {
+	w := newUpkeepWorld(t)
+	w.mark(doctor.HostUpkeepSweepMark, 72*time.Hour)
+	w.worktrees(255, 48*time.Hour, "mw-old")
+	const perRun = 60 // what the sweep gets through before the run's end cuts it
+	c := w.check()
+	c.Run = func(ctx context.Context, args ...string) (string, error) {
+		if strings.Join(args, " ") != "host sweep" {
+			return "ok\n", nil
+		}
+		entries, err := os.ReadDir(w.trees)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, e := range entries {
+			if i == perRun {
+				<-ctx.Done() // the sweep goes on until the run's end kills it
+				return "", errors.New("signal: killed")
+			}
+			if err := os.RemoveAll(filepath.Join(w.trees, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+			delete(w.ago, e.Name())
+		}
+		if err := doctor.RecordHostUpkeepRun(w.state, doctor.HostUpkeepSweepMark, w.now); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("host sweep: removed %d items\n", len(entries)), nil
+	}
+	store := doctor.New(t.TempDir())
+
+	var verdicts []string
+	for run := 1; run <= 6; run++ {
+		w.now = w.now.Add(20 * time.Minute) // past the damper's 15 minutes
+		report, err := application.Doctor{
+			Checks:     application.DoctorChecks{c},
+			State:      store,
+			Log:        store,
+			Now:        func() time.Time { return w.now },
+			RunBudget:  100 * time.Millisecond,
+			StepBudget: 400 * time.Millisecond,
+		}.Run(context.Background(), "", false)
+		var left *application.DoctorFault
+		if err != nil && !errors.As(err, &left) {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		result := report.Results[0]
+		verdicts = append(verdicts, result.Verdict)
+		switch {
+		case result.Verdict == "ok":
+			return
+		case result.Verdict != "cured":
+			t.Fatalf("run %d: a cure cut after progress is no failure, expected cured, got %s: %s", run, result.Verdict, result.Reason)
+		case run < 5:
+			back := c.WayBack()
+			for _, want := range []string{"cut", fmt.Sprintf("%d worktrees left", 255-run*perRun)} {
+				if !strings.Contains(back, want) {
+					t.Errorf("run %d: the way back must say what it did and what is left (%q): %q", run, want, back)
+				}
+			}
+		}
+	}
+	t.Fatalf("the check was not ok within 6 runs: %v", verdicts)
+}
