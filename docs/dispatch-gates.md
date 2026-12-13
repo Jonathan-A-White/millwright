@@ -427,7 +427,13 @@ Whichever pass it is, `mw next` tells a data-scope pass from a whole one: a whol
 that says data scope is not trusted once the story has a file outside `paths`, and a part's
 record of the rig's own parts is never read as the data part's. A part of the rig's gate that
 a Builder ran before a later commit added a data-only change is not the data part's pass:
-the record is per commit. What still runs everything: the batch gate (`mw land`), which tests
+the record is per commit. mw keeps no time for the data part, and the time of the rig's own
+part 1 is not its: in a foreground call the data part's length is not known, so one that takes
+the merge slot is run by a process of its own that takes the slot itself, as any part with no
+figure is, and the call ends "still running" inside its 540 seconds; the line names no usual
+time, and the part's silence is judged by the fixed ceiling, not by ten times the rig's part
+(mw-2k3zxmt: before it such a part was run in the call, which the tool cut off at ten minutes
+with nothing said). What still runs everything: the batch gate (`mw land`), which tests
 the merged result whole, and the nightly suite (`mw suite`); neither reads the key, and the
 paths are the files whose own tests are the data's, so a data story's failure that only the
 whole gate would find is found at the batch. The way back is to delete the table: the next

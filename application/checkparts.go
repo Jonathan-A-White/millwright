@@ -249,8 +249,12 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 	}
 	fit, unknown := k.partFitOf(ctx, c.path.Rig, k.Part, k.began)
 	if c.data != nil {
-		// The figures kept for the rig's part N are not this part's.
-		fit, unknown = nil, false
+		// The figures kept for the rig's part N are not this part's, and none is
+		// kept for a data scope's part: in a check kept to a call its length is not
+		// known, so one that takes the merge slot is run by a process of its own, as
+		// any part with no figure is, and not in the call, which the tool cut off at
+		// ten minutes with nothing said (mw-2k3zxmt).
+		fit, unknown = nil, k.keptToCall()
 	}
 	if fit != nil && k.refusedLate(ctx, c, report.Attempt) {
 		fit.refusedBefore = true

@@ -271,16 +271,23 @@ func (k Check) waitForPart(ctx context.Context, report CheckReport, c *closeOut,
 	}
 }
 
+// partUsual is how long the part usually takes on this host, 0 when mw has no
+// figure for it. None is kept for a data scope's part, and the figure of the rig's
+// own part of that number is not its: a data part read by it was said to take what
+// the rig's part takes, and let go silent only ten times that (mw-2k3zxmt).
+func (k Check) partUsual(ctx context.Context, c *closeOut) time.Duration {
+	if k.PartExpected == nil || c.data != nil {
+		return 0
+	}
+	return k.PartExpected(ctx, c.path.Rig, k.Part)
+}
+
 // partSilence is how long the part's process has written nothing, and the longest
 // it may: ten times the part's usual run on this host when mw has one, else the
 // fixed ceiling. It writes when it has written to its out file, its streamed
 // progress or, if it never has, when it began.
 func (k Check) partSilence(ctx context.Context, report CheckReport, c *closeOut, run partRun) (idle, ceiling time.Duration) {
-	var usual time.Duration
-	if k.PartExpected != nil {
-		usual = k.PartExpected(ctx, c.path.Rig, k.Part)
-	}
-	ceiling = PartHungCeilingFor(usual, k.PartHungAfter)
+	ceiling = PartHungCeilingFor(k.partUsual(ctx, c), k.PartHungAfter)
 	last := run.started
 	for _, name := range []string{CheckPartOutFileName(report.Attempt, k.Part), CheckPartProgressFileName(report.Attempt, k.Part)} {
 		if info, err := os.Stat(k.Logs.RunFile(c.id, name)); err == nil && info.ModTime().After(last) {
@@ -319,10 +326,8 @@ func (k Check) killHungPart(ctx context.Context, report CheckReport, c *closeOut
 // that waits for it is the one that was run.
 func (k Check) partStillRunningLine(ctx context.Context, c *closeOut, label string, run partRun) string {
 	usually := ""
-	if k.PartExpected != nil {
-		if expected := k.PartExpected(ctx, c.path.Rig, k.Part); expected > 0 {
-			usually = fmt.Sprintf(", usually about %s", gateWaited(expected))
-		}
+	if expected := k.partUsual(ctx, c); expected > 0 {
+		usually = fmt.Sprintf(", usually about %s", gateWaited(expected))
 	}
 	return fmt.Sprintf("%s is still running on %s (started %s ago%s) and goes on without this call: wait for it with `mw check %s --part %d`, which does not start it again",
 		label, k.Host, k.callNow().Sub(run.started).Round(time.Second), usually, c.id, k.Part)
