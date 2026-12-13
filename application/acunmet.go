@@ -92,14 +92,8 @@ func ReadACNotMet(text string) ACNotMet {
 	return found
 }
 
-// sentenceAround is the sentence of masked, cut at sentenceEnd, that holds the
-// byte offset at.
-func sentenceAround(masked string, at int) string {
-	start, end := sentenceSpan(masked, at)
-	return masked[start:end]
-}
-
-// sentenceSpan is the [start, end) of sentenceAround.
+// sentenceSpan is the [start, end) of the sentence of masked, cut at
+// sentenceEnd, that holds the byte offset at.
 func sentenceSpan(masked string, at int) (start, end int) {
 	start, end = 0, len(masked)
 	for _, cut := range sentenceEnd.FindAllStringIndex(masked, -1) {
