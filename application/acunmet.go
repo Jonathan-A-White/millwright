@@ -267,12 +267,45 @@ func saysOnlyOptionalUnmet(sentence unmetSentence, acceptance string) bool {
 	return true
 }
 
+// saysNotDoneOutsideAcceptance reports whether sentence says 'not done' and no
+// other unmet phrase, and names no AC number that the acceptance has: a 'Not
+// done:' line of work outside the story, such as 'the fold's acceptance criteria
+// must still name each id', is not a criterion unmet. An acceptance with no
+// numbered criterion gives nothing to check a number against: the sentence stands
+// (mw-gq6.1985).
+func saysNotDoneOutsideAcceptance(sentence unmetSentence, acceptance string) bool {
+	if !saysOnlyNotDone(sentence.masked) || !hasNumberedCriterion(acceptance) {
+		return false
+	}
+	for _, m := range acRefNumber.FindAllStringSubmatch(sentence.masked, -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return false
+		}
+		if _, found := acceptanceCriterion(acceptance, n); found {
+			return false
+		}
+	}
+	return true
+}
+
+// hasNumberedCriterion reports whether acceptance is written as a numbered list.
+func hasNumberedCriterion(acceptance string) bool {
+	for _, line := range strings.Split(acceptance, "\n") {
+		if acNumbered.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
 // withoutOptionalUnmet is sentences less those that say only optional criteria
-// are unmet (saysOnlyOptionalUnmet).
+// are unmet (saysOnlyOptionalUnmet) and those that say 'not done' of work outside
+// the acceptance (saysNotDoneOutsideAcceptance).
 func withoutOptionalUnmet(sentences []unmetSentence, acceptance string) []string {
 	var kept []string
 	for _, s := range sentences {
-		if !saysOnlyOptionalUnmet(s, acceptance) {
+		if !saysOnlyOptionalUnmet(s, acceptance) && !saysNotDoneOutsideAcceptance(s, acceptance) {
 			kept = append(kept, s.text)
 		}
 	}

@@ -269,3 +269,42 @@ func TestStatusNamesAStalledGateQueueAndNotWaitingForCalm(t *testing.T) {
 		t.Errorf("expected no 'waiting for calm' for a stalled gate queue, got:\n%s", printed)
 	}
 }
+
+const unmetNotDoneAcceptance = "1. The first holds.\n2. The second holds.\n3. The third holds.\n4. The fourth holds."
+
+// A 'Not done:' sentence that names no criterion of the story's acceptance by
+// number is work outside it, not a criterion unmet (mw-gq6.1985).
+func TestUnmetNotDoneOutsideAcceptance(t *testing.T) {
+	for name, comment := range map[string]string{
+		"acceptance criteria text": "AC 1-4 are met.\nNot done: the fold's acceptance criteria must still name each id (a Mayor's text), and mw file does not check that the member ids exist.",
+		"an AC the story lacks":    "AC 1, 2, 3 and 4 hold.\nNot done: AC 9, an id check, outside this story.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			unmet, _ := application.UnmetCriteriaAfterHandoff(comment, unmetNotDoneAcceptance)
+			if len(unmet) != 0 {
+				t.Fatalf("expected no unmet criterion, got %q", unmet)
+			}
+		})
+	}
+}
+
+// 'AC 3 not done' of an acceptance with a criterion 3 is still unmet.
+func TestUnmetNotDoneNamesAC(t *testing.T) {
+	for name, comment := range map[string]string{
+		"AC 3 not done":                  "AC 1, 2 and 4 hold. AC 3 not done.",
+		"Not done: AC3":                  "Not done: AC3 (live proof).",
+		"outside text beside a real one": "Not done: an id check outside the story, and AC 2.",
+		"not met beside outside text":    "Not done: the acceptance criteria text. AC 3 NOT met.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			unmet, _ := application.UnmetCriteriaAfterHandoff(comment, unmetNotDoneAcceptance)
+			if len(unmet) == 0 {
+				t.Fatalf("expected the criterion to stand unmet, got none")
+			}
+		})
+	}
+	// With no numbered acceptance to check against, the sentence stands as said.
+	if unmet, _ := application.UnmetCriteriaAfterHandoff("AC 3 not done.", ""); len(unmet) != 1 {
+		t.Fatalf("expected AC 3 not done to stand against an acceptance with no numbers, got %q", unmet)
+	}
+}
