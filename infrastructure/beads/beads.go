@@ -85,6 +85,8 @@ type Gateway struct {
 	cache *runCache
 	// withoutTexts is set by WithoutStoryTexts.
 	withoutTexts bool
+	// environ is what WithEnviron adds to each bd's environment.
+	environ []string
 	// repackErr is why the repack the last successful Sync ended with failed,
 	// and repackMu guards it (TakeRepackErr).
 	repackMu  sync.Mutex
@@ -114,6 +116,14 @@ func WithoutStoryTexts() Option {
 // the real thing.
 func WithProgram(program string) Option {
 	return func(g *Gateway) { g.program = program }
+}
+
+// WithEnviron adds NAME=value settings to the environment of every bd this
+// Gateway runs, after the ones mw itself was started with (so they win). A
+// command that only reads uses it to tell the Builder's bd script (mw bd) not to
+// wait for another session's bd (mw-gq6.1979).
+func WithEnviron(settings ...string) Option {
+	return func(g *Gateway) { g.environ = append(g.environ, settings...) }
 }
 
 // WithDoltProgram names the Dolt command line to run, for a host that keeps it
@@ -1457,6 +1467,9 @@ func (g *Gateway) runOnce(ctx context.Context, args ...string) ([]byte, []byte, 
 	// mw's own: every text it is given goes as an argument, so a bd that waited
 	// on stdin would wait on whatever holds the other end open (mw-gq6.563).
 	cmd.Stdin = nil
+	if len(g.environ) > 0 {
+		cmd.Env = append(os.Environ(), g.environ...)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = killGrace
