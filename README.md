@@ -989,14 +989,17 @@ from, a line each: rank, title, the four axes as arrows (`quality`, `his_time`, 
 `expect` line. Quality up comes first, then his time, fuel and speed (down last), then a compounding change, then the
 smallest size, then the ledger's own order. An idea missing a field, or whose Expect line `mw report` cannot read, is
 listed last as `unscored` with the field named. The sleep pass writes each idea with these fields in the `ideas` of its
-`recommendations.json`. `--top N` prints the first N; `--json` prints a list.
+`recommendations.json`. A last line gives the ranking stamp (each `--json` idea carries it as `ranking`), which
+`mw loop dismiss <n>` takes as `--ranking`. `--top N` prints the first N; `--json` prints a list.
 
 ```sh
-bin/mw loop dismiss <n|words>... (--bead <id> | --why "<reason>")
+bin/mw loop dismiss (<n>... --ranking <stamp> | <words>...) (--bead <id> | --why "<reason>")
 ```
 Records ideas of the ledger as filed under a bead or decided, so `mw loop brief` and `mw loop rank` drop them. `<n>` is
-the idea's number in `mw loop rank`; several may be given at once (`mw loop dismiss 3 5 9 --bead mw-x`), or words of
-one open idea's title. The line stays in the ledger with its `bead` or `decided` reason and the `dismissed` day, never
+the idea's number in `mw loop rank`, taken only with the ranking stamp that list printed (`--ranking`): once the
+ranking has changed (an idea dismissed or added) the numbers are refused, nothing is written, and the refusal names
+what to run. Several may be given at once (`mw loop dismiss 3 5 9 --ranking <stamp> --bead mw-x`), or words of
+one open idea's title, which need no stamp. The line stays in the ledger with its `bead` or `decided` reason and the `dismissed` day, never
 deleted. A later night's idea with the same title (lower-cased and trimmed, no fuzzier match) is dropped too, and
 `mw loop brief` says under IDEAS how many were dropped as filed or decided.
 

@@ -69,21 +69,90 @@ func TestLoopBriefDropsDecidedIdeas(t *testing.T) {
 
 	t.Run("rank", func(t *testing.T) {
 		out := rankOf(t, ledger, 0, false)
-		if strings.Contains(out, "Turn cap") || strings.Contains(out, "demo card  ") || strings.Count(out, "\n") != 2 {
+		if strings.Contains(out, "Turn cap") || strings.Contains(out, "demo card  ") || strings.Count(out, "\n") != 3 { // two ideas and the ranking stamp
 			t.Errorf("rank lists a decided idea:\n%s", out)
 		}
 		if !strings.Contains(out, "1. Cache the gate") || !strings.Contains(out, "Weekly demo cards") {
 			t.Errorf("rank lacks an open idea:\n%s", out)
 		}
+		if !strings.Contains(out, "ranking "+stampOf(t, ledger)) {
+			t.Errorf("rank does not print the ranking stamp:\n%s", out)
+		}
 	})
 }
 
-func dismiss(t *testing.T, v *dismissVault, bead, why string, refs ...string) (string, error) {
+// stampOf is the ranking stamp mw loop rank prints for the ledger as it stands.
+func stampOf(t *testing.T, ledger string) string {
+	t.Helper()
+	entries, err := application.ParseSleepLedger(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return application.RankingStamp(application.RankIdeas(entries))
+}
+
+// dismissAt is mw loop dismiss given the ranking stamp the numbers were printed at.
+func dismissAt(t *testing.T, v *dismissVault, ranking, bead, why string, refs ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := application.LoopDismiss{Vault: v, Now: func() time.Time { return time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC) }, Out: &out}.
+	err := application.LoopDismiss{Vault: v, Ranking: ranking, Now: func() time.Time { return time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC) }, Out: &out}.
 		Run(context.Background(), refs, bead, why)
 	return out.String(), err
+}
+
+// dismiss is mw loop dismiss given the stamp of the ranking as it stands now.
+func dismiss(t *testing.T, v *dismissVault, bead, why string, refs ...string) (string, error) {
+	t.Helper()
+	return dismissAt(t, v, stampOf(t, v.ledger), bead, why, refs...)
+}
+
+// TestLoopDismissStaleRank: a number printed by an earlier ranking, given after
+// the ranking changed (an idea dismissed or added since), dismisses nothing and
+// the refusal names the command to run.
+func TestLoopDismissStaleRank(t *testing.T) {
+	before := ideaLine("a", "Alpha", "") + ideaLine("b", "Beta", "") + ideaLine("c", "Gamma", "")
+	printed := stampOf(t, before)
+	// Alpha was dismissed since the numbers were printed: Gamma is now 2, and 3 is gone.
+	after := ideaLine("a", "Alpha", `"bead":"mw-q.1","dismissed":"2026-11-29"`) + ideaLine("b", "Beta", "") + ideaLine("c", "Gamma", "")
+	for name, c := range map[string]struct {
+		ledger, ranking string
+	}{
+		"changed since printed": {after, printed},
+		"no stamp given":        {before, ""},
+		"added since printed":   {before + ideaLine("d", "Delta", ""), printed},
+	} {
+		v := &dismissVault{ledgerVault: ledgerVault{ledger: c.ledger}}
+		_, err := dismissAt(t, v, c.ranking, "mw-x", "", "2")
+		if err == nil {
+			t.Errorf("%s: a stale rank was taken", name)
+			continue
+		}
+		for _, want := range []string{"mw loop rank", "mw loop dismiss", "words of its title", "--ranking"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: refusal %q does not name %q", name, err, want)
+			}
+		}
+		if len(v.written) != 0 || len(v.commits) != 0 || v.pushed != 0 {
+			t.Errorf("%s: wrote %v, committed %v", name, v.written, v.commits)
+		}
+	}
+}
+
+// TestLoopDismissFreshRank: a number from the ranking as it stands still dismisses
+// the idea it names, and the words form needs no stamp.
+func TestLoopDismissFreshRank(t *testing.T) {
+	ledger := ideaLine("a", "Alpha", "") + ideaLine("b", "Beta", "") + ideaLine("c", "Gamma", "")
+	v := &dismissVault{ledgerVault: ledgerVault{ledger: ledger}}
+	if _, err := dismissAt(t, v, stampOf(t, ledger), "mw-x", "", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(v.written1()), "\n"); !strings.Contains(lines[1], `"bead":"mw-x"`) || strings.Contains(lines[0], "mw-x") || strings.Contains(lines[2], "mw-x") {
+		t.Errorf("rank 2 is not the one dismissed:\n%s", v.written1())
+	}
+	v = &dismissVault{ledgerVault: ledgerVault{ledger: ledger}}
+	if _, err := dismissAt(t, v, "", "mw-x", "", "gamma"); err != nil {
+		t.Errorf("words need no stamp: %v", err)
+	}
 }
 
 func TestLoopDismissRecordsByNumberWithABeadOrAReasonAndKeepsTheLine(t *testing.T) {
