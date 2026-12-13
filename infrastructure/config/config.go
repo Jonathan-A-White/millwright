@@ -118,6 +118,7 @@
 //	go_build_budget_bytes = 2000000000
 //	root_disk_budget_bytes = 280000000000
 //	root_disk_margin_bytes = 10000000000
+//	system_drive_margin_bytes = 15000000000   # the free space a WSL host's system drive (C:) must keep (mw doctor's windows-state)
 //	vps_ssh        = "root@allmymind.org"
 //	vps_nginx_conf = "/etc/nginx/sites-enabled/postern.allmymind.org.conf"
 //	vps_mw         = "/root/millwright/bin/mw"
@@ -3743,6 +3744,20 @@ func DoctorRootDiskBudgetBytes() (int64, error) {
 // says nothing.
 func DoctorRootDiskMarginBytes() (int64, error) {
 	return doctorByteSetting("root_disk_margin_bytes", DefaultDoctorRootDiskMarginBytes)
+}
+
+// DefaultDoctorSystemDriveMarginBytes is the free space mw doctor's windows-state
+// check holds a WSL host's system drive (C:) to when the [doctor] table says
+// nothing: 15 GB. It is the same 15_000_000_000 doctor.DefaultSystemDriveMarginBytes
+// reads as.
+const DefaultDoctorSystemDriveMarginBytes int64 = 15_000_000_000
+
+// DoctorSystemDriveMarginBytes reports the free bytes a WSL host's system drive
+// must keep, where WSL's swap files and crash dumps land: the `[doctor]` table's
+// `system_drive_margin_bytes` key of ~/.config/mw/config.toml, and
+// DefaultDoctorSystemDriveMarginBytes when the table says nothing.
+func DoctorSystemDriveMarginBytes() (int64, error) {
+	return doctorByteSetting("system_drive_margin_bytes", DefaultDoctorSystemDriveMarginBytes)
 }
 
 // doctorByteSetting reads a whole, non-negative number of bytes from the

@@ -498,6 +498,9 @@ func newDoctorCmd() *cobra.Command {
 			// into WSL (mw-6ww.185.2).
 			windowsState := doctor.NewWindowsState()
 			windowsState.ScriptSHA256 = wslFlagScriptSHA256()
+			if windowsState.SystemDriveMarginBytes, err = config.DoctorSystemDriveMarginBytes(); err != nil {
+				return err
+			}
 			windowsState.Note = func(ctx context.Context, text string) error {
 				return mwGateway(vault, host).SetNote(ctx, application.DoctorNoteKey(host, doctor.WindowsStateName), text)
 			}

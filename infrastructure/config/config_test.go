@@ -3463,3 +3463,19 @@ func TestOpenStepsGuardThatIsNotABooleanIsAnErrorNamingTheKey(t *testing.T) {
 		t.Errorf("expected an error naming closeout.open_steps_guard, got %v", err)
 	}
 }
+
+func TestDoctorSystemDriveMarginIsFifteenGigabytesUntilAHostSaysOtherwise(t *testing.T) {
+	writeConfig(t, "")
+	margin, err := config.DoctorSystemDriveMarginBytes()
+	if err != nil || margin != 15_000_000_000 {
+		t.Fatalf("expected the default system-drive margin of 15 GB, got %d: %v", margin, err)
+	}
+	writeConfig(t, "[doctor]\nsystem_drive_margin_bytes = 8000000000\n")
+	if margin, err = config.DoctorSystemDriveMarginBytes(); err != nil || margin != 8_000_000_000 {
+		t.Fatalf("expected the file's system_drive_margin_bytes, got %d: %v", margin, err)
+	}
+	writeConfig(t, "[doctor]\nsystem_drive_margin_bytes = \"plenty\"\n")
+	if _, err := config.DoctorSystemDriveMarginBytes(); err == nil || !strings.Contains(err.Error(), "whole number") {
+		t.Fatalf("expected a non-number to be refused, got %v", err)
+	}
+}

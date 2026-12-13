@@ -209,6 +209,10 @@ func (p hostFitProbes) WSL(context.Context) (bool, error) {
 func (p hostFitProbes) WindowsState(ctx context.Context) (bool, string, error) {
 	check := doctor.NewWindowsState()
 	check.ScriptSHA256 = wslFlagScriptSHA256()
+	var err error
+	if check.SystemDriveMarginBytes, err = config.DoctorSystemDriveMarginBytes(); err != nil {
+		return false, "", err
+	}
 	verdict, text := check.Probe(ctx)
 	return verdict == application.DoctorOK, text, nil
 }

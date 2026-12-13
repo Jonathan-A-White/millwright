@@ -363,3 +363,60 @@ func TestWindowsStateOtherActsLeaveItOk(t *testing.T) {
 		t.Fatalf("expected ok, got %v %q", verdict, reason)
 	}
 }
+
+// The system drive (C:) is where WSL's swap files and crash dumps land, and the
+// vhdx's own drive is watched by another check (mw-6ww.185.41).
+func TestWindowsStateIsFaultyWhenTheSystemDriveIsUnderItsMarginAndNamesTheCure(t *testing.T) {
+	m := goodWindowsState()
+	m["c_free"] = "12000000000" // 12 GB, under the 15 GB default
+	verdict, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background())
+	if verdict != application.DoctorFaulty {
+		t.Fatalf("expected faulty with 12 GB free on C:, got %v %q", verdict, reason)
+	}
+	for _, want := range []string{"C:", "12.0 GB", "15.0 GB", "swap.vhdx", "wsl-crashes"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("expected %q in the fault, which must name the figures and the cure: %q", want, reason)
+		}
+	}
+}
+
+func TestWindowsStateIsOkWhenTheSystemDriveIsOverItsMargin(t *testing.T) {
+	m := goodWindowsState()
+	m["c_free"] = "16000000000"
+	if verdict, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("expected ok with 16 GB free on C:, got %v %q", verdict, reason)
+	}
+	m["c_free"] = "15000000000" // exactly the margin is not under it
+	if verdict, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("expected ok with exactly 15 GB free on C:, got %v %q", verdict, reason)
+	}
+}
+
+func TestWindowsStateSystemDriveMarginIsTheHostsOwnWhenItSetsOne(t *testing.T) {
+	m := goodWindowsState()
+	m["c_free"] = "12000000000"
+	check := windowsStateCheck(t, "wsl", m)
+	check.SystemDriveMarginBytes = 10_000_000_000
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("expected ok with 12 GB free over a 10 GB margin, got %v %q", verdict, reason)
+	}
+	check = windowsStateCheck(t, "wsl", m)
+	check.SystemDriveMarginBytes = 20_000_000_000
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorFaulty || !strings.Contains(reason, "20.0 GB") {
+		t.Fatalf("expected faulty with 12 GB free under a 20 GB margin, got %v %q", verdict, reason)
+	}
+}
+
+func TestWindowsStateSystemDriveCheckIsInertWithoutAReading(t *testing.T) {
+	for _, c := range []string{"", "unknown", "garbage"} {
+		m := goodWindowsState()
+		if c == "" {
+			delete(m, "c_free")
+		} else {
+			m["c_free"] = c
+		}
+		if verdict, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background()); verdict != application.DoctorOK {
+			t.Errorf("c_free %q: expected ok (the field is inert), got %v %q", c, verdict, reason)
+		}
+	}
+}

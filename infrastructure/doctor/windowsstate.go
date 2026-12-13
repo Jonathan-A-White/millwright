@@ -43,6 +43,13 @@ const (
 	WindowsStateDamperCap  = 0
 )
 
+// DefaultSystemDriveMarginBytes is the free space the system drive keeps when
+// the [doctor] table says nothing: 15 GB, the same 15_000_000_000
+// config.DefaultDoctorSystemDriveMarginBytes reads as. The watcher's sweep of
+// %TEMP% frees an 8 GB swap file at a time, so under this the sweep has not
+// kept up or something else is filling C: (mw-6ww.185.41).
+const DefaultSystemDriveMarginBytes int64 = 15_000_000_000
+
 // windowsStateTime is the layout of the times in the file: UTC, to the second.
 const windowsStateTime = "2006-01-02T15:04:05Z"
 
@@ -52,13 +59,18 @@ const windowsStateTime = "2006-01-02T15:04:05Z"
 // task has stopped, or the PC is off or asleep); when the AC standby timeout is
 // not 0; when a 'millwright' scheduled task is disabled or its last result is a
 // failure; when a physical disk's health is not Healthy; and when the installed
-// script is not the one this mw carries; and for 24 hours after a 'drive full' act, when the watcher freed a full drive itself (mw-6ww.185.4). A restart pending for over 3 days, and the newest
+// script is not the one this mw carries; when the system drive (C:) has under its margin free (15 GB, system_drive_margin_bytes in [doctor]; mw-6ww.185.41); and for 24 hours after a 'drive full' act, when the watcher freed a full drive itself (mw-6ww.185.4). A restart pending for over 3 days, and the newest
 // act of the last 24 hours in windows-acts beside the file, are said in its ok line. Ok, 'not WSL', on a host that is not WSL. Its cure is one
 // note to the Mayor: nothing on Windows can be changed from WSL.
 type WindowsState struct {
 	// ScriptSHA256 is the SHA-256 of the watcher script this mw carries; empty
 	// turns the comparison off.
 	ScriptSHA256 string
+	// SystemDriveMarginBytes is the free space the system drive (C:), where WSL's
+	// swap files and crash dumps land, must keep. Zero reads
+	// DefaultSystemDriveMarginBytes (the [doctor] key system_drive_margin_bytes
+	// sets it on a host).
+	SystemDriveMarginBytes int64
 	// Path is the state file. Empty reads WSLDriveFreeDir/WindowsStateFile under
 	// the home directory.
 	Path string
@@ -157,10 +169,35 @@ func (w *WindowsState) faults(st windowsStateLines) []string {
 			faults = append(faults, fmt.Sprintf("the installed watcher script (SHA-256 %s) is not the one this mw carries (%s): paste `mw host wsl-flag --install-line` again", shown, strings.ToUpper(want[:min(12, len(want))])))
 		}
 	}
+	if f := w.systemDriveFault(st); f != "" {
+		faults = append(faults, f)
+	}
 	if f := w.driveFullFault(); f != "" {
 		faults = append(faults, f)
 	}
 	return faults
+}
+
+// systemDriveFault is the fault that the system drive (C:) has under its margin
+// free, from the state's c_free line (bytes). "" when it has more, or when the
+// line is missing or is not a number: the check is inert without a reading, as a
+// watcher script older than this check writes none.
+func (w *WindowsState) systemDriveFault(st windowsStateLines) string {
+	free, err := strconv.ParseInt(st.one("c_free"), 10, 64)
+	if err != nil || free < 0 {
+		return ""
+	}
+	margin := w.SystemDriveMarginBytes
+	if margin <= 0 {
+		margin = DefaultSystemDriveMarginBytes
+	}
+	if free >= margin {
+		return ""
+	}
+	return fmt.Sprintf("the system drive C: has %s free, under its %s margin: WSL's swap files and crash dumps land there and a full C: freezes WSL; "+
+		"cure: free space on C: (the watcher removes swap.vhdx files no WSL holds open and wsl-crashes dumps over 7 days old from %%TEMP%% itself, so look for what else fills it: "+
+		"`mw host wsl-flag inventory`, or an admin PowerShell `Get-ChildItem $env:TEMP | Sort-Object Length -Descending`); the margin is system_drive_margin_bytes in [doctor]",
+		gb(free), gb(margin))
 }
 
 // WindowsActDriveFull is the act the watcher writes when WSL would not start on a

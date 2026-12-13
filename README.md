@@ -6301,6 +6301,7 @@ tmp_leftovers_budget_bytes = 200000000            # default (200 MB); tmp-leftov
 go_build_budget_bytes      = 2000000000           # default (2 GB); tmp-leftovers' own budget for ~/.cache/go-build
 root_disk_budget_bytes     = 0                    # per host, set at install; default 0 = inert off WSL, a doctor warning on WSL; else the Windows drive's free bytes when the WSL vhdx was put there
 root_disk_margin_bytes     = 10000000000          # default (10 GB); headroom kept under that budget
+system_drive_margin_bytes  = 15000000000          # default (15 GB); free space a WSL host's system drive (C:) must keep, or windows-state is faulty
 battery_low_percent        = 25                   # default; battery alarms on a fall to this, discharging
 battery_critical_percent   = 10                   # default; and again on a fall to this
 ```
