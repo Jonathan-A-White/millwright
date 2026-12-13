@@ -262,9 +262,14 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 
 // start starts the process of the changed specs. Their record is made to say that
 // they are running, so that an old result is not read as the new run's, and the file
-// the process writes to is emptied.
+// the process writes to is emptied, its last output kept in a .failed file first
+// when that run did not pass.
 func (d detachedSpecs) start(ctx context.Context) (partRun, error) {
 	k, c := d.k, d.c
+	// What the run before printed is kept, unless it passed, before it is emptied.
+	before, had := k.specsRecordOf(ctx, c.id, d.attempt)
+	k.keepLastOut(ctx, c.id, CheckSpecsOutFileName(d.attempt), had && before.Result == specsPassed,
+		func(which int) string { return CheckSpecsFailedFileName(d.attempt, which) })
 	if err := k.putSpecsRecord(ctx, c.id, d.attempt, specsRecord{Tip: partNoTip, Result: specsRunning}); err != nil {
 		return partRun{}, fmt.Errorf("the changed specs could not be started: %w", err)
 	}
