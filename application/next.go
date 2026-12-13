@@ -3904,7 +3904,7 @@ func (n Next) abandoned(ctx context.Context, skip string, report *NextReport) []
 		// close-out that landed it writes: no session is not a sign of trouble,
 		// and neither a given-back claim nor run=stopped must reach that close
 		// (mw-5r3p30.1206).
-		if id == skip || QueuedForBatch(detail) || CloseOutAgain(detail) || LandedRun(detail) {
+		if id == skip || QueuedForBatch(detail) || CloseOutAgain(detail) || LandedRun(detail) || n.freshClaim(detail) {
 			continue
 		}
 		status, err := n.Runner.Status(ctx, SessionName(id))
