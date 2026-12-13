@@ -123,3 +123,25 @@ func TestFailingTestsReadsTheCrossMarksOfAJavaScriptReporter(t *testing.T) {
 		t.Errorf("expected %q, got %q (and %d more)", want, names, more)
 	}
 }
+
+// A vitest verbose reporter on a terminal with no unicode draws a failed test
+// with a plain `x` where it draws `×` elsewhere (mw-gq6.1994). The mark counts
+// only when the line is indented, as a reporter's tests are, and the word after
+// it is not an operator, so a line that merely starts with x is not a test.
+func TestFailingTestsReadsXAsAFailedMarkOfAVerboseReporter(t *testing.T) {
+	output := strings.Join([]string{
+		"x is not defined",
+		" ✓ Review > shows the title 4ms",
+		"   x Review > shows the due count 31ms",
+		"    x = compute(a, b)",
+		"      x > 3 is false",
+		"x flush left is not a test",
+		"\x1b[31m  x \x1b[39mcoloured 2ms",
+		"  xylophone is not a mark",
+	}, "\n")
+	names, more := application.FailingTests(output, 20)
+	want := []string{"x Review > shows the due count", "x coloured"}
+	if more != 0 || strings.Join(names, "|") != strings.Join(want, "|") {
+		t.Errorf("expected %q, got %q (and %d more)", want, names, more)
+	}
+}

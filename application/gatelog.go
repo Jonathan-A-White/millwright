@@ -29,11 +29,14 @@ const FailingTestsInLedger = 3
 
 // failingTest is a line of a test run's output that names a test that failed:
 // vitest's `FAIL <file> > <test>` and its `×` lines, go test's `--- FAIL:`
-// (subtests are indented), Playwright's `✘`. A trailing duration (`31ms`,
-// `(0.00s)`) is left out, because the same failure printed twice differs only
-// by it.
+// (subtests are indented), Playwright's `✘`, and the plain `x` a verbose
+// reporter draws where it has no unicode (mw-gq6.1994). That `x` counts only
+// on an indented line, and only when the word after it does not begin with an
+// operator or a bracket, so that `x is not defined` and `    x = f(a)` are not
+// tests. A trailing duration (`31ms`, `(0.00s)`) is left out, because the same
+// failure printed twice differs only by it.
 var (
-	failingTest  = regexp.MustCompile(`^\s*(FAIL +\S.*|[×✗✕] .*|✘ .*|--- FAIL: .*)$`)
+	failingTest  = regexp.MustCompile(`^(?:\s*(?:FAIL +\S.*|[×✗✕] .*|✘ .*|--- FAIL: .*)|\s+x +[^\s=<>+\-*/%&|!?:.,;()\[\]{}'"` + "`" + `].*)$`)
 	trailingTime = regexp.MustCompile(`\s+(\(\d+(\.\d+)?m?s\)|\d+(\.\d+)?m?s)$`)
 )
 
