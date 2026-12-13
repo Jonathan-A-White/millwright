@@ -295,7 +295,7 @@ func newCheckCmd() *cobra.Command {
 // to wait for nothing: mw bd still runs them again on a passing fault of the
 // beads server.
 func checkGateway(dir, host string) *beads.Gateway {
-	return mwGateway(dir, host, beads.WithEnviron(bdWaitEnv+"=0"))
+	return readOnlyGateway(dir, host)
 }
 
 // CheckWait is how long a whole mw check queues for the host's gate lock, the

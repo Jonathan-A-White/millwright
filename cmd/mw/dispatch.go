@@ -39,6 +39,17 @@ func mwGateway(dir, host string, more ...beads.Option) *beads.Gateway {
 	return beads.New(dir, append(append([]beads.Option{beads.WithActor(application.SeatIdentity(application.MwSeat, host))}, followerGatewayOptions...), more...)...)
 }
 
+// readOnlyGateway is mwGateway for a command whose only tracker calls are reads,
+// that a Builder runs in its own session (mw check, mw brief, mw lint-checkit, the
+// tracker read of mw memory). A Builder's bd is a script that runs mw bd, which
+// waits up to two minutes for every other bd on the host to end before it runs
+// one, so another session's bd failed such a command (mw-gq6.1979, mw-gq6.1999).
+// A read tells mw bd to wait for nothing (MW_BD_WAIT=0); a command that writes
+// (mw step, mw memory add) keeps mw bd's one-writer wait and uses mwGateway.
+func readOnlyGateway(dir, host string, more ...beads.Option) *beads.Gateway {
+	return mwGateway(dir, host, append([]beads.Option{beads.WithEnviron(bdWaitEnv + "=0")}, more...)...)
+}
+
 // followerGatewayOptions are what every Gateway made while the follower runs
 // is given besides its actor, and nothing otherwise: runEventsFollow sets them
 // before it builds anything and clears them when it returns.
