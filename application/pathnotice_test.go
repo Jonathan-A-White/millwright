@@ -232,3 +232,91 @@ func TestPathShowFailsWhenTheStorysRigFileIsRefused(t *testing.T) {
 		t.Errorf("err = %v, want the rig file's refusal naming both keys", err)
 	}
 }
+
+// aBugOnAReleasingRig is aReleasingRig with the held story a bug filed after the
+// sweep rule, its acceptance and description as given (mw-gq6.1976).
+func aBugOnAReleasingRig(t *testing.T, acceptance, description string) (*apptest.FakeTracker, *apptest.FakeEpicRules) {
+	t.Helper()
+	tracker, rules := aReleasingRig(t)
+	if err := tracker.SetType("mw-gq6.2", "bug"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.SetAcceptance("mw-gq6.2", acceptance); err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.SetDescription("mw-gq6.2", description); err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.SetCreated("mw-gq6.2", domain.SweepRuleFrom.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	return tracker, rules
+}
+
+// pathSetBug runs mw path set --after on the held bug and gives what it printed
+// and whether the bug is still held.
+func pathSetBug(t *testing.T, tracker *apptest.FakeTracker, rules *apptest.FakeEpicRules) (string, bool) {
+	t.Helper()
+	var out strings.Builder
+	if _, err := (application.PathSet{Tracker: tracker, Rules: rules, Out: &out, After: []string{"mw-gq6.3"}}).
+		Run(context.Background(), "mw-gq6.2", "mw-gq6.1", nil); err != nil {
+		t.Fatalf("setting the path: %v", err)
+	}
+	return out.String(), statusOf(t, tracker, "mw-gq6.2") == application.StatusHeld
+}
+
+func TestPathSetNoSweepKeepsHeld(t *testing.T) {
+	tracker, rules := aBugOnAReleasingRig(t, "1. it works", "")
+	printed, held := pathSetBug(t, tracker, rules)
+	if !held {
+		t.Errorf("expected the bug with no Sweep: line to stay held:\n%s", printed)
+	}
+	if !strings.Contains(printed, "no sweep: mw-gq6.2") {
+		t.Errorf("expected the warning to name the missing sweep, got:\n%s", printed)
+	}
+	if got := heldOf(printed); !strings.HasPrefix(got, "held: mw-gq6.2: no sweep:") || !strings.Contains(got, "no line begins with 'Sweep:'") {
+		t.Errorf("expected the held: line to say why, got %q", got)
+	}
+}
+
+func TestPathSetSweepInDescription(t *testing.T) {
+	tracker, rules := aBugOnAReleasingRig(t, "1. it works", "The fault.\nSweep: grep the class")
+	printed, held := pathSetBug(t, tracker, rules)
+	if !held {
+		t.Errorf("expected a Sweep: only in the description to stay held:\n%s", printed)
+	}
+	if !strings.Contains(printed, "no sweep: mw-gq6.2") || !strings.Contains(printed, "in the description, not the acceptance field") {
+		t.Errorf("expected the warning to say the Sweep line is in the description, got:\n%s", printed)
+	}
+	if got := heldOf(printed); !strings.Contains(got, "in the description, not the acceptance field") {
+		t.Errorf("expected the held: line to say why, got %q", got)
+	}
+}
+
+func TestPathSetNumberedSweep(t *testing.T) {
+	tracker, rules := aBugOnAReleasingRig(t, "1. it works\n4. Sweep: grep every other reader", "")
+	printed, held := pathSetBug(t, tracker, rules)
+	if held {
+		t.Errorf("expected a bug with a numbered Sweep: line to be released:\n%s", printed)
+	}
+	if strings.Contains(printed, "no sweep") || strings.Contains(printed, "held:") {
+		t.Errorf("expected no warning, got:\n%s", printed)
+	}
+}
+
+// The other dispatch gate that reads one field and is the story's own to judge,
+// a Tester story with no Landed story: line in its description, is kept held the
+// same way (mw-gq6.1976, the sweep of dispatch.go's gates).
+func TestPathSetNoLandedStoryKeepsHeld(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	if err := tracker.SetLabels("mw-gq6.2", application.LabelTester); err != nil {
+		t.Fatal(err)
+	}
+	printed, held := pathSetBug(t, tracker, rules)
+	if !held {
+		t.Errorf("expected a Tester story with no Landed story: line to stay held:\n%s", printed)
+	}
+	if got := heldOf(printed); !strings.HasPrefix(got, "held: mw-gq6.2: no landed story:") {
+		t.Errorf("expected the held: line to say why, got %q", got)
+	}
+}
