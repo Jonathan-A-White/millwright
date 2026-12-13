@@ -277,7 +277,7 @@ const unmetNotDoneAcceptance = "1. The first holds.\n2. The second holds.\n3. Th
 func TestUnmetNotDoneOutsideAcceptance(t *testing.T) {
 	for name, comment := range map[string]string{
 		"acceptance criteria text": "AC 1-4 are met.\nNot done: the fold's acceptance criteria must still name each id (a Mayor's text), and mw file does not check that the member ids exist.",
-		"an AC the story lacks":    "AC 1, 2, 3 and 4 hold.\nNot done: AC 9, an id check, outside this story.",
+		"an id check":              "AC 1, 2, 3 and 4 hold.\nNot done: the id check, outside this story.",
 	} {
 		t.Run(name, func(t *testing.T) {
 			unmet, _ := application.UnmetCriteriaAfterHandoff(comment, unmetNotDoneAcceptance)
@@ -293,6 +293,7 @@ func TestUnmetNotDoneNamesAC(t *testing.T) {
 	for name, comment := range map[string]string{
 		"AC 3 not done":                  "AC 1, 2 and 4 hold. AC 3 not done.",
 		"Not done: AC3":                  "Not done: AC3 (live proof).",
+		"an AC the acceptance lacks":     "Not done: AC 9, an id check.",
 		"outside text beside a real one": "Not done: an id check outside the story, and AC 2.",
 		"not met beside outside text":    "Not done: the acceptance criteria text. AC 3 NOT met.",
 	} {

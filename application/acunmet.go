@@ -268,25 +268,15 @@ func saysOnlyOptionalUnmet(sentence unmetSentence, acceptance string) bool {
 }
 
 // saysNotDoneOutsideAcceptance reports whether sentence says 'not done' and no
-// other unmet phrase, and names no AC number that the acceptance has: a 'Not
-// done:' line of work outside the story, such as 'the fold's acceptance criteria
-// must still name each id', is not a criterion unmet. An acceptance with no
-// numbered criterion gives nothing to check a number against: the sentence stands
-// (mw-gq6.1985).
+// other unmet phrase, and names no AC number at all: a 'Not done:' line of work
+// outside the story, such as 'the fold's acceptance criteria must still name each
+// id', is not a criterion unmet. A number is a criterion named, even one the
+// acceptance does not have ('AC 9 was NOT done' stands, mw-gq6.1602's test). An
+// acceptance with no numbered criterion gives nothing to tell a criterion from
+// outside work by: the sentence stands (mw-gq6.1985).
 func saysNotDoneOutsideAcceptance(sentence unmetSentence, acceptance string) bool {
-	if !saysOnlyNotDone(sentence.masked) || !hasNumberedCriterion(acceptance) {
-		return false
-	}
-	for _, m := range acRefNumber.FindAllStringSubmatch(sentence.masked, -1) {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return false
-		}
-		if _, found := acceptanceCriterion(acceptance, n); found {
-			return false
-		}
-	}
-	return true
+	return saysOnlyNotDone(sentence.masked) && hasNumberedCriterion(acceptance) &&
+		!acRefNumber.MatchString(sentence.masked)
 }
 
 // hasNumberedCriterion reports whether acceptance is written as a numbered list.
