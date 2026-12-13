@@ -49,8 +49,9 @@ type TesterFinding struct {
 	Acceptance string
 	// Files is the story's files key: the repo paths it expects to change.
 	Files string
-	// Host is the host the fix is to run on; empty files it for any (auto),
-	// whatever host the landed story ran on.
+	// Host is the host the Tester names for the fix. A finding has no host_why, so
+	// the story is filed host=auto whatever is named, and the host is said as not
+	// written (mw-gq6.1980).
 	Host string
 	// Class is the slug of the common-errors class the finding is an instance
 	// of; empty when none fits. The story is labelled class:<slug>, and a finding
@@ -238,10 +239,14 @@ func (f TesterFiler) File(ctx context.Context, testerID string, finding TesterFi
 	path.Files = ""
 	path.Host = domain.HostAuto
 	if host := strings.TrimSpace(finding.Host); host != "" {
-		path.Host = host
+		// A finding carries no host_why, and a pin with no why is one dispatch moves
+		// to auto once the host is full, so the host a Tester names is not written:
+		// the story is filed host=auto, and the Mayor pins it with a why if it must
+		// run there (mw-gq6.1980).
 		if why := HostRefusedWhy(ctx, host, f.Retired, f.CloudBook, f.CloudPlan); why != "" {
 			f.say("host=%s was not written: %s; host=auto was written instead\n", host, why)
-			path.Host = domain.HostAuto
+		} else if host != domain.HostAuto {
+			f.say("host=%s was not written: a finding has no host_why, and a pin with no why is moved to auto; host=auto was written instead (pin it with mw path set <id> host=%s host_why=\"<why>\")\n", host, host)
 		}
 	}
 	// An epic that says why its host stays keeps it for the finding too: the
