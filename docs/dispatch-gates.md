@@ -318,9 +318,13 @@ call, which is cut off at 600 seconds with no words (mw-gq6.939); that is the ha
   *part N of M (name) did not start: the merge slot of <rig> is free, but the part needs
   about P and only R is left in this call; your place ... is kept for 10 minutes: run the
   same command again to start it* (an error, like the part's other did-not-start lines,
-  with nothing run). A part with no figure yet, one whose time is longer than a whole
-  call, or one that needs no merge slot (nothing to wait for, so the whole call is left),
-  is started as it always was (mw-gq6.944).
+  with nothing run). A part that needs no merge slot (nothing to wait for, so the whole
+  call is left) is run by a process of its own that outlives the call; so is a part that
+  takes the slot and has no figure yet on this host (mw-gq6.1331) or whose usual time is
+  longer than a whole call (mw-gq6.1289): that process waits for the slot itself and holds
+  it until the part is done. Only a check with no way to start such a process (no part
+  starter or logs, as with `--log-is-stdout`) runs a no-figure part in the call, saying
+  first that it may be cut off, and ends before a part known to outrun a call starts.
 
 **A rig's longer call** (mw-t5shinh.14). The 600 seconds are the harness's default: Claude Code reads
 `BASH_MAX_TIMEOUT_MS` as the cap on a foreground Bash call. A rig's file may say `builder_call = "55m"`

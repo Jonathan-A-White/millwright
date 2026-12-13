@@ -105,7 +105,9 @@ func newCheckCmd() *cobra.Command {
 			"the slot and wins it with less of the call's budget left than that part's usual time on\n" +
 			"this host (the median of its last ten runs) is not started: it gives the slot back, keeps its place\n" +
 			"and says what it needs and what is left, to run the same part again (mw-gq6.944).\n" +
-			"A part that takes no merge slot is run by a process of its own that outlives the call (mw-gq6.1029):\n" +
+			"A part that takes no merge slot is run by a process of its own that outlives the call (mw-gq6.1029), and\n" +
+			"so is a part that takes the slot and either has no figure on this host (mw-gq6.1331) or usually takes\n" +
+			"a whole call or longer (mw-gq6.1289): that process waits for the slot itself and holds it until the part is done:\n" +
 			"the call waits for it for what is left of its budget (540 seconds), then ends with one line saying the part is\n" +
 			"still running and that `mw check <story> --part N` waits for it, which finds the process and does not\n" +
 			"start the part again; when the part is done that call says what it said and exits non-zero if it failed.\n" +
