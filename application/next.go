@@ -3709,7 +3709,7 @@ func (n Next) ledger(ctx context.Context, c *closeOut, report *NextReport, outco
 		FuelCharged: charged,
 	}.String()
 
-	if err := n.Vault.AppendToLedger(ctx, n.Seat, line); err != nil {
+	if err := n.appendLedgerLine(ctx, c, report, outcome, line); err != nil {
 		return fmt.Errorf("the line for %s could not be appended to the %s seat's ledger: %v", c.id, n.Seat, err)
 	}
 	report.Ledger = line

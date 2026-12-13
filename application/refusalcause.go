@@ -10,6 +10,10 @@ import (
 // turns.
 const CauseProcess = "process"
 
+// CauseTest is the class of a failure that passed again at the same commit: the
+// test's, not the code's.
+const CauseTest = "test"
+
 // InferredCausePrefix begins the why of a cause the close-out named from the
 // refusal's kind (mw-gq6.1785), so that a report can tell it from one a person
 // diagnosed (mw cause).
@@ -18,75 +22,83 @@ const InferredCausePrefix = "inferred from the refusal kind: "
 // RefusalCause says what the close-out does about the cause of a refusal of one
 // kind: the class it names, and whether it infers it from the kind.
 type RefusalCause struct {
-	// Class is the class the kind is named, or "" when it is left for a hand
-	// mw cause.
+	// Class is the class the kind is named, or "" for a kind named by its rerun
+	// (ByRerun).
 	Class string
 	// Inferred is whether the close-out names the attempt Class from the kind
 	// (inferRefusalCause). A kind with a Class and not Inferred names itself
 	// by its own handler (the tooling stops, nameToolingCause).
 	Inferred bool
+	// ByRerun says the class is test when the tests, run again at the same
+	// commit, passed, and code when they did not (RefusalClass).
+	ByRerun bool
 }
 
 // refusalCauses is the one table of refusal kinds and what the close-out does
-// about each one's cause. A kind that is its own cause (open steps, no commits,
-// a turn cap) is named from the kind, and a hand mw cause on the same attempt
-// replaces it. A kind left for a hand cause is one where the kind does not tell
-// what failed: a test that fails may be the story's code, the test or the
-// tooling. A new Reason constant is placed here;
-// TestRefusalCauseInferred fails until it is.
+// about each one's cause (mw-gq6.1969): every kind has a class, so that no
+// refusal line is written with its cause unset. A hand mw cause on the same
+// attempt replaces the one named here, and a person's reading of a kind that
+// does not tell what failed (a session that died) is still the better one. A new
+// Reason constant is placed here; TestRefusalCauseInferredTableHoldsEveryKind
+// fails until it is.
 var refusalCauses = map[Reason]RefusalCause{
-	ReasonOpenSteps: {CauseProcess, true},
-	ReasonNoCommits: {CauseProcess, true},
-	ReasonTurnCap:   {CauseProcess, true},
+	// Process: how the work was run.
+	ReasonOpenSteps:            {CauseProcess, true, false},
+	ReasonNoCommits:            {CauseProcess, true, false},
+	ReasonTurnCap:              {CauseProcess, true, false},
+	ReasonNoClosingComment:     {CauseProcess, true, false},
+	ReasonStubClosingComment:   {CauseProcess, true, false},
+	ReasonUnmetCriterion:       {CauseProcess, true, false},
+	ReasonAcceptanceChanged:    {CauseProcess, true, false},
+	ReasonUnfinishedMark:       {CauseProcess, true, false},
+	ReasonUncommittedWork:      {CauseProcess, true, false},
+	ReasonSignedCommit:         {CauseProcess, true, false},
+	ReasonTrackedBinary:        {CauseProcess, true, false},
+	ReasonGristExampleUnproved: {CauseProcess, true, false},
+	ReasonTesterCommitted:      {CauseProcess, true, false},
+	ReasonNoFindings:           {CauseProcess, true, false},
+	ReasonAttemptsExhausted:    {CauseProcess, true, false},
+	ReasonAttemptMoved:         {CauseProcess, true, false},
+
+	// Code or test, by the rerun of the tests at the same commit.
+	ReasonTestsFail:       {"", true, true},
+	ReasonMergedTestsFail: {"", true, true},
+
+	// Code: what the branch held.
+	ReasonMergeConflict: {OwnCause, true, false},
+	ReasonLockfileSSH:   {OwnCause, true, false},
+	ReasonTOCStale:      {OwnCause, true, false},
 
 	// Named tooling by their own handlers (nameToolingCause), not inferred here.
-	ReasonGateWait:       {CauseTooling, false},
-	ReasonHarnessMissing: {CauseTooling, false},
-	ReasonHarnessCrash:   {CauseTooling, false},
-	ReasonWorkflowScope:  {CauseTooling, false},
+	ReasonGateWait:       {CauseTooling, false, false},
+	ReasonHarnessMissing: {CauseTooling, false, false},
+	ReasonHarnessCrash:   {CauseTooling, false, false},
+	ReasonWorkflowScope:  {CauseTooling, false, false},
 
-	// Left for a hand mw cause: the kind does not tell what failed.
-	ReasonNoResult:             {},
-	ReasonSessionFailed:        {},
-	ReasonTestsFail:            {},
-	ReasonMergedTestsFail:      {},
-	ReasonMergeConflict:        {},
-	ReasonUnmetCriterion:       {},
-	ReasonTrackedBinary:        {},
-	ReasonSignedCommit:         {},
-	ReasonUncommittedWork:      {},
-	ReasonLockfileSSH:          {},
-	ReasonTOCStale:             {},
-	ReasonGristExampleUnproved: {},
-	ReasonNoClosingComment:     {},
-	ReasonStubClosingComment:   {},
-	ReasonAcceptanceChanged:    {},
-	ReasonTesterCommitted:      {},
-	ReasonNoFindings:           {},
-	ReasonTestsNotRun:          {},
-	ReasonNoTestsToRun:         {},
-	ReasonUnfinishedMark:       {},
-	ReasonGitFailed:            {},
-	ReasonTrackerFailed:        {},
-	ReasonMergeSlot:            {},
-	ReasonStepCloseLock:        {},
-	ReasonHostBusy:             {},
-	ReasonGivesWay:             {},
-	ReasonPushLost:             {},
-	ReasonLandingFailed:        {},
-	ReasonMainRed:              {},
-	ReasonHostGap:              {},
-	ReasonAttemptMoved:         {},
-	ReasonAttemptsExhausted:    {},
-	ReasonDrained:              {},
-	ReasonPourRefused:          {},
-	ReasonUsageLimit:           {},
-	ReasonRateLimit:            {},
-	ReasonOverloaded:           {},
-	ReasonServerError:          {},
-	ReasonLoginExpired:         {},
-	ReasonUnreachable:          {},
-	ReasonAPIBlocked:           {},
+	// Tooling: the host, the harness, the network or the tracker, not the story.
+	ReasonNoResult:      {CauseTooling, true, false},
+	ReasonSessionFailed: {CauseTooling, true, false},
+	ReasonTestsNotRun:   {CauseTooling, true, false},
+	ReasonNoTestsToRun:  {CauseTooling, true, false},
+	ReasonGitFailed:     {CauseTooling, true, false},
+	ReasonTrackerFailed: {CauseTooling, true, false},
+	ReasonMergeSlot:     {CauseTooling, true, false},
+	ReasonStepCloseLock: {CauseTooling, true, false},
+	ReasonHostBusy:      {CauseTooling, true, false},
+	ReasonGivesWay:      {CauseTooling, true, false},
+	ReasonPushLost:      {CauseTooling, true, false},
+	ReasonLandingFailed: {CauseTooling, true, false},
+	ReasonMainRed:       {CauseTooling, true, false},
+	ReasonHostGap:       {CauseTooling, true, false},
+	ReasonDrained:       {CauseTooling, true, false},
+	ReasonPourRefused:   {CauseTooling, true, false},
+	ReasonUsageLimit:    {CauseTooling, true, false},
+	ReasonRateLimit:     {CauseTooling, true, false},
+	ReasonOverloaded:    {CauseTooling, true, false},
+	ReasonServerError:   {CauseTooling, true, false},
+	ReasonLoginExpired:  {CauseTooling, true, false},
+	ReasonUnreachable:   {CauseTooling, true, false},
+	ReasonAPIBlocked:    {CauseTooling, true, false},
 }
 
 // RefusalCauses is a copy of refusalCauses, for a test that walks the kinds.
@@ -98,16 +110,44 @@ func RefusalCauses() map[Reason]RefusalCause {
 	return copied
 }
 
-// inferRefusalCause names the story's cause after the kind of its refusal
-// (mw cause), when the kind is its own cause (refusalCauses) and nothing has
-// named the attempt yet, and returns the sentence that says so, or "". The stop
-// that follows stands either way; a write that fails is said in the sentence.
-func (n Next) inferRefusalCause(ctx context.Context, c *closeOut, report *NextReport, reason Reason) string {
+// RefusalClass is the class a refusal of this kind is named, and "" for a kind
+// the table does not place. A kind named by its rerun is test when the tests,
+// run again at the same commit, passed (rerunPassed), and code when they did not.
+func RefusalClass(reason Reason, rerunPassed bool) string {
 	kind := refusalCauses[reason]
-	class := kind.Class
-	if !kind.Inferred || c.detail.AttemptCauses[c.attempt()] != "" {
+	if kind.ByRerun {
+		if rerunPassed {
+			return CauseTest
+		}
+		return OwnCause
+	}
+	return kind.Class
+}
+
+// refusalClass is RefusalClass for this close-out's last gate.
+func (c *closeOut) refusalClass(reason Reason) string {
+	return RefusalClass(reason, c.gate.reran && c.gate.rerunPassed)
+}
+
+// inferRefusalCause names the story's cause after the kind of its refusal
+// (mw cause), when the table says the close-out infers it (refusalCauses) and
+// nothing has named the attempt yet, and returns the sentence that says so, or
+// "". The stop that follows stands either way; a write that fails is said in the
+// sentence.
+func (n Next) inferRefusalCause(ctx context.Context, c *closeOut, report *NextReport, reason Reason) string {
+	if !refusalCauses[reason].Inferred || c.detail.AttemptCauses[c.attempt()] != "" {
 		return ""
 	}
+	class := c.refusalClass(reason)
+	if err := n.nameCauseFromKind(ctx, c, report, reason, class); err != nil {
+		return fmt.Sprintf("The cause of attempt %d could not be named %s from the refusal kind (mw cause): %v.", c.attempt(), class, err)
+	}
+	return fmt.Sprintf("The cause of attempt %d is named %s from the refusal kind (%s), and the attempt still counts toward its story's attempts: a hand mw cause replaces it.", c.attempt(), class, reason)
+}
+
+// nameCauseFromKind writes class as the story's cause, with the words that say
+// the close-out named it from the kind.
+func (n Next) nameCauseFromKind(ctx context.Context, c *closeOut, report *NextReport, reason Reason, class string) error {
 	// Not AttemptCausesField: an attempt named process there is not counted
 	// toward max_attempts (OwnAttempts), and a story that keeps leaving its
 	// steps open or running out of turns must still use its attempts up. A
@@ -117,9 +157,9 @@ func (n Next) inferRefusalCause(ctx context.Context, c *closeOut, report *NextRe
 		CauseWhyField: InferredCausePrefix + string(reason),
 	}
 	if err := writeRetrying(ctx, n, report, "the cause of "+c.id, func() error { return n.Tracker.SetStoryMetadata(ctx, c.id, fields) }); err != nil {
-		return fmt.Sprintf("The cause of attempt %d could not be named %s from the refusal kind (mw cause): %v.", c.attempt(), class, err)
+		return err
 	}
-	return fmt.Sprintf("The cause of attempt %d is named %s from the refusal kind (%s), and the attempt still counts toward its story's attempts: a hand mw cause replaces it.", c.attempt(), class, reason)
+	return nil
 }
 
 // joinSaid is two sentences for the said text of a stop, either of them empty.
