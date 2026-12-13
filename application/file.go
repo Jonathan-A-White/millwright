@@ -279,7 +279,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 	// stories are never among it. Failing to read it refuses nothing.
 	work, workErr := f.Tracker.WorkInHand(ctx)
 
-	epicID, title := f.Parent, parent.Title
+	epicID, standalone, title := f.filedUnder(ctx, parent, false)
 	if f.Parent == "" {
 		epicPriority, epicMostUrgent := newPriority(plan.Epic.Priority)
 		var err error
@@ -320,6 +320,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 		priority, mostUrgent := newPriority(story.Priority)
 		id, err := f.Tracker.CreateStory(ctx, NewStory{
 			EpicID:          epicID,
+			Standalone:      standalone,
 			Title:           story.Title,
 			Description:     description,
 			Acceptance:      story.Acceptance,
@@ -366,7 +367,11 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 		})
 	}
 
-	if err := f.recordGuestAsk(ctx, epicID, guests); err != nil {
+	askOn := epicID
+	if askOn == "" {
+		askOn = f.Parent
+	}
+	if err := f.recordGuestAsk(ctx, askOn, guests); err != nil {
 		return filed, err
 	}
 	if len(f.Waive.Names) > 0 {
@@ -388,6 +393,7 @@ func (f File) Run(ctx context.Context, plan domain.Plan) (FiledPlan, error) {
 	f.filesNamed(plan, func(key string) string { return ids[key] })
 	f.mechanisms(plan, func(key string) string { return ids[key] })
 	f.warnNotRunnable(ctx, plan, func(key string) string { return ids[key] })
+	f.warnPinNoWhy(ctx, plan, func(key string) string { return ids[key] })
 	f.warnSmokeWithoutRef(plan, func(key string) string { return ids[key] })
 	f.warnRemoteShell(plan, func(key string) string { return ids[key] })
 	f.warnBranches(plan)
@@ -505,12 +511,14 @@ func (f File) Check(ctx context.Context, plan domain.Plan) error {
 	if err != nil {
 		return err
 	}
+	f.filedUnder(ctx, parent, true)
 	f.warnSmokeWithoutRef(plan, func(key string) string { return key })
 	f.warnRemoteShell(plan, func(key string) string { return key })
 	f.warnBranches(plan)
 	f.filesNamed(plan, func(key string) string { return key })
 	f.mechanisms(plan, func(key string) string { return key })
 	f.warnNotRunnable(ctx, plan, func(key string) string { return key })
+	f.warnPinNoWhy(ctx, plan, func(key string) string { return key })
 	if over := f.testCallers(plan, func(key string) string { return key }); len(over) > 0 {
 		return fmt.Errorf("%s: more test callers than the size allows: split the story, size it up, or say why not with \"callers_ok\" (mw-gq6.661)",
 			strings.Join(over, ", "))
@@ -589,6 +597,30 @@ func (f File) warnNotRunnable(ctx context.Context, plan domain.Plan, label func(
 			continue
 		}
 		if line := (PathSet{Rules: f.Rules}).notRunnableWarning(ctx, label(story.Key), path.Rig, story.Acceptance); line != "" {
+			fmt.Fprintln(f.Err, line)
+		}
+	}
+}
+
+// warnPinNoWhy warns of each story of the plan that is pinned to a named host
+// with no host_why, in the words mw path set and mw release use (pinNoWhyWarning,
+// mw-gq6.1703): a dispatch tick moves such a story to host=auto once the host has
+// had no room for a while. Only a host the story names itself is judged: the
+// epic's is the epic's to explain, as mw path set leaves it. A warning only, in
+// Run and in Check. label names a story by its plan key.
+func (f File) warnPinNoWhy(ctx context.Context, plan domain.Plan, label func(key string) string) {
+	if f.Err == nil {
+		return
+	}
+	for _, story := range plan.Stories {
+		if strings.TrimSpace(story.Overrides.Host) == "" {
+			continue
+		}
+		path, err := story.PathFrom(plan.Epic.Defaults)
+		if err != nil {
+			continue
+		}
+		if line := pinNoWhyWarning(ctx, f.Rules, 0, label(story.Key), path); line != "" {
 			fmt.Fprintln(f.Err, line)
 		}
 	}
@@ -1102,18 +1134,26 @@ func (p FiledPlan) releases() string {
 // a story (a retired host, a box the cloud book does not hold), in the epic's
 // defaults and in each story, said on Err. The plan given is not changed.
 func (f File) withUsableHosts(ctx context.Context, plan domain.Plan) domain.Plan {
-	mend := func(where string, path *domain.Path) {
-		if why := HostRefusedWhy(ctx, path.Host, f.Retired, f.CloudBook, f.CloudPlan); why != "" {
-			if f.Err != nil {
-				fmt.Fprintf(f.Err, "host=%s of %s was not written: %s; host=auto was written instead\n", path.Host, where, why)
-			}
-			path.Host, path.HostWhy = domain.HostAuto, ""
+	mend := func(where string, path *domain.Path) bool {
+		why := HostRefusedWhy(ctx, path.Host, f.Retired, f.CloudBook, f.CloudPlan)
+		if why == "" {
+			return false
 		}
+		if f.Err != nil {
+			fmt.Fprintf(f.Err, "host=%s of %s was not written: %s; host=auto was written instead\n", path.Host, where, why)
+		}
+		path.Host, path.HostWhy = domain.HostAuto, ""
+		return true
 	}
-	mend("the epic's defaults", &plan.Epic.Defaults)
+	defaultsMended := mend("the epic's defaults", &plan.Epic.Defaults)
 	plan.Stories = slices.Clone(plan.Stories)
 	for i := range plan.Stories {
-		mend("story "+plan.Stories[i].Key, &plan.Stories[i].Overrides)
+		story := &plan.Stories[i]
+		// A story's host_why is the reason for the host it pinned, or for the epic's
+		// it inherits: it goes with the host that was not written.
+		if mend("story "+story.Key, &story.Overrides) || (defaultsMended && strings.TrimSpace(story.Overrides.Host) == "") {
+			story.HostWhy = ""
+		}
 	}
 	return plan
 }

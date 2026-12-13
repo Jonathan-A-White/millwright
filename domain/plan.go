@@ -57,6 +57,10 @@ type PlanStory struct {
 	// --check's failure for it and is written to the filed story's metadata
 	// (mw-gq6.672). Empty waives nothing.
 	CallersOK string `json:"callers_ok,omitempty"`
+	// HostWhy is why the story's host key must stay as it is (mw-gq6.1165): the
+	// Mayor's reason, which a plan writes as the story's own key because a Path's
+	// host_why is no key of its path. Empty says none.
+	HostWhy string `json:"host_why,omitempty"`
 }
 
 // The priorities a plan may give, as the tracker holds them: 0 is the most
@@ -92,6 +96,11 @@ func (s PlanStory) PathOverrides() Path {
 	// later mw path set on it stays quiet too (mw-gq6.672).
 	if why := strings.TrimSpace(s.CallersOK); why != "" {
 		overrides.CallersOK = why
+	}
+	// Likewise the plan's host_why, which wins over the path's own, as files does
+	// (mw-ziz1ngu).
+	if why := strings.TrimSpace(s.HostWhy); why != "" {
+		overrides.HostWhy = why
 	}
 	return overrides
 }

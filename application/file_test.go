@@ -610,3 +610,69 @@ func TestAPlanWhoseWaitsAlwaysTimeOutIsFiledHeldAndSaysWhichWaitsAreUnwritten(t 
 		}
 	}
 }
+
+// mw-gq6.1703: a story a plan pins to a named host with no host_why is warned of,
+// as mw path set and mw release warn of it, in mw file and in mw file --check.
+// Run names the story by the id it was filed under, and Check by its plan key.
+func TestFileWarnsOfAHostPinWithNoHostWhy(t *testing.T) {
+	plan := func(hostWhy string) domain.Plan {
+		p := twoStoryPlan()
+		p.Epic.Defaults.Host = ""
+		p.Stories[0].Overrides.Host = "desktop"
+		p.Stories[0].HostWhy = hostWhy
+		return p
+	}
+	cases := []struct {
+		name  string
+		label string
+		run   func(application.File, domain.Plan) error
+	}{
+		{"mw file", "f-1.1", func(f application.File, p domain.Plan) error { _, err := f.Run(context.Background(), p); return err }},
+		{"mw file --check", "module", func(f application.File, p domain.Plan) error { return f.Check(context.Background(), p) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			want := "WARN: " + c.label + ": pinned to host=desktop with no host_why"
+			tracker := apptest.NewFakeTracker()
+			tracker.AddFormula("tdd-feature")
+			var warned strings.Builder
+			if err := c.run(application.File{Tracker: tracker, Err: &warned, Out: &strings.Builder{}}, plan("")); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(warned.String(), want) {
+				t.Errorf("expected a warning %q, got %q", want, warned.String())
+			}
+			if n := strings.Count(warned.String(), "no host_why"); n != 1 {
+				t.Errorf("expected one story warned of (the other has no pin), got %d: %q", n, warned.String())
+			}
+
+			warned.Reset()
+			if err := c.run(application.File{Tracker: tracker, Err: &warned, Out: &strings.Builder{}}, plan("the desktop has the GPU")); err != nil {
+				t.Fatalf("with a why: %v", err)
+			}
+			if strings.Contains(warned.String(), "no host_why") {
+				t.Errorf("a pin with its host_why was warned of: %q", warned.String())
+			}
+		})
+	}
+}
+
+// mw-gq6.1165, mw-gq6.1703: a story's host is written host=auto when its host is
+// retired, and its host_why goes with it: a story on host=auto has no pin to explain.
+func TestFileWritesNoHostWhyWithAHostItMendedToAuto(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	plan := twoStoryPlan()
+	plan.Epic.Defaults.Host = ""
+	plan.Stories[0].Overrides.Host = "old-box"
+	plan.Stories[0].HostWhy = "it had the GPU"
+
+	filed, err := application.File{Tracker: tracker, Retired: []string{"old-box"}, Out: &strings.Builder{}, Err: &strings.Builder{}}.Run(context.Background(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := tracker.Metadata(filed.Stories[0].ID)
+	if meta["host"] != domain.HostAuto || meta["host_why"] != "" {
+		t.Errorf("expected host=auto and no host_why, got host=%q host_why=%q", meta["host"], meta["host_why"])
+	}
+}

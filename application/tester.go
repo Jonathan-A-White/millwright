@@ -385,7 +385,7 @@ func (n Next) springTester(ctx context.Context, c *closeOut, report *NextReport,
 	title := strings.Join(strings.Fields(c.detail.Story.Title), " ")
 	// The landed story's size, bump, callers_ok and files are its own, not the
 	// Tester's (mw-gq6.1227).
-	path := c.path.WithoutSourceKeys()
+	path := withSourceHost(c.path.WithoutSourceKeys(), c.path)
 	path.Files = ""
 	path.Model, path.Effort, path.Formula = n.Tester.Model, n.Tester.Effort, TesterFormula
 	story := NewStory{

@@ -43,8 +43,13 @@ func noneOfTheSourcesKeys(t *testing.T, path domain.Path) {
 	if path.Bump != "" {
 		t.Errorf("expected no bump copied from the source, got %q", path.Bump)
 	}
-	if path.HostWhy != "" {
-		t.Errorf("expected no host_why copied from the source, got %q", path.HostWhy)
+	// The host_why is the source's only with the host it explains: a bug filed on a
+	// pinned host carries the why, and one on host=auto carries none (mw-gq6.1716).
+	if want := theSourcesHostWhy; path.Host != "" && path.Host != domain.HostAuto && path.HostWhy != want {
+		t.Errorf("expected the source's host_why %q kept with host=%s, got %q", want, path.Host, path.HostWhy)
+	}
+	if (path.Host == "" || path.Host == domain.HostAuto) && path.HostWhy != "" {
+		t.Errorf("expected no host_why on a bug filed with no named host, got %q", path.HostWhy)
 	}
 	if path.MaxTurns != "" {
 		t.Errorf("expected no max_turns copied from the source, got %q", path.MaxTurns)
@@ -173,8 +178,8 @@ func TestACodemapTrimBugCarriesNoHostWhy(t *testing.T) {
 		t.Fatalf("expected one trim bug, got %+v", bugs)
 	}
 	path := bugs[0].Merged()
-	if path.HostWhy != "" {
-		t.Errorf("expected no host_why copied from the source, got %q", path.HostWhy)
+	if path.Host != "laptop" || path.HostWhy != theSourcesHostWhy {
+		t.Errorf("expected the source's host=laptop kept with its host_why, got host=%q host_why=%q", path.Host, path.HostWhy)
 	}
 	if path.CallersOK != "" || path.Bump != "" || path.MaxTurns != "" {
 		t.Errorf("expected none of the source's callers_ok, bump or max_turns, got %+v", path)

@@ -377,3 +377,24 @@ func TestPriorityLabelReadsPZeroToPFour(t *testing.T) {
 		t.Errorf("expected P0, got %s", got)
 	}
 }
+
+// mw-ziz1ngu: a plan's story takes a host_why as its own key, which wins over the
+// path's, as its files do, and is the story's HostWhy as it is filed.
+func TestAPlansStoryTakesAHostWhyAsItsOwnKey(t *testing.T) {
+	plan, err := domain.ParsePlan([]byte(`{"epic":{"key":"e","title":"t","defaults":{"rig":"r","branch":"main"}},` +
+		`"stories":[{"key":"s","title":"t","acceptance":"a","path":{"host":"laptop"},"host_why":" only the Laptop has Docker "}]}`))
+	if err != nil {
+		t.Fatalf("the plan reader refused a story's host_why: %v", err)
+	}
+	if got := plan.Stories[0].PathOverrides(); got.Host != "laptop" || got.HostWhy != "only the Laptop has Docker" {
+		t.Errorf("expected host=laptop with its host_why, got host=%q host_why=%q", got.Host, got.HostWhy)
+	}
+
+	story := domain.PlanStory{HostWhy: "the story's own", Overrides: domain.Path{Host: "laptop", HostWhy: "the path's"}}
+	if got := story.PathOverrides().HostWhy; got != "the story's own" {
+		t.Errorf("expected the story's own host_why to win, got %q", got)
+	}
+	if got := (domain.PlanStory{Overrides: domain.Path{HostWhy: "the path's"}}).PathOverrides().HostWhy; got != "the path's" {
+		t.Errorf("expected a story with no host_why key to keep the path's, got %q", got)
+	}
+}
