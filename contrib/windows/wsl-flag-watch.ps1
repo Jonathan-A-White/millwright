@@ -8,7 +8,8 @@
 # Everything of WSL's it reads or writes goes through wsl.exe, never the per-user WSL share
 # (a task with no session has no per-user share).
 #
-# Each tick, BEFORE it looks at the flag, it keeps WSL up, and does at most ONE act:
+# Each tick, BEFORE it looks at the flag, it first sweeps what WSL leaves in the owner's
+# %TEMP% (below), then keeps WSL up, and does at most ONE act:
 #   down until T      (see 'down' below) nothing is asked of WSL, nothing started;
 #                     once T has passed WSL is started again: 'down: started again'
 #   not running       a distro 'wsl.exe -l --running' does not list is started:
@@ -57,6 +58,17 @@
 #                      after. A failure starts WSL again and says 'failed: ...'.
 #   anything else      ignored and logged
 #
+# The sweep (mw-6ww.185.41), first thing in every tick, even when WSL will not answer (a full
+# C: is what keeps it from starting): WSL makes a swap.vhdx of 8 GB or so in a GUID folder of
+# %TEMP% at each start and a killed WSL leaves the old one, and every crash of a Linux
+# program leaves a dump in %TEMP%\wsl-crashes. A swap.vhdx that no running WSL holds open (it
+# is opened with no sharing: a file that is in use cannot be) is removed, and its GUID folder
+# when that is empty, and so is a wsl-crashes\*.dmp over 7 days old. When it freed anything
+# it writes ONE act, 'temp swept: freed <N> bytes (...)', as an act of its own beside the
+# tick's one. Nothing else is touched: the distro's own folder (ext4.vhdx) is never in it.
+# After a good tick it also unregisters the tasks it replaces: millwright-wsl-keeper,
+# millwright-wsl-watchdog, millwright-restart-wsl and the old logon task (Remove-OldTasks).
+#
 # The flag is deleted BEFORE acting. After WSL is back the outcome and the time
 # are written to wsl-flag.result beside it: '<UTC time> <action> ok|failed: ...'.
 # `mw host wsl-flag restart|compact|inventory|down --for D` writes the flag (the
@@ -74,6 +86,9 @@
 # wrong (mw-6ww.185.2). Log and the files of its own: %ProgramData%\millwright\
 # Way back: Unregister-ScheduledTask -TaskName millwright-wsl-flag-watch -Confirm:$false;
 #           Remove-Item "$env:ProgramData\millwright\wsl-flag-watch.ps1"   (no WSL change)
+#
+# -TempRoot is the folder the sweep reads (the owner's %TEMP% by default; a dry run sweeps
+# only the folder it is given, and then really removes from that folder).
 #
 # -StateDryRun prints the state lines and does nothing else: no file is written
 # and no directory made. -DryRun runs -Ticks ticks (default 1) against a stand-in
@@ -106,7 +121,8 @@ param([switch]$StateDryRun,
       [double]$RootUsedGB = 150,
       [switch]$ResizeFails,
       [switch]$ShowVhdx,
-      [string]$LxssRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss')
+      [string]$LxssRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss',
+      [string]$TempRoot = '')
 $env:WSL_UTF8 = '1'
 $distro    = 'Ubuntu-24.04'
 $wslUser   = 'jwhite'
@@ -118,6 +134,8 @@ $inventory = "$wslDir/windows-inventory.txt"
 $result    = "$wslDir/wsl-flag.result"
 $actsFile  = "$wslDir/windows-acts"
 $installed = "$env:ProgramData\millwright\wsl-flag-watch.ps1"
+# the folder the sweep reads: the one it was given, else the owner's %TEMP% (none in a dry run)
+$sweepRoot = if ($TempRoot) { $TempRoot } elseif ($DryRun) { '' } elseif ($env:TEMP) { $env:TEMP } else { "$env:LOCALAPPDATA\Temp" }
 # The vhdx is where the registry says the distro lives: the Lxss key of this user whose
 # DistributionName is the distro, its BasePath + '\ext4.vhdx' (a '\\?\' prefix cut); the
 # desktop's own path is only the fallback when no key matches (mw-gq6.1819).
@@ -223,7 +241,7 @@ function Get-WindowsStateLines($persist) {
     $letter = (Split-Path -Qualifier $vhdx).TrimEnd(':')
     $vd = Value { $d = Get-PSDrive $letter -ErrorAction Stop; $letter + ' ' + ($d.Used + $d.Free) + ' ' + $d.Free }
     $lines.Add("vhdx_drive $vd")
-    $cfree = Value { (Get-PSDrive C -ErrorAction Stop).Free }
+    $cfree = Value { $sys = if ($env:SystemDrive) { $env:SystemDrive.TrimEnd(':') } else { 'C' }; (Get-PSDrive $sys -ErrorAction Stop).Free }
     $lines.Add("c_free $cfree")
     $vsize = Value { if (Test-Path -LiteralPath $vhdx) { (Get-Item -LiteralPath $vhdx).Length } else { 'missing' } }
     $lines.Add("vhdx_size $vsize")
@@ -413,6 +431,61 @@ function Flush-Acts {
     $pending = Store-Get 'windows-acts-pending'
     if (-not $pending) { return }
     if (Wsl-Append $actsFile $pending) { Store-Del 'windows-acts-pending' } else { Log 'the acts could not be written into WSL yet; kept for the next tick' }
+}
+
+# Remove a file when nothing holds it open: it is opened with no sharing, which a file in use
+# cannot be. Returns the bytes it freed, or -1 when the file is held (or could not be removed).
+function Remove-IfClosed([string]$path) {
+    try {
+        $len = [int64](Get-Item -LiteralPath $path -Force -ErrorAction Stop).Length
+        $fs = [IO.File]::Open($path, 'Open', 'Read', 'None')
+        $fs.Close()
+        [IO.File]::Delete($path)
+        return $len
+    } catch { return [int64]-1 }
+}
+
+# The sweep of %TEMP% (mw-6ww.185.41): a swap.vhdx that no running WSL holds open, with its GUID
+# folder when empty, and a wsl-crashes dump over 7 days old. One act when it freed anything.
+function Sweep-Temp {
+    if (-not $sweepRoot) { return }
+    $freed = [int64]0; $swaps = 0; $dumps = 0; $held = 0
+    try {
+        $guid = '^\{?[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\}?$'
+        foreach ($dir in @(Get-ChildItem -LiteralPath $sweepRoot -Directory -Force -ErrorAction Stop | Where-Object { $_.Name -match $guid })) {
+            $f = Join-Path $dir.FullName 'swap.vhdx'
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+            $n = Remove-IfClosed $f
+            if ($n -lt 0) { $held++; continue }
+            $freed += $n; $swaps++
+            try { if (@(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction Stop).Count -eq 0) { [IO.Directory]::Delete($dir.FullName) } } catch { }
+        }
+        $crashes = Join-Path $sweepRoot 'wsl-crashes'
+        if (Test-Path -LiteralPath $crashes -PathType Container) {
+            $limit = (Get-Date).ToUniversalTime().AddDays(-7)
+            foreach ($d in @(Get-ChildItem -LiteralPath $crashes -Filter '*.dmp' -File -Force -ErrorAction Stop | Where-Object { $_.LastWriteTimeUtc -lt $limit })) {
+                $n = Remove-IfClosed $d.FullName
+                if ($n -ge 0) { $freed += $n; $dumps++ }
+            }
+        }
+    } catch { Log "the sweep of $sweepRoot failed: $($_.Exception.Message)" }
+    if ($freed -gt 0 -or $swaps -gt 0 -or $dumps -gt 0) {
+        Act 'temp swept' "freed $freed bytes ($swaps swap files, $dumps crash dumps; $held swap files held open kept)"
+    }
+}
+
+# The tasks this one replaces, taken away after its first good tick (the install line does the
+# keeper and the watchdog too, but a first tick slower than its 3 minutes leaves them).
+function Remove-OldTasks {
+    foreach ($name in @('millwright-wsl-keeper', 'millwright-wsl-watchdog', 'millwright-restart-wsl', 'Start WSL (millwright)')) {
+        if ($DryRun) { Write-Host "DRYRUN unregister task $name"; continue }
+        try {
+            if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction Stop
+                Log "old task unregistered: $name"
+            }
+        } catch { Log "old task $name could not be unregistered: $($_.Exception.Message)" }
+    }
 }
 
 # Does the distro answer 'wsl.exe -d <distro> --exec true' within 40 seconds?
@@ -689,12 +762,13 @@ function Invoke-Shrink {
 
 function Invoke-Tick {
     if ($DryRun) { Write-Host "tick $($script:tick)" } else { New-Item -ItemType Directory -Force $logDir | Out-Null }
+    Sweep-Temp
     $kept = Keep-WslUp
     if (-not $kept) { return 0 }
     Flush-Acts
 
     # Report the vhdx drive's free space into WSL (a failure is logged, never fatal).
-    if ($DryRun) { Write-Host 'DRYRUN report windows-drive-free and windows-state into WSL' }
+    if ($DryRun) { Write-Host 'DRYRUN report windows-drive-free and windows-state into WSL'; Remove-OldTasks }
     else {
         try {
             $letter = (Split-Path -Qualifier $vhdx).TrimEnd(':')
@@ -705,7 +779,7 @@ function Invoke-Tick {
         # Report the Windows side's state into WSL (a failure is logged, never fatal).
         try {
             $windowsState = (@(Get-WindowsStateLines $true) -join "`n") + "`n"
-            if (Wsl-Write $stateFile $windowsState) { Store-Set 'last-good-tick' (Now) } else { Log 'the state report did not get written' }
+            if (Wsl-Write $stateFile $windowsState) { Store-Set 'last-good-tick' (Now); Remove-OldTasks } else { Log 'the state report did not get written' }
         } catch { Log "the state report failed: $($_.Exception.Message)" }
     }
 

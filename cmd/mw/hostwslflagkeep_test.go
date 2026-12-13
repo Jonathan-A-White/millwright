@@ -160,8 +160,10 @@ func TestWSLFlagWatchScriptReachesWSLOnlyThroughWSLExe(t *testing.T) {
 	if strings.Contains(s, "wsl.localhost") {
 		t.Errorf("the watcher script must not read or write through \\\\wsl.localhost")
 	}
-	if strings.Contains(s, "Start-ScheduledTask") || strings.Contains(s, "Start WSL (millwright)") {
-		t.Errorf("restart and compact no longer need the task 'Start WSL (millwright)'")
+	// the old task is named only to be unregistered after a good tick (mw-6ww.185.41), never started
+	if strings.Contains(s, "Start-ScheduledTask") || strings.Count(s, "Start WSL (millwright)") != 1 ||
+		!regexp.MustCompile(`(?s)function Remove-OldTasks.{0,400}'Start WSL \(millwright\)'`).MatchString(s) {
+		t.Errorf("restart and compact no longer need the task 'Start WSL (millwright)': the script may name it only in Remove-OldTasks, to unregister it")
 	}
 	for _, want := range []string{"/windows-acts", "--exec true", "--exec", "not running", "started", "hung", "restarted",
 		"--shutdown", "sleep infinity", "WaitForExit"} {
