@@ -278,3 +278,42 @@ func TestAStubClosingCommentStopHoldsAnInProgressStoryWithNoClaim(t *testing.T) 
 		t.Fatalf("expected mw-x.1 held and unclaimed, got status %q assignee %q", detail.Status, detail.Assignee)
 	}
 }
+
+// A dispatch claims a story before it cuts the worktree and starts the
+// session, which on a loaded host takes up to a minute; the sweep at another
+// story's close-out must not call a claim in that gap abandoned (mw-gq6.1998).
+func TestNextSweepSparesAFreshClaim(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		age      time.Duration
+		wantGone bool
+	}{
+		{"claimed 30 seconds ago", 30 * time.Second, false},
+		{"claimed 10 minutes ago", 10 * time.Minute, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			lands := &fakeRetryLanding{}
+			// A transcript written after the claim: the session did start, so
+			// the claim is kept, as for any gone session.
+			transcript := aDatedTranscript{aTranscript("assistant: started"), time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)}
+			next, tracker := aNextWithAStrandedClaim(t, c.age, lands, lands, transcript)
+
+			report, err := next.Run(ctx, "mw-x.1")
+			if err != nil {
+				t.Fatalf("mw next: %v", err)
+			}
+			state, err := tracker.StoryState(ctx, "mw-x.2", application.RunState)
+			if err != nil {
+				t.Fatalf("reading the run state: %v", err)
+			}
+			gone := len(tracker.Comments("mw-x.2")) == 1 && state == application.RunStopped && len(report.Abandoned) == 1
+			if gone != c.wantGone {
+				t.Fatalf("%s: expected gone %v, got comments %q run state %q abandoned %q", c.name, c.wantGone, tracker.Comments("mw-x.2"), state, report.Abandoned)
+			}
+			if !c.wantGone && (len(tracker.Comments("mw-x.2")) != 0 || state == application.RunStopped || len(report.Abandoned) != 0) {
+				t.Fatalf("%s: expected nothing written on the story, got comments %q run state %q abandoned %q", c.name, tracker.Comments("mw-x.2"), state, report.Abandoned)
+			}
+		})
+	}
+}
