@@ -148,13 +148,16 @@ func (w *Worktrees) regenerateFiles(ctx context.Context, dir string, entries []d
 	return done, nil
 }
 
-// changedByBoth are the files, of all the rig lists as regenerated, that both
-// the target (before, the landing's HEAD) and the branch (tip) changed since
-// their merge-base: git merged them cleanly, or took one side, and the merged
-// tree may hold a table neither side wrote, which the rig's freshness test
-// refuses (mw-cdumygf). A file only one side changed is not one: its generator
-// had its say on that side. None when git cannot say or the rig lists nothing.
-func (w *Worktrees) changedByBoth(ctx context.Context, dir string, entries []domain.RegeneratedFiles, before, tip string) []string {
+// staleAfterMerge are the files, of all the rig lists as regenerated, that the
+// branch (tip) changed since its merge-base with the target (before, the
+// landing's HEAD), when the target has moved since: the merged tree may hold a
+// generated file neither side wrote, which the rig's freshness test refuses
+// (mw-cdumygf, mw-gq6.1967). A file both sides changed is one; so is a file
+// only the branch changed, for what main changed (a mapping, a data file) may
+// change what its generator writes. A file only the target changed is not: its
+// generator had its say there. None when the target has not moved (the branch
+// is as it was tested), or when git cannot say or the rig lists nothing.
+func (w *Worktrees) staleAfterMerge(ctx context.Context, dir string, entries []domain.RegeneratedFiles, before, tip string) []string {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -163,40 +166,34 @@ func (w *Worktrees) changedByBoth(ctx context.Context, dir string, entries []dom
 		return nil
 	}
 	base = strings.TrimSpace(base)
-	changed := func(side string) map[string]bool {
-		said, err := w.git(ctx, dir, "diff", "--name-only", "-z", base+".."+side)
-		if err != nil {
-			return nil
-		}
-		files := map[string]bool{}
-		for _, file := range strings.Split(said, "\x00") {
-			if file != "" {
-				files[file] = true
-			}
-		}
-		return files
+	if base == before {
+		// Nothing came from the target: the merge was a fast-forward or a no-op.
+		return nil
 	}
-	ours, theirs := changed(before), changed(tip)
-	var both []string
-	for file := range ours {
-		if theirs[file] && len(regeneratedBy(entries, file)) > 0 {
-			both = append(both, file)
+	said, err := w.git(ctx, dir, "diff", "--name-only", "-z", base+".."+tip)
+	if err != nil {
+		return nil
+	}
+	var stale []string
+	for _, file := range strings.Split(said, "\x00") {
+		if file != "" && len(regeneratedBy(entries, file)) > 0 {
+			stale = append(stale, file)
 		}
 	}
-	sort.Strings(both)
-	return both
+	sort.Strings(stale)
+	return stale
 }
 
 // regenerateMerged runs the generators of the files a clean merge left stale
-// (changedByBoth), and puts what they rewrote into the merge commit, kept a
+// (staleAfterMerge), and puts what they rewrote into the merge commit, kept a
 // merge of its two parents. A refusal undoes the whole merge, back to before,
 // as a conflict does, and is a MergeConflict that names the files.
 func (w *Worktrees) regenerateMerged(ctx context.Context, dir string, rules domain.MergeRules, before, tip string) ([]application.Regeneration, error) {
-	files := w.changedByBoth(ctx, dir, rules.Regenerated, before, tip)
+	files := w.staleAfterMerge(ctx, dir, rules.Regenerated, before, tip)
 	if len(files) == 0 {
 		return nil, nil
 	}
-	stopped := fmt.Errorf("%w: the merge was clean, but %s changed on both sides and is stale", application.ErrMergeConflict, strings.Join(files, ", "))
+	stopped := fmt.Errorf("%w: the merge was clean, but %s is stale on the merged tree", application.ErrMergeConflict, strings.Join(files, ", "))
 	done, err := w.regenerateFiles(ctx, dir, rules.Regenerated, files, false, stopped)
 	if err == nil {
 		// Amending a merge commit keeps its parents; with nothing rewritten there

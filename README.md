@@ -7043,6 +7043,15 @@ conflict does, with the command's last lines in the note; a conflict in a file n
 set aside as before. A rig without the key lands as it always did. Set the key only once no older `mw`
 runs on any host: an older one stops a landing on a line it does not know.
 
+A merge that did not conflict is settled too (mw-cdumygf, mw-gq6.1967): when the target has
+commits the branch was cut before, every listed file the branch changed is written again by
+its entry's `run` in the merge, whether or not the target changed it, for what the target
+changed (a mapping, a data file) may change what the generator writes. What it rewrote goes
+into the merge commit, and the gate runs on that tree. A file only the target changed is left
+alone. A `run` that fails (a host with no data to regenerate from) sets the story aside, naming
+the file, as for a conflict. A story that changes only a generated file and its input no longer
+needs the generated files in its `files` key.
+
 ### The changelog a landing writes
 
 A rig's file that names `version_files` may also say
