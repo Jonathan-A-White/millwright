@@ -35,3 +35,29 @@ func TestCloseOutLetsAnAllowedReasonLand(t *testing.T) {
 		})
 	}
 }
+
+// An allowed reason for one criterion does not hide another criterion said
+// unmet in the same sentence, joined by a comma (mw-gq6.2008).
+func TestAnAllowedReasonOfOneCriterionDoesNotHideAnother(t *testing.T) {
+	cases := []struct {
+		name    string
+		comment string
+		unmet   int
+	}{
+		{"unmet then a reason, joined by a comma", "AC 1 not met, AC 2 not run: needs his phone", 1},
+		{"unmet then a reason, joined by a comma and and", "AC 1 not met, and AC 2 not run: needs his phone", 1},
+		{"a reason then an unmet", "AC 2 not run: needs his phone, AC 1 not met", 1},
+		{"a reason for the one criterion", "AC 1 met, AC 2 not run: needs his phone", 0},
+		{"a reason for each", "AC 1 not run: needs another host, AC 2 not run: needs his phone", 0},
+		{"a reason that names two criteria", "AC 1 and AC 2 not run: needs his phone", 0},
+		{"a reason after a comma in one clause", "AC 2 not run, needs his phone", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			unmet, _ := application.UnmetCriteriaAfterHandoff(c.comment, aPlainAcceptance)
+			if len(unmet) != c.unmet {
+				t.Errorf("expected %d unmet, got %q", c.unmet, unmet)
+			}
+		})
+	}
+}

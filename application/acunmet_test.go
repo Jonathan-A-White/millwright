@@ -265,6 +265,7 @@ func TestLandedWithoutACsSkipsAnAllowedReason(t *testing.T) {
 		{"another reason", "Done.\nAC 2 NOT met: the host was busy\nFor the rig memory: nothing", 1},
 		{"a negated reason", "Done.\nAC 2 NOT met: it does not need his phone\nFor the rig memory: nothing", 1},
 		{"a reason for one criterion beside one without", "Done.\nAC 1 NOT met; AC 2 NOT met: needs his phone\nFor the rig memory: nothing", 1},
+		{"a reason for one criterion beside one without, joined by a comma", "Done.\nAC 1 NOT met, AC 2 NOT met: needs his phone\nFor the rig memory: nothing", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()

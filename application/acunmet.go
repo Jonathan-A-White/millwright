@@ -71,8 +71,9 @@ func ReadACNotMet(text string) ACNotMet {
 				continue
 			}
 			// 'AC 2 NOT met: needs his phone' gives an allowed reason, as the
-			// refusal reads it: no bug for it (mw-gq6.2007).
-			if saysUnmetForAllowedReason(unmetSentence{masked: sentenceAround(masked, at[0])}) {
+			// refusal reads it: no bug for it (mw-gq6.2007). Only the clause of
+			// this criterion is read, not one a comma joins to it (mw-gq6.2008).
+			if saysUnmetForAllowedReason(unmetSentence{masked: clauseAround(masked, at[0])}) {
 				continue
 			}
 			said = true
@@ -94,7 +95,13 @@ func ReadACNotMet(text string) ACNotMet {
 // sentenceAround is the sentence of masked, cut at sentenceEnd, that holds the
 // byte offset at.
 func sentenceAround(masked string, at int) string {
-	start, end := 0, len(masked)
+	start, end := sentenceSpan(masked, at)
+	return masked[start:end]
+}
+
+// sentenceSpan is the [start, end) of sentenceAround.
+func sentenceSpan(masked string, at int) (start, end int) {
+	start, end = 0, len(masked)
 	for _, cut := range sentenceEnd.FindAllStringIndex(masked, -1) {
 		if cut[1] <= at {
 			start = cut[1]
@@ -103,7 +110,7 @@ func sentenceAround(masked string, at int) string {
 			break
 		}
 	}
-	return masked[start:end]
+	return start, end
 }
 
 // closingACNotMet reads the story's closing comment: the newest that has a 'For
