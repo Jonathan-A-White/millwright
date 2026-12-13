@@ -46,6 +46,8 @@ Each pick goes to the Governor as a decision card. A pull request is public: not
 type ContributeBackFiler interface {
 	CreateStory(ctx context.Context, story NewStory) (string, error)
 	ReleaseStory(ctx context.Context, id string) error
+	// BeadReader is how the review finds the open successor of a closed epic.
+	BeadReader
 }
 
 // ContributeBackNotes is the part of the tracker's key-value store that
@@ -140,12 +142,18 @@ func (c *ContributeBack) run(ctx context.Context) error {
 		return SkippedPass("not filed: the review of " + month + " is not due, or already filed, or this host is not the home")
 	}
 	title := ContributeBackTitle(month)
-	bead, err := c.Tracker.CreateStory(ctx, NewStory{
+	story := NewStory{
 		EpicID:      c.Epic,
 		Title:       title,
 		Description: contributeBackQuestion,
 		Labels:      []string{ContributeBackLabel},
-	})
+	}
+	// A closed epic's open work moved on: the review follows it (mw-gq6.1982).
+	chosen, alone, why := OpenParent(ctx, c.Tracker, c.Epic)
+	if why != "" {
+		story.EpicID, story.Standalone = chosen, alone
+	}
+	bead, err := c.Tracker.CreateStory(ctx, story)
 	if err != nil {
 		return fmt.Errorf("filing %q under %s: %w", title, c.Epic, err)
 	}

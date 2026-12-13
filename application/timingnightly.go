@@ -262,14 +262,17 @@ func (f TimingFiler) fileOne(ctx context.Context, epic EpicDetail, result Timing
 	}
 	path := epic.Defaults
 	path.Files = failure.File
-	id, err := f.Tracker.CreateStory(ctx, NewStory{
+	story := NewStory{
 		EpicID:      epic.ID,
 		Title:       fmt.Sprintf("[bug] %s main: %s fails its timing run", result.Rig, failure.File),
 		Description: timingBugDescription(result, failure, logPath),
 		Acceptance:  fmt.Sprintf("1. %s passes with MW_TIMING=only on main 5 runs in a row, on a calm host (uptime beside each). 2. The rig's gate passes.\n3. Sweep: none, because the nightly timing run already runs every tagged test of the rig and found this one.", failure.File),
 		Overrides:   path,
 		Labels:      []string{LabelBug, LabelTiming},
-	})
+	}
+	// A suite epic that is closed has said where its open work moved (mw-gq6.1982).
+	UnderOpenParent(ctx, f.Tracker, &story)
+	id, err := f.Tracker.CreateStory(ctx, story)
 	if err != nil {
 		return SuiteFiled{}, fmt.Errorf("filing the bug: %w", err)
 	}

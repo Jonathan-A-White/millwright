@@ -151,9 +151,14 @@ func (d Digest) Run(ctx context.Context) (DigestReport, error) {
 		return report, err
 	}
 	if !reused {
-		if id, err = d.Tracker.CreateStory(ctx, NewStory{
+		story := NewStory{
 			EpicID: d.parent(), Title: d.title(len(report.Listed)), Description: digestDescription(report.Listed, section.seen),
-		}); err != nil {
+		}
+		// A closed parent drops its open children off the maps (mw-gq6.1982).
+		if why := UnderOpenParent(ctx, d.Tracker, &story); why != "" {
+			d.say("the digest is filed %s\n", why)
+		}
+		if id, err = d.Tracker.CreateStory(ctx, story); err != nil {
 			return report, fmt.Errorf("filing the weekly digest: %w", err)
 		}
 		report.Bead = id
