@@ -48,10 +48,13 @@ func TestTalkWaitInTheOldWindowExitsAtOnceOnAHandoverSayingHandedOverAtN(t *test
 	// before it however slow the host (mw-gq6.440).
 	stream := beforeStream{inner: quietStream{}, before: func() { handoverAt(t, log, 2) }}
 
+	// The limit is far past the bound: a wait that ignored the handover would
+	// run to its limit and miss the bound however slow the host, while a slow
+	// host alone cannot (mw-gq6.1984).
 	started := time.Now()
-	report, printed := f.handoverWait(stream, log, oldMayorWindow, 5*time.Second, 5*time.Millisecond)
+	report, printed := f.handoverWait(stream, log, oldMayorWindow, time.Minute, 5*time.Millisecond)
 
-	if time.Since(started) > 2*time.Second {
+	if time.Since(started) > 30*time.Second {
 		t.Errorf("the wait took %s: it should end on the handover, not its limit", time.Since(started))
 	}
 	if report.HandedOver == nil || report.HandedOver.At != 2 || report.HandedOver.Successor != newMayorWindow {
