@@ -480,8 +480,11 @@ the spec, as before.
 `mw check --part N` does not follow the rule. Its parts are named by a host for a rig
 whose whole gate outruns a foreground call, each sized to fit one; a part that only
 runs tools in the worktree takes no merge slot at all (`PartNeedsSlot`, mw-gq6.814),
-so that a landing does not hold it back, and putting it behind a gate that holds the
-lock for 9 to 25 minutes would reverse that with no measurement of parts to say it
+so that a landing does not hold it back; a `$( )` that only lists files, one `grep` or one
+`git ls-files` with nothing in it that expands, redirects, chains or escapes, is taken out
+before that is judged (mw-gq6.2002), so the data scope's part, which lists the tests that
+read the data, is slot-free when the rest of its command is. Putting a part behind a gate
+that holds the lock for 9 to 25 minutes would reverse that with no measurement of parts to say it
 should: the bench above is of the whole check of an unsplit rig, and the parts' records
 keep no times. Measuring parts is reported to the Mayor to file as a follow-up.
 

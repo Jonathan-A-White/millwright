@@ -227,6 +227,21 @@ Feature: Checking a rig whose gate is split into parts
     And the parts that ran, in order, were: unit-2
     And the check does not print: data scope
 
+  # The data command lists the tests that read the data with a $( ) holding one
+  # grep or one git ls-files; that only reads the worktree, so the part takes no
+  # merge slot and a landing's hold does not stop it (mw-gq6.1978).
+
+  Scenario: A data-scope part whose command lists its tests with grep runs while a landing holds the rig's merge slot (mw-gq6.1978)
+    Given the host names the rig's data files as "data/**" and checks them with "cd . $(git ls-files no-such-data-test)"
+    And the story "mw-gq6.2" has been worked in its own worktree, changing only these files:
+      | data/lxx/choices/gen-01.tsv |
+    And another close-out is holding the merge slot of the rig
+    And a check waits 500 milliseconds for the merge slot at most
+    When a session checks "mw-gq6.2" part 1
+    Then the check part passes
+    And the check prints: part 1 of 1 (data scope) passed
+    And the check does not print: merge slot
+
   Scenario: A batch rig queues a data-scope story on the pass of its data check, with no part run again (mw-gq6.1589)
     Given the rig lands its stories in batches
     And the host names the rig's data files as "data/**" and checks them with "printf 'data\n' >> {log}"

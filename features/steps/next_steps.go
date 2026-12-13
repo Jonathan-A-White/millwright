@@ -112,6 +112,7 @@ type nextContext struct {
 	dataScope    map[string]application.DataScope // the [data_parts.<rig>] key this scenario's host has (mw-gq6.1589)
 	partToCheck  int                              // the --part of the check being run, 0 for none
 	callEnv      string                           // BASH_MAX_TIMEOUT_MS in the environment of the check being run
+	slotWait     time.Duration                    // how long a check waits for the merge slot, 0 for the default
 	partRunsFor  time.Duration                    // how long the part outlasts on the call's injected clock
 	background   *backgroundChecks                // the checks a scenario started with --background
 	racer        string                           // the other host, landing work mid-push

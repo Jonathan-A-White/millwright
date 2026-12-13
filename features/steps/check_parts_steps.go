@@ -25,6 +25,10 @@ func registerCheckPartsSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^the rig's gate is not split into parts$`, c.theGateIsNotSplit)
 	ctx.Given(`^the host names the rig's data files as "([^"]*)" and checks them with "([^"]*)"$`, c.theHostNamesTheDataFiles)
 	ctx.Given(`^the story "([^"]*)" has been worked in its own worktree, changing only these files:$`, c.theStoryChangedOnlyThese)
+	ctx.Given(`^a check waits (\d+) milliseconds for the merge slot at most$`, func(millis int) error {
+		c.slotWait = time.Duration(millis) * time.Millisecond
+		return nil
+	})
 	ctx.Given(`^the part "([^"]*)" fails, saying "([^"]*)"$`, c.aPartFails)
 	ctx.Given(`^the part "([^"]*)" fails its first run only, saying "([^"]*)"$`, c.aPartFailsOnce)
 

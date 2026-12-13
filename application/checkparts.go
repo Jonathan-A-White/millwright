@@ -165,10 +165,14 @@ var slotFreeRunners = []string{
 // one that only installs, type-checks, lints, builds or tests there does not touch
 // the target, so it takes none and a landing holding the slot does not stop it.
 // Any part whose command this does not know to be so (a step that is not one of
-// slotFreeRunners, or a pipe, redirect, substitution or ';') keeps the slot. Of
-// the lampas gate, so, only a part running the screenshot gate needs it.
+// slotFreeRunners, or a pipe, redirect, substitution or ';') keeps the slot. A
+// substitution that only lists files, one grep or one git ls-files in a $( ), is
+// taken out first (withoutReadOnlyListings, mw-gq6.2002), so the data scope's
+// part, which lists the tests that read the data, is slot-free when the rest of
+// its command is. Of the lampas gate, so, only a part running the screenshot
+// gate needs it.
 func PartNeedsSlot(part GatePart) bool {
-	command := strings.TrimSpace(part.Command)
+	command, _ := withoutReadOnlyListings(strings.TrimSpace(part.Command))
 	if command == "" || strings.ContainsAny(command, ";|<>`$(){}\n") {
 		return true
 	}
