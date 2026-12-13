@@ -270,6 +270,7 @@ func newStatusCmd() *cobra.Command {
 				MainHead:         rigMainHead,
 				BatchDirs:        mwVault(dir, host),
 				Graph:            tracker,
+				Paced:            vaultPacedLists{dir: dir},
 				SyncHalt:         hostSyncHalt(),
 				CloseOuts:        hostCloseOuts(),
 				Mayor:            mayor,

@@ -303,6 +303,8 @@ func (r StatusReport) String() string {
 		b.WriteString("\n")
 	}
 
+	writePace(&b, r.Pace)
+
 	clip(&b, fmt.Sprintf("READY (%d)", len(r.Ready)))
 	if len(r.Ready) == 0 {
 		clip(&b, "  nothing ready")
