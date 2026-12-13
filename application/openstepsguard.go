@@ -268,23 +268,13 @@ func (g OpenStepsGuard) readClosingComment(ctx context.Context, story, root stri
 		"(`%s comments add %s -f <file>`) ", root, story, StoryBranch(story), bd, story), nil, nil
 }
 
-// allowedUnmetReason is a reason of an allowed kind for a criterion left unmet:
-// it needs the Governor's phone, needs another host, or is hitl, a step only a
-// person can do. A sentence that gives one is not held back by the guard.
-var allowedUnmetReason = regexp.MustCompile(`(?i)\bneeds?\s+(?:his|the\s+governor['\x{2019}]s|a|the)\s+phone\b|\bneeds?\s+(?:another|a\s+different|the\s+other)\s+host\b|\bhitl\b`)
-
 // unmetWithoutReason is the sentences of a closing comment that the close-out
-// would refuse as an acceptance criterion unmet (UnmetCriteriaAfterHandoff, the
-// one reader), less those that give a reason of an allowed kind.
+// would refuse as an acceptance criterion unmet: UnmetCriteriaAfterHandoff, the
+// one reader, which leaves out a sentence that gives a reason of an allowed kind
+// (allowedUnmetReason, mw-gq6.1997).
 func unmetWithoutReason(comment, acceptance string) []string {
 	unmet, _ := UnmetCriteriaAfterHandoff(comment, acceptance)
-	var held []string
-	for _, sentence := range unmet {
-		if !allowedUnmetReason.MatchString(sentence) {
-			held = append(held, sentence)
-		}
-	}
-	return held
+	return unmet
 }
 
 // unmetMessage is what a session whose closing comment says a criterion unmet is
