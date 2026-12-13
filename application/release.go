@@ -117,6 +117,7 @@ func (r Release) Run(ctx context.Context, epicID string) (FiledPlan, error) {
 		}
 	}
 	warnPinNoWhy(ctx, r.Out, r.Rules, r.RepathNoRoom, heldDetails...)
+	warnHitlBuilder(r.Out, heldDetails...)
 	if err := r.checkTerms(ctx, heldDetails); err != nil {
 		return found, err
 	}
@@ -198,6 +199,7 @@ func (r Release) story(ctx context.Context, id string) (FiledPlan, error) {
 	warnWrongRig(r.Out, r.Rigs, r.RigFiles, detail)
 	warnHomeSecret(r.Out, detail)
 	warnPinNoWhy(ctx, r.Out, r.Rules, r.RepathNoRoom, detail)
+	warnHitlBuilder(r.Out, detail)
 	if err := r.checkTerms(ctx, []StoryDetail{detail}); err != nil {
 		return found, err
 	}

@@ -325,7 +325,7 @@ func TestPathSetHeldLineForTheGovernorsWordNamesOverHold(t *testing.T) {
 func TestPathSetHeldLineForALabelNamesTheWayOut(t *testing.T) {
 	for label, want := range map[string]string{
 		application.LabelIcebox: "thaw it with: mw thaw mw-gq6.2",
-		application.LabelHitl:   "release it with: mw release mw-gq6.2",
+		application.LabelHitl:   "--remove-label hitl; then run mw path set mw-gq6.2 again", // mw-gq6.1975: mw release would only be held again by dispatch
 	} {
 		printed := heldLineOf(t, []string{label}, "")
 		if !strings.HasPrefix(printed, "held: mw-gq6.2: it has the label "+label) || !strings.HasSuffix(printed, want) {
