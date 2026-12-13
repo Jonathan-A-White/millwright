@@ -216,8 +216,8 @@ func TestAWeeklyDryRunPrintsEachPartAgainstTheWeeklyBudgetAndTheBundleAgainstThe
 	said := f.out.String()
 	sizes := said[strings.Index(said, "--- bundle ---"):]
 	for _, want := range []string{
-		"triage.jsonl", "bytes of 200,000", "triage-diff.txt", "of 30,000", "queue.json", "of 48,000",
-		"report.txt", "evidence.txt", "of 64,000", "total", "of 532,000", "turns", "of 60 turns",
+		"triage.jsonl", "bytes of 230,000", "triage-diff.txt", "of 30,000", "queue.json", "of 48,000",
+		"report.txt", "evidence.txt", "of 64,000", "total", "of 618,000", "turns", "of 60 turns",
 	} {
 		if !strings.Contains(sizes, want) {
 			t.Errorf("the dry run's sizes lack %q:\n%s", want, sizes)

@@ -74,6 +74,16 @@ const sleepTitleRunes = 120
 // compacted to, one after another, until it fits its budget.
 var sleepDescriptionRunes = []int{160, 80, 0}
 
+// sleepHeldRunes is the least of a held bead's description the Sunday dump keeps
+// at every step: the description is where the reason a story is held is read
+// (mw-gq6.1971).
+const sleepHeldRunes = 160
+
+// heldBead is whether the line is of a held bead (status deferred).
+func heldBead(l TriageLine) bool {
+	return strings.EqualFold(strings.TrimSpace(l.Status), StatusHeld)
+}
+
 // SleepSession is one session's result in the vault's runs, and when it was
 // written.
 type SleepSession struct {
@@ -569,6 +579,11 @@ func cutTriage(dump string, budget int, deep bool) SleepPart {
 		if his(a) != his(b) {
 			return his(a)
 		}
+		// On the Sunday the held beads come next: with their reasons they are
+		// what the pass reads the held roots against.
+		if deep && heldBead(a) != heldBead(b) {
+			return heldBead(a)
+		}
 		if a.Ready != b.Ready {
 			return a.Ready
 		}
@@ -607,14 +622,20 @@ func his(l TriageLine) bool { return l.HisPriority || HasHisPriorityLabel(l.Labe
 
 // encodeSleepLines is the dump lines as the agent reads them, descriptions cut
 // to runes characters. titles gives each line its bead's title, which the nightly
-// pass has never had; lean leaves out the dependents.
+// pass has never had, and marks the Sunday dump, which keeps at least
+// sleepHeldRunes characters of a held bead's description whatever runes is; lean
+// leaves out the dependents.
 func encodeSleepLines(lines []TriageLine, runes int, titles, lean bool) string {
 	var out strings.Builder
 	enc := json.NewEncoder(&out)
 	for _, l := range lines {
 		description := []rune(strings.Join(strings.Fields(l.Description), " "))
-		if len(description) > runes {
-			description = description[:runes]
+		keep := runes
+		if titles && heldBead(l) {
+			keep = max(runes, sleepHeldRunes)
+		}
+		if len(description) > keep {
+			description = description[:keep]
 		}
 		line := sleepLine{
 			ID: l.ID, Type: l.Type, Status: l.Status, Priority: l.Priority, Labels: l.Labels, Rig: l.Rig,
@@ -769,10 +790,31 @@ func (g SleepGather) gitLogs(ctx context.Context, window SleepWindow) []gitLog {
 			entry.fixed += fmt.Sprintf("(no commit in %d days)\n", window.GitDays())
 		default:
 			entry.log = withNewline(log)
+			if window.Deep {
+				// A batch's version commit carries nothing the pass reads
+				// (mw-gq6.1971): the Sunday log leaves it out.
+				if entry.log = withoutVersionCommits(entry.log); strings.TrimSpace(entry.log) == "" {
+					entry.log = ""
+					entry.fixed += fmt.Sprintf("(no commit in %d days other than the batches' version commits, which this pass leaves out)\n", window.GitDays())
+				}
+			}
 		}
 		logs = append(logs, entry)
 	}
 	return logs
+}
+
+// withoutVersionCommits is the git log without the lines whose subject begins
+// "Version ": a line is "<hash> <date> <subject>" (rigGitLog).
+func withoutVersionCommits(log string) string {
+	var kept strings.Builder
+	for _, line := range strings.SplitAfter(log, "\n") {
+		if fields := strings.SplitN(line, " ", 3); len(fields) == 3 && strings.HasPrefix(fields[2], "Version ") {
+			continue
+		}
+		kept.WriteString(line)
+	}
+	return kept.String()
 }
 
 // runs is the aggregate of the sessions' results of the window, for each model

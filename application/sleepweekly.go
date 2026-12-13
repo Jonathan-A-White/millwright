@@ -14,15 +14,24 @@ import (
 // pictures. A part is larger than the Read tool gives in one turn only where the
 // week needs it (the dump), and SleepWeeklyMaxTurns pays for the extra turns.
 var sleepWeeklyBudgets = map[string]int{
-	// 811 beads with a title each come to about 200,000 bytes.
-	SleepTriageFile: 200_000,
+	// 811 beads with a title each come to about 200,000 bytes, and the held beads
+	// keep 160 characters of description each, the reason they are held, on top
+	// (mw-gq6.1971).
+	SleepTriageFile: 230_000,
 	SleepDiffFile:   30_000,
 	SleepQueueFile:  48_000,
-	SleepGitFile:    32_000,
+	// The nightly size: the Sunday log leaves out the batches' version commits
+	// (mw-gq6.1971), and the room they took goes to the folds.
+	SleepGitFile:    20_000,
 	SleepRunsFile:   4_000,
 	SleepReportFile: 48_000,
-	SleepFoldsFile:  24_000,
-	SleepStuckFile:  12_000,
+	// Every rig's whole fold list, which the fold pass reads: lampas alone was about
+	// 35,000 bytes, 27 groups of 3 or more among 315 bugs, on 2026-12-13, and
+	// 24,000 left it 4 of its 28 groups (mw-gq6.1971). Not measured in the rest of
+	// the rigs; the margin is theirs.
+	SleepFoldsFile: 80_000,
+	// The held roots whole, which 12,000 cut on 2026-12-13.
+	SleepStuckFile: 24_000,
 	// The review queue cuts itself to its budget by items (NeedsYouFacts.TextCut);
 	// the week asks nothing more of it.
 	SleepNeedsYouFile: 30_000,
@@ -33,8 +42,10 @@ var sleepWeeklyBudgets = map[string]int{
 }
 
 // SleepWeeklyTotalBudget is the most bytes of the whole Sunday bundle: the sum of
-// the weekly budgets, about 133,000 tokens.
-const SleepWeeklyTotalBudget = 532_000
+// the weekly budgets, about 155,000 tokens: 532,000 before mw-gq6.1971, which
+// added 30,000 to the dump, 56,000 to the folds and 12,000 to the stuck part and
+// took 12,000 from the git log.
+const SleepWeeklyTotalBudget = 618_000
 
 // The turns the pass is given, and what a pass of each kind needs of them: a read
 // of each part, a further read for each page of a part longer than the Read tool
