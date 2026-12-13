@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -124,5 +126,42 @@ func TestBoostFitAsksTheDesktopWhenCloudCapsNamesIt(t *testing.T) {
 	}
 	if !reflect.DeepEqual(asked, []string{"desktop"}) {
 		t.Fatalf("asked %v, want [desktop]", asked)
+	}
+}
+
+// mw-6ww.185.25: systemctl show says nothing of an fstrim.timer a host does not
+// have but LoadState=not-found and an empty LastTriggerUSec, and a timer that
+// is there and never ran has the same empty time. Only the first is no gap.
+func TestFstrimLastRunToldFromSystemctlShow(t *testing.T) {
+	cases := []struct {
+		name, show string
+		absent     bool
+		ranAt      string
+	}{
+		{"no such timer", "LastTriggerUSec=\nLoadState=not-found\n", true, ""},
+		{"a timer that never ran", "LastTriggerUSec=\nLoadState=loaded\n", false, ""},
+		{"a timer that ran", "LastTriggerUSec=Sun 2026-12-13 05:16:12 UTC\nLoadState=loaded\n", false, "2026-12-13T05:16:12Z"},
+		{"a timer that ran, n/a", "LoadState=loaded\nLastTriggerUSec=n/a\n", false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			at, err := fstrimLastRunFrom(c.show)
+			if c.absent {
+				if !errors.Is(err, application.ErrNoFstrimTimer) {
+					t.Fatalf("expected ErrNoFstrimTimer, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if !at.IsZero() {
+				got = at.UTC().Format(time.RFC3339)
+			}
+			if got != c.ranAt {
+				t.Fatalf("expected %q, got %q", c.ranAt, got)
+			}
+		})
 	}
 }
