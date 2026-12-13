@@ -167,6 +167,11 @@ func (s PathSet) whyStayHeld(ctx context.Context, id string, story, written Stor
 			if strings.EqualFold(label, LabelIcebox) {
 				return fmt.Sprintf("it has the label %s; thaw it with: mw thaw %s", label, id), nil
 			}
+			// A Builder story with a hitl label is never run, so releasing it by hand
+			// would only hold it again in dispatch (mw-gq6.1975).
+			if hitl := hitlBuilderLabel(written); hitl != "" && strings.EqualFold(hitl, label) {
+				return hitlBuilderWhy(id, label) + "; then run mw path set " + id + " again", nil
+			}
 			return fmt.Sprintf("it has the label %s; release it with: mw release %s", label, id), nil
 		}
 	}
