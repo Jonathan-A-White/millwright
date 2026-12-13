@@ -213,7 +213,21 @@ func unmetSentences(comment, masked string) []unmetSentence {
 // name the phrase: not inside quotes, not after 'no', 'none' or 'without' in its
 // clause, not followed by 'none'.
 func saysUnmetMasked(masked string) bool {
+	return saysUnmetExcept(masked, "")
+}
+
+// saysOnlyNotDone reports whether masked says a criterion unmet by 'not done' and
+// by no other phrase of UnmetCriterionPhrases (mw-gq6.1985).
+func saysOnlyNotDone(masked string) bool {
+	return saysUnmetMasked(masked) && !saysUnmetExcept(masked, "not done")
+}
+
+// saysUnmetExcept is saysUnmetMasked leaving out the phrase skip, in any case.
+func saysUnmetExcept(masked, skip string) bool {
 	for _, at := range unmetPhraseExpr.FindAllStringIndex(masked, -1) {
+		if skip != "" && strings.EqualFold(masked[at[0]:at[1]], skip) {
+			continue
+		}
 		clauseStart := 0
 		for _, end := range clauseEnd.FindAllStringIndex(masked[:at[0]], -1) {
 			clauseStart = end[1]
