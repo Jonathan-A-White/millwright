@@ -217,7 +217,7 @@ func TestATasteFindingIsFiledTastedAndNeedsNoFilesKey(t *testing.T) {
 func TestTesterFilingUsesHostAutoUnlessTheTesterNamesOne(t *testing.T) {
 	for name, tc := range map[string]struct{ host, want string }{
 		"no host named": {"", domain.HostAuto},
-		"a host named":  {"cloud2", "cloud2"},
+		"a host named":  {"cloud2", domain.HostAuto}, // a finding has no host_why (mw-gq6.1980)
 	} {
 		tracker, rules := testerFileEpic(t)
 		finding := testerFinding()
@@ -645,7 +645,8 @@ func TestAClassNotInTheRegisterIsRefused(t *testing.T) {
 
 // A finding's own host is mended like a filed plan's (mw-gq6.1203): a retired
 // host, or a cloud box the book no longer holds, is filed as host=auto, with a
-// note saying why; a host that can take the story is written as given.
+// note saying why; a host that can take the story is filed host=auto too, since
+// a finding has no host_why (mw-gq6.1980).
 func TestTesterFileWritesAutoForARetiredHost(t *testing.T) {
 	book := &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11",
 		Boxes: []application.CloudBox{{Name: "cloud2"}}}}
@@ -657,8 +658,10 @@ func TestTesterFileWritesAutoForARetiredHost(t *testing.T) {
 	}{
 		{"a retired host", "desktop", domain.HostAuto, true},
 		{"a destroyed cloud box", "cloud9", domain.HostAuto, true},
-		{"a box the book holds", "cloud2", "cloud2", false},
-		{"a host that is no box and not retired", "laptop", "laptop", false},
+		// A host that can take the story is still not written: a finding has no
+		// host_why (mw-gq6.1980), so it is told as not written, for that reason.
+		{"a box the book holds", "cloud2", domain.HostAuto, true},
+		{"a host that is no box and not retired", "laptop", domain.HostAuto, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -879,5 +882,34 @@ func TestAStoryFiledFromAFindingGetsItsOwnModelAndEffortNotTheLandedStorys(t *te
 	mustDo(t, err)
 	if got := story.Merged(); got.Model != domain.ModelSonnet || got.Effort != domain.EffortHigh {
 		t.Errorf("expected the finding's story on sonnet at high, got %s at %s", got.Model, got.Effort)
+	}
+}
+
+// mw-gq6.1980: a finding that names a host has no host_why to give, and a pin
+// with no why is one dispatch moves to auto once the host is full, so the
+// finding is filed host=auto, and the Tester is told the host was not written.
+func TestATesterFindingWithAHostPinNeedsItsWhy(t *testing.T) {
+	for _, host := range []string{"laptop", "cloud2"} {
+		t.Run(host, func(t *testing.T) {
+			tracker, rules := testerFileEpic(t)
+			finding := testerFinding()
+			finding.Host = host
+			var out strings.Builder
+			filed, err := application.TesterFiler{Tracker: tracker, Rules: rules, Out: &out}.File(context.Background(), "mw-e.2", finding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			story, err := tracker.ShowStory(context.Background(), filed.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := story.Merged()
+			if got.Host != domain.HostAuto && got.HostWhy == "" {
+				t.Errorf("expected host=auto or host=%s with a host_why, got host=%q host_why=%q", host, got.Host, got.HostWhy)
+			}
+			if got.Host == domain.HostAuto && !strings.Contains(out.String(), "host="+host+" was not written") {
+				t.Errorf("expected the unwritten host said, got:\n%s", out.String())
+			}
+		})
 	}
 }
