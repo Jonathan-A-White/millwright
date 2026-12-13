@@ -21,8 +21,8 @@ func hostHiddenPaste(t *testing.T) string {
 func TestHostHiddenPasteRewritesEveryMillwrightAction(t *testing.T) {
 	out := hostHiddenPaste(t)
 	assertElevationFirst(t, "host hidden", out)
-	if !strings.Contains(out, windowsElevationCheck) {
-		t.Errorf("the paste must use windowsElevationCheck")
+	if !strings.Contains(out, windowsElevationCheckChange) {
+		t.Errorf("the paste must use windowsElevationCheckChange")
 	}
 	for _, want := range []string{
 		"Get-ScheduledTask",

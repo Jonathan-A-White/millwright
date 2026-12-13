@@ -76,6 +76,12 @@ const (
 	windowsElevationCheckTail = `' }`
 )
 
+// windowsElevationCheckChange is the same check for a paste that changes what is
+// already installed (the mode of give way, the action of the millwright tasks): it
+// installs nothing, so 'nothing installed' would say it had been going to
+// (mw-2891blf.31).
+const windowsElevationCheckChange = windowsElevationCheckHead + `nothing changed` + windowsElevationCheckTail
+
 var giveWayAccountRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // giveWayModes are the two modes of the script's mode file: freeze (the default)
@@ -203,7 +209,7 @@ func GiveWayModeLine(mode string) (string, error) {
 	}
 	file := `"` + giveWayDir + `\mode"`
 	return windowsPasteOneLine("millwright give way, mode "+mode+" (mw host giveway --mode-line "+mode+"): "+what+". Way back: mw host giveway --mode-line "+other+".",
-		windowsElevationCheck,
+		windowsElevationCheckChange,
 		"Set-Content -Path "+file+" -Value "+mode+" -Encoding ASCII",
 		"Get-Content "+file), nil
 }

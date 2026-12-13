@@ -480,6 +480,25 @@ func TestElevationCheckSaysWhatItsPasteWouldNotDo(t *testing.T) {
 	}
 }
 
+// mw-2891blf.31: a paste that changes what is already installed (the mode of
+// give way, the action of each millwright task) installs nothing, so its elevation
+// throw says 'nothing changed', as the hidden paste's own build check does; 'not
+// elevated' is then told apart from 'nothing installed'.
+func TestElevationCheckOfAPasteThatChangesSaysNothingChanged(t *testing.T) {
+	giveWayPinned(t)
+	mode, err := GiveWayModeLine("freeze")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const changed, installed, removed = "run as administrator: nothing changed", "run as administrator: nothing installed", "run as administrator: nothing removed"
+	for name, line := range map[string]string{"giveway mode": mode, "host hidden": HostHiddenLine()} {
+		if !strings.Contains(line, changed) || strings.Contains(line, installed) || strings.Contains(line, removed) {
+			t.Errorf("%s: the elevation throw must say 'nothing changed':\n%s", name, line)
+		}
+		assertElevationFirst(t, name, line)
+	}
+}
+
 // A paste of several statements runs them as one block, so that a throw of the
 // elevation check, its first statement, stops all of them whether the console takes
 // the paste as one line or line by line: everything after the comment is one
@@ -510,7 +529,7 @@ func assertOneBlockAfterTheComment(t *testing.T, what, paste string) {
 		return
 	}
 	rest := strings.TrimSpace(paste[end+len("#>"):])
-	if !strings.HasPrefix(rest, "& { "+windowsElevationCheck) && !strings.HasPrefix(rest, "& { "+windowsElevationCheckRemoval) {
+	if !strings.HasPrefix(rest, "& { "+windowsElevationCheck) && !strings.HasPrefix(rest, "& { "+windowsElevationCheckRemoval) && !strings.HasPrefix(rest, "& { "+windowsElevationCheckChange) {
 		t.Errorf("%s: after its comment the paste must open '& { ' and the elevation check:\n%.300s", what, rest)
 		return
 	}
