@@ -70,6 +70,11 @@ func ReadACNotMet(text string) ACNotMet {
 			if labelAfter.MatchString(masked[at[1]:]) {
 				continue
 			}
+			// 'AC 2 NOT met: needs his phone' gives an allowed reason, as the
+			// refusal reads it: no bug for it (mw-gq6.2007).
+			if saysUnmetForAllowedReason(unmetSentence{masked: sentenceAround(masked, at[0])}) {
+				continue
+			}
 			said = true
 			for _, digits := range acNumber.FindAllString(masked[at[2]:at[3]], -1) {
 				if n, err := strconv.Atoi(digits); err == nil && !seen[n] {
@@ -84,6 +89,21 @@ func ReadACNotMet(text string) ACNotMet {
 	}
 	sort.Ints(found.ACs)
 	return found
+}
+
+// sentenceAround is the sentence of masked, cut at sentenceEnd, that holds the
+// byte offset at.
+func sentenceAround(masked string, at int) string {
+	start, end := 0, len(masked)
+	for _, cut := range sentenceEnd.FindAllStringIndex(masked, -1) {
+		if cut[1] <= at {
+			start = cut[1]
+		} else if cut[0] >= at {
+			end = cut[0]
+			break
+		}
+	}
+	return masked[start:end]
 }
 
 // closingACNotMet reads the story's closing comment: the newest that has a 'For
