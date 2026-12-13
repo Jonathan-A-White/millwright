@@ -112,6 +112,11 @@ type MemoryAdd struct {
 	// fact as its expect, and must put the fact in the top EvalTop results.
 	NoBoot   bool
 	Question string
+	// NotTwin, when non-nil, is the caller's reason the new sentence is not a
+	// twin of the current fact it nearly repeats (--not-twin "<why>"). Without
+	// it add refuses a twin; an empty reason is refused whether or not a twin
+	// is there.
+	NotTwin *string
 }
 
 // MemorySupersede is the request mw memory supersede makes. The new fact keeps
@@ -332,9 +337,15 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	if req.NoBoot && strings.TrimSpace(req.Question) == "" {
 		return m.notAdded(fmt.Errorf("--boot no needs --question: a question that puts the fact in the top %d of the eval, so a Builder who needs it can still find it", EvalTop))
 	}
+	if req.NotTwin != nil && strings.TrimSpace(*req.NotTwin) == "" {
+		return m.notAdded(fmt.Errorf("--not-twin needs a reason: say why the new sentence is not a twin of a current fact"))
+	}
 	fact, near, err := m.newFact(ctx, req)
 	if err != nil {
 		return m.notAdded(err)
+	}
+	if twin, ok := twinOf(fact, near); ok && req.NotTwin == nil {
+		return m.notAdded(fmt.Errorf("it nearly repeats the current fact %s: %q; retire or supersede that one, or pass --not-twin \"<why>\" if this is not a twin", twin.Slug, twin.Sentence))
 	}
 	var written []string
 	demotedNew := false
@@ -387,6 +398,9 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	said := "added " + fact.Slug
 	if demotedNew {
 		said += " demoted: no room in the boot render"
+	}
+	if len(near) > nearShown {
+		near = near[:nearShown]
 	}
 	for i, other := range near {
 		fmt.Fprintf(m.Out, "near: %s %s\n", other.Slug, firstWords(other.Sentence, nearWords))
@@ -552,7 +566,8 @@ const nearMinWord = 5
 // nearFacts are the current facts a new fact repeats or comes close to: those of
 // its subject, case aside, and those of another subject that share at least
 // nearSharedWords words of nearMinWord letters or more with its sentence. They
-// are in the order query reads them.
+// are ranked by nearSimilarity, most similar first, and in the order query
+// reads them among equals.
 func nearFacts(fact RigFact, facts map[string]RigFact) []RigFact {
 	words := longWords(fact.Slug + " " + fact.Sentence)
 	var near []RigFact
@@ -574,7 +589,59 @@ func nearFacts(fact RigFact, facts map[string]RigFact) []RigFact {
 			near = append(near, other)
 		}
 	}
+	sort.SliceStable(near, func(i, j int) bool {
+		return nearSimilarity(fact, near[i]) > nearSimilarity(fact, near[j])
+	})
 	return near
+}
+
+// nearShown is the most near facts add prints: a subject with over a hundred
+// facts would bury a true twin in a list of all of them.
+const nearShown = 5
+
+// twinSimilarity is the similarity (nearSimilarity) at which a near fact is a
+// twin of a new one, and twinSharedWords the long words they must then share:
+// a sentence of one or two long words is not called a twin by chance.
+const (
+	twinSimilarity  = 0.75
+	twinSharedWords = 3
+)
+
+// nearSimilarity is the share of the long words of the two sentences that are
+// in both: shared over all (0 to 1).
+func nearSimilarity(fact, other RigFact) float64 {
+	shared, all := sharedLongWords(fact, other)
+	if all == 0 {
+		return 0
+	}
+	return float64(shared) / float64(all)
+}
+
+// sharedLongWords counts the long words of two facts' sentences that are in
+// both, and the distinct ones in either.
+func sharedLongWords(a, b RigFact) (shared, all int) {
+	aw, bw := longWords(a.Sentence), longWords(b.Sentence)
+	all = len(aw)
+	for word := range bw {
+		if aw[word] {
+			shared++
+		} else {
+			all++
+		}
+	}
+	return shared, all
+}
+
+// twinOf is the near fact that is a twin of fact, the most similar one, if any.
+// near is ranked, so it is the first that is one.
+func twinOf(fact RigFact, near []RigFact) (RigFact, bool) {
+	for _, other := range near {
+		shared, _ := sharedLongWords(fact, other)
+		if shared >= twinSharedWords && nearSimilarity(fact, other) >= twinSimilarity {
+			return other, true
+		}
+	}
+	return RigFact{}, false
 }
 
 // longWords are the distinct lower-case words of text of nearMinWord letters or
