@@ -736,3 +736,37 @@ func TestFoldSupersedeFiledPlan(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.1981: a plan's epic can pin a host with its why: the epic's own
+// "host_why" key is written to the epic's defaults, and mw file and mw file
+// --check both pass it.
+func TestAPlanEpicCanPinAHostWithItsWhy(t *testing.T) {
+	written := `{"epic":{"key":"e","title":"Epic","success_criteria":"done","host_why":" only the Laptop has Docker ",` +
+		`"defaults":{"rig":"millwright","branch":"main","harness":"claude","model":"opus","effort":"high","formula":"tdd-feature","host":"vps"}},` +
+		`"stories":[{"key":"s","title":"t","acceptance":"make test passes\nExpect: none, because a test plan"}]}`
+	plan, err := domain.ParsePlan([]byte(written))
+	if err != nil {
+		t.Fatalf("expected an epic with a host_why to be read, got %v", err)
+	}
+	tracker := apptest.NewFakeTracker()
+	tracker.AddFormula("tdd-feature")
+	var warned strings.Builder
+	file := application.File{Tracker: tracker, Err: &warned, Out: &strings.Builder{}}
+	if err := file.Check(context.Background(), plan); err != nil {
+		t.Fatalf("mw file --check refused the plan: %v", err)
+	}
+	filed, err := file.Run(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("mw file refused the plan: %v", err)
+	}
+	if filed.Defaults.Host != "vps" || filed.Defaults.HostWhy != "only the Laptop has Docker" {
+		t.Errorf("expected the epic's host=vps with its why, got host=%q host_why=%q", filed.Defaults.Host, filed.Defaults.HostWhy)
+	}
+	story, err := tracker.ShowStory(context.Background(), filed.Stories[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := story.Merged(); got.Host != "vps" || got.HostWhy != "only the Laptop has Docker" {
+		t.Errorf("expected the story to inherit the epic's host=vps and its why, got host=%q host_why=%q", got.Host, got.HostWhy)
+	}
+}

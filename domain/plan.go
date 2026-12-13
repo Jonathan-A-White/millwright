@@ -29,6 +29,11 @@ type PlanEpic struct {
 	Description string `json:"description"`
 	Success     string `json:"success_criteria"`
 	Defaults    Path   `json:"defaults"`
+	// HostWhy is why the epic's host default must stay as it is (mw-gq6.1981):
+	// written as the epic's own key because a Path's host_why is no key of its
+	// path. ParsePlan folds it into Defaults.HostWhy, where every reader of the
+	// epic's defaults finds it. Empty says none.
+	HostWhy string `json:"host_why,omitempty"`
 }
 
 // PlanStory is one story of a plan. Overrides are the fields of the epic's
@@ -176,6 +181,9 @@ func ParsePlan(written []byte) (Plan, error) {
 	var plan Plan
 	if err := decoder.Decode(&plan); err != nil {
 		return Plan{}, fmt.Errorf("this is not a plan: %w", err)
+	}
+	if why := strings.TrimSpace(plan.Epic.HostWhy); why != "" {
+		plan.Epic.Defaults.HostWhy = why
 	}
 	return plan, nil
 }
