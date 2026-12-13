@@ -87,17 +87,20 @@ func memoryQueryLog() application.MemoryQueryLog {
 }
 
 func newMemoryAddCmd() *cobra.Command {
-	var kind, subject, source, slug, boot, question string
+	var kind, subject, source, slug, boot, question, notTwin string
 	var makeRoom bool
 	cmd := &cobra.Command{
-		Use:   "add <rig> --kind gotcha|decision --subject <s> --source <src> [--slug <slug>] [--make-room] [--boot no --question \"<terms>\"] \"<sentence>\"",
+		Use:   "add <rig> --kind gotcha|decision --subject <s> --source <src> [--slug <slug>] [--not-twin \"<why>\"] [--make-room] [--boot no --question \"<terms>\"] \"<sentence>\"",
 		Short: "Write a new current fact for a rig",
 		Long: "add writes facts/<slug>.md with status current and since today (UTC). The slug defaults to the\n" +
 			"sentence's first five words, lower-case and hyphenated. The source is a bead, rig@sha or\n" +
-			"mayor:<date>. After writing it prints 'near: <slug> <first words>' for each current fact of the\n" +
-			"same subject, or sharing four long words with the sentence, so a repeated rule is seen, then says\n" +
+			"mayor:<date>. After writing it prints 'near: <slug> <first words>' for the (at most 5) current facts of the\n" +
+			"same subject, or sharing four long words with the sentence, most similar first (the share of long\n" +
+			"words the two sentences have in common), so a repeated rule is seen, then says\n" +
 			"'added <slug>' (with '(near: <slug>)' when it named near facts). A refusal prints 'not added: <why>' and\n" +
-			"exits non-zero. It makes the folder of a rig the config names that the seat keeps nothing of; it refuses\n" +
+			"exits non-zero. A sentence that nearly repeats a current fact (at least 3 shared long words and 3/4 of\n" +
+			"all its long words shared) is refused, naming that fact's slug and sentence, and nothing is written, unless\n" +
+			"--not-twin \"<why>\" says why it is not a twin (an empty why is refused). It makes the folder of a rig the config names that the seat keeps nothing of; it refuses\n" +
 			"a rig the config does not name and has no folder, a slug that already has a file\n" +
 			"(one flagged recheck is to be superseded or retired), a sentence with a newline and a kind\n" +
 			"that is not gotcha or decision. An add that takes the boot render over its budget still writes the\n" +
@@ -129,7 +132,7 @@ func newMemoryAddCmd() *cobra.Command {
 			return memory.Add(cmd.Context(), application.MemoryAdd{
 				Rig: args[0], Slug: slug, Subject: subject, Source: source,
 				Kind: application.FactKind(kind), Sentence: args[1], MakeRoom: makeRoom,
-				NoBoot: boot == "no", Question: question,
+				NoBoot: boot == "no", Question: question, NotTwin: notTwinFlag(cmd, notTwin),
 			})
 		},
 	}
@@ -139,11 +142,20 @@ func newMemoryAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&slug, "slug", "", "the file's name; default the sentence's first five words")
 	cmd.Flags().BoolVar(&makeRoom, "make-room", false, "first demote old gotchas, then decisions over 14 days old, to make room in the boot render for this line (see make-room)")
 	cmd.Flags().StringVar(&boot, "boot", "yes", "yes, or no to write the fact demoted (needs --question)")
+	cmd.Flags().StringVar(&notTwin, "not-twin", "", "why the sentence is not a twin of the current fact it nearly repeats; add refuses a twin without it")
 	cmd.Flags().StringVar(&question, "question", "", "with --boot no: the eval question that finds the fact, terms separated by spaces")
 	_ = cmd.MarkFlagRequired("kind")
 	_ = cmd.MarkFlagRequired("subject")
 	_ = cmd.MarkFlagRequired("source")
 	return cmd
+}
+
+// notTwinFlag is the --not-twin reason when the flag was given, even empty, else nil.
+func notTwinFlag(cmd *cobra.Command, why string) *string {
+	if !cmd.Flags().Changed("not-twin") {
+		return nil
+	}
+	return &why
 }
 
 func newMemorySupersedeCmd() *cobra.Command {
