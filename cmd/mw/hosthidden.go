@@ -23,7 +23,7 @@ const hostHiddenTaskLike = "millwright*"
 // before reading any task on a Windows build older than giveWayMinBuild.
 func HostHiddenLine() string {
 	return windowsPasteOneLine("millwright host hidden (mw host hidden): every scheduled task named '"+hostHiddenTaskLike+"' whose action is not already conhost.exe starts under conhost.exe --headless instead (no window), keeping its old exe and arguments. Run it twice and the second run changes nothing. To undo it: the paste prints, before it changes anything, one line that restores each task.",
-		windowsElevationCheck,
+		windowsElevationCheckChange,
 		fmt.Sprintf("if ([Environment]::OSVersion.Version.Build -lt %d) { throw 'needs Windows 10 build %d or later (conhost.exe --headless): nothing changed' }", giveWayMinBuild, giveWayMinBuild)+
 			`$mwhd_q = { param($s) "'" + ("$s" -replace "'", "''") + "'" }`,
 		`$mwhd_done = { param($a) (-not $a.Execute) -or ([IO.Path]::GetFileName("$($a.Execute)".Trim('"')) -ieq 'conhost.exe') }`,

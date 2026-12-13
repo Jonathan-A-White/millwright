@@ -229,6 +229,38 @@ func TestHostFitWSLGaps(t *testing.T) {
 			t.Fatalf("detail: %q", g.Detail)
 		}
 	})
+	// mw-6ww.185.25: a host with no fstrim.timer does not trim by timer at all; that
+	// is no gap in it, and the report says why rather than "has never run".
+	t.Run("a host with no fstrim.timer has no fstrim gap", func(t *testing.T) {
+		p := fitHost()
+		p.wsl, p.winOK, p.winText = true, true, "current"
+		p.errs = map[string]error{"trim": application.ErrNoFstrimTimer}
+		report := runFit(p)
+		if gaps := report.Gaps(); len(gaps) != 0 {
+			t.Fatalf("expected no gap on a host with no fstrim.timer, got %+v", gaps)
+		}
+		var found bool
+		for _, item := range report.Items {
+			if item.Name == "fstrim" {
+				found = true
+				if !item.OK || !strings.Contains(item.Detail, "no fstrim.timer") {
+					t.Errorf("expected an ok fstrim item saying there is no fstrim.timer, got %+v", item)
+				}
+			}
+		}
+		if !found {
+			t.Error("expected the report to still say fstrim, as ok")
+		}
+	})
+	t.Run("a host whose fstrim.timer last ran 9 days ago has the gap", func(t *testing.T) {
+		p := fitHost()
+		p.wsl, p.winOK, p.winText = true, true, "current"
+		p.trimAt = fitNow.Add(-9 * 24 * time.Hour)
+		g := gapNamed(t, runFit(p), "fstrim")
+		if !strings.Contains(g.Detail, "9 days") {
+			t.Fatalf("detail: %q", g.Detail)
+		}
+	})
 	t.Run("fstrim ran over 8 days ago", func(t *testing.T) {
 		p := fitHost()
 		p.wsl, p.winOK, p.winText = true, true, "current"

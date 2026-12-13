@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,4 +174,23 @@ func TestDampersNamesAHostWithNoTicksNote(t *testing.T) {
 			}
 		}
 	})
+}
+
+// mw-6ww.185.20: windows-state faulty is a fix the Governor makes by hand on the
+// Windows side (the wsl-flag task, a restart, the system drive's room), so a
+// stale report that last said it faulty still names it, as for the installs.
+func TestDoctorInstallChecksNameWindowsStateAmongThoseKeptAfterTheReportGoesStale(t *testing.T) {
+	if !slices.Contains(application.DoctorInstallChecks, "windows-state") {
+		t.Fatalf("expected windows-state among the install checks, got %v", application.DoctorInstallChecks)
+	}
+	state := application.DoctorFinding{Check: "windows-state", Reason: "the system drive C: has 9 GB free, under 15 GB"}
+	alarms := installAlarmsOf(t, "desktop", application.DoctorVerdict{At: statusNow.Add(-7 * 24 * time.Hour), Faulty: []application.DoctorFinding{state}})
+	if len(alarms) != 1 {
+		t.Fatalf("expected the stale windows-state fault still named once, got %+v", alarms)
+	}
+	for _, want := range []string{"windows-state faulty", "7d", "stale", "9 GB free"} {
+		if !strings.Contains(alarms[0].Text, want) {
+			t.Errorf("expected the alarm to say %q, got %q", want, alarms[0].Text)
+		}
+	}
 }

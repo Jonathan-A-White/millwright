@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
@@ -41,31 +40,7 @@ func VaultAutoCommit(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reading the vault's .beads/config.yaml: %w", err)
 	}
-	inDolt := false
-	for _, raw := range strings.Split(string(text), "\n") {
-		if hash := strings.Index(raw, "#"); hash >= 0 {
-			raw = raw[:hash]
-		}
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		indented := raw[0] == ' ' || raw[0] == '\t'
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		key, value = strings.TrimSpace(key), strings.ToLower(strings.Trim(strings.TrimSpace(value), `"'`))
-		switch {
-		case !indented && key == beadsAutoCommitKey && value != "":
-			return value, nil
-		case !indented:
-			inDolt = key == "dolt" && value == ""
-		case inDolt && key == "auto-commit" && value != "":
-			return value, nil
-		}
-	}
-	return application.AutoCommitOn, nil
+	return application.AutoCommitOfConfig(string(text)), nil
 }
 
 // BeadsBatch is the check that a host's bd commits the way the vault says. In

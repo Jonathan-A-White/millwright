@@ -490,9 +490,25 @@ func (g *Gateway) Flush(ctx context.Context, at time.Time) (bool, error) {
 
 // AutoCommit implements application.TrackerFlush: what bd answers to `bd
 // config get dolt.auto-commit` here, the environment (BD_DOLT_AUTO_COMMIT)
-// and the flag counted as bd counts them.
+// and the flag counted as bd counts them. With the kept connection up it is
+// told without starting a bd, from what bd reads it from: the environment, then
+// the vault's .beads/config.yaml, then on; a bd per run of the doctor is what
+// the kept connection is there to save (mw-gq6.1586).
 func (g *Gateway) AutoCommit(ctx context.Context) (string, error) {
-	out, err := g.call(ctx, "config", "get", "dolt.auto-commit")
+	if g.keptDB() != nil {
+		if env, set := os.LookupEnv("BD_DOLT_AUTO_COMMIT"); set && strings.TrimSpace(env) != "" {
+			return strings.ToLower(strings.TrimSpace(env)), nil
+		}
+		text, err := os.ReadFile(filepath.Join(g.vault, ".beads", "config.yaml"))
+		switch {
+		case err == nil:
+			return application.AutoCommitOfConfig(string(text)), nil
+		case errors.Is(err, os.ErrNotExist):
+			return application.AutoCommitOn, nil
+		}
+		// A file that cannot be read is bd's to read: ask it.
+	}
+	out, err := g.call(ctx, "config", "get", application.AutoCommitKey)
 	if err != nil {
 		return "", err
 	}

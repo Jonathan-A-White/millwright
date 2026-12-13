@@ -14,7 +14,10 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 )
 
-var _ application.DoctorCheck = (*HostUpkeep)(nil)
+var (
+	_ application.DoctorCheck           = (*HostUpkeep)(nil)
+	_ application.DoctorCureEndsEpisode = (*HostUpkeep)(nil)
+)
 
 // HostUpkeepName is what the check is called: in the log, and on the command
 // line as `mw doctor host-upkeep`.
@@ -97,6 +100,9 @@ type HostUpkeep struct {
 
 	// cured is what the last Cure printed, one summary line per command.
 	cured []string
+	// cut is what the last Cure said of a sweep the run's end cut short after it
+	// removed worktrees: what it did and what is left. Empty when it was not cut.
+	cut string
 }
 
 // Name implements application.DoctorCheck.
@@ -180,10 +186,9 @@ func ageWords(d time.Duration) string {
 	return fmt.Sprintf("%d hours", int(d/time.Hour))
 }
 
-// leftWorktrees counts the worktrees of stories closed for over a day. A story
-// the tracker does not know is not counted, and a tracker that cannot be read is
-// the second answer.
-func (h *HostUpkeep) leftWorktrees(ctx context.Context, now time.Time) (int, error) {
+// worktreeIDs are the stories that have a worktree here, sorted: each directory
+// of the Worktrees with a .git in it, named by its story.
+func (h *HostUpkeep) worktreeIDs() []string {
 	var ids []string
 	seen := map[string]bool{}
 	for _, parent := range h.Worktrees {
@@ -202,10 +207,18 @@ func (h *HostUpkeep) leftWorktrees(ctx context.Context, now time.Time) (int, err
 			ids = append(ids, e.Name())
 		}
 	}
+	sort.Strings(ids)
+	return ids
+}
+
+// leftWorktrees counts the worktrees of stories closed for over a day. A story
+// the tracker does not know is not counted, and a tracker that cannot be read is
+// the second answer.
+func (h *HostUpkeep) leftWorktrees(ctx context.Context, now time.Time) (int, error) {
+	ids := h.worktreeIDs()
 	if len(ids) == 0 || h.Stories == nil {
 		return 0, nil
 	}
-	sort.Strings(ids)
 	details, err := h.Stories.ShowBeads(ctx, ids)
 	if err != nil {
 		return 0, err
@@ -266,14 +279,59 @@ var hostUpkeepCure = [][]string{
 	{"host", "sweep"},
 }
 
+// hostUpkeepSweepReserve is the most of its own time the sweep leaves the cure
+// at the run's end, to count what it did and say so (a fifth of what is left,
+// at most this).
+const hostUpkeepSweepReserve = 10 * time.Second
+
+// sweepContext is ctx cut a little before the run's end, so that the cure, and
+// not the run's own cut, ends the sweep and tells what it did. A ctx with no end
+// is returned as it is.
+func sweepContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	left := time.Until(deadline)
+	reserve := left / 5
+	if reserve > hostUpkeepSweepReserve {
+		reserve = hostUpkeepSweepReserve
+	}
+	return cureContext(ctx, left-reserve)
+}
+
 // Cure implements application.DoctorCheck: it runs the tidies and the sweep, in
-// this process's own binary, and goes on past one that fails.
+// this process's own binary, and goes on past one that fails. The sweep of a
+// host with hundreds of closed worktrees outlasts the run, and each act of it
+// stands alone: a sweep cut at the run's end after it removed worktrees is no
+// failure, it is a cure that made progress, and says what it did and what is
+// left (the next run goes on). One cut with nothing removed is a failure.
 func (h *HostUpkeep) Cure(ctx context.Context) error {
 	var cured []string
 	var failed []error
+	h.cut = ""
 	for _, args := range hostUpkeepCure {
-		out, err := h.run(ctx, args...)
+		sweeping := args[len(args)-1] == "sweep"
+		runCtx, cancel := ctx, context.CancelFunc(func() {})
+		before := 0
+		if sweeping {
+			runCtx, cancel = sweepContext(ctx)
+			before = len(h.worktreeIDs())
+		}
+		out, err := h.run(runCtx, args...)
+		cut := sweeping && runCtx.Err() != nil
+		cancel()
 		line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(out), "\n", 2)[0])
+		if cut {
+			after := len(h.worktreeIDs())
+			if after >= before {
+				failed = append(failed, fmt.Errorf("mw %s: %w", strings.Join(args, " "),
+					cutError(runCtx, "sweeping, with no worktree removed", fmt.Sprintf("%d worktrees are still here", after))))
+				continue
+			}
+			h.cut = fmt.Sprintf("the sweep was cut at the run's end after it removed %d worktrees; %d worktrees left (those of live stories too); the next run goes on", before-after, after)
+			continue
+		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("mw %s: %w", strings.Join(args, " "), err))
 			continue
@@ -286,6 +344,12 @@ func (h *HostUpkeep) Cure(ctx context.Context) error {
 	h.cured = cured
 	return errors.Join(failed...)
 }
+
+// CureEndedEpisode implements application.DoctorCureEndsEpisode: a sweep cut
+// after it made progress starts no episode of its own, so a first sweep of
+// hundreds of worktrees that takes more runs than the damper's cap of cures is
+// not damped half-way. The damper's wait still holds between two cures.
+func (h *HostUpkeep) CureEndedEpisode() bool { return h.cut != "" }
 
 func (h *HostUpkeep) run(ctx context.Context, args ...string) (string, error) {
 	if h.Run != nil {
@@ -305,8 +369,12 @@ func (h *HostUpkeep) Damper() (time.Duration, int) { return HostUpkeepDamperWait
 // WayBack implements application.DoctorCheck: what the cure removed is not put
 // back (a closed story's worktree, a rebuildable cache), and it says what that was.
 func (h *HostUpkeep) WayBack() string {
-	if len(h.cured) == 0 {
-		return "none: the cure removes only what no live story can need (docs/host-sweep.md); nothing to restore"
+	back := "none: the cure removes only what no live story can need (docs/host-sweep.md); nothing to restore"
+	if len(h.cured) > 0 {
+		back = "none: nothing to restore, each is what no live story needs or a build makes again. Removed: " + strings.Join(h.cured, "; ")
 	}
-	return "none: nothing to restore, each is what no live story needs or a build makes again. Removed: " + strings.Join(h.cured, "; ")
+	if h.cut != "" {
+		back += ". " + h.cut
+	}
+	return back
 }

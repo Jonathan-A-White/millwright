@@ -19,9 +19,11 @@ import (
 // a minute with nothing wrong: the work in hand (three listings) and every bead
 // (one more) for the DAMPERS line and the starved-rig check, on every run. With
 // the connection kept open the doctor reads them over it, and the one bd left
-// on a run is beads-batch's `bd config get dolt.auto-commit`, which asks bd
-// itself how it commits and is no row of the server's.
-func TestADoctorRunWithNothingWrongStartsAtMostOneBd(t *testing.T) {
+// on a run was beads-batch's `bd config get dolt.auto-commit`, which asks bd
+// itself how it commits and is no row of the server's. mw-gq6.1586: with the
+// connection kept, beads-batch reads what bd would answer (the environment, then
+// the vault's .beads/config.yaml) and starts no bd at all.
+func TestADoctorRunWithNothingWrongStartsNoBd(t *testing.T) {
 	ctx := context.Background()
 	program, asked := recordingBd(t)
 	server := aQuietFactory(asked)
@@ -73,13 +75,48 @@ func TestADoctorRunWithNothingWrongStartsAtMostOneBd(t *testing.T) {
 		}
 	}
 	calls := bdCallsSince(t, asked, from)
-	if len(calls) > 1 {
-		t.Errorf("expected at most one bd started by a doctor run with nothing wrong, got %d:\n%s", len(calls), strings.Join(calls, "\n"))
-	}
-	if len(calls) == 1 && !strings.Contains(calls[0], "config get dolt.auto-commit") {
-		t.Errorf("expected the one bd to be beads-batch's, got %s", calls[0])
+	if len(calls) != 0 {
+		t.Errorf("expected no bd started by a doctor run with nothing wrong, got %d:\n%s", len(calls), strings.Join(calls, "\n"))
 	}
 	if len(server.unknown) > 0 {
 		t.Errorf("the stand-in server was asked what it does not know:\n%s", strings.Join(server.unknown, "\n"))
+	}
+}
+
+// What bd answers for dolt.auto-commit is the environment's BD_DOLT_AUTO_COMMIT
+// when it is set, else the vault's .beads/config.yaml, else on. With the kept
+// connection up the gateway answers so without starting a bd; without it, bd is
+// asked, as before (mw-gq6.1586).
+func TestAutoCommitWithTheKeptConnectionStartsNoBdAndReadsWhatBdWould(t *testing.T) {
+	cases := []struct {
+		name, config, env, want string
+	}{
+		{"the vault says batch", "dolt:\n  auto-commit: batch\n", "", "batch"},
+		{"the vault says batch, flat key", "dolt.auto-commit: Batch\n", "", "batch"},
+		{"the environment beats the vault", "dolt:\n  auto-commit: batch\n", "ON", "on"},
+		{"no file says on", "", "", "on"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("BD_DOLT_AUTO_COMMIT", c.env)
+			program, asked := recordingBd(t)
+			vault := t.TempDir()
+			if c.config != "" {
+				if err := os.MkdirAll(filepath.Join(vault, ".beads"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(vault, ".beads", "config.yaml"), []byte(c.config), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g := beads.New(vault, beads.WithProgram(program), beads.WithHeadDB(aQuietFactory(asked).open(t)), beads.WithKeptSaid(io.Discard))
+			got, err := g.AutoCommit(context.Background())
+			if err != nil || got != c.want {
+				t.Fatalf("expected %q, got %q (%v)", c.want, got, err)
+			}
+			if calls := bdCallsSince(t, asked, 0); len(calls) != 0 {
+				t.Errorf("expected no bd started, got %d:\n%s", len(calls), strings.Join(calls, "\n"))
+			}
+		})
 	}
 }
