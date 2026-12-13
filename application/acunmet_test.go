@@ -249,3 +249,51 @@ func TestSaysOnlyOptionalUnmetWrappedQuote(t *testing.T) {
 		})
 	}
 }
+
+// A criterion its closing comment says is not met for an allowed reason, one
+// the Builder cannot mend ('needs his phone'), files no bug at landing, as the
+// refusal lets it pass (mw-gq6.1997, mw-gq6.2007); the same line without a
+// reason, or with another, still does.
+func TestLandedWithoutACsSkipsAnAllowedReason(t *testing.T) {
+	for _, c := range []struct {
+		name, comment string
+		bugs          int
+	}{
+		{"needs his phone", "Done.\nAC 2 NOT met: needs his phone\nFor the rig memory: nothing", 0},
+		{"needs another host", "Done.\nAC 2 NOT done: needs another host.\nFor the rig memory: nothing", 0},
+		{"no reason", "Done.\nAC 2 NOT met\nFor the rig memory: nothing", 1},
+		{"another reason", "Done.\nAC 2 NOT met: the host was busy\nFor the rig memory: nothing", 1},
+		{"a negated reason", "Done.\nAC 2 NOT met: it does not need his phone\nFor the rig memory: nothing", 1},
+		{"a reason for one criterion beside one without", "Done.\nAC 1 NOT met; AC 2 NOT met: needs his phone\nFor the rig memory: nothing", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			tracker := apptest.NewFakeTracker()
+			tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+			tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A landed story"})
+			mustDo(t, tracker.SetAcceptance("mw-x.1", "1. One.\n2. Two."))
+			mustDo(t, tracker.ClaimStory(ctx, "mw-x.1"))
+			mustDo(t, tracker.SetStoryState(ctx, "mw-x.1", application.RunState, application.RunLanded, "landed on main"))
+			mustDo(t, tracker.CommentOnStory(ctx, "mw-x.1", c.comment))
+			before := tracker.Stories()
+			lands := &fakeRetryLanding{}
+			_, err := application.Next{
+				Tracker: tracker, Vault: newFakeVault(), Worktrees: lands, Landing: lands,
+				Checks: checkStub{}, Slot: slotStub{}, Mailbox: apptest.NewFakeMailbox(),
+				Seat: "builder", Host: "laptop",
+				Rigs: map[string]string{"millwright": "/rigs/millwright"},
+				Out:  io.Discard, Err: io.Discard,
+			}.Run(ctx, "mw-x.1")
+			mustDo(t, err)
+			var bugs int
+			for _, d := range theTestersFiled(t, tracker, before) {
+				if strings.Contains(d.Story.Title, "landed without its AC") {
+					bugs++
+				}
+			}
+			if bugs != c.bugs {
+				t.Errorf("expected %d unmet-AC bugs filed, got %d", c.bugs, bugs)
+			}
+		})
+	}
+}
