@@ -295,6 +295,13 @@ func (k Check) killHungPart(ctx context.Context, report CheckReport, c *closeOut
 	record := fmt.Sprintf("%s %s\n%s\n%s\n", partTipWord, partNoTip, partHung, said)
 	_, _ = k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), record)
 	_, _ = k.Records.PutRunFile(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part), "told\n")
+	// What it printed before it went silent is kept with the run, as the next start
+	// of the part empties both files (mw-gq6.1970).
+	printed, _ := k.Records.ReadRunFile(ctx, c.id, CheckPartProgressFileName(report.Attempt, k.Part))
+	if strings.TrimSpace(printed) == "" {
+		printed, _ = k.Records.ReadRunFile(ctx, c.id, CheckPartOutFileName(report.Attempt, k.Part))
+	}
+	k.keepRun(ctx, c, report.Attempt, record, printed)
 	return errors.New(said)
 }
 

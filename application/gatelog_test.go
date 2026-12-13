@@ -112,3 +112,14 @@ func TestAPlaywrightTestWithARetryAndAMovedLineIsOneFailingTest(t *testing.T) {
 		t.Errorf("a single ✘ line is named %q, want it as it was", one)
 	}
 }
+
+// The marks a vitest or jest reporter puts before a failed test other than the
+// multiplication sign: ✗ and ✕ (mw-gq6.1970).
+func TestFailingTestsReadsTheCrossMarksOfAJavaScriptReporter(t *testing.T) {
+	output := "  ✓ passes 3ms\n  ✗ the page sets itself up 12ms\n  ✕ the page watches 5ms\n  × the page tears down 4ms\n"
+	names, more := application.FailingTests(output, 20)
+	want := []string{"✗ the page sets itself up", "✕ the page watches", "× the page tears down"}
+	if more != 0 || strings.Join(names, "|") != strings.Join(want, "|") {
+		t.Errorf("expected %q, got %q (and %d more)", want, names, more)
+	}
+}

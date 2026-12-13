@@ -109,6 +109,16 @@ Feature: Checking a rig whose gate is split into parts
     And the check prints: ran twice
     And the check prints: the first run failed while
 
+  Scenario: A part that fails while the host was far over its cores and passes on its run again keeps the first failure (mw-gq6.1970)
+    Given the host's load reads in turn: calm, far over, calm
+    And the part "lint" fails its first run only, saying "timeout"
+    When a session checks "mw-gq6.1" part 1
+    Then the check part passes
+    And the check prints: failed before in this attempt
+    And the check prints: check-1-part-1.failed.log
+    And the run of "mw-gq6.1" holds the file "check-1-part-1.failed.log" saying: timeout
+    And the run of "mw-gq6.1" holds the file "check-1-part-1.log" saying: passed
+
   Scenario: A part that fails again on the calm run is that run's failure, and says it ran twice (mw-gq6.1060)
     Given the host's load reads in turn: calm, far over, calm
     And the part "lint" fails, saying "timeout"

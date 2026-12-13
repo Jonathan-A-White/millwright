@@ -437,6 +437,11 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	if err != nil {
 		return report, fmt.Errorf("checking %s: %s could not be run: %w", c.id, label, err)
 	}
+	// A run that failed is kept before anything can write over it: the run again
+	// below, a later call that starts the part afresh (mw-gq6.1970).
+	if !checked.Passed && !checked.NotRun {
+		k.keepFailedRun(ctx, c, report.Attempt, tip, checked)
+	}
 	// A part that failed while the host was far over its cores is run once more
 	// when it calms, as a whole check's tests are, and only that run counts
 	// (mw-gq6.1060). before is the reading the part began at.
@@ -448,23 +453,20 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 		}
 		if again.Said != "" {
 			checked, ranTwice, ranFrom = again.Again, again.Said, again.From
+			if !checked.Passed && !checked.NotRun {
+				k.keepFailedRun(ctx, c, report.Attempt, tip, checked)
+			}
 		}
 	}
 	// The record says which commit the part ran at only when nothing else was in
 	// the worktree and the tip did not move while it ran.
-	if after, err := k.Landing.RefHead(ctx, c.rigDir, c.branch); tip != "" && (err != nil || after != tip) {
-		tip = ""
-	}
+	tip = k.tipAfterRun(ctx, c, tip)
 
 	result := partPassed
 	if !checked.Passed {
 		result = partFailed
 	}
-	recordedTip := tip
-	if recordedTip == "" {
-		recordedTip = partNoTip
-	}
-	record := fmt.Sprintf("%s %s\n%s\n%s\n", partTipWord, recordedTip, result, checked.Tail(CheckLines))
+	record := partRecordOf(tip, result, checked)
 	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), record); err != nil {
 		return report, fmt.Errorf("checking %s: what %s said could not be kept in the run: %w", c.id, label, err)
 	}
@@ -484,6 +486,9 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	}
 	if ranTwice != "" {
 		fmt.Fprintf(&said, "  %s\n", ranTwice)
+	}
+	if kept := k.keptFailuresSaid(ctx, c, report.Attempt, checked.Passed); kept != "" {
+		fmt.Fprintf(&said, "  %s\n", kept)
 	}
 	switch {
 	case checked.NotRun:

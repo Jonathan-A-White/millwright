@@ -39,6 +39,7 @@ func registerCheckPartsSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.When(`^the session of "([^"]*)" commits another change$`, c.theSessionCommitsAgain)
 
 	ctx.Then(`^the check log of "([^"]*)" holds: (.+)$`, c.theCheckLogHolds)
+	ctx.Then(`^the run of "([^"]*)" holds the file "([^"]*)" saying: (.+)$`, c.theRunHoldsTheFile)
 	ctx.Then(`^the check part passes$`, c.theCheckPartPasses)
 	ctx.Then(`^the check part fails$`, c.theCheckPartFails)
 	ctx.Then(`^the check part error says: (.+)$`, c.theCheckPartErrorSays)
@@ -250,6 +251,19 @@ func (c *nextContext) aSessionChecksAPartInOneCall(id string, part int) error {
 
 // theCheckLogHolds is the log mw check kept for the story's first attempt, which
 // mw next reads, holding the words.
+// theRunHoldsTheFile reads a file of the story's run directory, as the part's
+// failed runs are kept there (mw-gq6.1970).
+func (c *nextContext) theRunHoldsTheFile(id, name, words string) error {
+	text, err := vault.New(c.vault).ReadRunFile(context.Background(), id, name)
+	if err != nil {
+		return fmt.Errorf("expected the run of %s to hold %s: %w", id, name, err)
+	}
+	if !strings.Contains(text, strings.TrimSpace(words)) {
+		return fmt.Errorf("expected %s of %s to say %q, got:\n%s", name, id, words, text)
+	}
+	return nil
+}
+
 func (c *nextContext) theCheckLogHolds(id, words string) error {
 	log, err := vault.New(c.vault).ReadRunFile(context.Background(), id, application.CheckLogFileName(1))
 	if err != nil {
