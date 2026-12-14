@@ -2136,9 +2136,7 @@ func (b *BatchLandings) run(ctx context.Context) error {
 			}
 			// ErrLeftRunning: the landing goes on apart, and the follower that
 			// comes back tells it.
-			// ErrHostLost: the host's ssh failed, no batch was run; the rig is not
-			// held for batch_every, and the next pass lands it (mw-d3n4ym0).
-			if !errors.Is(err, ErrLeftRunning) && !errors.Is(err, ErrHostLost) {
+			if !errors.Is(err, ErrLeftRunning) && !errors.Is(err, ErrHostLost) { // a lost host ran no batch (mw-d3n4ym0)
 				b.mu.Lock()
 				if b.failed == nil {
 					b.failed = map[string]time.Time{}
