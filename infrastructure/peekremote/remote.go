@@ -36,8 +36,16 @@ var (
 )
 
 // unattendedSSH keeps ssh from stopping to ask a question nobody is there to
-// answer.
-var unattendedSSH = []string{"-o", "BatchMode=yes"}
+// answer, and from holding a connection to a host that has died: it fails the ssh
+// (exit 255) within about a minute of the host going silent (ServerAliveInterval
+// 15 seconds, three missed answers), and a host that cannot be reached at all
+// within 15 seconds (mw-d3n4ym0).
+var unattendedSSH = []string{
+	"-o", "BatchMode=yes",
+	"-o", "ConnectTimeout=15",
+	"-o", "ServerAliveInterval=15",
+	"-o", "ServerAliveCountMax=3",
+}
 
 // Peek implements application.PeekRemote. The far end is run in a login shell,
 // so that mw is on its PATH as it is for the person who logs in.

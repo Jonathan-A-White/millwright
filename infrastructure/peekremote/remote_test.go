@@ -33,7 +33,7 @@ func TestPeekRunsMwPeekHereOnTheHost(t *testing.T) {
 		t.Fatalf("printed %q", got)
 	}
 	args, _ := os.ReadFile(log)
-	want := "-o\nBatchMode=yes\ndesktop\nbash -lc 'mw peek --here '\\''mw-3evcnk.1'\\'''\n"
+	want := "-o\nBatchMode=yes\n-o\nConnectTimeout=15\n-o\nServerAliveInterval=15\n-o\nServerAliveCountMax=3\ndesktop\nbash -lc 'mw peek --here '\\''mw-3evcnk.1'\\'''\n"
 	if string(args) != want {
 		t.Fatalf("ssh got\n%s\nwant\n%s", args, want)
 	}
@@ -126,7 +126,7 @@ func TestLandRoomRunsMwLandRoomOnTheHostAndReadsWhatItPrints(t *testing.T) {
 		t.Fatalf("read %+v", room)
 	}
 	args, _ := os.ReadFile(log)
-	if want := "-o\nBatchMode=yes\nmw@10.0.0.14\nbash -lc 'mw land '\\''lampas'\\'' --room'\n"; string(args) != want {
+	if want := "-o\nBatchMode=yes\n-o\nConnectTimeout=15\n-o\nServerAliveInterval=15\n-o\nServerAliveCountMax=3\nmw@10.0.0.14\nbash -lc 'mw land '\\''lampas'\\'' --room'\n"; string(args) != want {
 		t.Fatalf("ssh got\n%s\nwant\n%s", args, want)
 	}
 }
@@ -143,12 +143,27 @@ func TestLandArgvIsTheSshCommandThatRunsMwLandOnTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ssh", "-o", "BatchMode=yes", "mw@10.0.0.14", "bash -lc 'mw land '\\''lampas'\\'''"}
+	want := []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "mw@10.0.0.14", "bash -lc 'mw land '\\''lampas'\\'''"}
 	if strings.Join(argv, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q, want %q", argv, want)
 	}
 	if _, err := (Remote{}).LandArgv("cloud14", "lampas", application.LandScope{}); err == nil {
 		t.Fatal("expected a host with no way to be reached to be an error")
+	}
+}
+
+// mw-d3n4ym0: an unattended ssh has a keepalive, so that a host that dies fails
+// the ssh within about a minute (exit 255) and not when the host returns.
+func TestLandArgvCarriesAKeepaliveAndAConnectTimeout(t *testing.T) {
+	argv, err := Remote{Reach: map[string]string{"cloud14": "ssh mw@10.0.0.14"}}.LandArgv("cloud14", "lampas", application.LandScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := " " + strings.Join(argv, " ") + " "
+	for _, option := range []string{"-o ServerAliveInterval=15 ", "-o ServerAliveCountMax=3 ", "-o ConnectTimeout=15 "} {
+		if !strings.Contains(line, " "+option) {
+			t.Errorf("expected %q in the ssh line, got %q", option, argv)
+		}
 	}
 }
 
@@ -206,7 +221,7 @@ func TestNextThereRunsMwNextWithTheMayorsWordOnTheHostAndKeepsWhatItPrints(t *te
 		t.Fatalf("printed %q, %v", got, err)
 	}
 	args, _ := os.ReadFile(log)
-	want := "-o\nBatchMode=yes\nmw@10.0.0.9\nbash -lc 'mw next '\\''mw-gq6.1619'\\'' '\\''--no-dispatch'\\'' '\\''--met-by-mayor'\\'' '\\''ran AC 1: it'\\''\\'\\'''\\''s 1.68 s'\\'''\n"
+	want := "-o\nBatchMode=yes\n-o\nConnectTimeout=15\n-o\nServerAliveInterval=15\n-o\nServerAliveCountMax=3\nmw@10.0.0.9\nbash -lc 'mw next '\\''mw-gq6.1619'\\'' '\\''--no-dispatch'\\'' '\\''--met-by-mayor'\\'' '\\''ran AC 1: it'\\''\\'\\'''\\''s 1.68 s'\\'''\n"
 	if string(args) != want {
 		t.Fatalf("ssh got\n%s\nwant\n%s", args, want)
 	}
@@ -250,7 +265,7 @@ func TestRunOnRunsTheCommandInTheWorktreeDirectoryAndKeepsItsStatus(t *testing.T
 		t.Fatalf("got %q, status %d: want the output of both streams and the command's status 3", out, status)
 	}
 	args, _ := os.ReadFile(log)
-	want := "-o\nBatchMode=yes\nmw@10.0.0.2\nbash -lc 'cd \"$HOME/.mw-worktrees\" && '\\''ls'\\'' '\\''it'\\''\\'\\'''\\''s'\\'''\n"
+	want := "-o\nBatchMode=yes\n-o\nConnectTimeout=15\n-o\nServerAliveInterval=15\n-o\nServerAliveCountMax=3\nmw@10.0.0.2\nbash -lc 'cd \"$HOME/.mw-worktrees\" && '\\''ls'\\'' '\\''it'\\''\\'\\'''\\''s'\\'''\n"
 	if string(args) != want {
 		t.Fatalf("ssh got\n%s\nwant\n%s", args, want)
 	}

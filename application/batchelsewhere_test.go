@@ -202,6 +202,42 @@ func TestABatchThatFailsOnAnotherHostIsAFailedLanding(t *testing.T) {
 	}
 }
 
+// mw-d3n4ym0: a landing whose ssh failed (the host went silent, exit 255) is a lost
+// host, not a red batch: the rig is not held for batch_every, and the next pass
+// lands it at home or on another free host. A landing that exits 1 still waits.
+func TestABatchWhoseHostIsLostIsLandedAtHomeOnTheNextPass(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud14", 0.5)}
+	a.elsewhere.LandErr = fmt.Errorf("mw land lampas on cloud14 failed (exit status 255): %w", application.ErrHostLost)
+	if err := a.job.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "landing lampas") {
+		t.Fatalf("expected the lost host said, got %v", err)
+	}
+	// The next pass: the host is gone and the home is calm again.
+	a.load.Reading = application.LoadReading{Load: 3, Cores: 20}
+	a.elsewhere.Hosts = nil
+	a.run()
+	if got, want := a.local, []string{"lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the rig landed at home on the next pass, got %v", got)
+	}
+}
+
+func TestABatchThatExitsOneOnAnotherHostIsNotLandedAtHomeOnTheNextPass(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud14", 0.5)}
+	a.elsewhere.LandErr = errors.New("mw land lampas on cloud14 failed (exit status 1)")
+	if err := a.job.Run(context.Background()); err == nil {
+		t.Fatal("expected the failure said")
+	}
+	a.load.Reading = application.LoadReading{Load: 3, Cores: 20}
+	a.elsewhere.Hosts = nil
+	a.run()
+	if len(a.local) != 0 {
+		t.Fatalf("expected the rig to wait batch_every after a red landing, got %v", a.local)
+	}
+}
+
 func TestABatchRoomIsFreeOnlyWithTheRigAGateAndLoadUnderItsCores(t *testing.T) {
 	cases := []struct {
 		name string

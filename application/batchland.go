@@ -2136,7 +2136,7 @@ func (b *BatchLandings) run(ctx context.Context) error {
 			}
 			// ErrLeftRunning: the landing goes on apart, and the follower that
 			// comes back tells it.
-			if !errors.Is(err, ErrLeftRunning) {
+			if !errors.Is(err, ErrLeftRunning) && !errors.Is(err, ErrHostLost) { // a lost host ran no batch (mw-d3n4ym0)
 				b.mu.Lock()
 				if b.failed == nil {
 					b.failed = map[string]time.Time{}

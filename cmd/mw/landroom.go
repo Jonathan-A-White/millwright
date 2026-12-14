@@ -115,5 +115,5 @@ func (h sshBatchHosts) Land(ctx context.Context, host, rig string, scope applica
 	if err := h.landings.BeginOn(ctx, rig, host, argv); err != nil {
 		return application.LeftRunning(ctx, fmt.Errorf("beginning mw land %s on %s: %w", rig, host, err))
 	}
-	return application.LeftRunning(ctx, h.landings.Wait(ctx, rig))
+	return application.LeftRunning(ctx, h.landings.WaitOn(ctx, rig))
 }
