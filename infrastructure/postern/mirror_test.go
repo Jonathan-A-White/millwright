@@ -136,3 +136,26 @@ func TestMillCursorRoundTripsAndAnUnreadableOneIsNone(t *testing.T) {
 		t.Fatalf("junk: ok=%v err=%v", ok, err)
 	}
 }
+
+// mw-2htewb6: the remote shell rsync is given when a destination names none
+// carries the keepalive, so a host that dies mid-copy fails the copy.
+func TestCopyDefaultRemoteShellCarriesTheKeepalive(t *testing.T) {
+	bin := t.TempDir()
+	argsFile := filepath.Join(bin, "args")
+	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >>" + argsFile + "; done\n"
+	if err := os.WriteFile(filepath.Join(bin, "rsync"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := copyOnce(t); err != nil {
+		t.Fatal(err)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+	if !strings.Contains(string(args), want+"\n") {
+		t.Errorf("rsync's -e is not %q:\n%s", want, args)
+	}
+}

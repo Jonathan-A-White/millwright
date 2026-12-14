@@ -167,3 +167,32 @@ func TestBoxWorkRefusesAnUnreachableBoxAndAnUnreadableWorktree(t *testing.T) {
 		t.Errorf("expected an error naming the unreadable worktree, got %v", err)
 	}
 }
+
+// mw-2htewb6: a box that dies after the connection is made must fail the ssh
+// within about a minute, so the call carries ServerAlive options.
+func TestBoxWorkSSHCarriesTheKeepalive(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	ssh := filepath.Join(dir, "ssh")
+	if err := os.WriteFile(ssh, []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >>"+argsFile+"; done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	box := cloud.BoxWork{
+		Command: ssh,
+		Address: func(context.Context, string) (application.CloudAddress, error) {
+			return application.CloudAddress{User: "mw", Host: "10.88.0.8"}, nil
+		},
+	}
+	if _, err := box.Worktrees(context.Background(), "cloud4"); err != nil {
+		t.Logf("worktrees: %v (the stand-in prints nothing)", err)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"-o\nServerAliveInterval=15\n", "-o\nServerAliveCountMax=3\n", "-o\nConnectTimeout=15\n"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("ssh argv lacks %q:\n%s", want, args)
+		}
+	}
+}

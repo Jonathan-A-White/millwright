@@ -57,7 +57,7 @@ func TestOldHomeAnswersWhenSSHRunsTheCommand(t *testing.T) {
 	if err != nil || !up {
 		t.Fatalf("expected an answer, got %v, %v", up, err)
 	}
-	if got := strings.TrimSpace(logOf(t, dir, "ssh")); got != "-o BatchMode=yes -o ConnectTimeout=10 desktop true" {
+	if got := strings.TrimSpace(logOf(t, dir, "ssh")); got != "-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 desktop true" {
 		t.Errorf("ssh was run as %q", got)
 	}
 }

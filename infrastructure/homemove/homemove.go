@@ -46,7 +46,7 @@ type Host struct {
 
 var _ application.HomeMoveHost = Host{}
 
-// OldHomeAnswers implements application.HomeMoveHost: `ssh -o BatchMode=yes -o
+// OldHomeAnswers implements application.HomeMoveHost: `ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o
 // ConnectTimeout=<wait> <prefix> true`. A live sshd is an answer, however it
 // answers: the command ran, or it refused this host's key. Only a connection that
 // never came up (timed out, no route, no such name, nothing listening) is a host
@@ -55,7 +55,8 @@ func (Host) OldHomeAnswers(ctx context.Context, ssh []string, wait time.Duration
 	if len(ssh) == 0 {
 		return false, errors.New("no ssh command to reach the old home with")
 	}
-	args := append([]string{"-o", "BatchMode=yes", "-o", fmt.Sprintf("ConnectTimeout=%d", int(wait.Seconds()))}, ssh[1:]...)
+	args := append([]string{"-o", "BatchMode=yes", "-o", fmt.Sprintf("ConnectTimeout=%d", int(wait.Seconds()))}, application.SSHKeepalive()...)
+	args = append(args, ssh[1:]...)
 	args = append(args, "true")
 	ctx, cancel := context.WithTimeout(ctx, wait+answerGrace)
 	defer cancel()

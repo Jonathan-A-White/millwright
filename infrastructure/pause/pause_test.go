@@ -72,12 +72,12 @@ func TestFleetReachesAnotherHostByAnSSHRunningMwHere(t *testing.T) {
 	if err != nil || paused.Cap != "4" || paused.Host != "desktop" {
 		t.Fatalf("paused %+v, %v", paused, err)
 	}
-	want := []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "desktop"}
-	if strings.Join(got[:6], " ") != strings.Join(want, " ") {
+	want := []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "desktop"}
+	if strings.Join(got[:10], " ") != strings.Join(want, " ") {
 		t.Fatalf("ssh argv %q", got)
 	}
-	if !strings.HasPrefix(got[6], "bash -lc ") || !strings.Contains(got[6], "mw pause --here --order ") || !strings.Contains(got[6], "late") {
-		t.Fatalf("remote command %q", got[6])
+	if !strings.HasPrefix(got[10], "bash -lc ") || !strings.Contains(got[10], "mw pause --here --order ") || !strings.Contains(got[10], "late") {
+		t.Fatalf("remote command %q", got[10])
 	}
 }
 
@@ -228,6 +228,9 @@ func TestBuilderReachTypesOverSshAsAQuotedWord(t *testing.T) {
 	}
 	if len(got) < 2 || got[0] != "ssh" || got[len(got)-2] != "desktop" {
 		t.Fatalf("expected ssh to desktop, got %q", got)
+	}
+	if line := " " + strings.Join(got, " ") + " "; !strings.Contains(line, " -o ServerAliveInterval=15 ") || !strings.Contains(line, " -o ServerAliveCountMax=3 ") || !strings.Contains(line, " -o ConnectTimeout=15 ") {
+		t.Fatalf("expected the keepalive and the connect timeout, got %q", got)
 	}
 	command := got[len(got)-1]
 	if !strings.Contains(command, "mw note") || !strings.Contains(command, "--type-here") {

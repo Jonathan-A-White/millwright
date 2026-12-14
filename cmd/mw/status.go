@@ -464,6 +464,12 @@ const boxPanesScript = `tmux list-panes -a -F '#{pane_id}|#{window_name}|#{windo
 done
 `
 
+// boxSSHArgs is the argv (after "ssh") of an unattended call of a command on a box.
+func boxSSHArgs(addr application.CloudAddress, remote string) []string {
+	argv := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, application.SSHKeepalive()...)
+	return append(argv, "-o", "StrictHostKeyChecking=accept-new", addr.String(), remote)
+}
+
 // sshBoxPanes is application.BoxPanes over ssh, reaching a box at the address
 // the cloud's provider reads off the hub, as cloud.BoxWork does. Nothing is
 // written on the box.
@@ -508,7 +514,7 @@ func (s sshBoxPanes) IntegrityMark(ctx context.Context, box string) (string, err
 	var out, stderr bytes.Buffer
 	file := filepath.Join(SyncHaltStateDir, "built-"+application.IntegrityMarkKey(application.FactoryRig))
 	remote := "sh -c '" + strings.ReplaceAll(fmt.Sprintf(boxIntegrityScript, file), "'", `'\''`) + "'"
-	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", addr.String(), remote)
+	cmd := exec.CommandContext(ctx, "ssh", boxSSHArgs(addr, remote)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
@@ -530,7 +536,7 @@ func (s sshBoxPanes) Panes(ctx context.Context, box string, since time.Time) ([]
 	defer cancel()
 	var out, stderr bytes.Buffer
 	remote := "sh -c '" + strings.ReplaceAll(boxPanesScript, "'", `'\''`) + "'"
-	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", addr.String(), remote)
+	cmd := exec.CommandContext(ctx, "ssh", boxSSHArgs(addr, remote)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {

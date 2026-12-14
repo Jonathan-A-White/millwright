@@ -64,7 +64,7 @@ const boostReachSSHTimeout = 30 * time.Second
 // not answered ssh for BoostReachAfter (mw-6ww.60: the desktop's WSL stalled
 // for 24 hours and nobody knew), and again when it does. It runs only on the
 // home host, and probes the Boost with the ssh prefix [hands_hosts] gives it:
-// `<prefix> -o BatchMode=yes -o ConnectTimeout=10 <command>`, the command
+// `<prefix> -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 <command>`, the command
 // writing and removing one small file in the Boost's home, so a Boost that
 // answers ssh on a read-only disk is down too. Its cure is the
 // alarm itself and, once, the give-back of the Boost's lapsed claims
@@ -177,7 +177,8 @@ func (b *BoostReach) Probe(ctx context.Context) (application.Verdict, string) {
 		return application.DoctorOK, "n/a: the home's own wg hub check is faulty, so the home is offline, not the Boost"
 	}
 
-	argv := append(append([]string{}, prefix...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", boostReachProbeCommand)
+	argv := append(append([]string{}, prefix...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+	argv = append(append(argv, application.SSHKeepalive()...), boostReachProbeCommand)
 	probeErr := b.ssh(ctx, argv)
 	if probeErr == nil {
 		switch {

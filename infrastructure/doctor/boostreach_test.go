@@ -270,3 +270,19 @@ func TestBoostDownAlarmIsNeverCuredButAnswersAgainIs(t *testing.T) {
 		t.Errorf("a Boost that answers again is put right: expected cured, got %q (%s)", back.Verdict, back.String())
 	}
 }
+
+// mw-2htewb6: the ssh that probes a Boost's reach carries the keepalive.
+func TestBoostReachSSHCarriesTheKeepalive(t *testing.T) {
+	r := newBoostRig(t)
+	check := doctor.NewBoostReach(&apptest.FakeHomeFile{Text: "laptop 2026-09-29T00:10:00Z mw@laptop"}, "laptop", map[string]string{"desktop": "ssh desktop"}, r.store)
+	check.Now = func() time.Time { return r.now }
+	var argv []string
+	check.Ssh = func(_ context.Context, a []string) error { argv = a; return nil }
+	check.Probe(context.Background())
+	line := " " + strings.Join(argv, " ") + " "
+	for _, want := range []string{" -o ServerAliveInterval=15 ", " -o ServerAliveCountMax=3 ", " -o ConnectTimeout=10 "} {
+		if !strings.Contains(line, want) {
+			t.Errorf("argv %q lacks %q", argv, want)
+		}
+	}
+}

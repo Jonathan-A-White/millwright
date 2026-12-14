@@ -88,11 +88,9 @@ func (p *Probes) ReadHealth(ctx context.Context, host string) (string, error) {
 	if program == "" {
 		program = "ssh"
 	}
+	argv := append([]string{"-o", "BatchMode=yes", "-o", fmt.Sprintf("ConnectTimeout=%d", int(Timeout/time.Second))}, application.SSHKeepalive()...)
 	out, err := exec.CommandContext(ctx, program,
-		"-o", "BatchMode=yes",
-		"-o", fmt.Sprintf("ConnectTimeout=%d", int(Timeout/time.Second)),
-		"--", host,
-		"cat "+application.WatchHealthFile).Output()
+		append(argv, "--", host, "cat "+application.WatchHealthFile)...).Output()
 	if err == nil {
 		return string(out), nil
 	}

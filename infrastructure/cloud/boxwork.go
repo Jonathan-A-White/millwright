@@ -171,7 +171,9 @@ func (b BoxWork) run(ctx context.Context, box, script string, stdin io.Reader, s
 		command = "ssh"
 	}
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, command, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", addr.String(), remote)
+	argv := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15"}, application.SSHKeepalive()...)
+	argv = append(argv, "-o", "StrictHostKeyChecking=accept-new", addr.String(), remote)
+	cmd := exec.CommandContext(ctx, command, argv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
 	cmd.WaitDelay = 10 * time.Second
 	if err := cmd.Run(); err != nil {

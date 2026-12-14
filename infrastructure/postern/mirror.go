@@ -25,7 +25,7 @@ var _ application.PosternMirrorer = Mirrorer{}
 
 // unattendedSSH is the remote shell for a destination that names none: a timer
 // has nobody to answer a prompt.
-var unattendedSSH = []string{"ssh", "-o", "BatchMode=yes"}
+var unattendedSSH = append([]string{"ssh", "-o", "BatchMode=yes"}, application.SSHKeepalive()...)
 
 // LastIndexTime implements application.PosternMirrorer. The time is the last
 // line's firstSeen; a line without one, or not JSON, is an error rather than an

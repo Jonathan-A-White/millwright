@@ -29,7 +29,7 @@ func TestTheSiteFileIsReadWithOneBatchModeCat(t *testing.T) {
 	if err != nil || got != "upstream postern_api {}\n" {
 		t.Fatalf("got %q, %v", got, err)
 	}
-	if line := strings.Join(asked, " "); !strings.Contains(line, "BatchMode=yes") || !strings.HasSuffix(line, "root@vps.example cat /etc/nginx/site.conf") {
+	if line := strings.Join(asked, " "); !strings.Contains(line, "BatchMode=yes") || !strings.Contains(line, "-o ServerAliveInterval=15 -o ServerAliveCountMax=3 ") || !strings.HasSuffix(line, "root@vps.example cat /etc/nginx/site.conf") {
 		t.Errorf("asked %q", line)
 	}
 

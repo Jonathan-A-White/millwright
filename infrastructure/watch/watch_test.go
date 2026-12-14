@@ -83,7 +83,7 @@ func TestSSHRunsExactlyCatOfTheHealthFileInBatchMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "-o\nBatchMode=yes\n-o\nConnectTimeout=10\n--\nvps-ssh\ncat ~/.mw-health\n"
+	want := "-o\nBatchMode=yes\n-o\nConnectTimeout=10\n-o\nServerAliveInterval=15\n-o\nServerAliveCountMax=3\n--\nvps-ssh\ncat ~/.mw-health\n"
 	if string(args) != want {
 		t.Errorf("expected ssh to be run with exactly\n%s\ngot\n%s", want, args)
 	}

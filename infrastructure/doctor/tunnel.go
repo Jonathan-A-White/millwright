@@ -156,8 +156,8 @@ func (t *Tunnel) runSSH(ctx context.Context, host, command string) (string, erro
 	if program == "" {
 		program = "ssh"
 	}
-	out, err := exec.CommandContext(ctx, program,
-		"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command).Output()
+	argv := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, application.SSHKeepalive()...)
+	out, err := exec.CommandContext(ctx, program, append(argv, host, command)...).Output()
 	return string(out), err
 }
 

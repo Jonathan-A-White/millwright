@@ -205,7 +205,8 @@ func (b *BoostFit) askAll(ctx context.Context, hosts []string) []string {
 
 // askOne is the one line for a host, "" when it is fit or does not answer.
 func (b *BoostFit) askOne(ctx context.Context, host string) string {
-	argv := append(append([]string{}, strings.Fields(b.Reach[host])...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "bash -lc "+fitQuote(boostFitCommand))
+	argv := append(append([]string{}, strings.Fields(b.Reach[host])...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+	argv = append(append(argv, application.SSHKeepalive()...), "bash -lc "+fitQuote(boostFitCommand))
 	out, exit, err := b.ask(ctx, argv)
 	if err != nil || exit == boostFitSSHFailed {
 		return ""

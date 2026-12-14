@@ -157,8 +157,7 @@ func (f Fleet) remote(ctx context.Context, host, verb string, order, into any) e
 	if err != nil {
 		return err
 	}
-	argv := append(append(append([]string{}, prefix[:len(prefix)-1]...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", prefix[len(prefix)-1]),
-		"bash -lc "+quote("mw "+verb+" --here --order "+quote(string(text))))
+	argv := reachArgv(prefix, "bash -lc "+quote("mw "+verb+" --here --order "+quote(string(text))))
 	run := f.Run
 	if run == nil {
 		run = execute

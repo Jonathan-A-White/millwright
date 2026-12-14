@@ -88,7 +88,8 @@ func RevisionIn(version string) string {
 }
 
 func (s *SSH) ssh(ctx context.Context, command ...string) ([]byte, error) {
-	argv := []string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", s.Target}
+	argv := append([]string{"ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, application.SSHKeepalive()...)
+	argv = append(argv, s.Target)
 	return s.run(ctx, append(argv, command...))
 }
 

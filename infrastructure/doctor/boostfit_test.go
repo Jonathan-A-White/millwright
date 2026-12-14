@@ -315,3 +315,18 @@ func TestBoostFitADryRunInsideTheHourLeavesTheKeptClockAlone(t *testing.T) {
 		t.Errorf("a dry run moved the kept clock from %v to %v", before.FirstFaulty, after.FirstFaulty)
 	}
 }
+
+// mw-2htewb6: the ssh that asks a Boost whether it is fit carries the keepalive.
+func TestBoostFitSSHCarriesTheKeepalive(t *testing.T) {
+	r := newBoostFitRig(t)
+	check := r.check("laptop")
+	var argv []string
+	check.Ask = func(_ context.Context, a []string) ([]byte, int, error) { argv = a; return nil, 255, nil }
+	check.Probe(context.Background())
+	line := " " + strings.Join(argv, " ") + " "
+	for _, want := range []string{" -o ServerAliveInterval=15 ", " -o ServerAliveCountMax=3 ", " -o ConnectTimeout=10 "} {
+		if !strings.Contains(line, want) {
+			t.Errorf("argv %q lacks %q", argv, want)
+		}
+	}
+}

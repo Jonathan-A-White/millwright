@@ -31,8 +31,7 @@ func (r BuilderReach) Type(ctx context.Context, host, storyID, line string) erro
 		}
 		return fmt.Errorf("no way to reach %s: set `%s = \"ssh <alias>\"` under [hands_hosts] in the config file", host, host)
 	}
-	argv := append(append(append([]string{}, prefix[:len(prefix)-1]...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", prefix[len(prefix)-1]),
-		"bash -lc "+quote("mw note "+quote(storyID)+" --type-here "+quote(line)))
+	argv := reachArgv(prefix, "bash -lc "+quote("mw note "+quote(storyID)+" --type-here "+quote(line)))
 	run := r.Run
 	if run == nil {
 		run = execute
@@ -41,4 +40,16 @@ func (r BuilderReach) Type(ctx context.Context, host, storyID, line string) erro
 		return fmt.Errorf("%s: %w", strings.Join(prefix, " "), err)
 	}
 	return nil
+}
+
+// reachArgv is the ssh argv that runs command on the host the prefix reaches
+// (everything but its last word is ssh and its options, the last is the host).
+// The call is unattended, so it never asks, gives up on a host that does not
+// answer in 15 seconds, and fails (exit 255) within about a minute of a host
+// that dies after the connection is made (mw-2htewb6).
+func reachArgv(prefix []string, command string) []string {
+	argv := append([]string{}, prefix[:len(prefix)-1]...)
+	argv = append(argv, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
+	argv = append(argv, application.SSHKeepalive()...)
+	return append(argv, prefix[len(prefix)-1], command)
 }

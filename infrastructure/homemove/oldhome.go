@@ -64,7 +64,8 @@ func (Host) remote(ctx context.Context, ssh []string, script string) (stdout str
 	if len(ssh) == 0 {
 		return "", -1, errors.New("no ssh command to reach the old home with")
 	}
-	args := append([]string{"-o", "BatchMode=yes", "-o", "ServerAliveInterval=15"}, ssh[1:]...)
+	args := append([]string{"-o", "BatchMode=yes"}, application.SSHKeepalive()...)
+	args = append(args, ssh[1:]...)
 	args = append(args, "sh -c "+quote(remoteEnv+script))
 	cmd := exec.CommandContext(ctx, ssh[0], args...)
 	cmd.WaitDelay = 10 * time.Second

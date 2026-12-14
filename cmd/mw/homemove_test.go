@@ -99,7 +99,7 @@ func TestHomeMoveRefusesAnOldHomeThatIsUpBeforeTouchingAnything(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "old home is up: use --planned") {
 		t.Fatalf("expected the planned-path line, got %v\n%s", err, out)
 	}
-	if got := ranWhat(t, calls); !strings.HasPrefix(got, "ssh -o BatchMode=yes -o ConnectTimeout=10 desktop true") || strings.Count(got, "\n") != 1 {
+	if got := ranWhat(t, calls); !strings.HasPrefix(got, "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 desktop true") || strings.Count(got, "\n") != 1 {
 		t.Errorf("expected only the one ssh, got:\n%s", got)
 	}
 }

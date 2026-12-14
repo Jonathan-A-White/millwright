@@ -97,7 +97,7 @@ func TestTheTunnelProbeIsOKWhenTheListenerIsPresent(t *testing.T) {
 	}
 
 	got := callLines(t, calls)
-	want := "-o BatchMode=yes -o ConnectTimeout=10 vps ss -ltn sport = :2222"
+	want := "-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 vps ss -ltn sport = :2222"
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("expected ssh to be run with exactly %q, got %v", want, got)
 	}
@@ -192,7 +192,7 @@ func TestTheTunnelHonoursCommandAndUnitOverrides(t *testing.T) {
 	}
 
 	sshGot := callLines(t, sshCalls)
-	want := "-o BatchMode=yes -o ConnectTimeout=10 vps ss -ltn"
+	want := "-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 vps ss -ltn"
 	if len(sshGot) != 1 || sshGot[0] != want {
 		t.Fatalf("expected the overridden command to have been run, got %v", sshGot)
 	}
