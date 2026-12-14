@@ -141,6 +141,19 @@ func (l *Landings) Wait(ctx context.Context, rig string) error {
 	return err
 }
 
+// WaitOn is Wait for a landing begun on another host over ssh (BeginOn): one that
+// exited application.SSHFailedExit is application.ErrHostLost, the ssh itself
+// failing because the host went silent or could not be reached, so that no batch
+// was run there and the rig is not taken for a red one (mw-d3n4ym0).
+func (l *Landings) WaitOn(ctx context.Context, rig string) error {
+	a := l.apart()
+	err := l.Wait(ctx, rig)
+	if err != nil && ctx.Err() == nil && a.exited(rig) == strconv.Itoa(application.SSHFailedExit) {
+		return fmt.Errorf("%w: %w", err, application.ErrHostLost)
+	}
+	return err
+}
+
 // Pending implements application.LandProcesses.
 func (l *Landings) Pending(context.Context) ([]string, error) {
 	return l.apart().pending()
