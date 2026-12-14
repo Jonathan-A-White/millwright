@@ -121,6 +121,7 @@ type workerStarter struct {
 	logPath string
 	// tookSlot is what the last Start was told of the slot.
 	tookSlot bool
+	locks    map[string]chan struct{}
 }
 
 func (s *workerStarter) lastTookSlot() bool {
@@ -165,6 +166,27 @@ func (s *workerStarter) Kill(int) error {
 		<-done
 	}
 	return nil
+}
+
+// LockStart is the start lock of a part in one process: a lock apiece for each
+// path, which a call waits for until ctx ends.
+func (s *workerStarter) LockStart(ctx context.Context, path string) (func(), error) {
+	s.mu.Lock()
+	if s.locks == nil {
+		s.locks = map[string]chan struct{}{}
+	}
+	lock, ok := s.locks[path]
+	if !ok {
+		lock = make(chan struct{}, 1)
+		s.locks[path] = lock
+	}
+	s.mu.Unlock()
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *workerStarter) stopped() <-chan struct{} {
@@ -869,4 +891,74 @@ func TestAForegroundPartWithNoFigureIsNotCutOffWithTheCall(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Two calls for the same part of the same attempt that were both waiting for a
+// calm host (a Builder that ran its call again when the first was cut off, or ran
+// two at once) started a worker each when the host calmed, the second writing over
+// the first's record and files while the first still ran: three workers of one
+// part ran on one host, and the first two were filed as failed and never stopped.
+// One live worker per part per attempt: the call that finds one, on the host's
+// calm, waits for it and does not start another (mw-bstskmd).
+func TestTwoCallsForOnePartThatWaitedForACalmHostStartOneWorker(t *testing.T) {
+	d := aDetachedPartRig(t, true)
+	waiting := make(chan struct{}, 8)
+	calm := make(chan struct{})
+	d.tune = func(k *application.Check) {
+		k.PartSlotWait = 30 * time.Second
+		k.LoadWait = func(ctx context.Context, _ time.Duration) error {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+			select {
+			case <-calm:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	d.load.set(true)
+
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- d.check(60 * time.Second) }()
+	}
+	for range 2 {
+		select {
+		case <-waiting:
+		case <-time.After(hangGuard):
+			t.Fatal("expected both calls to be waiting for a calm host")
+		}
+	}
+
+	// The host calms: both calls go on, and one worker starts.
+	d.load.set(false)
+	close(calm)
+	select {
+	case <-d.parts.started:
+	case <-time.After(hangGuard):
+		t.Fatal("expected the part to be running on its own")
+	}
+	// Time for the other call to have gone past the start, whatever it does there.
+	time.Sleep(300 * time.Millisecond)
+	if got := d.starter.startedCount(); got != 1 {
+		t.Errorf("expected one worker for the part, %d were started (pids %v)", got, d.starter.pids)
+	}
+
+	close(d.parts.release)
+	for range 2 {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Errorf("expected each call to see the live worker's part pass, got %v", err)
+			}
+		case <-time.After(hangGuard):
+			t.Fatal("expected both calls to end when the part did")
+		}
+	}
+	if d.parts.ranCount() != 1 {
+		t.Errorf("expected the part to be run once, it ran %d time(s)", d.parts.ranCount())
+	}
 }

@@ -195,11 +195,47 @@ func (k Check) checkPartDetached(ctx context.Context, report CheckReport, c *clo
 			return report, earlier.told(label, fmt.Errorf("checking %s: %w", c.id, err))
 		}
 		var err error
-		if run, err = k.startPart(ctx, report, c, label, part, tip); err != nil {
+		if run, err = k.startOrJoinPart(ctx, report, c, label, part, tip); err != nil {
 			return report, earlier.told(label, fmt.Errorf("checking %s: %w", c.id, err))
 		}
 	}
 	return report, k.waitForPart(ctx, report, c, label, run, began, tip)
+}
+
+// CheckPartStartLockFileName is the name of the file in a story's run that a call
+// holds a lock on while it reads whether the part has a worker and starts one: two
+// calls that read none before either started one (both were waiting for a calm
+// host) start one each otherwise, and the later start writes over the earlier
+// worker's record and files while it still runs (mw-bstskmd).
+func CheckPartStartLockFileName(attempt, n int) string {
+	if attempt < 1 {
+		attempt = 1
+	}
+	return fmt.Sprintf("check-%d-part-%d.start.lock", attempt, n)
+}
+
+// startOrJoinPart is the start of a part's worker, one at a time for the part: it
+// takes the part's start lock, reads the part's run again, which another call may
+// have started while this one waited for a calm host, and joins that run when it is
+// outstanding, else starts the worker and keeps its process in the run before the
+// lock is given up. At most one worker of a part of an attempt is therefore alive.
+func (k Check) startOrJoinPart(ctx context.Context, report CheckReport, c *closeOut, label string, part GatePart, tip string) (partRun, error) {
+	if locker, ok := k.PartStarter.(PartStartLocker); ok {
+		lockCtx, cancel := context.WithTimeout(ctx, max(k.partSlotWait(), time.Minute))
+		release, err := locker.LockStart(lockCtx, k.Logs.RunFile(c.id, CheckPartStartLockFileName(report.Attempt, k.Part)))
+		cancel()
+		if err != nil {
+			return partRun{}, fmt.Errorf("%s did not start: another call of the same part holds the start of its process and did not give it up: %w; run the same part again with `mw check %s --part %d`", label, err, c.id, k.Part)
+		}
+		defer release()
+		if run, outstanding := k.partRunOf(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part)); outstanding {
+			if k.Out != nil {
+				fmt.Fprintf(k.Out, "  note    %s is already running on %s, started by another call (pid %d), so it is waited for and not started again\n", label, k.Host, run.pid)
+			}
+			return run, nil
+		}
+	}
+	return k.startPart(ctx, report, c, label, part, tip)
 }
 
 // startPart starts the process of the part. Its record is made to say that the

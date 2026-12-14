@@ -81,6 +81,15 @@ type PartStarter interface {
 	Kill(pid int) error
 }
 
+// PartStartLocker is what a PartStarter may also be: it keeps two calls of mw check
+// for the same part from starting a worker each. LockStart waits until no other
+// call, in this process or another, holds the lock at path (a file the caller names
+// in the story's run), and returns the way to give it up; it fails when ctx ends
+// first. A starter that is not one starts a part with no such guard (mw-bstskmd).
+type PartStartLocker interface {
+	LockStart(ctx context.Context, path string) (release func(), err error)
+}
+
 // CheckPartPoll is how often a call that waits for a detached part looks at it.
 const CheckPartPoll = 2 * time.Second
 
