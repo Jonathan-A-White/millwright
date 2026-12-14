@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,13 +74,20 @@ func TestStatusPaceLineNone(t *testing.T) {
 }
 
 // The counts come from the read status makes anyway: a paced list asks the
-// tracker for nothing more.
+// tracker for nothing more. Status makes its reads concurrently, so their order
+// follows goroutine timing: the reads are compared as sorted copies (a multiset),
+// failing on a read added or dropped and never on order alone.
 func TestStatusPaceLineNoListRead(t *testing.T) {
 	without, list := aPacedTracker(t)
 	paceStatus(t, without)
 	with, _ := aPacedTracker(t)
 	paceStatus(t, with, list)
-	if a, b := without.Asked(), with.Asked(); !reflect.DeepEqual(a, b) {
+	sorted := func(reads []string) []string {
+		reads = append([]string(nil), reads...)
+		slices.Sort(reads)
+		return reads
+	}
+	if a, b := sorted(without.Asked()), sorted(with.Asked()); !reflect.DeepEqual(a, b) {
 		t.Fatalf("expected a paced list to add no read of the tracker, without: %v\nwith: %v", a, b)
 	}
 }
