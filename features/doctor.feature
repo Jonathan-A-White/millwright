@@ -495,7 +495,7 @@ Feature: mw doctor
   Scenario: The real boost-reach check probes with BatchMode and a ten second connect timeout, writing and removing one small file
     Given the home host's boost-reach check, reaching the Boost by "ssh desktop"
     When mw doctor's boost-reach check runs
-    Then the boost-reach probe ran "ssh desktop -o BatchMode=yes -o ConnectTimeout=10 mkdir -p ~/.local/state/mw-doctor && touch ~/.local/state/mw-doctor/reach-probe && rm -f ~/.local/state/mw-doctor/reach-probe || exit 73"
+    Then the boost-reach probe ran "ssh desktop -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 mkdir -p ~/.local/state/mw-doctor && touch ~/.local/state/mw-doctor/reach-probe && rm -f ~/.local/state/mw-doctor/reach-probe || exit 73"
 
   Scenario: The real boost-reach check raises nothing when the Boost answers ssh and writes its disk
     Given the home host's boost-reach check, reaching the Boost by "ssh desktop"
