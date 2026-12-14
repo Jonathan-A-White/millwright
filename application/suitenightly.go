@@ -312,7 +312,7 @@ func (n *NightlySuite) run(ctx context.Context) error {
 func (n *NightlySuite) runOne(ctx context.Context, rig string, homes bool) error {
 	if homes {
 		if host, elsewhere := n.Where.Choose(ctx, NightlySuiteKind, rig); elsewhere {
-			return n.Where.RunOn(ctx, host, NightlySuiteKind, rig)
+			return n.Where.RunOnOrHere(ctx, host, NightlySuiteKind, rig, func(ctx context.Context) error { return n.Run(ctx, rig) })
 		}
 	}
 	return n.Run(ctx, rig)

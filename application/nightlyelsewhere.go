@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -171,6 +172,19 @@ func (p NightlyPlace) claim(ctx context.Context, host, kind, rig string) *CrossH
 	holding := slot.hold(ctx, NightlyRunKey(kind, rig), rig, lease)
 	holding.name = "the nightly " + kind + " claim"
 	return holding
+}
+
+// RunOnOrHere is RunOn, except that a host lost (the error is ErrHostLost: its
+// ssh failed, so nothing ran there) is said in one line and the run is made at
+// home with here, whose result is the result. Any other error from the host is
+// returned as RunOn gives it, and here is not called (mw-2c5x09g).
+func (p NightlyPlace) RunOnOrHere(ctx context.Context, host, kind, rig string, here func(context.Context) error) error {
+	err := p.RunOn(ctx, host, kind, rig)
+	if err == nil || !errors.Is(err, ErrHostLost) || ctx.Err() != nil {
+		return err
+	}
+	p.say("  nightly %s of %s: %s was lost, running it here\n", kind, rig, host)
+	return here(ctx)
 }
 
 func (p NightlyPlace) say(format string, args ...any) {

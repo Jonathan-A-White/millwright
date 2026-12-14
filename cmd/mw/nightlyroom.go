@@ -71,7 +71,7 @@ func (h sshNightlyHosts) Run(ctx context.Context, host, kind, rig string) error 
 	if err := processes.BeginOn(ctx, rig, host, argv); err != nil {
 		return application.LeftRunning(ctx, fmt.Errorf("beginning the nightly %s of %s on %s: %w", kind, rig, host, err))
 	}
-	return application.LeftRunning(ctx, processes.Wait(ctx, rig))
+	return application.LeftRunning(ctx, processes.WaitOn(ctx, rig))
 }
 
 // nightlyPlace is where the home's nightly kind of run is made: on the home, or,

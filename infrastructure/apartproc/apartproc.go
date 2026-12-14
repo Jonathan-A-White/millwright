@@ -78,6 +78,19 @@ func (p *Processes) Wait(ctx context.Context, rig string) error {
 	return p.apart().wait(ctx, rig, p.label(rig), failed)
 }
 
+// WaitOn is Wait for a run begun on another host over ssh (BeginOn): one that
+// exited application.SSHFailedExit is application.ErrHostLost, the ssh itself
+// failing because the host went silent or could not be reached, so that no run
+// was made there and the home runs it instead (mw-2c5x09g).
+func (p *Processes) WaitOn(ctx context.Context, rig string) error {
+	a := p.apart()
+	err := p.Wait(ctx, rig)
+	if err != nil && ctx.Err() == nil && a.exited(rig) == strconv.Itoa(application.SSHFailedExit) {
+		return fmt.Errorf("%w: %w", err, application.ErrHostLost)
+	}
+	return err
+}
+
 // Landings implements application.LandProcesses: the follower's landings, each
 // `Program land <rig>` (with --one, one story by itself), their state in
 // Dir/<rig>. Its fields are those of Processes.

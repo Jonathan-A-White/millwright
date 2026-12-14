@@ -421,3 +421,29 @@ func TestALandingOnAnotherHostWhoseSshExits255IsALostHost(t *testing.T) {
 		}
 	}
 }
+
+// mw-2c5x09g: a nightly run on another host whose ssh exits 255 is a lost host
+// (application.ErrHostLost); one that exits 1 is an ordinary failure.
+func TestANightlyRunOnAnotherHostWhoseSshExits255IsALostHost(t *testing.T) {
+	for _, c := range []struct {
+		code int
+		lost bool
+	}{{255, true}, {1, false}} {
+		prog := filepath.Join(t.TempDir(), "ssh")
+		body := "#!/bin/sh\nexit " + strconv.Itoa(c.code) + "\n"
+		if err := os.WriteFile(prog, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := &apartproc.Processes{Dir: t.TempDir(), Program: "unused", Scope: noScope(t), Poll: 20 * time.Millisecond}
+		if err := p.BeginOn(context.Background(), "lampas", "cloud9", []string{prog, "mw@10.0.0.9", "bash -lc 'mw suite lampas --file'"}); err != nil {
+			t.Fatal(err)
+		}
+		err := p.WaitOn(context.Background(), "lampas")
+		if err == nil {
+			t.Fatalf("exit %d: expected a failure", c.code)
+		}
+		if got := errors.Is(err, application.ErrHostLost); got != c.lost {
+			t.Errorf("exit %d: ErrHostLost = %v, want %v (%v)", c.code, got, c.lost, err)
+		}
+	}
+}
