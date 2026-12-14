@@ -1,7 +1,10 @@
 package application_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,6 +34,9 @@ type aNightlySuite struct {
 	tracker   *apptest.FakeTracker
 	rules     *apptest.FakeEpicRules
 	now       time.Time
+	out       bytes.Buffer
+	// runAtHome, when set, is what the home's own run ends with.
+	runAtHome func(ctx context.Context, rig string) error
 }
 
 func newNightlySuite(t *testing.T) *aNightlySuite {
@@ -48,12 +54,18 @@ func newNightlySuite(t *testing.T) *aNightlySuite {
 		Hour: 8, Rigs: map[string]string{"lampas": "/rigs/lampas"}, Host: "desktop",
 		Rules: a.rules, History: &apptest.FakeSuiteRecords{},
 		Home: func(context.Context) (bool, error) { return true, nil },
-		Run:  func(_ context.Context, rig string) error { a.local = append(a.local, rig); return nil },
-		Now:  func() time.Time { return a.now },
+		Run: func(ctx context.Context, rig string) error {
+			a.local = append(a.local, rig)
+			if a.runAtHome != nil {
+				return a.runAtHome(ctx, rig)
+			}
+			return nil
+		},
+		Now: func() time.Time { return a.now },
 		Where: application.NightlyPlace{
 			Elsewhere: a.elsewhere, Load: a.load, GateHolder: func() string { return a.holder },
 			GateQueue: func() []string { return a.queue },
-			Host:      "desktop", Notes: a.tracker, Now: func() time.Time { return a.now },
+			Host:      "desktop", Notes: a.tracker, Now: func() time.Time { return a.now }, Out: &a.out,
 		},
 	}
 	a.job = suite.Job()
@@ -506,5 +518,66 @@ func TestANightlyRunOfARigWithNoDataHostsIsHandedToTheFreestBoxAsBefore(t *testi
 	host, ok := place.Choose(context.Background(), application.NightlySuiteKind, "lampas")
 	if !ok || host != "cloud1" {
 		t.Fatalf("expected the freest box cloud1, got %q %v", host, ok)
+	}
+}
+
+// mw-2c5x09g: a run handed to a host whose ssh failed (a lost host) ran no suite
+// there: the home runs it, and a failure of any other kind is the night's as before.
+func TestANightlySuiteHandedToALostHostRunsAtHomeOnceAndReturnsItsResult(t *testing.T) {
+	a := newNightlySuite(t)
+	a.load.Reading = busyHome()
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 1)}
+	a.elsewhere.RunErr = fmt.Errorf("ssh failed: %w", application.ErrHostLost)
+	a.run()
+	if got, want := a.elsewhere.Ran(), []string{"cloud9 suite lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the run handed to cloud9, got %v", got)
+	}
+	if !reflect.DeepEqual(a.local, []string{"lampas"}) {
+		t.Fatalf("expected the home to run the suite once, got %v", a.local)
+	}
+	if want := "nightly suite of lampas: cloud9 was lost, running it here"; !strings.Contains(a.out.String(), want) {
+		t.Errorf("expected the line %q, got %q", want, a.out.String())
+	}
+}
+
+func TestANightlySuiteHandedToALostHostReturnsTheHomeRunsFailure(t *testing.T) {
+	a := newNightlySuite(t)
+	a.load.Reading = busyHome()
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 1)}
+	a.elsewhere.RunErr = application.ErrHostLost
+	a.runAtHome = func(context.Context, string) error { return errors.New("suite red at home") }
+	err := a.job.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "suite red at home") {
+		t.Fatalf("expected the home run's failure, got %v", err)
+	}
+	if strings.Contains(err.Error(), "lost") {
+		t.Errorf("expected the lost host not to be the failure, got %v", err)
+	}
+}
+
+func TestANightlySuiteHandedToABoxThatFailsOtherwiseRunsNothingAtHome(t *testing.T) {
+	a := newNightlySuite(t)
+	a.load.Reading = busyHome()
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 1)}
+	a.elsewhere.RunErr = errors.New("the suite of lampas failed (exit status 1)")
+	err := a.job.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("expected the box's failure, got %v", err)
+	}
+	if len(a.local) != 0 {
+		t.Fatalf("expected no run at home, got %v", a.local)
+	}
+}
+
+func TestANightlyTimingRunHandedToALostHostRunsAtHome(t *testing.T) {
+	f := newTimingNight(t)
+	elsewhere := &apptest.FakeNightlyElsewhere{Hosts: []application.BatchRoom{free("cloud9", 1)}, RunErr: application.ErrHostLost}
+	f.place(elsewhere, func() string { return "mw-x check" })
+	mustDo(t, f.night.Job().Run(context.Background()))
+	if got, want := elsewhere.Ran(), []string{"cloud9 timing lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the timing run handed to cloud9, got %v", got)
+	}
+	if ran := f.runner.Ran(); len(ran) != 1 {
+		t.Fatalf("expected the home to run the tests once, got %+v", ran)
 	}
 }

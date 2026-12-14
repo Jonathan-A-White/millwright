@@ -649,7 +649,12 @@ func (n *NightlyTiming) runHere(ctx context.Context, due TimingDue) (skipped str
 		// A result a run of an earlier day left owed is not today's (mw-gq6.1639).
 		day := n.now()
 		since := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-		return "", n.Where.RunOn(WithRunNotBefore(ctx, since), host, NightlyTimingKind, due.Rig)
+		err := n.Where.RunOnOrHere(WithRunNotBefore(ctx, since), host, NightlyTimingKind, due.Rig, func(context.Context) error {
+			var err error
+			skipped, err = n.runRig(ctx, due)
+			return err
+		})
+		return skipped, err
 	}
 	return n.runRig(ctx, due)
 }
