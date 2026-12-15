@@ -1510,7 +1510,7 @@ func (s Sync) recordLevelInTheOneDatabase(ctx context.Context, report SyncReport
 		s.collectTheOneDatabase(ctx, &report)
 	}
 	if noteErr != nil {
-		return report, fmt.Errorf("recording when %s was last level: %w", s.Host, noteErr)
+		return report, recordingLevelFailed(report.Mode, s.Host, noteErr)
 	}
 	report.At = at
 	return report, nil

@@ -332,6 +332,10 @@ func newDispatchCmd() *cobra.Command {
 			"that did not finish, an HTTP 5xx) is one tick's blip: dispatch claims nothing, logs \"skipped:\n" +
 			"<remote> unreachable: <reason>\" and leaves with 0. The third such tick in a row fails, once,\n" +
 			"naming the remote and the time of the first; a tick that reaches it again resets the count.\n" +
+			"A Boost whose bd cannot write its note of when it was level because the home's beads Dolt server\n" +
+			"does not answer (unreachable, i/o timeout: the home under load) is the same blip, the server's\n" +
+			"address standing for the remote, and counts the same way; the host that holds the database\n" +
+			"fails as ever.\n" +
 			"A local network fault counts the same way: the third in a row fails, once, naming the fault\n" +
 			"and the time of the first, instead of leaving with " + fmt.Sprint(application.NetworkFaultExit) + ".\n" +
 			"So does a self-update (this host's mw brought level with the factory rig) that fails at its\n" +
