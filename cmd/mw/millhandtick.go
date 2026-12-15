@@ -48,11 +48,23 @@ func hostSelfUpdate(gateway *beads.Gateway, rigs, afterLanding map[string]string
 		Built:    rig.NewBuiltMarks(filepath.Join(home, SyncHaltStateDir)),
 		Units:    hostUnits(),
 		Slot:     hostSlots(rig.WithSlotSuffix(rig.AfterLandingSlotSuffix)),
+		Claim:    hostDeployClaim(gateway, host),
 		Landed:   rig.New(),
 		Live:     hostDeployCheck(gateway, files, host),
 		Heal:     rig.New(),
 		Box:      cloudBoxName(host),
 	}
+}
+
+// hostDeployClaim is the rig's deploy across hosts (application.DeployClaim,
+// mw-gq6.2015): kept in the tracker's key-value store every host shares, so that
+// two hosts never run one rig's [after_landing] line at once. No gateway makes the
+// zero claim, which takes none.
+func hostDeployClaim(gateway *beads.Gateway, host string) application.DeployClaim {
+	if gateway == nil {
+		return application.DeployClaim{}
+	}
+	return application.DeployClaim{Notes: gateway, Host: host}
 }
 
 // cloudBoxName is host when its name is a cloud box's (the prefix and a number,

@@ -305,6 +305,7 @@ func hostLevelAfterLanding(host, vaultDir string, rigs map[string]string) (appli
 	return application.AfterLandingRun{
 		AfterLanding: rig.NewAfterLanding(rig.WithAfterCommands(afterLanding), rig.WithAfterLimits(afterLimits), deploySteps, rig.WithAfterNice(nice), rig.WithAfterJobs(jobs)),
 		Slot:         hostSlots(rig.WithSlotSuffix(rig.AfterLandingSlotSuffix)),
+		Claim:        hostDeployClaim(mwGateway(vaultDir, host), host),
 		Built:        hostDeployedMarks(),
 		Checkout:     rig.New(),
 		Landed:       rig.New(),

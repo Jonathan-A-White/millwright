@@ -72,6 +72,7 @@ func newAfterLandingCmd() *cobra.Command {
 					rig.WithSlotSuffix(rig.AfterLandingSlotSuffix),
 					rig.WithSlotNotice(func(said string) { cmd.ErrOrStderr().Write([]byte(said)) }),
 				),
+				Claim:    hostDeployClaim(mwGateway(dir, host), host),
 				Units:    hostUnits(),
 				Built:    hostDeployedMarks(),
 				Checkout: rig.New(),

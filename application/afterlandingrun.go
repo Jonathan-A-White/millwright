@@ -56,6 +56,11 @@ type AfterLandingRun struct {
 	Landed LandedLog
 	Live   DeployCheck
 
+	// Claim is the rig's deploy across hosts (mw-gq6.2015), taken, waiting for
+	// another host's deploy, inside the rig's after-landing lock and held while the
+	// command runs; a passing run records its commit in it. A zero Claim takes none.
+	Claim DeployClaim
+
 	// Out is where the lines are printed. A nil Out prints nothing.
 	Out io.Writer
 }
@@ -96,6 +101,18 @@ func (a AfterLandingRun) run(ctx context.Context, rigName string) (afterFailure 
 	if err != nil {
 		return "", err
 	}
+	// Another host's deploy of the rig is waited for, as a run of this host's is by
+	// the lock above; the claim is held until the run has said what became of it
+	// (mw-gq6.2015).
+	claim := a.Claim.WaitFor(ctx, rigName, afterLandingHolder(a.Host, rigName))
+	for _, said := range claim.Said {
+		a.say("%s", said)
+	}
+	defer func() {
+		for _, trouble := range claim.release(ctx) {
+			a.say("%s", trouble)
+		}
+	}()
 	wait := a.Wait
 	if wait == nil {
 		wait = waitFor
@@ -138,6 +155,10 @@ func (a AfterLandingRun) run(ctx context.Context, rigName string) (afterFailure 
 	if note := markDeployed(ctx, a.Built, a.Checkout, rigName, dir); note != "" {
 		a.say("%s", note)
 	} else {
+		if a.Checkout != nil {
+			head, _ := a.Checkout.Head(ctx, dir)
+			a.recordDeployed(ctx, rigName, head)
+		}
 		a.deployedChecked(ctx, rigName, dir, previous, "")
 	}
 	notes, failed := RestartFactoryUnits(ctx, a.Units, rigName)
@@ -148,6 +169,14 @@ func (a AfterLandingRun) run(ctx context.Context, rigName string) (afterFailure 
 		return "", errors.New(UnitRestartFailedLine)
 	}
 	return "", nil
+}
+
+// recordDeployed tells the other hosts, through the rig's deploy claim, that this
+// host put the rig live at commit, so that none of them runs the line for it again.
+func (a AfterLandingRun) recordDeployed(ctx context.Context, rigName, commit string) {
+	if note := a.Claim.Record(ctx, rigName, commit); note != "" {
+		a.say("%s", note)
+	}
 }
 
 // deployedChecked writes DEPLOYED-CHECKED on the stories this run deployed: those

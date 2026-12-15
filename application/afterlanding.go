@@ -746,9 +746,19 @@ func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran 
 	if err != nil {
 		return Ran{}, "", err
 	}
+	// Another host's deploy of the rig is waited for here, and the checkout looked at
+	// after, as near the command's start as can be (mw-gq6.2015).
+	claim := n.DeployClaim.WaitFor(ctx, c.path.Rig, Holders(n.Seat, n.Host, c.id))
+	report.Notes = append(report.Notes, claim.Said...)
+	defer func() { report.Notes = append(report.Notes, claim.release(ctx)...) }()
 	n.lookAgainAtCheckout(ctx, c, report)
 	if report.Rig.Current() {
 		ran, retried, err = runAfterLanding(ctx, n.AfterLanding, c.path.Rig, c.rigDir, n.AfterRetryWait, n.wait)
+		if err == nil && (ran.Succeeded() || ran.PassedStep(deployStepOf(n.AfterLanding, c.path.Rig))) {
+			if note := n.DeployClaim.Record(ctx, c.path.Rig, report.How.Commit); note != "" {
+				report.Notes = append(report.Notes, note)
+			}
+		}
 	}
 	if relErr := release(ctx); relErr != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the after-landing lock of %s could not be given back: %v", c.path.Rig, relErr))

@@ -110,6 +110,11 @@ type SelfUpdate struct {
 	Landed LandedLog
 	Live   DeployCheck
 
+	// Claim is the rig's deploy across hosts (mw-gq6.2015): the home's deploy of a
+	// rig takes it without waiting, and passes the rig over when another host holds
+	// it or has already put this commit live. A zero Claim takes none.
+	Claim DeployClaim
+
 	// Heal makes a checkout whose fetch fails on a corrupt git object whole
 	// again (mw-gq6.1125). Box is the name of the cloud box this host is, empty
 	// for a host that is none, and Now the clock; a nil Heal heals nothing and
@@ -435,17 +440,30 @@ func (s SelfUpdate) deployRig(ctx context.Context, rig, dir string) []string {
 	slot, heldBy, giveBack := tryAfterLandingSlot(ctx, s.Slot, dir, afterLandingHolder(s.Host, rig))
 	defer giveBack()
 	if heldBy != nil {
-		note := fmt.Sprintf("%s at %s, not yet deployed: its after-landing slot is held by %s; the next tick tries again",
-			words, updatedRevision(head), heldBy.Words())
-		if deployed == "" {
-			// This tick moved the checkout and the rig has no deployed mark: left so,
-			// the next tick would find it level and set the mark without deploying.
-			// What the rig last ran at is where the checkout was before.
-			if err := s.Built.MarkBuilt(ctx, deployedMark(rig), before); err != nil {
-				note += " (the commit it was deployed at could not be remembered, so the next tick may only set its mark: " + firstLine(err.Error()) + ")"
-			}
+		return s.passedOver(ctx, rig, head, before, deployed, fmt.Sprintf("%s at %s, not yet deployed: its after-landing slot is held by %s; the next tick tries again",
+			words, updatedRevision(head), heldBy.Words()))
+	}
+
+	// One deploy of a rig at a time across hosts (mw-gq6.2015): a commit another
+	// host has put live is not run again, and a rig another host is deploying now is
+	// passed over like one whose slot is held, and left to the next tick.
+	var recorded []string
+	if s.Claim.On() {
+		if at, by := s.Claim.Deployed(ctx, rig); at == head {
+			return s.alreadyDeployed(ctx, rig, head, by)
 		}
-		return []string{note}
+		got := s.Claim.Take(ctx, rig, afterLandingHolder(s.Host, rig))
+		if got.Held {
+			return s.passedOver(ctx, rig, head, before, deployed, fmt.Sprintf("%s at %s, not run: %s; the next tick looks again",
+				words, updatedRevision(head), got.HeldDeployMessage(rig)))
+		}
+		// A lease that cannot be given back runs out by itself.
+		defer got.release(ctx)
+		recorded = got.Said
+		// The other host may have finished while the claim was being taken.
+		if at, by := s.Claim.Deployed(ctx, rig); at == head {
+			return s.alreadyDeployed(ctx, rig, head, by)
+		}
 	}
 
 	var out strings.Builder
@@ -456,7 +474,13 @@ func (s SelfUpdate) deployRig(ctx context.Context, rig, dir string) []string {
 		moved = fmt.Sprintf("%s at %s, not yet deployed", words, updatedRevision(head))
 	}
 	said := strings.TrimSpace(out.String())
-	if standing, _ := s.Built.Built(ctx, deployedMark(rig)); runErr != nil && standing == head {
+	standing, _ := s.Built.Built(ctx, deployedMark(rig))
+	if standing == head {
+		if note := s.Claim.Record(ctx, rig, head); note != "" {
+			recorded = append(recorded, note)
+		}
+	}
+	if runErr != nil && standing == head {
 		// The run passed the step the host names as the deploy and failed a later
 		// one, and set the deployed mark: the commit is live, so this is no failed
 		// deploy to count and try again (mw-gq6.866).
@@ -483,11 +507,38 @@ func (s SelfUpdate) deployRig(ctx context.Context, rig, dir string) []string {
 		return []string{fmt.Sprintf("%s, the home's deploy %s: %s; %s; run mw after-landing %s by hand%s",
 			moved, failedWords, firstLine(runErr.Error()), next, rig, kept)}
 	}
-	notes := []string{fmt.Sprintf("%s, deployed by the home: %s", moved, strings.ReplaceAll(said, "\n", " / "))}
+	notes := append(recorded, fmt.Sprintf("%s, deployed by the home: %s", moved, strings.ReplaceAll(said, "\n", " / ")))
 	if deployed == "" {
 		deployed = before
 	}
 	return append(notes, s.deployedChecked(ctx, rig, dir, deployed, head, "")...)
+}
+
+// passedOver is a tick's note for a rig it did not deploy because another run holds
+// it. A tick that moved the checkout of a rig with no deployed mark leaves it at
+// the commit it was at: left at the new one, the next tick would find it level and
+// set the mark without deploying. What the rig last ran at is where the checkout
+// was before.
+func (s SelfUpdate) passedOver(ctx context.Context, rig, head, before, deployed, note string) []string {
+	if deployed == "" {
+		if err := s.Built.MarkBuilt(ctx, deployedMark(rig), before); err != nil {
+			note += " (the commit it was deployed at could not be remembered, so the next tick may only set its mark: " + firstLine(err.Error()) + ")"
+		}
+	}
+	return []string{note}
+}
+
+// alreadyDeployed is the note for a rig whose commit another host has put live: the
+// deployed mark is set to it without running the line.
+func (s SelfUpdate) alreadyDeployed(ctx context.Context, rig, head, by string) []string {
+	if by == "" {
+		by = "another host"
+	}
+	note := fmt.Sprintf("self-update: %s at %s, already deployed by %s: the mark is set to it without deploying", rig, updatedRevision(head), by)
+	if err := s.Built.MarkBuilt(ctx, deployedMark(rig), head); err != nil {
+		note += " (it could not be remembered, so this will be said again: " + firstLine(err.Error()) + ")"
+	}
+	return []string{note}
 }
 
 // deployedChecked writes DEPLOYED-CHECKED, by DeployCheck.Write, on each story the

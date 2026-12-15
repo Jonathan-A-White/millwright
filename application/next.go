@@ -334,6 +334,12 @@ type Next struct {
 	DeploySlot     MergeSlot
 	AfterRetryWait time.Duration
 
+	// DeployClaim is the rig's deploy across hosts (mw-gq6.2015): a landing's
+	// deploy waits, inside DeploySlot, for another host's deploy of the rig, holds
+	// the claim while the command runs, and records the commit it put live. A zero
+	// DeployClaim takes none.
+	DeployClaim DeployClaim
+
 	// SmokeSlot is the lock the grist smokes of one rig that mw land hands
 	// apart (BatchLand.SmokeLanded) take, so that a smoke begun while the one
 	// before it still runs follows it. Nil takes none (mw-apvyg8j).
