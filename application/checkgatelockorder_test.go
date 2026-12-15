@@ -10,6 +10,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 )
 
 // takeOrder is the order the host's gate lock went to its takers in.
@@ -49,6 +50,13 @@ func (c testsNotingTheTake) Run(context.Context, string, string) (application.Ch
 func TestACheckThatAskedFirstTakesTheGateLockBeforeTwoLaterAskersThoughItGaveItBackForACalmHost(t *testing.T) {
 	order := &takeOrder{}
 	w := newWholeCheckBesideTheGateLock(t, testsNotingTheTake{order: order})
+	// The gate's tickets are aged, kept and expired by the clock the gate reads: a
+	// fixed one, so that how long a loaded host took to run the check's steps can
+	// neither age a ticket past its cap nor expire the place the check keeps while
+	// it waits for calm (the wait itself is moved by w.clock). The tickets' order
+	// is by join, which the queue keeps whatever the clock says (mw-gq6.2016).
+	fixed := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	w.gate = hostlock.NewGate(w.gate.Dir, hostlock.WithGatePoll(5*time.Millisecond), hostlock.WithGateClock(func() time.Time { return fixed }))
 	holder, err := w.gate.Take(context.Background(), "mw-5r3p30.1206", nil)
 	if err != nil {
 		t.Fatal(err)
