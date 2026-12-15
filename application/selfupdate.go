@@ -535,8 +535,8 @@ func (s SelfUpdate) alreadyDeployed(ctx context.Context, rig, head, by string) [
 		by = "another host"
 	}
 	note := fmt.Sprintf("self-update: %s at %s, already deployed by %s: the mark is set to it without deploying", rig, updatedRevision(head), by)
-	if err := s.Built.MarkBuilt(ctx, deployedMark(rig), head); err != nil {
-		note += " (it could not be remembered, so this will be said again: " + firstLine(err.Error()) + ")"
+	if said := markDeployedAt(ctx, s.Built, rig, head); said != "" {
+		note += " (it could not be remembered, so this will be said again: " + said + ")"
 	}
 	return []string{note}
 }
