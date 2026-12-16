@@ -438,6 +438,19 @@ type Doctor struct {
 	// check.
 	Host string
 
+	// RetryWait is how long a probe that ended cannot-tell on a timeout (i/o
+	// timeout, signal: killed, context deadline exceeded, or took over Ns) waits
+	// before it is made once more in the same run; only a second cannot-tell is
+	// logged and noted. A loaded host makes a probe slow, and the next run finds
+	// it ok, so a timeout is not a fault worth a note and the Millhand's wake
+	// (mw-gq6.2025). Zero retries nothing. No retry is made when RunBudget has
+	// not RetryWait left.
+	RetryWait time.Duration
+
+	// Sleep is how RetryWait is waited: it returns when wait is over or ctx
+	// ends. Nil sleeps for real.
+	Sleep func(ctx context.Context, wait time.Duration)
+
 	// Now is the clock episodes and log lines are read and dated by. The zero
 	// value reads the real one.
 	Now func() time.Time
@@ -568,6 +581,11 @@ func (d Doctor) names() []string {
 func (d Doctor) one(ctx context.Context, check DoctorCheck, dryRun bool) (DoctorResult, error) {
 	name := check.Name()
 	verdict, reason, late := d.probe(ctx, check)
+	if verdict == DoctorCannotTell && d.retriable(reason) {
+		if v, r, l, again := d.probeAgain(ctx, check); again {
+			verdict, reason, late = v, r, l
+		}
+	}
 	if late {
 		return DoctorResult{Check: name, Verdict: "cannot-tell", Reason: reason}, nil
 	}
@@ -585,6 +603,54 @@ func (d Doctor) one(ctx context.Context, check DoctorCheck, dryRun bool) (Doctor
 		result.Found = reason
 	}
 	return result, err
+}
+
+// timeoutWords are what a cannot-tell reason holds when the probe was cut by a
+// clock and not by anything it found: the beads server's read, a killed
+// command, a context's deadline, and the over-budget reasons of probe.
+var timeoutWords = []string{"i/o timeout", "signal: killed", "context deadline exceeded", "took over "}
+
+// retriable is whether a cannot-tell with this reason is a timeout the probe is
+// made again for, and there is the time for it: RetryWait is set, and the run's
+// budget has more than that left. A reason that says the run's own budget is
+// spent is never made again.
+func (d Doctor) retriable(reason string) bool {
+	if d.RetryWait <= 0 || d.runSpent() {
+		return false
+	}
+	if d.RunBudget > 0 && d.RunBudget-d.now().Sub(d.began) <= d.RetryWait {
+		return false
+	}
+	if reason == d.overRunBudget() {
+		return false
+	}
+	for _, word := range timeoutWords {
+		if strings.Contains(reason, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// probeAgain waits RetryWait and probes check once more; again is false when
+// ctx ended in the wait, or the run's budget was spent by it, and the first
+// answer stands.
+func (d Doctor) probeAgain(ctx context.Context, check DoctorCheck) (verdict Verdict, reason string, late, again bool) {
+	if d.Sleep != nil {
+		d.Sleep(ctx, d.RetryWait)
+	} else {
+		timer := time.NewTimer(d.RetryWait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+		}
+	}
+	if ctx.Err() != nil || d.runSpent() {
+		return verdict, reason, late, false
+	}
+	verdict, reason, late = d.probe(ctx, check)
+	return verdict, reason, late, true
 }
 
 // runSpent is whether RunBudget, counted from when Run began, is used up.

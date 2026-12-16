@@ -969,3 +969,163 @@ func TestADoctorVerdictReadsBackWhatItSaid(t *testing.T) {
 		t.Errorf("expected the verdict back, got %+v ok=%v", back, ok)
 	}
 }
+
+// mw-gq6.2025: a probe that ended cannot-tell on a timeout under load wrote the
+// doctor note and woke the Millhand for a fault nobody found; the next run was
+// ok. A timeout is probed once more in the same run, after a wait.
+
+// scriptedProbe says each of its answers in turn, the last one for every call
+// after, and counts its calls.
+type scriptedProbe struct {
+	apptest.FakeDoctorCheck
+	answers []probeAnswer
+	calls   int
+}
+
+type probeAnswer struct {
+	verdict application.Verdict
+	reason  string
+}
+
+func (s *scriptedProbe) Probe(context.Context) (application.Verdict, string) {
+	i := s.calls
+	if i >= len(s.answers) {
+		i = len(s.answers) - 1
+	}
+	s.calls++
+	return s.answers[i].verdict, s.answers[i].reason
+}
+
+// retryDoctor is a doctor with notes, whose wait before the second probe is
+// told rather than slept.
+func retryDoctor(check application.DoctorCheck) (application.Doctor, *apptest.FakeDoctorLog, *apptest.FakeDoctorNotes, *[]time.Duration) {
+	now := doctorNow
+	log := &apptest.FakeDoctorLog{}
+	notes := apptest.NewFakeDoctorNotes()
+	d := aDoctor(apptest.NewFakeDoctorState(), log, &now, check)
+	d.Notes = notes
+	d.Host = "laptop"
+	d.RetryWait = 30 * time.Second
+	waited := new([]time.Duration)
+	d.Sleep = func(_ context.Context, wait time.Duration) { *waited = append(*waited, wait) }
+	return d, log, notes, waited
+}
+
+func TestDoctorRetriesATimedOutProbeOnce(t *testing.T) {
+	timeout := "the stories could not be read: bd list --all: exit status 1: read tcp 127.0.0.1:58090->127.0.0.1:3307: i/o timeout"
+	check := &scriptedProbe{
+		FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "closed-epic-open-children"},
+		answers:         []probeAnswer{{application.DoctorCannotTell, timeout}, {application.DoctorOK, ""}},
+	}
+	d, log, notes, waited := retryDoctor(check)
+
+	report, err := d.Run(context.Background(), "", false)
+	if err != nil {
+		t.Fatalf("running: %v", err)
+	}
+	if got := report.Results[0].Verdict; got != "ok" {
+		t.Errorf("the second probe's verdict is the one used: got %q", got)
+	}
+	if check.calls != 2 {
+		t.Errorf("the probe is made twice, got %d", check.calls)
+	}
+	if len(*waited) != 1 || (*waited)[0] != 30*time.Second {
+		t.Errorf("the retry waits 30s through the injected sleep once, got %v", *waited)
+	}
+	if notes.Sets() != 0 {
+		t.Errorf("no doctor note is written, got %d", notes.Sets())
+	}
+	for _, line := range log.Lines() {
+		if strings.Contains(line, "cannot-tell") {
+			t.Errorf("no cannot-tell line is logged, got %q", line)
+		}
+	}
+}
+
+func TestDoctorTellsATimeoutThatHappensTwiceAsBefore(t *testing.T) {
+	for _, reason := range []string{
+		"the stories could not be read: read tcp: i/o timeout",
+		"`claude auth status` failed: signal: killed",
+		"took over 60s at load 24.1",
+		"the probe: context deadline exceeded",
+	} {
+		check := &scriptedProbe{
+			FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "widget"},
+			answers:         []probeAnswer{{application.DoctorCannotTell, reason}},
+		}
+		d, log, _, waited := retryDoctor(check)
+
+		report, err := d.Run(context.Background(), "", false)
+		if err != nil {
+			t.Fatalf("%q: running: %v", reason, err)
+		}
+		if got := report.Results[0]; got.Verdict != "cannot-tell" || got.Reason != reason {
+			t.Errorf("%q: got %+v", reason, got)
+		}
+		if check.calls != 2 || len(*waited) != 1 {
+			t.Errorf("%q: probed %d times, waited %v: want 2 and one wait", reason, check.calls, *waited)
+		}
+		if !strings.Contains(strings.Join(log.Lines(), "\n"), "widget cannot-tell") {
+			t.Errorf("%q: a second cannot-tell is logged, got %v", reason, log.Lines())
+		}
+	}
+}
+
+func TestDoctorDoesNotRetryACannotTellThatIsNotATimeout(t *testing.T) {
+	for _, reason := range []string{
+		"the file ~/.config/mw/rigs.toml does not exist",
+		"could not parse the stories: invalid character '<'",
+	} {
+		check := &scriptedProbe{
+			FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "widget"},
+			answers:         []probeAnswer{{application.DoctorCannotTell, reason}},
+		}
+		d, _, _, waited := retryDoctor(check)
+
+		report, err := d.Run(context.Background(), "", false)
+		if err != nil {
+			t.Fatalf("%q: running: %v", reason, err)
+		}
+		if got := report.Results[0]; got.Verdict != "cannot-tell" || got.Reason != reason {
+			t.Errorf("%q: got %+v", reason, got)
+		}
+		if check.calls != 1 || len(*waited) != 0 {
+			t.Errorf("%q: probed %d times, waited %v: want once and no wait", reason, check.calls, *waited)
+		}
+	}
+}
+
+func TestDoctorDoesNotRetryWhenTheRunsBudgetHasNoTimeForIt(t *testing.T) {
+	check := &scriptedProbe{
+		FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "widget"},
+		answers:         []probeAnswer{{application.DoctorCannotTell, "i/o timeout"}, {application.DoctorOK, ""}},
+	}
+	d, _, _, waited := retryDoctor(check)
+	d.RunBudget = 20 * time.Second
+
+	report, err := d.Run(context.Background(), "", false)
+	if err != nil {
+		t.Fatalf("running: %v", err)
+	}
+	if got := report.Results[0].Verdict; got != "cannot-tell" {
+		t.Errorf("got %q", got)
+	}
+	if check.calls != 1 || len(*waited) != 0 {
+		t.Errorf("probed %d times, waited %v: want once and no wait", check.calls, *waited)
+	}
+}
+
+func TestDoctorWithNoRetryWaitProbesOnce(t *testing.T) {
+	check := &scriptedProbe{
+		FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "widget"},
+		answers:         []probeAnswer{{application.DoctorCannotTell, "i/o timeout"}, {application.DoctorOK, ""}},
+	}
+	d, _, _, _ := retryDoctor(check)
+	d.RetryWait = 0
+	if _, err := d.Run(context.Background(), "", false); err != nil {
+		t.Fatalf("running: %v", err)
+	}
+	if check.calls != 1 {
+		t.Errorf("probed %d times, want once", check.calls)
+	}
+}

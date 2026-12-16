@@ -743,8 +743,12 @@ func newDoctorCmd() *cobra.Command {
 				// said, so a hung bd there does not leave the run to the unit's
 				// timeout (mw-gq6.1330).
 				StepBudget: doctorStepBudget,
-				Load:       hostLoadNow,
-				Out:        cmd.OutOrStdout(),
+				// A probe cut by a timeout is made once more after this, so a loaded
+				// host does not note and wake the Millhand for a fault that is not
+				// one (mw-gq6.2025).
+				RetryWait: doctorRetryWait,
+				Load:      hostLoadNow,
+				Out:       cmd.OutOrStdout(),
 			}, name, dryRun)
 		},
 	}
@@ -796,6 +800,11 @@ const doctorRunBudget = 3 * time.Minute
 // ends at 3 and a half minutes, 30 seconds under the unit's 4 (contrib/
 // unittimeout_test.go holds the three together; mw-gq6.1330).
 const doctorStepBudget = 30 * time.Second
+
+// doctorRetryWait is how long a probe cut by a timeout waits before it is made
+// once more in the same run (mw-gq6.2025). It is inside doctorRunBudget: no
+// retry is made when the run has not this long left.
+const doctorRetryWait = 30 * time.Second
 
 // hostLoadNow is this host's 1-minute load average as the kernel writes it, or
 // "" when it cannot be read.
