@@ -78,3 +78,29 @@ func TestProcCountsNoPartWorkerWhereThereIsNoProcToRead(t *testing.T) {
 		t.Errorf("expected a reading with no part worker counted and the host busy, got %+v, %v", got, err)
 	}
 }
+
+// mw-gq6.2019: a call of mw check finds the workers of its story's part by the
+// host's processes, whatever the part's .run says: the workers of that story and
+// part alone, with or without --no-slot, and not the call that started them.
+func TestProcFindsTheWorkersOfOnePartOfAStory(t *testing.T) {
+	proc := filepath.Join(t.TempDir(), "proc")
+	mw := "/home/u/millwright/bin/mw"
+	aProcess(t, proc, "300", []string{mw, "check", "mw-a.1", "--part", "5", "--part-worker", "--no-slot"}, nil)
+	aProcess(t, proc, "120", []string{mw, "check", "mw-a.1", "--part", "5", "--part-worker", "--wait", "1h0m0s"}, nil)
+	// Another part of the story, the same part of another story, the call itself.
+	aProcess(t, proc, "130", []string{mw, "check", "mw-a.1", "--part", "4", "--part-worker", "--no-slot"}, nil)
+	aProcess(t, proc, "140", []string{mw, "check", "mw-a.11", "--part", "5", "--part-worker", "--no-slot"}, nil)
+	aProcess(t, proc, "150", []string{mw, "check", "mw-a.1", "--part", "5"}, nil)
+	aProcess(t, proc, "160", []string{"grep", "mw-a.1", "--part", "5", "--part-worker"}, nil)
+	if err := os.MkdirAll(filepath.Join(proc, "self"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got := hostload.Proc{ProcDir: proc}.PartWorkersOf("mw-a.1", 5)
+	if len(got) != 2 || got[0] != 120 || got[1] != 300 {
+		t.Errorf("expected the two workers of part 5 of mw-a.1, lowest pid first, got %v", got)
+	}
+	if got := (hostload.Proc{ProcDir: proc}).PartWorkersOf("mw-a.1", 6); len(got) != 0 {
+		t.Errorf("expected no worker of a part none runs, got %v", got)
+	}
+}

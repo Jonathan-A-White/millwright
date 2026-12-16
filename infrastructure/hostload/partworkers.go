@@ -71,3 +71,47 @@ func hasAChild(tasks string) bool {
 	}
 	return false
 }
+
+// PartWorkersOf is the pids of the part workers of part n of a story the host
+// runs, by their command lines (mw check <story> --part N --part-worker, with or
+// without --no-slot), lowest first: what a call of mw check asks before it starts
+// a worker of the part or tells its run as ended, whatever the part's .run says
+// (mw-gq6.2019). A process that ended as it was read, or one that cannot be read,
+// is not one.
+func (p Proc) PartWorkersOf(storyID string, part int) []int {
+	dir := p.ProcDir
+	if dir == "" {
+		dir = "/proc"
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name(), "cmdline"))
+		if err != nil || !isPartWorkerOf(strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00"), storyID, part) {
+			continue
+		}
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+	return pids
+}
+
+// isPartWorkerOf says whether args are the command line of a worker of part n of
+// the story: mw check <story> ... --part N ... --part-worker.
+func isPartWorkerOf(args []string, storyID string, part int) bool {
+	if len(args) < 3 || filepath.Base(args[0]) != "mw" || args[1] != "check" || args[2] != storyID {
+		return false
+	}
+	if !slices.Contains(args, partWorkerFlag) {
+		return false
+	}
+	at := slices.Index(args, "--part")
+	return at > 0 && at+1 < len(args) && args[at+1] == strconv.Itoa(part)
+}
