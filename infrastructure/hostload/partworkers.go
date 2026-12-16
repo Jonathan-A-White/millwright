@@ -103,6 +103,58 @@ func (p Proc) PartWorkersOf(storyID string, part int) []int {
 	return pids
 }
 
+// The flags of the command lines cmd/mw's gateProcess and specsProcess run: mw check
+// <story> --gate-worker ... and mw check <story> --specs-worker ... (mw-gq6.2023).
+const (
+	gateWorkerFlag  = "--gate-worker"
+	specsWorkerFlag = "--specs-worker"
+)
+
+// GateWorkersOf is the pids of the processes the host runs as the gate worker of a
+// story's whole check (mw check <story> --gate-worker, with or without --no-slot),
+// lowest first: what a call asks before it starts one or tells the gate's .run as
+// ended, whatever the .run says, as PartWorkersOf does for a part.
+func (p Proc) GateWorkersOf(storyID string) []int { return p.workersOf(storyID, gateWorkerFlag) }
+
+// SpecsWorkersOf is the pids of the processes the host runs as the changed-specs
+// worker of a story's whole check (mw check <story> --specs-worker), lowest first.
+func (p Proc) SpecsWorkersOf(storyID string) []int { return p.workersOf(storyID, specsWorkerFlag) }
+
+// workersOf is the pids of the mw check <story> processes carrying flag, lowest
+// first. A process that ended as it was read, or one that cannot be read, is not one.
+func (p Proc) workersOf(storyID, flag string) []int {
+	dir := p.ProcDir
+	if dir == "" {
+		dir = "/proc"
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name(), "cmdline"))
+		if err != nil || !isWorkerOf(strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00"), storyID, flag) {
+			continue
+		}
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+	return pids
+}
+
+// isWorkerOf says whether args are the command line of mw check <story> ... flag.
+func isWorkerOf(args []string, storyID, flag string) bool {
+	if len(args) < 3 || filepath.Base(args[0]) != "mw" || args[1] != "check" || args[2] != storyID {
+		return false
+	}
+	return slices.Contains(args, flag)
+}
+
 // isPartWorkerOf says whether args are the command line of a worker of part n of
 // the story: mw check <story> ... --part N ... --part-worker.
 func isPartWorkerOf(args []string, storyID string, part int) bool {

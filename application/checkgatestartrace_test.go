@@ -110,3 +110,60 @@ func TestTwoWholeChecksLeaveOneGateWorker(t *testing.T) {
 		t.Errorf("expected the gate to run once, it ran %d time(s)", f.gate.ranCount())
 	}
 }
+
+// mw-gq6.2023: the part's call finds a live worker by the host's list of processes
+// whatever the .run says (mw-gq6.2019); the gate's did not, so a gate worker alive
+// whose .run was told (by a call that read an earlier process) was started over.
+func TestAGateWorkerWhoseRunWasToldIsJoinedNotStartedAgain(t *testing.T) {
+	f := newForegroundCheckOnAGateLongerThanTheCall(t, true)
+	ctx := context.Background()
+
+	// The first call starts the gate worker, which runs on after the call ends.
+	go func() {
+		<-f.gate.started
+		f.w.clock.Pass(application.CheckCallBudget)
+	}()
+	if report, err := f.check(); err != nil || report.Waiting == "" {
+		t.Fatalf("expected the call to leave its worker running, got %v\n%s", err, report)
+	}
+	if got := f.starter.startedCount(); got != 1 {
+		t.Fatalf("expected one gate worker started, %d were", got)
+	}
+	// A call that read an earlier process told the .run while this worker lives.
+	if _, err := f.records.PutRunFile(ctx, "mw-x.1", application.CheckGateRunFileName(1), "told\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	second := make(chan error, 1)
+	go func() {
+		_, err := f.check()
+		second <- err
+	}()
+	// Time for the call to have gone past the start, whatever it does there.
+	time.Sleep(300 * time.Millisecond)
+
+	if got := f.starter.startedCount(); got != 1 {
+		t.Errorf("expected the live gate worker to be joined, %d workers were started (pids %v)", got, f.starter.pids)
+	}
+	if live := f.starter.LiveWorkers("mw-x.1", 0); len(live) != 1 {
+		t.Errorf("expected exactly one live gate worker, got pids %v", live)
+	}
+	if out, err := f.records.ReadRunFile(ctx, "mw-x.1", application.CheckGateFailedFileName(1, 1)); err == nil {
+		t.Errorf("expected the live worker's output not to be filed as failed, got %q", out)
+	}
+
+	f.w.clock.Pass(application.CheckCallBudget)
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Errorf("expected the second call to leave the live worker running, got %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("expected the second call to end")
+	}
+	close(f.gate.release)
+	f.starter.wait()
+	if f.gate.ranCount() != 1 {
+		t.Errorf("expected the gate to run once, it ran %d time(s)", f.gate.ranCount())
+	}
+}

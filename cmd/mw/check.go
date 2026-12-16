@@ -457,6 +457,13 @@ func (s specsProcess) args(storyID string) []string {
 // not a pid some other process has since been given.
 func (specsProcess) Alive(pid int) bool { return processAlive(pid, "--specs-worker") }
 
+// LiveWorkers implements application.PartWorkerFinder: the changed-specs workers of
+// the story this host runs, by their command lines, whatever the specs' .run says
+// (mw-gq6.2023). The part number is none.
+func (specsProcess) LiveWorkers(storyID string, _ int) []int {
+	return hostload.Proc{}.SpecsWorkersOf(storyID)
+}
+
 // gateProcess implements application.GateStarter: it runs this same mw as
 // `mw check <story> --gate-worker --wait 40m` in a session of its own, so that it
 // outlives the tool call that asked, with its output appended to the file named.
@@ -497,6 +504,13 @@ func (s gateProcess) args(storyID string) []string {
 // Alive says whether the process Start returned is still running: not ended, and
 // not a pid some other process has since been given.
 func (gateProcess) Alive(pid int) bool { return processAlive(pid, "--gate-worker") }
+
+// LiveWorkers implements application.PartWorkerFinder: the gate workers of the
+// story's whole check this host runs, by their command lines, whatever the gate's
+// .run says (mw-gq6.2023). The part number is none.
+func (gateProcess) LiveWorkers(storyID string, _ int) []int {
+	return hostload.Proc{}.GateWorkersOf(storyID)
+}
 
 // partProcess implements application.PartStarter: it runs this same mw as
 // `mw check <story> --part N --part-worker` in a session of its own, so that it
@@ -621,6 +635,9 @@ var (
 	_ application.PartStartLocker = partProcess{}
 	_ application.PartStartLocker = gateProcess{}
 	_ application.PartStartLocker = specsProcess{}
+
+	_ application.PartWorkerFinder = gateProcess{}
+	_ application.PartWorkerFinder = specsProcess{}
 )
 
 // flockStart takes an exclusive flock on the file at path, made if need be, and

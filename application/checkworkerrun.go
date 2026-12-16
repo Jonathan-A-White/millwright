@@ -81,6 +81,13 @@ func (w workerRun) startOrJoin(ctx context.Context, wait time.Duration, start fu
 			run, joined = again, true
 			return
 		}
+		// A worker the host runs is joined though the .run names none (told by a call
+		// that read an earlier process, or lost), never a second started beside it
+		// (mw-gq6.2023).
+		if live, ok := w.adoptLive(ctx, 0); ok {
+			run, joined = live, true
+			return
+		}
 		run, startErr = start()
 	})
 	if lockErr != nil {
@@ -97,7 +104,49 @@ func (w workerRun) later(ctx context.Context, run partRun) (partRun, bool) {
 	if outstanding && next.pid != run.pid && w.alive(next.pid) {
 		return next, true
 	}
-	return partRun{}, false
+	// A worker the host runs that the .run does not name (it was told, or lost) is
+	// the worker to wait for too, not an end (mw-gq6.2023).
+	var live partRun
+	var found bool
+	if err := w.locked(ctx, time.Minute, func() { live, found = w.adoptLive(ctx, run.pid) }); err != nil {
+		live, found = w.adoptLive(ctx, run.pid)
+	}
+	return live, found
+}
+
+// liveWorkers is the pids of the worker's process the host runs, by its own list of
+// processes, each still alive as the starter reads it, except the one with pid except; none when the
+// starter cannot list them.
+func (w workerRun) liveWorkers(except int) []int {
+	finder, ok := w.starter.(PartWorkerFinder)
+	if !ok || w.alive == nil {
+		return nil
+	}
+	var live []int
+	for _, pid := range finder.LiveWorkers(w.c.id, 0) {
+		if pid > 0 && pid != except && w.alive(pid) {
+			live = append(live, pid)
+		}
+	}
+	return live
+}
+
+// adoptLive is the oldest worker the host runs, other than the one with pid except,
+// named in the .run again, unless the .run already names a live process (that one is
+// the answer). ok is false when the host runs none. The caller holds the start lock.
+func (w workerRun) adoptLive(ctx context.Context, except int) (partRun, bool) {
+	if named, outstanding := w.k.partRunOf(ctx, w.c.id, w.name); outstanding && named.pid != except && w.alive(named.pid) {
+		return named, true
+	}
+	live := w.liveWorkers(except)
+	if len(live) == 0 {
+		return partRun{}, false
+	}
+	run := partRun{pid: live[0], started: w.k.callNow()}
+	if _, err := w.k.Records.PutRunFile(ctx, w.c.id, w.name, runRecordOf(run)); err != nil && w.k.Out != nil {
+		fmt.Fprintf(w.k.Out, "  note    the worker (pid %d) could not be named in the run again: %v\n", run.pid, err)
+	}
+	return run, true
 }
 
 // tell marks the .run told, so that the next call starts the worker afresh, only

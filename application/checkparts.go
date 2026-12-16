@@ -96,7 +96,9 @@ type PartStartLocker interface {
 // that reads no outstanding process in the .run asks it before it starts one, and
 // a call whose process ended asks it before it tells the run as ended: a .run told
 // by a call that read an earlier process, or a process read as ended though it
-// runs, otherwise starts a second worker beside a live one (mw-gq6.2019).
+// runs, otherwise starts a second worker beside a live one (mw-gq6.2019). The gate's
+// and the changed specs' starters are one too, asked with part 0, which they
+// ignore: their workers are the story's alone (mw-gq6.2023).
 type PartWorkerFinder interface {
 	LiveWorkers(storyID string, part int) []int
 }

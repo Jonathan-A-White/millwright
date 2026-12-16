@@ -104,3 +104,32 @@ func TestProcFindsTheWorkersOfOnePartOfAStory(t *testing.T) {
 		t.Errorf("expected no worker of a part none runs, got %v", got)
 	}
 }
+
+// mw-gq6.2023: a call finds the gate worker and the changed-specs worker of its
+// story by the host's processes, as it finds a part's.
+func TestProcFindsTheGateAndSpecsWorkersOfAStory(t *testing.T) {
+	proc := filepath.Join(t.TempDir(), "proc")
+	mw := "/home/u/millwright/bin/mw"
+	aProcess(t, proc, "300", []string{mw, "check", "mw-a.1", "--gate-worker", "--wait", "40m0s", "--no-slot"}, nil)
+	aProcess(t, proc, "120", []string{mw, "check", "mw-a.1", "--gate-worker", "--wait", "40m0s"}, nil)
+	aProcess(t, proc, "150", []string{mw, "check", "mw-a.1", "--specs-worker", "--wait", "40m0s"}, nil)
+	// Another story's, a part's, the call itself, a search that names the flag.
+	aProcess(t, proc, "130", []string{mw, "check", "mw-a.11", "--gate-worker", "--wait", "40m0s"}, nil)
+	aProcess(t, proc, "140", []string{mw, "check", "mw-a.1", "--part", "5", "--part-worker"}, nil)
+	aProcess(t, proc, "160", []string{mw, "check", "mw-a.1"}, nil)
+	aProcess(t, proc, "170", []string{"grep", "mw-a.1", "--gate-worker"}, nil)
+	if err := os.MkdirAll(filepath.Join(proc, "self"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	p := hostload.Proc{ProcDir: proc}
+	if got := p.GateWorkersOf("mw-a.1"); len(got) != 2 || got[0] != 120 || got[1] != 300 {
+		t.Errorf("expected the two gate workers of mw-a.1, lowest pid first, got %v", got)
+	}
+	if got := p.SpecsWorkersOf("mw-a.1"); len(got) != 1 || got[0] != 150 {
+		t.Errorf("expected the one specs worker of mw-a.1, got %v", got)
+	}
+	if got := p.GateWorkersOf("mw-zz"); len(got) != 0 {
+		t.Errorf("expected no gate worker of a story none runs, got %v", got)
+	}
+}

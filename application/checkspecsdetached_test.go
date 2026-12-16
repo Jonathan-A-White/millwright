@@ -344,3 +344,47 @@ func TestTwoChecksLeaveOneSpecsWorker(t *testing.T) {
 		t.Errorf("expected the specs to run once, they ran %d time(s)", d.specs.ranCount())
 	}
 }
+
+// mw-gq6.2023: a specs worker alive whose .run was told is joined by the host's list
+// of processes, as a part's is, and not started over.
+func TestASpecsWorkerWhoseRunWasToldIsJoinedNotStartedAgain(t *testing.T) {
+	d := aWholeCheckWhoseSpecsOutrunTheCall(t, true)
+	ctx := context.Background()
+	go func() {
+		<-d.specs.started
+		d.clock.Pass(application.CheckCallBudget + time.Minute)
+	}()
+	if report, err := d.check(); err != nil || report.Waiting == "" {
+		t.Fatalf("expected the call to leave its worker running, got %v\n%s", err, report)
+	}
+	if got := d.starter.startedCount(); got != 1 {
+		t.Fatalf("expected one specs worker, %d were started", got)
+	}
+	if _, err := d.records.PutRunFile(ctx, "mw-x.1", application.CheckSpecsRunFileName(1), "told\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	second := make(chan error, 1)
+	go func() {
+		_, err := d.check()
+		second <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if got := d.starter.startedCount(); got != 1 {
+		t.Errorf("expected the live specs worker to be joined, %d were started (pids %v)", got, d.starter.pids)
+	}
+	d.clock.Pass(application.CheckCallBudget + time.Minute)
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Errorf("expected the second call to leave the live worker running, got %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("expected the second call to end")
+	}
+	close(d.specs.release)
+	d.starter.wait()
+	if d.specs.ranCount() != 1 {
+		t.Errorf("expected the specs to run once, they ran %d time(s)", d.specs.ranCount())
+	}
+}
