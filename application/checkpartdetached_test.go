@@ -122,6 +122,27 @@ type workerStarter struct {
 	// tookSlot is what the last Start was told of the slot.
 	tookSlot bool
 	locks    map[string]chan struct{}
+	// workers is each process Start began, by pid: Alive and Kill read the one
+	// they are given, as the host's do (mw-gq6.2019).
+	workers map[int]*fakeWorker
+	// slowAlive, when it is set, is called on each Alive before it answers: a
+	// loaded host's read of a process that takes seconds.
+	slowAlive func(pid int)
+}
+
+// fakeWorker is one process Start began: done when it ends, stop closed by Kill.
+type fakeWorker struct {
+	done chan struct{}
+	stop chan struct{}
+}
+
+func (w *fakeWorker) alive() bool {
+	select {
+	case <-w.done:
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *workerStarter) lastTookSlot() bool {
@@ -145,15 +166,22 @@ func (s *workerStarter) Start(_ context.Context, _ string, _ int, logPath string
 	}()
 	pid := 4242 + s.started
 	s.pids = append(s.pids, pid)
+	if s.workers == nil {
+		s.workers = map[int]*fakeWorker{}
+	}
+	s.workers[pid] = &fakeWorker{done: done, stop: s.stop}
 	return pid, nil
 }
 
 // Kill ends the process as a kill of its group would: a process that waits for
 // stopped() goes.
-func (s *workerStarter) Kill(int) error {
+func (s *workerStarter) Kill(pid int) error {
 	s.mu.Lock()
 	s.killed++
 	stop, done := s.stop, s.done
+	if w, ok := s.workers[pid]; ok {
+		stop, done = w.stop, w.done
+	}
 	s.mu.Unlock()
 	if stop != nil {
 		select {
@@ -201,10 +229,22 @@ func (s *workerStarter) killedCount() int {
 	return s.killed
 }
 
-func (s *workerStarter) Alive(int) bool {
+// Alive says whether the process of pid is running; 0 asks after the last one
+// started. A pid no Start returned (a process of an earlier boot of the host) is
+// not running.
+func (s *workerStarter) Alive(pid int) bool {
 	s.mu.Lock()
-	done := s.done
+	done, slow := s.done, s.slowAlive
+	if pid != 0 {
+		done = nil
+		if w, ok := s.workers[pid]; ok {
+			done = w.done
+		}
+	}
 	s.mu.Unlock()
+	if slow != nil {
+		slow(pid)
+	}
 	if done == nil {
 		return false
 	}
@@ -214,6 +254,20 @@ func (s *workerStarter) Alive(int) bool {
 	default:
 		return true
 	}
+}
+
+// LiveWorkers is the processes Start began that are still running, as the host's
+// list of processes shows them, whatever any record says (mw-gq6.2019).
+func (s *workerStarter) LiveWorkers(string, int) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var live []int
+	for _, pid := range s.pids {
+		if s.workers[pid].alive() {
+			live = append(live, pid)
+		}
+	}
+	return live
 }
 
 func (s *workerStarter) startedCount() int {

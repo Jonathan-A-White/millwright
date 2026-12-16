@@ -588,6 +588,14 @@ func processAlive(pid int, flag string) bool {
 	return true
 }
 
+// LiveWorkers implements application.PartWorkerFinder: the workers of the story's
+// part this host runs, by their command lines (mw-gq6.2019).
+func (partProcess) LiveWorkers(storyID string, part int) []int {
+	return hostload.Proc{}.PartWorkersOf(storyID, part)
+}
+
+var _ application.PartWorkerFinder = partProcess{}
+
 // LockStart implements application.PartStartLocker: it takes an exclusive flock on
 // the file at path, made if need be, so that of two calls of mw check for one part,
 // in two processes, only one reads the part's run and starts its worker at a time

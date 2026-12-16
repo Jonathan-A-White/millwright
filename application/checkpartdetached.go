@@ -186,6 +186,13 @@ func (k Check) checkPartDetached(ctx context.Context, report CheckReport, c *clo
 	runName := CheckPartRunFileName(report.Attempt, k.Part)
 	run, outstanding := k.partRunOf(ctx, c.id, runName)
 	earlier := k.earlierPass(ctx, c, report.Attempt, tip)
+	if outstanding {
+		k.sayJoined(label, run)
+	} else if live, ok := k.joinLiveWorker(ctx, report, c, label); ok {
+		// The host runs a worker of the part though its .run names none: it is
+		// waited for, not waited on a calm host to start a second (mw-gq6.2019).
+		run, outstanding = live, true
+	}
 	if !outstanding {
 		wait := began
 		left := func() time.Duration {
@@ -229,13 +236,146 @@ func (k Check) startOrJoinPart(ctx context.Context, report CheckReport, c *close
 		}
 		defer release()
 		if run, outstanding := k.partRunOf(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part)); outstanding {
-			if k.Out != nil {
-				fmt.Fprintf(k.Out, "  note    %s is already running on %s, started by another call (pid %d), so it is waited for and not started again\n", label, k.Host, run.pid)
-			}
+			k.sayJoined(label, run)
 			return run, nil
 		}
 	}
+	// A worker the host runs is joined even when the .run names none: it is never
+	// filed as failed by the start below, nor a second started beside it
+	// (mw-gq6.2019).
+	if run, ok := k.adoptLiveWorker(ctx, report, c, label); ok {
+		return run, nil
+	}
 	return k.startPart(ctx, report, c, label, part, tip)
+}
+
+// sayJoined is the note of a call that waits for a worker of the part another
+// call started.
+func (k Check) sayJoined(label string, run partRun) {
+	if k.Out != nil {
+		fmt.Fprintf(k.Out, "  note    %s is already running on %s, started by another call (pid %d), so it is waited for and not started again\n", label, k.Host, run.pid)
+	}
+}
+
+// withStartLock runs fn holding the part's start lock, when the starter has one,
+// so that what fn reads of the part's .run and writes to it is not crossed by a
+// start of the part in another call. A lock that could not be had in a minute
+// runs fn without it: fn only tells or names a run, which a start reads again.
+func (k Check) withStartLock(ctx context.Context, c *closeOut, attempt int, fn func()) {
+	if locker, ok := k.PartStarter.(PartStartLocker); ok && k.Logs != nil {
+		lockCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		release, err := locker.LockStart(lockCtx, k.Logs.RunFile(c.id, CheckPartStartLockFileName(attempt, k.Part)))
+		cancel()
+		if err == nil {
+			defer release()
+		}
+	}
+	fn()
+}
+
+// liveWorkers is the workers of the part the host runs, by its own list of
+// processes, each still alive as the starter reads it; none when the starter
+// cannot list them.
+func (k Check) liveWorkers(c *closeOut) []int {
+	finder, ok := k.PartStarter.(PartWorkerFinder)
+	if !ok {
+		return nil
+	}
+	var live []int
+	for _, pid := range finder.LiveWorkers(c.id, k.Part) {
+		if pid > 0 && k.PartStarter.Alive(pid) {
+			live = append(live, pid)
+		}
+	}
+	return live
+}
+
+// joinLiveWorker is adoptLiveWorker under the part's start lock.
+func (k Check) joinLiveWorker(ctx context.Context, report CheckReport, c *closeOut, label string) (run partRun, ok bool) {
+	k.withStartLock(ctx, c, report.Attempt, func() {
+		if again, outstanding := k.partRunOf(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part)); outstanding {
+			// Another call named its worker while this one waited for the lock.
+			run, ok = again, true
+			k.sayJoined(label, run)
+			return
+		}
+		run, ok = k.adoptLiveWorker(ctx, report, c, label)
+	})
+	return run, ok
+}
+
+// adoptLiveWorker is the worker of the part the host runs when the part's .run
+// names no outstanding process: the oldest, which has gone furthest, is named in
+// the .run again and waited for, and any other worker of the part, a second that
+// should never have started, is stopped first and said to be. The caller holds the
+// part's start lock. ok is false when the host runs no worker of the part
+// (mw-gq6.2019).
+func (k Check) adoptLiveWorker(ctx context.Context, report CheckReport, c *closeOut, label string) (partRun, bool) {
+	live := k.liveWorkers(c)
+	if len(live) == 0 {
+		return partRun{}, false
+	}
+	run := partRun{pid: live[0], started: k.callNow()}
+	for _, extra := range live[1:] {
+		err := k.PartStarter.Kill(extra)
+		if k.Out != nil {
+			if err != nil {
+				fmt.Fprintf(k.Out, "  note    a second worker of %s (pid %d) runs beside the one waited for (pid %d) and could not be stopped: %v\n", label, extra, run.pid, err)
+			} else {
+				fmt.Fprintf(k.Out, "  note    a second worker of %s (pid %d) ran beside the one waited for (pid %d), so it was stopped\n", label, extra, run.pid)
+			}
+		}
+	}
+	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part), runRecordOf(run)); err != nil && k.Out != nil {
+		fmt.Fprintf(k.Out, "  note    the worker of %s (pid %d) could not be named in the run again: %v\n", label, run.pid, err)
+	}
+	if k.Out != nil {
+		fmt.Fprintf(k.Out, "  note    %s is already running on %s (pid %d), though its run named no process, so it is waited for and not started again\n", label, k.Host, run.pid)
+	}
+	return run, true
+}
+
+// runRecordOf is the .run of a part's process.
+func runRecordOf(run partRun) string {
+	return fmt.Sprintf("%s %d\n%s %s\n", partRunPid, run.pid, partRunStarted, run.started.UTC().Format(time.RFC3339))
+}
+
+// laterRun is the worker of the part to wait for once run's process is gone: the
+// one the part's .run now names, when another call started it and it lives, or one
+// the host runs that the .run does not name. ok is false when there is none, and
+// run's end is the part's.
+func (k Check) laterRun(ctx context.Context, report CheckReport, c *closeOut, label string, run partRun) (later partRun, ok bool) {
+	if next, outstanding := k.partRunOf(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part)); outstanding && next.pid != run.pid && k.PartStarter.Alive(next.pid) {
+		k.sayJoined(label, next)
+		return next, true
+	}
+	if len(k.liveWorkers(c)) == 0 {
+		return partRun{}, false
+	}
+	k.withStartLock(ctx, c, report.Attempt, func() {
+		if next, outstanding := k.partRunOf(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part)); outstanding && next.pid != run.pid && k.PartStarter.Alive(next.pid) {
+			later, ok = next, true
+			k.sayJoined(label, later)
+			return
+		}
+		later, ok = k.adoptLiveWorker(ctx, report, c, label)
+	})
+	return later, ok && later.pid != run.pid
+}
+
+// tellRun marks the part's .run told, so that the next call starts the part
+// afresh, only while it still names run's process: a call that waited for an
+// earlier process must not tell the .run a later start wrote for a live worker,
+// or the next call starts a second worker beside it (mw-gq6.2019).
+func (k Check) tellRun(ctx context.Context, c *closeOut, attempt int, run partRun) {
+	ctx = context.WithoutCancel(ctx)
+	k.withStartLock(ctx, c, attempt, func() {
+		name := CheckPartRunFileName(attempt, k.Part)
+		if now, outstanding := k.partRunOf(ctx, c.id, name); outstanding && now.pid != run.pid {
+			return
+		}
+		_, _ = k.Records.PutRunFile(ctx, c.id, name, "told\n")
+	})
 }
 
 // startPart starts the process of the part. Its record is made to say that the
@@ -263,8 +403,7 @@ func (k Check) startPart(ctx context.Context, report CheckReport, c *closeOut, l
 		return partRun{}, fmt.Errorf("%s could not be started: %w", label, err)
 	}
 	run := partRun{pid: pid, started: k.callNow()}
-	record := fmt.Sprintf("%s %d\n%s %s\n", partRunPid, run.pid, partRunStarted, run.started.UTC().Format(time.RFC3339))
-	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part), record); err != nil {
+	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part), runRecordOf(run)); err != nil {
 		return partRun{}, fmt.Errorf("%s was started, but its process could not be kept in the run, so no later call can wait for it: %w", label, err)
 	}
 	if k.Out != nil {
@@ -286,7 +425,13 @@ func (k Check) waitForPart(ctx context.Context, report CheckReport, c *closeOut,
 	defer tick.Stop()
 	for {
 		if !k.PartStarter.Alive(run.pid) {
-			return k.partEnded(ctx, report, c, label, tip)
+			// A later worker of the part, another call's or one the .run does not
+			// name, is waited for in its place, not told as ended (mw-gq6.2019).
+			if later, ok := k.laterRun(ctx, report, c, label, run); ok {
+				run = later
+				continue
+			}
+			return k.partEnded(ctx, report, c, label, tip, run)
 		}
 		if idle, ceiling := k.partSilence(ctx, report, c, run); idle > ceiling {
 			return k.killHungPart(ctx, report, c, label, run, idle, ceiling)
@@ -346,7 +491,7 @@ func (k Check) killHungPart(ctx context.Context, report CheckReport, c *closeOut
 	ctx = context.WithoutCancel(ctx)
 	record := fmt.Sprintf("%s %s\n%s\n%s\n", partTipWord, partNoTip, partHung, said)
 	_, _ = k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), record)
-	_, _ = k.Records.PutRunFile(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part), "told\n")
+	k.tellRun(ctx, c, report.Attempt, run)
 	// What it printed before it went silent is kept with the run, as the next start
 	// of the part empties both files (mw-gq6.1970).
 	printed, _ := k.Records.ReadRunFile(ctx, c.id, CheckPartProgressFileName(report.Attempt, k.Part))
@@ -376,10 +521,8 @@ func (k Check) partStillRunningLine(ctx context.Context, c *closeOut, label stri
 // earlier commit started and none told of), is not a pass of this call: nothing it
 // said is shown, and the call says the part has not run at this commit and names
 // the commit it passed at (mw-gq6.1304).
-func (k Check) partEnded(ctx context.Context, report CheckReport, c *closeOut, label, tip string) error {
-	defer func() {
-		_, _ = k.Records.PutRunFile(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part), "told\n")
-	}()
+func (k Check) partEnded(ctx context.Context, report CheckReport, c *closeOut, label, tip string, run partRun) error {
+	defer k.tellRun(ctx, c, report.Attempt, run)
 	record, err := k.Records.ReadRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part))
 	if earlier := earlierPassOf(record, tip); err == nil && earlier != "" {
 		return fmt.Errorf("checking %s: %s: run the same part again with `mw check %s --part %d` to run it at this commit", c.id, earlier.said(label), c.id, k.Part)

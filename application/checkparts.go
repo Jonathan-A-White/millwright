@@ -90,6 +90,17 @@ type PartStartLocker interface {
 	LockStart(ctx context.Context, path string) (release func(), err error)
 }
 
+// PartWorkerFinder is what a PartStarter may also be: LiveWorkers lists the
+// processes the host is running as workers of part n of the story, oldest first,
+// by the host's own list of processes and whatever the part's .run says. A call
+// that reads no outstanding process in the .run asks it before it starts one, and
+// a call whose process ended asks it before it tells the run as ended: a .run told
+// by a call that read an earlier process, or a process read as ended though it
+// runs, otherwise starts a second worker beside a live one (mw-gq6.2019).
+type PartWorkerFinder interface {
+	LiveWorkers(storyID string, part int) []int
+}
+
 // CheckPartPoll is how often a call that waits for a detached part looks at it.
 const CheckPartPoll = 2 * time.Second
 
