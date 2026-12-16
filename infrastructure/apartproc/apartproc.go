@@ -205,11 +205,19 @@ const script = `d=$1; shift; echo $$ > "$d/pid.tmp"; mv "$d/pid.tmp" "$d/pid"; "
 // log.1, and a pass of its own is begun.
 func (a apart) begin(ctx context.Context, name, what string, args ...string) error {
 	dir := a.dir(name)
-	if a.owed(dir) && !a.stale(ctx, dir) {
-		return nil
-	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	// One begin of the name at a time, across followers and goroutines, held until
+	// the pass has said its pid: a second begin then finds it running, not a pass
+	// not yet made (mw-gq6.2022).
+	unlock, err := lockBegin(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if a.owed(dir) && !a.stale(ctx, dir) {
+		return nil
 	}
 	for _, f := range []string{"pid", "pid.tmp", "status", "status.tmp", "owed"} {
 		if err := os.Remove(filepath.Join(dir, f)); err != nil && !os.IsNotExist(err) {
@@ -253,6 +261,32 @@ func (a apart) begin(ctx context.Context, name, what string, args ...string) err
 		}
 	}
 	return fmt.Errorf("%s did not say it had started (%s)", what, filepath.Join(dir, "log"))
+}
+
+// lockBegin takes the lock that makes begins of one pass one at a time: an
+// exclusive flock on the file begin.lock in dir, which the kernel lets go when the
+// process holding it ends. It waits while another holds it, until ctx ends.
+func lockBegin(ctx context.Context, dir string) (unlock func(), err error) {
+	file, err := os.OpenFile(filepath.Join(dir, "begin.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { syscall.Flock(int(file.Fd()), syscall.LOCK_UN); file.Close() }, nil
+		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
+			file.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			file.Close()
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // stale says whether the pass whose state is in dir has ended, and its result is

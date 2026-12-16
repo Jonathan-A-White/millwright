@@ -447,3 +447,38 @@ func TestANightlyRunOnAnotherHostWhoseSshExits255IsALostHost(t *testing.T) {
 		}
 	}
 }
+
+// Two begins of one name at once start one pass: the follower's own begin and
+// another's, or a landing's begin and a second one's, both read the pass as not
+// owed before either has made it (mw-gq6.2022).
+func TestTwoBeginsOfOnePassStartOne(t *testing.T) {
+	for round := 0; round < 5; round++ {
+		prog := heldStandIn(t)
+		p := &apartproc.Processes{Dir: t.TempDir(), Program: prog, Scope: noScope(t), Poll: 20 * time.Millisecond}
+		const begins = 6
+		start := make(chan struct{})
+		errs := make(chan error, begins)
+		for i := 0; i < begins; i++ {
+			go func() {
+				<-start
+				errs <- p.Begin(context.Background(), "lampas")
+			}()
+		}
+		close(start)
+		for i := 0; i < begins; i++ {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(prog+".go", nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Wait(context.Background(), "lampas"); err != nil {
+			t.Fatalf("the pass passed, but Wait said: %v", err)
+		}
+		args, _ := os.ReadFile(prog + ".args")
+		if got := strings.Count(string(args), "suite lampas --file"); got != 1 {
+			t.Fatalf("round %d: expected the pass run once, got %d (%q)", round, got, args)
+		}
+	}
+}
