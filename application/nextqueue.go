@@ -232,6 +232,7 @@ func (n Next) queue(ctx context.Context, c *closeOut, report *NextReport) (NextR
 		func() error {
 			return n.Tracker.SetStoryMetadata(ctx, c.id, map[string]string{QueuedAtField: n.now().UTC().Format(time.RFC3339)})
 		})
+	n.liftHandBackHold(ctx, c, report)
 	if err := n.ledger(ctx, c, report, outcome); err != nil {
 		report.Notes = append(report.Notes, err.Error())
 	}

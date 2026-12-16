@@ -356,8 +356,8 @@ func (r Release) checkWordHolds(ctx context.Context, refs []heldRef) error {
 			continue
 		}
 		flagged = append(flagged, ref.ID)
-		refusals = append(refusals, fmt.Sprintf("%s is held on the Governor's word, by this comment on %s by %s%s: %q",
-			ref.ID, on, hold.Author, holdTime(hold), strings.TrimSpace(hold.Text)))
+		refusals = append(refusals, fmt.Sprintf("%s is held %s, by this comment on %s by %s%s: %q",
+			ref.ID, heldOnWhat(hold.Text), on, hold.Author, holdTime(hold), strings.TrimSpace(hold.Text)))
 	}
 	if len(flagged) == 0 {
 		return nil
@@ -754,8 +754,8 @@ func (r ReleasePaced) choose(ctx context.Context, held []string, details map[str
 				r.print(fmt.Sprintf("%s, skipped (mw release --force \"<why>\" %s to release it anyway)\n", line, id))
 				continue
 			}
-			if _, _, word := wordHold(id, comments[id], nil, ""); word {
-				r.print(fmt.Sprintf("%s is held on the Governor's word, skipped (mw release --over-hold \"<why>\" %s to release it)\n", id, id))
+			if hold, _, word := wordHold(id, comments[id], nil, ""); word {
+				r.print(fmt.Sprintf("%s is held %s, skipped (mw release --over-hold \"<why>\" %s to release it)\n", id, heldOnWhat(hold.Text), id))
 				continue
 			}
 			// A hold the pace list did not write itself, a label or a later HELD:

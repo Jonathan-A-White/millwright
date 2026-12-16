@@ -184,7 +184,7 @@ func (s PathSet) whyStayHeld(ctx context.Context, id string, story, written Stor
 		return "", fmt.Errorf("reading the comments of %s to look for a hold: %w", strings.Join(ids, ", "), err)
 	}
 	if hold, on, ok := wordHold(id, comments[id], comments[story.EpicID], story.EpicID); ok {
-		return fmt.Sprintf("it is held on the Governor's word, by this comment on %s: %s; release it with: mw release %s --over-hold \"<why>\"", on, heldLine(hold.Text), id), nil
+		return fmt.Sprintf("it is held %s, by this comment on %s: %s; release it with: mw release %s --over-hold \"<why>\"", heldOnWhat(hold.Text), on, heldLine(hold.Text), id), nil
 	}
 	for _, c := range comments[id] {
 		if holdsAReason([]Comment{c}) && !isCallersHold(c.Text) {
