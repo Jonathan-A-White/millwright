@@ -186,12 +186,14 @@ func (k Check) checkPartDetached(ctx context.Context, report CheckReport, c *clo
 	runName := CheckPartRunFileName(report.Attempt, k.Part)
 	run, outstanding := k.partRunOf(ctx, c.id, runName)
 	earlier := k.earlierPass(ctx, c, report.Attempt, tip)
-	if outstanding {
+	if outstanding && k.PartStarter.Alive(run.pid) {
 		k.sayJoined(label, run)
-	} else if live, ok := k.joinLiveWorker(ctx, report, c, label); ok {
-		// The host runs a worker of the part though its .run names none: it is
-		// waited for, not waited on a calm host to start a second (mw-gq6.2019).
-		run, outstanding = live, true
+	} else if !outstanding {
+		if live, ok := k.joinLiveWorker(ctx, report, c, label); ok {
+			// The host runs a worker of the part though its .run names none: it is
+			// waited for, not waited on a calm host to start a second (mw-gq6.2019).
+			run, outstanding = live, true
+		}
 	}
 	if !outstanding {
 		wait := began
