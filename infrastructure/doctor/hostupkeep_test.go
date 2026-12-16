@@ -305,17 +305,50 @@ func TestHostUpkeepRecordsARun(t *testing.T) {
 	}
 }
 
+// cutSweep is a HostUpkeep whose Cure can end its own context from inside the
+// fake sweep, so that the cut is the test's own and no real-clock budget of the
+// run is what cuts the sweep. slow is how long the host takes over each probe, a
+// loaded host's: it must not change the verdict.
+type cutSweep struct {
+	*doctor.HostUpkeep
+	cut  context.CancelFunc
+	slow time.Duration
+}
+
+func (s *cutSweep) Probe(ctx context.Context) (application.Verdict, string) {
+	time.Sleep(s.slow)
+	return s.HostUpkeep.Probe(ctx)
+}
+
+func (s *cutSweep) Cure(ctx context.Context) error {
+	ctx, s.cut = context.WithCancel(ctx)
+	defer s.cut()
+	return s.HostUpkeep.Cure(ctx)
+}
+
 // mw-6ww.185.15: the first sweep of a host that has left 255 closed worktrees is
 // longer than the run the doctor gives its cure, so the sweep is cut by the run's
 // end, each run having removed a share of them. The cure that is cut after it made
 // progress says what it did and what is left, and is no failure, so the damper's
 // cap of 6 cures an episode is not spent on it: within 6 runs the check is ok.
 func TestHostUpkeepOverTwoHundredFiftyFiveClosedWorktreesIsOkWithinSixRuns(t *testing.T) {
+	sixRunsOfTheSweep(t, 0)
+}
+
+// mw-gq6.2024: the run's budgets are real-clock, and a host so loaded that a probe
+// takes over the run's budget is no host this test is about: the verdict is of the
+// sweep's cut, not of the host's speed.
+func TestHostUpkeepSweepCutIsCuredOnASlowHost(t *testing.T) {
+	sixRunsOfTheSweep(t, 300*time.Millisecond)
+}
+
+func sixRunsOfTheSweep(t *testing.T, slow time.Duration) {
+	t.Helper()
 	w := newUpkeepWorld(t)
 	w.mark(doctor.HostUpkeepSweepMark, 72*time.Hour)
 	w.worktrees(255, 48*time.Hour, "mw-old")
 	const perRun = 60 // what the sweep gets through before the run's end cuts it
-	c := w.check()
+	c := &cutSweep{HostUpkeep: w.check(), slow: slow}
 	c.Run = func(ctx context.Context, args ...string) (string, error) {
 		if strings.Join(args, " ") != "host sweep" {
 			return "ok\n", nil
@@ -326,7 +359,7 @@ func TestHostUpkeepOverTwoHundredFiftyFiveClosedWorktreesIsOkWithinSixRuns(t *te
 		}
 		for i, e := range entries {
 			if i == perRun {
-				<-ctx.Done() // the sweep goes on until the run's end kills it
+				c.cut() // the run's end kills the sweep, here by the fake's own hand
 				return "", errors.New("signal: killed")
 			}
 			if err := os.RemoveAll(filepath.Join(w.trees, e.Name())); err != nil {
@@ -345,12 +378,14 @@ func TestHostUpkeepOverTwoHundredFiftyFiveClosedWorktreesIsOkWithinSixRuns(t *te
 	for run := 1; run <= 6; run++ {
 		w.now = w.now.Add(20 * time.Minute) // past the damper's 15 minutes
 		report, err := application.Doctor{
-			Checks:     application.DoctorChecks{c},
-			State:      store,
-			Log:        store,
-			Now:        func() time.Time { return w.now },
-			RunBudget:  100 * time.Millisecond,
-			StepBudget: 400 * time.Millisecond,
+			Checks: application.DoctorChecks{c},
+			State:  store,
+			Log:    store,
+			Now:    func() time.Time { return w.now },
+			// Minutes, not milliseconds: the real clock decides nothing here, the
+			// fake sweep's own cut does, so a loaded host cannot spend them.
+			RunBudget:  2 * time.Minute,
+			StepBudget: 2 * time.Minute,
 		}.Run(context.Background(), "", false)
 		var left *application.DoctorFault
 		if err != nil && !errors.As(err, &left) {
