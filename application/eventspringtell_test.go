@@ -3,6 +3,8 @@ package application_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,5 +136,27 @@ func TestSpringTheJobsOnAClockOfADayOrLongerTellTheMayorWhenTheyFail(t *testing.
 		if job.TellFailure {
 			t.Errorf("the %s job tells the Mayor when it fails", name)
 		}
+	}
+}
+
+// mw-gq6.2028: a suite that gave up waiting for the gate lock is mailed as not
+// run, not as a failure of main.
+func TestSpringASuiteThatDidNotRunForTheGateLockIsMailedAsNotRunAndNotAsAFailureOfMain(t *testing.T) {
+	r := newTellRig(t, map[string]application.SpringJob{application.NightlySuiteJobName: {TellFailure: true}})
+	r.spin(t)
+	r.fail[application.NightlySuiteJobName] = fmt.Errorf("the suite of lampas: %w", application.SuiteNotRunError(
+		"the suite of lampas did not run: laptop's gate lock was held by batch 1013 of lampas", errors.New("still held after 3h")))
+	r.pass(t)
+
+	msgs := r.mayorMail(t)
+	if len(msgs) != 1 {
+		t.Fatalf("the Mayor has %d messages, want 1: %+v", len(msgs), msgs)
+	}
+	m := msgs[0]
+	if m.Subject == "job failed: suite on laptop" || strings.Contains(m.Subject, "failed") {
+		t.Errorf("the subject reads as a failure: %q", m.Subject)
+	}
+	if strings.Contains(m.Body, "failed on its main") || !strings.Contains(m.Body, "batch 1013 of lampas") {
+		t.Errorf("the body is %q", m.Body)
 	}
 }

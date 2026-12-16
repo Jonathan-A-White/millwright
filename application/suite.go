@@ -507,6 +507,11 @@ func (s Suite) takeGateLock(ctx context.Context, rig, before string, ran []strin
 		if by != "" {
 			why += ", it is held by " + by
 		}
+		if ctx.Err() == nil {
+			// The lock's own wait ran out, not the suite cut short: no test ran
+			// to a result, and it is told apart from a red run (mw-gq6.2028).
+			return nil, SuiteNotRunError(fmt.Sprintf("%s%s: %v", why, ended, err), err)
+		}
 		return nil, fmt.Errorf("%s%s: %w", why, ended, err)
 	}
 	if turn.For != "" {

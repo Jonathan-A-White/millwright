@@ -75,7 +75,12 @@ func (p *Processes) Wait(ctx context.Context, rig string) error {
 	if p.Label != "" {
 		failed = "failed"
 	}
-	return p.apart().wait(ctx, rig, p.label(rig), failed)
+	a := p.apart()
+	err := a.wait(ctx, rig, p.label(rig), failed)
+	if err != nil && ctx.Err() == nil && a.exited(rig) == strconv.Itoa(application.SuiteNotRunExit) {
+		return a.notRun(rig, p.label(rig), err)
+	}
+	return err
 }
 
 // WaitOn is Wait for a run begun on another host over ssh (BeginOn): one that
@@ -338,6 +343,26 @@ func (a apart) pending() ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// notRun is the error of a suite that exited application.SuiteNotRunExit: it gave
+// up waiting for the host's gate lock and ran no test, so nothing failed on its
+// main. It says so, with what the suite's own last Error line in its log says (who
+// held the lock, and for how long), and is application.ErrSuiteNotRun (mw-gq6.2028).
+func (a apart) notRun(name, what string, ended error) error {
+	log := filepath.Join(a.dir(name), "log")
+	why := "see " + log
+	if raw, err := os.ReadFile(log); err == nil {
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			if line, ok := strings.CutPrefix(lines[i], "Error: "); ok {
+				why = strings.TrimSpace(line) + "; see " + log
+				break
+			}
+		}
+	}
+	return fmt.Errorf("%s did not run: its host's gate lock could not be taken, and no test failed (exit status %d: %s): %w",
+		what, application.SuiteNotRunExit, why, application.ErrSuiteNotRun)
 }
 
 // scope is the systemd-run to put the pass in a scope with, or "".

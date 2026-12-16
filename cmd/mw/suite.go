@@ -59,7 +59,9 @@ func newSuiteCmd() *cobra.Command {
 			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run, except\n" +
 			"that a run whose every failing file is flaky (passed alone) and named, with --file, on a bead\n" +
 			"already open exits 0: its mail and summary say it failed, and a unit that failed too would\n" +
-			"only send the Mayor a second mail.",
+			"only send the Mayor a second mail. A run that stopped only because the gate lock could not be\n" +
+			"taken (held past the most a close-out waits) ran no test to a result: it exits 10, not 1, so that\n" +
+			"the follower tells it as a suite that did not run and not as a failure of main.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := config.Vault()

@@ -482,3 +482,46 @@ func TestTwoBeginsOfOnePassStartOne(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.2028: a suite that exited application.SuiteNotRunExit gave up waiting
+// for the gate lock and ran no test: it is told as not run, with the holder its
+// log names, and not as a failure of its main.
+func TestASuiteThatGaveUpWaitingForTheGateLockIsToldAsNotRunAndNotAsFailedOnItsMain(t *testing.T) {
+	prog := filepath.Join(t.TempDir(), "mw")
+	body := "#!/bin/sh\necho \"wait    still waiting for laptop's gate lock, held by batch 1013 of lampas (waited 3h so far)\"\n" +
+		"echo \"Error: the suite of lampas did not start: laptop's gate lock could not be taken after 3h, it is held by batch 1013 of lampas, and nothing was run: still held after 3h\" >&2\n" +
+		"exit " + strconv.Itoa(application.SuiteNotRunExit) + "\n"
+	if err := os.WriteFile(prog, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &apartproc.Processes{Dir: t.TempDir(), Program: prog, Scope: noScope(t), Poll: 20 * time.Millisecond}
+	if err := p.Begin(context.Background(), "lampas"); err != nil {
+		t.Fatal(err)
+	}
+	err := p.Wait(context.Background(), "lampas")
+	if err == nil {
+		t.Fatal("expected the wait to end with an error")
+	}
+	if strings.Contains(err.Error(), "failed on its main") {
+		t.Errorf("a suite that ran no test is told as failed on its main: %v", err)
+	}
+	for _, want := range []string{"did not run", "no test failed", "batch 1013 of lampas"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected %q in %v", want, err)
+		}
+	}
+	if !errors.Is(err, application.ErrSuiteNotRun) {
+		t.Errorf("expected ErrSuiteNotRun, got %v", err)
+	}
+}
+
+func TestASuiteThatRanRedIsStillToldAsFailedOnItsMain(t *testing.T) {
+	p := &apartproc.Processes{Dir: t.TempDir(), Program: standIn(t, "0.1", 1), Scope: noScope(t), Poll: 20 * time.Millisecond}
+	if err := p.Begin(context.Background(), "lampas"); err != nil {
+		t.Fatal(err)
+	}
+	err := p.Wait(context.Background(), "lampas")
+	if err == nil || !strings.Contains(err.Error(), "failed on its main") || errors.Is(err, application.ErrSuiteNotRun) {
+		t.Fatalf("expected a failure on its main, got %v", err)
+	}
+}

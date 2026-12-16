@@ -478,10 +478,15 @@ func (s *EventSpring) dueToTell(j SpringJob, st *springState) bool {
 // (contrib/systemd/mw-unit-failed@.service). A mail that cannot be sent is said
 // on Err. s.mu is not held: sending reaches the tracker.
 func (s *EventSpring) tell(ctx context.Context, j SpringJob, failure error) {
+	subject := fmt.Sprintf("job failed: %s on %s", j.Name, s.Host)
+	if errors.Is(failure, ErrSuiteNotRun) {
+		// No test ran: the pass is not a failure of the rig's main (mw-gq6.2028).
+		subject = fmt.Sprintf("job did not run: %s on %s", j.Name, s.Host)
+	}
 	_, err := s.Mailbox.Send(context.WithoutCancel(ctx), NewMessage{
 		From:    SeatIdentity(j.Name, s.Host),
 		To:      MayorMailbox,
-		Subject: fmt.Sprintf("job failed: %s on %s", j.Name, s.Host),
+		Subject: subject,
 		Body:    strings.TrimSpace(failure.Error()),
 	})
 	if err != nil && s.Err != nil {

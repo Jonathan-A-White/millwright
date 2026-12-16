@@ -675,7 +675,8 @@ func Blocked(err error) (*VaultBlocked, bool) {
 // HomeUnknownExit when mw home --check cannot tell which host is home,
 // NetworkFaultExit when a dispatch waited out the network and it did not
 // come back, GristUnanswered's own 1 or 2 when a grist was refused, failed or
-// not answered in time, 1 for anything else, and 0 for nothing wrong at all.
+// not answered in time, SuiteNotRunExit when mw suite could not take the gate lock
+// and ran no test, 1 for anything else, and 0 for nothing wrong at all.
 // cmd/mw leaves with it.
 func ExitStatus(err error) int {
 	if err == nil {
@@ -710,6 +711,9 @@ func ExitStatus(err error) int {
 	}
 	if errors.Is(err, ErrHandedOn) {
 		return BatchHandedOnExit
+	}
+	if errors.Is(err, ErrSuiteNotRun) {
+		return SuiteNotRunExit
 	}
 	return 1
 }
