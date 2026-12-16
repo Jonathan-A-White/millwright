@@ -73,10 +73,12 @@ func TestThreeCallsOfOnePartOnASlowHostLeaveOneLiveWorker(t *testing.T) {
 	// The third arrives while the first's worker is alive.
 	third := make(chan error, 1)
 	go func() { third <- d.check(30 * time.Second) }()
+	// Time for the call to have gone past the start, whatever it does there.
+	time.Sleep(300 * time.Millisecond)
 	select {
 	case <-d.parts.started:
 		t.Error("expected no second worker to run the part while the first lives")
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 
 	if live := d.starter.LiveWorkers("mw-x.1", 1); len(live) != 1 {
@@ -126,10 +128,12 @@ func TestAStartThatFindsTheEarlierWorkerAliveJoinsItAndFilesNothingAsFailed(t *t
 
 	second := make(chan error, 1)
 	go func() { second <- d.check(30 * time.Second) }()
+	// Time for the call to have gone past the start, whatever it does there.
+	time.Sleep(300 * time.Millisecond)
 	select {
 	case <-d.parts.started:
 		t.Error("expected no second worker to run the part while the first lives")
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 	if got := d.starter.startedCount(); got != 1 {
 		t.Errorf("expected the live worker to be joined, %d workers were started (pids %v)", got, d.starter.pids)
