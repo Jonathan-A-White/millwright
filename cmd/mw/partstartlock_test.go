@@ -43,3 +43,25 @@ func TestAPartStartLockHoldsOffAnotherCallUntilItIsGivenUp(t *testing.T) {
 		t.Fatal("expected the second call to take the lock once it was given up")
 	}
 }
+
+// The gate's and the specs' processes take the same lock a part's does, so a
+// start of any of the three is held off by a call that holds it (mw-gq6.2020).
+func TestTheGateAndSpecsStartLocksHoldOffAnotherCall(t *testing.T) {
+	for name, lock := range map[string]func(context.Context, string) (func(), error){
+		"gate":  gateProcess{}.LockStart,
+		"specs": specsProcess{}.LockStart,
+	} {
+		path := filepath.Join(t.TempDir(), "runs", "mw-x.1", "check-1-"+name+".start.lock")
+		first, err := lock(context.Background(), path)
+		if err != nil {
+			t.Fatalf("%s: expected the first call to take the lock, got %v", name, err)
+		}
+		short, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		if release, err := lock(short, path); err == nil {
+			release()
+			t.Errorf("%s: expected a second call to be held off while the first holds the lock", name)
+		}
+		cancel()
+		first()
+	}
+}

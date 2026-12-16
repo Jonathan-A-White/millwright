@@ -601,6 +601,31 @@ var _ application.PartWorkerFinder = partProcess{}
 // in two processes, only one reads the part's run and starts its worker at a time
 // (mw-bstskmd). The lock goes when release is called or the call's process ends.
 func (partProcess) LockStart(ctx context.Context, path string) (func(), error) {
+	return flockStart(ctx, path)
+}
+
+// LockStart implements application.PartStartLocker for the whole check's gate
+// process: of two calls of mw check for one story, only one reads the gate's run and
+// starts its process at a time (mw-gq6.2020).
+func (gateProcess) LockStart(ctx context.Context, path string) (func(), error) {
+	return flockStart(ctx, path)
+}
+
+// LockStart implements application.PartStartLocker for the changed specs' process
+// (mw-gq6.2020).
+func (specsProcess) LockStart(ctx context.Context, path string) (func(), error) {
+	return flockStart(ctx, path)
+}
+
+var (
+	_ application.PartStartLocker = partProcess{}
+	_ application.PartStartLocker = gateProcess{}
+	_ application.PartStartLocker = specsProcess{}
+)
+
+// flockStart takes an exclusive flock on the file at path, made if need be, and
+// waits for it until ctx ends.
+func flockStart(ctx context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
