@@ -220,18 +220,28 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		run, outstanding := k.partRunOf(ctx, c.id, CheckSpecsRunFileName(d.attempt))
 		if !outstanding {
 			var err error
-			if run, err = d.start(ctx); err != nil {
+			if run, err = d.startOrJoin(ctx); err != nil {
 				return SpecsChecked{}, err
 			}
 		}
-		if line := d.wait(ctx, run); line != "" {
-			k.waiting.set(line)
-			if d.handedBack != nil {
-				d.handedBack()
+		for {
+			if line := d.wait(ctx, run); line != "" {
+				k.waiting.set(line)
+				if d.handedBack != nil {
+					d.handedBack()
+				}
+				return SpecsChecked{}, errors.New(line)
 			}
-			return SpecsChecked{}, errors.New(line)
+			// A later worker, another call's, is waited for in its place, not told as
+			// ended (mw-gq6.2020).
+			later, ok := k.specsRun(c, d.attempt).later(ctx, run)
+			if !ok {
+				break
+			}
+			d.sayJoined(later)
+			run = later
 		}
-		_, _ = k.Records.PutRunFile(ctx, c.id, CheckSpecsRunFileName(d.attempt), "told\n")
+		k.specsRun(c, d.attempt).tell(ctx, run)
 		rec, ok := k.specsRecordOf(ctx, c.id, d.attempt)
 		if !ok || rec.Result == specsRunning {
 			return SpecsChecked{}, fmt.Errorf("the changed specs ended without keeping a result (their process was stopped?): run the same check again with `mw check %s` to start them again", c.id)
@@ -258,6 +268,32 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		return rec.checked(), nil
 	}
 	return SpecsChecked{}, fmt.Errorf("the changed specs were run again for a commit that moved under them twice: run the same check again with `mw check %s`", c.id)
+}
+
+// startOrJoin is the start of the specs' process, one at a time: under the specs'
+// start lock it reads the .run again, which another call may have written while
+// this one read it, and joins that run when it is outstanding, else starts the
+// process and keeps it in the .run before the lock is given up (mw-gq6.2020).
+func (d detachedSpecs) startOrJoin(ctx context.Context) (partRun, error) {
+	k := d.k
+	run, joined, err := k.specsRun(d.c, d.attempt).startOrJoin(ctx, max(k.partSlotWait(), time.Minute), func() (partRun, error) {
+		return d.start(ctx)
+	})
+	if err != nil {
+		return partRun{}, err
+	}
+	if joined {
+		d.sayJoined(run)
+	}
+	return run, nil
+}
+
+// sayJoined is the note of a call that waits for a specs process another call
+// started.
+func (d detachedSpecs) sayJoined(run partRun) {
+	if d.k.Out != nil {
+		fmt.Fprintf(d.k.Out, "  note    the rig's changed specs are already running on %s, started by another call (pid %d), so they are waited for and not started again\n", d.k.Host, run.pid)
+	}
 }
 
 // start starts the process of the changed specs. Their record is made to say that

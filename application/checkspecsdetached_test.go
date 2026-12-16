@@ -54,6 +54,16 @@ func (s *specsStarter) Start(ctx context.Context, story, _ string) (int, error) 
 	return s.workerStarter.Start(ctx, story, 0, "", false)
 }
 
+// wait returns once the last process started has ended.
+func (s *specsStarter) wait() {
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
 type detachedSpecsRig struct {
 	specs   *heldSpecs
 	checks  *slowChecks
@@ -234,5 +244,103 @@ func TestAWholeCheckNotKeptToACallRunsItsSpecsItself(t *testing.T) {
 	}
 	if d.starter.startedCount() != 0 || d.specs.ranCount() != 1 {
 		t.Errorf("expected no process of its own, started %d, specs ran %d time(s)", d.starter.startedCount(), d.specs.ranCount())
+	}
+}
+
+// mw-gq6.2020: the changed-specs worker was started after one read of its .run with
+// no start lock, and a call that ended its wait wrote "told" over the .run whatever
+// process it then named (the part worker's fault, mw-gq6.2019). A call that read the
+// .run of a process lost with the host, and whose read of that process was slow,
+// told the .run another call had since written for a live specs worker; the next
+// call started a second worker over the first and filed the live one's output as
+// failed.
+func TestTwoChecksLeaveOneSpecsWorker(t *testing.T) {
+	d := aWholeCheckWhoseSpecsOutrunTheCall(t, true)
+	ctx := context.Background()
+	// A specs worker was lost with the host, its .run never told.
+	lost := "pid 4100\nstarted " + d.clock.Now().Add(-time.Hour).UTC().Format(time.RFC3339) + "\n"
+	if _, err := d.records.PutRunFile(ctx, "mw-x.1", application.CheckSpecsRunFileName(1), lost); err != nil {
+		t.Fatal(err)
+	}
+	// The first read of the lost process is slow, as a loaded host's is.
+	inSlowRead := make(chan struct{})
+	letGo := make(chan struct{})
+	var once sync.Once
+	d.starter.slowAlive = func(pid int) {
+		if pid != 4100 {
+			return
+		}
+		first := false
+		once.Do(func() { first = true })
+		if first {
+			close(inSlowRead)
+			<-letGo
+		}
+	}
+
+	slow := make(chan error, 1)
+	go func() {
+		_, err := d.check()
+		slow <- err
+	}()
+	waitFor(t, inSlowRead, "the slow call to be reading the lost process")
+
+	// Another call finds the lost process gone and tells its .run.
+	if report, err := d.check(); err == nil || len(report.Refusals) != 1 || !strings.Contains(report.Refusals[0].Why, "ended without keeping a result") {
+		t.Fatalf("expected the lost run to be told as ended without a result, got %v\n%s", err, report)
+	}
+
+	// The next call starts the specs worker, which runs on after the call ends.
+	go func() {
+		<-d.specs.started
+		d.clock.Pass(application.CheckCallBudget + time.Minute)
+	}()
+	if report, err := d.check(); err != nil || report.Waiting == "" {
+		t.Fatalf("expected the call to leave its worker running, got %v\n%s", err, report)
+	}
+	if got := d.starter.startedCount(); got != 1 {
+		t.Fatalf("expected one specs worker, %d were started", got)
+	}
+
+	// The slow call's read ends: the lost process is gone.
+	close(letGo)
+	select {
+	case <-slow:
+	case <-time.After(hangGuard):
+		t.Fatal("expected the slow call to end")
+	}
+
+	// A later call arrives while the worker is alive.
+	later := make(chan error, 1)
+	go func() {
+		_, err := d.check()
+		later <- err
+	}()
+	// Time for the call to have gone past the start, whatever it does there.
+	time.Sleep(300 * time.Millisecond)
+
+	if live := d.starter.LiveWorkers("mw-x.1", 0); len(live) != 1 {
+		t.Errorf("expected exactly one live specs worker, got pids %v (started %v)", live, d.starter.pids)
+	}
+	if got := d.starter.startedCount(); got != 1 {
+		t.Errorf("expected one specs worker started, %d were (pids %v)", got, d.starter.pids)
+	}
+	if out, err := d.records.ReadRunFile(ctx, "mw-x.1", application.CheckSpecsFailedFileName(1, 1)); err == nil {
+		t.Errorf("expected the live worker's output not to be filed as failed, got %q", out)
+	}
+
+	d.clock.Pass(application.CheckCallBudget + time.Minute)
+	select {
+	case err := <-later:
+		if err != nil {
+			t.Errorf("expected the later call to leave the live worker running, got %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("expected the later call to end")
+	}
+	close(d.specs.release)
+	d.starter.wait()
+	if d.specs.ranCount() != 1 {
+		t.Errorf("expected the specs to run once, they ran %d time(s)", d.specs.ranCount())
 	}
 }

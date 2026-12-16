@@ -123,16 +123,26 @@ func (k Check) detachedGate(ctx context.Context, report CheckReport, c *closeOut
 				return report, false, nil
 			}
 			var err error
-			if run, err = k.startGate(ctx, c, report.Attempt, fit); err != nil {
+			if run, err = k.startOrJoinGate(ctx, c, report.Attempt, fit); err != nil {
 				return report, true, fmt.Errorf("checking %s: %w", c.id, err)
 			}
 		}
-		if line := k.waitForGate(ctx, c, report.Attempt, run, fit); line != "" {
-			k.waiting.set(line)
-			report.Waiting = line
-			return report, true, nil
+		for {
+			if line := k.waitForGate(ctx, c, report.Attempt, run, fit); line != "" {
+				k.waiting.set(line)
+				report.Waiting = line
+				return report, true, nil
+			}
+			// A later worker, another call's, is waited for in its place, not told as
+			// ended (mw-gq6.2020).
+			later, ok := k.gateRun(c, report.Attempt).later(ctx, run)
+			if !ok {
+				break
+			}
+			k.sayJoinedGate(later)
+			run = later
 		}
-		_, _ = k.Records.PutRunFile(ctx, c.id, runName, "told\n")
+		k.gateRun(c, report.Attempt).tell(ctx, run)
 		if k.keptTests(ctx, c.id, report.Attempt, tip) != "" {
 			return report, false, nil
 		}
@@ -156,6 +166,31 @@ func (k Check) detachedGate(ctx context.Context, report CheckReport, c *closeOut
 		return report, true, nil
 	}
 	return report, true, fmt.Errorf("checking %s: the check was run again for a commit that moved under it twice: run the same check again with `mw check %s`", c.id, c.id)
+}
+
+// startOrJoinGate is the start of the gate's process, one at a time: under the
+// gate's start lock it reads the .run again, which another call may have written
+// while this one read it, and joins that run when it is outstanding, else starts the
+// process and keeps it in the .run before the lock is given up (mw-gq6.2020).
+func (k Check) startOrJoinGate(ctx context.Context, c *closeOut, attempt int, fit *callFit) (partRun, error) {
+	run, joined, err := k.gateRun(c, attempt).startOrJoin(ctx, max(k.partSlotWait(), time.Minute), func() (partRun, error) {
+		return k.startGate(ctx, c, attempt, fit)
+	})
+	if err != nil {
+		return partRun{}, err
+	}
+	if joined {
+		k.sayJoinedGate(run)
+	}
+	return run, nil
+}
+
+// sayJoinedGate is the note of a call that waits for a gate process another call
+// started.
+func (k Check) sayJoinedGate(run partRun) {
+	if k.Out != nil {
+		fmt.Fprintf(k.Out, "  note    the check of the rig's gate is already running on %s as a process of its own, started by another call (pid %d), so it is waited for and not started again\n", k.Host, run.pid)
+	}
 }
 
 // startGate starts the process of the whole check. Its record is made to say that

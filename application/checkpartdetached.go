@@ -370,14 +370,7 @@ func (k Check) laterRun(ctx context.Context, report CheckReport, c *closeOut, la
 // earlier process must not tell the .run a later start wrote for a live worker,
 // or the next call starts a second worker beside it (mw-gq6.2019).
 func (k Check) tellRun(ctx context.Context, c *closeOut, attempt int, run partRun) {
-	ctx = context.WithoutCancel(ctx)
-	k.withStartLock(ctx, c, attempt, func() {
-		name := CheckPartRunFileName(attempt, k.Part)
-		if now, outstanding := k.partRunOf(ctx, c.id, name); outstanding && now.pid != run.pid {
-			return
-		}
-		_, _ = k.Records.PutRunFile(ctx, c.id, name, "told\n")
-	})
+	k.partWorkerRun(c, attempt).tell(ctx, run)
 }
 
 // startPart starts the process of the part. Its record is made to say that the
