@@ -275,3 +275,50 @@ func TestApplyDoesNotThawOnAnotherKeysWord(t *testing.T) {
 		t.Errorf("expected the stranger's word not applied, got %q", note)
 	}
 }
+
+// mw-gq6.2037: mw ice labelled, re-prioritised and held a queued story that a
+// running batch had taken, which the batch lands all the same.
+func TestIceRefusesAStoryARunningBatchHolds(t *testing.T) {
+	ctx := context.Background()
+	tracker := iceFixture(t)
+	mustDo(t, tracker.SetStoryState(ctx, "mw-i.1", application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, "mw-i.1", batchTakenAt.Add(4*time.Minute))
+	before, err := tracker.ShowStory(ctx, "mw-i.1")
+	mustDo(t, err)
+
+	err = application.Ice{Tracker: tracker, Notes: tracker, Now: func() time.Time { return batchTakenAt }}.Run(ctx, "mw-i.1", "later")
+	if err == nil {
+		t.Fatal("expected the icing of a story a running batch holds to be refused")
+	}
+	for _, want := range []string{"mw-i.1", "batch 730", "laptop"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the refusal to name %q, got %q", want, err)
+		}
+	}
+	after, err := tracker.ShowStory(ctx, "mw-i.1")
+	mustDo(t, err)
+	if after.Status != before.Status || after.Priority != before.Priority || strings.Join(after.Labels, ",") != strings.Join(before.Labels, ",") {
+		t.Errorf("expected the story unchanged, was %+v now %+v", before, after)
+	}
+	if after.Iced() {
+		t.Errorf("expected the story not iced, got labels %v", after.Labels)
+	}
+	if comments := tracker.Comments("mw-i.1"); len(comments) != 0 {
+		t.Errorf("expected no comment, got %q", comments)
+	}
+}
+
+// A mark whose lease has lapsed is a batch that died: the story is iced.
+func TestIceRefusesAStoryARunningBatchHoldsButNotOneWhoseMarkHasLapsed(t *testing.T) {
+	ctx := context.Background()
+	tracker := iceFixture(t)
+	mustDo(t, tracker.SetStoryState(ctx, "mw-i.1", application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, "mw-i.1", batchTakenAt.Add(-time.Second))
+
+	mustDo(t, application.Ice{Tracker: tracker, Notes: tracker, Now: func() time.Time { return batchTakenAt }}.Run(ctx, "mw-i.1", "later"))
+	after, err := tracker.ShowStory(ctx, "mw-i.1")
+	mustDo(t, err)
+	if !after.Iced() || after.Status != apptest.StatusDeferred || after.Priority != 4 {
+		t.Errorf("expected the story iced, held, at priority 4, got %+v", after)
+	}
+}

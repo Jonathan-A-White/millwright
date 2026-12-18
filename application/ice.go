@@ -77,6 +77,14 @@ type Ice struct {
 	Err io.Writer
 }
 
+// now is the clock: Now, or the real one when none is set.
+func (i Ice) now() time.Time {
+	if i.Now != nil {
+		return i.Now()
+	}
+	return time.Now() //mw:realclock the default of the injected Now, used where none is set
+}
+
 // Run ices the bead for the reason.
 func (i Ice) Run(ctx context.Context, id, reason string) error {
 	_, err := i.Do(ctx, id, reason)
@@ -128,6 +136,11 @@ func (i Ice) ice(ctx context.Context, id, reason string) (already bool, err erro
 	if reason == "" {
 		return false, fmt.Errorf("icing %s: say why with --reason", id)
 	}
+	// A story a running batch holds is landed whatever is written on it: icing
+	// it would only give the batch a state it does not expect (mw-gq6.2037).
+	if mark, taken := batchHolding(detail, i.now()); taken {
+		return false, fmt.Errorf("icing %s: %s", id, mark.refusedForBatch(detail.Merged().Rig, id))
+	}
 	if err := i.Tracker.AddLabel(ctx, id, LabelIcebox); err != nil {
 		return false, fmt.Errorf("labelling %s %s: %w", id, LabelIcebox, err)
 	}
@@ -141,11 +154,7 @@ func (i Ice) ice(ctx context.Context, id, reason string) (already bool, err erro
 		return false, fmt.Errorf("commenting on %s: %w", id, err)
 	}
 	if i.Notes != nil {
-		now := time.Now
-		if i.Now != nil {
-			now = i.Now
-		}
-		if err := i.Notes.SetNote(ctx, IcedNoteKey(id), now().UTC().Format(time.RFC3339)); err != nil {
+		if err := i.Notes.SetNote(ctx, IcedNoteKey(id), i.now().UTC().Format(time.RFC3339)); err != nil {
 			return false, fmt.Errorf("noting when %s was iced: %w", id, err)
 		}
 	}

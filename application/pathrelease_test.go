@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -444,5 +445,57 @@ func TestPathSetReleasesAFixUnderTheFixQueueLimit(t *testing.T) {
 	}
 	if got := statusOf(t, tracker, "mw-gq6.9"); got == application.StatusHeld {
 		t.Errorf("expected the fix released with room in the queue, got %s", got)
+	}
+}
+
+// mw-gq6.2038: mw path set --hold held an open story a running batch had taken,
+// which the batch lands all the same.
+func TestPathSetHoldLeavesAStoryARunningBatchHolds(t *testing.T) {
+	ctx := context.Background()
+	tracker, rules := aReleasingRig(t)
+	mustDo(t, tracker.SetStatus("mw-gq6.2", apptest.StatusOpen))
+	mustDo(t, tracker.SetStoryState(ctx, "mw-gq6.2", application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, "mw-gq6.2", batchTakenAt.Add(4*time.Minute))
+	before, err := tracker.ShowStory(ctx, "mw-gq6.2")
+	mustDo(t, err)
+
+	_, err = application.PathSet{Tracker: tracker, Rules: rules, Out: io.Discard, Hold: "waits for the demo", Now: func() time.Time { return batchTakenAt }}.
+		Run(ctx, "mw-gq6.2", "mw-gq6.1", nil)
+	if err == nil {
+		t.Fatal("expected --hold of a story a running batch holds to be refused")
+	}
+	for _, want := range []string{"mw-gq6.2", "batch 730", "laptop"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the refusal to name %q, got %q", want, err)
+		}
+	}
+	after, err := tracker.ShowStory(ctx, "mw-gq6.2")
+	mustDo(t, err)
+	if after.Held() || after.Status != before.Status || strings.Join(after.Labels, ",") != strings.Join(before.Labels, ",") {
+		t.Errorf("expected the story open and unchanged, was %+v now %+v", before, after)
+	}
+	if comments := tracker.Comments("mw-gq6.2"); len(comments) != 0 {
+		t.Errorf("expected no HELD: comment, got %q", comments)
+	}
+}
+
+// A mark whose lease has lapsed is a batch that died: --hold holds the story.
+func TestPathSetHoldLeavesAStoryARunningBatchHoldsButNotOneWhoseMarkHasLapsed(t *testing.T) {
+	ctx := context.Background()
+	tracker, rules := aReleasingRig(t)
+	mustDo(t, tracker.SetStatus("mw-gq6.2", apptest.StatusOpen))
+	mustDo(t, tracker.SetStoryState(ctx, "mw-gq6.2", application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, "mw-gq6.2", batchTakenAt.Add(-time.Second))
+
+	_, err := application.PathSet{Tracker: tracker, Rules: rules, Out: io.Discard, Hold: "waits for the demo", Now: func() time.Time { return batchTakenAt }}.
+		Run(ctx, "mw-gq6.2", "mw-gq6.1", nil)
+	mustDo(t, err)
+	after, err := tracker.ShowStory(ctx, "mw-gq6.2")
+	mustDo(t, err)
+	if !after.Held() {
+		t.Errorf("expected the story held, got %+v", after)
+	}
+	if comments := tracker.Comments("mw-gq6.2"); len(comments) != 1 || !strings.HasPrefix(comments[0], "HELD: waits for the demo") {
+		t.Errorf("expected the one HELD: comment, got %q", comments)
 	}
 }

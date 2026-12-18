@@ -1435,28 +1435,7 @@ func (i PosternInbox) holdOnTap(ctx context.Context, m PosternInboxMessage, bead
 		_, err := i.applyAction(ctx, m, PosternAction{Action: PosternActionHold, Bead: bead})
 		return err
 	}
-	epic, err := i.Tracker.ShowEpic(ctx, bead)
-	if err != nil {
-		return notApplied(err.Error())
-	}
-	var held []string
-	for _, story := range epic.Stories {
-		if story.IsEpic || !strings.EqualFold(strings.TrimSpace(story.Status), StatusOpen) || isClaimed(story) {
-			continue
-		}
-		if err := i.Tracker.HoldStory(ctx, story.Story.ID); err != nil {
-			return notApplied(fmt.Sprintf("holding %s failed: %v", story.Story.ID, err))
-		}
-		held = append(held, story.Story.ID)
-	}
-	if len(held) == 0 {
-		return notApplied("it has no open, unclaimed stories")
-	}
-	comment := fmt.Sprintf("HELD: by the Governor via postern, txid %s: %d open stories held: %s", m.Txid, len(held), strings.Join(held, ", "))
-	if err := i.Tracker.CommentOnStory(ctx, bead, comment); err != nil {
-		return err
-	}
-	return i.mail(ctx, fmt.Sprintf("Held: %s", bead), comment)
+	return i.holdEpicOnTap(ctx, m, bead, notApplied)
 }
 
 // releaseOnTap runs Release{Tracker: i.Tracker, Rules: i.Rules} against bead, exactly as `mw

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -372,5 +373,90 @@ func TestReleaseTapEpicWithNoHeldStoriesReleasesNothing(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected a mail explaining there was nothing held, got %+v", mail)
+	}
+}
+
+// mw-gq6.2039: the Governor's Hold tap on an epic holds its open stories but not
+// one a running batch has taken, and names it in its comment.
+func TestPosternHoldLeavesAStoryARunningBatchHoldsInAnEpic(t *testing.T) {
+	ctx := context.Background()
+	f := newReleaseTapFixture(t)
+	mustDo(t, f.tracker.SetStatus(f.story1, apptest.StatusOpen))
+	mustDo(t, f.tracker.SetStatus(f.story2, apptest.StatusOpen))
+	mustDo(t, f.tracker.SetStoryState(ctx, f.story1, application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, f.tracker, f.story1, batchTakenAt.Add(4*time.Minute))
+	f.askQuestion(t, "question-txid", "Release", "Hold")
+	f.reply(t, releaseTapGovernorKey, "Hold", "tap-txid")
+
+	in := f.inbox()
+	in.Now = func() time.Time { return batchTakenAt }
+	if _, err := in.Run(ctx); err != nil {
+		t.Fatalf("running the inbox: %v", err)
+	}
+
+	if got := f.storyStatus(t, f.story1); got != apptest.StatusOpen {
+		t.Errorf("expected %s, which a batch holds, left open, got %q", f.story1, got)
+	}
+	if got := f.storyStatus(t, f.story2); got != apptest.StatusDeferred {
+		t.Errorf("expected %s held, got %q", f.story2, got)
+	}
+	comments := f.epicComments(t)
+	if !containsSubstring(comments, "HELD: by the Governor via postern, txid tap-txid") || !containsSubstring(comments, f.story2) ||
+		!containsSubstring(comments, f.story1+" left as it is") || !containsSubstring(comments, "batch 730") {
+		t.Errorf("expected the HELD comment to name %s held and %s left to batch 730, got %v", f.story2, f.story1, comments)
+	}
+}
+
+// When a batch holds every open story of the epic, the Mayor is told that, and
+// not that the epic has no open, unclaimed stories.
+func TestPosternHoldLeavesAStoryARunningBatchHoldsInAnEpicOfOnlyThose(t *testing.T) {
+	ctx := context.Background()
+	f := newReleaseTapFixture(t)
+	mustDo(t, f.tracker.SetStatus(f.story1, apptest.StatusOpen))
+	mustDo(t, f.tracker.SetStoryState(ctx, f.story1, application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, f.tracker, f.story1, batchTakenAt.Add(4*time.Minute))
+	f.askQuestion(t, "question-txid", "Release", "Hold")
+	f.reply(t, releaseTapGovernorKey, "Hold", "tap-txid")
+
+	in := f.inbox()
+	in.Now = func() time.Time { return batchTakenAt }
+	if _, err := in.Run(ctx); err != nil {
+		t.Fatalf("running the inbox: %v", err)
+	}
+
+	if got := f.storyStatus(t, f.story1); got != apptest.StatusOpen {
+		t.Errorf("expected %s left open, got %q", f.story1, got)
+	}
+	found := false
+	for _, m := range f.mailToMayor(t) {
+		if strings.HasPrefix(m.Subject, "Hold not applied") {
+			found = true
+			if strings.Contains(m.Body, "no open, unclaimed stories") || !strings.Contains(m.Body, "batch 730") {
+				t.Errorf("expected the mail to say a batch holds them, got %q", m.Body)
+			}
+		}
+	}
+	if !found {
+		t.Error("expected a Hold not applied mail")
+	}
+}
+
+// A mark whose lease has lapsed is a batch that died: the epic's story is held.
+func TestPosternHoldLeavesAStoryARunningBatchHoldsInAnEpicButNotOneWhoseMarkHasLapsed(t *testing.T) {
+	ctx := context.Background()
+	f := newReleaseTapFixture(t)
+	mustDo(t, f.tracker.SetStatus(f.story1, apptest.StatusOpen))
+	mustDo(t, f.tracker.SetStoryState(ctx, f.story1, application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, f.tracker, f.story1, batchTakenAt.Add(-time.Second))
+	f.askQuestion(t, "question-txid", "Release", "Hold")
+	f.reply(t, releaseTapGovernorKey, "Hold", "tap-txid")
+
+	in := f.inbox()
+	in.Now = func() time.Time { return batchTakenAt }
+	if _, err := in.Run(ctx); err != nil {
+		t.Fatalf("running the inbox: %v", err)
+	}
+	if got := f.storyStatus(t, f.story1); got != apptest.StatusDeferred {
+		t.Errorf("expected %s held, got %q", f.story1, got)
 	}
 }

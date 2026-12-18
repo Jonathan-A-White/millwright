@@ -716,6 +716,11 @@ func (i PosternInbox) applyAction(ctx context.Context, m PosternInboxMessage, ac
 		if !strings.EqualFold(strings.TrimSpace(bead.Status), StatusOpen) || strings.TrimSpace(bead.Assignee) != "" {
 			return refuse(fmt.Sprintf("it is %s%s, not open and unclaimed", bead.Status, claimedBy(bead.Assignee)))
 		}
+		// A story a running batch holds is landed whatever is written on it: holding it
+		// would only give the batch a state it does not expect (mw-gq6.2039).
+		if mark, taken := batchHolding(bead, i.now()); taken {
+			return refuse(mark.refusedForBatch(bead.Merged().Rig, action.Bead))
+		}
 		if err := i.Tracker.HoldStory(ctx, action.Bead); err != nil {
 			return refuse(err.Error())
 		}
