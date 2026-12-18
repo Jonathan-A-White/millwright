@@ -360,3 +360,45 @@ func (f *FakeNudgeCursors) Save(_ context.Context, cursors map[string]uint64) er
 	}
 	return nil
 }
+
+// FakeGristWatchCursor is an in-memory application.GristWatchCursor.
+type FakeGristWatchCursor struct {
+	mu      sync.Mutex
+	seq     int64
+	kept    bool
+	LoadErr error
+	saves   []int64
+}
+
+var _ application.GristWatchCursor = (*FakeGristWatchCursor)(nil)
+
+// NewFakeGristWatchCursor is a cursor that already holds seq.
+func NewFakeGristWatchCursor(seq int64) *FakeGristWatchCursor {
+	return &FakeGristWatchCursor{seq: seq, kept: true}
+}
+
+// Load implements application.GristWatchCursor.
+func (f *FakeGristWatchCursor) Load(context.Context) (int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.LoadErr != nil {
+		return 0, false, f.LoadErr
+	}
+	return f.seq, f.kept, nil
+}
+
+// Save implements application.GristWatchCursor.
+func (f *FakeGristWatchCursor) Save(_ context.Context, seq int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seq, f.kept = seq, true
+	f.saves = append(f.saves, seq)
+	return nil
+}
+
+// Saves are the seqs Save was given, in order.
+func (f *FakeGristWatchCursor) Saves() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.saves...)
+}

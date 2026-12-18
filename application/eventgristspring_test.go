@@ -489,3 +489,124 @@ func TestGristWatchLoopKeepsItsPaceByTheInjectedClock(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// newCursorWatch is a watch over postern that keeps its place in cursor.
+func newCursorWatch(postern *apptest.FakePostern, cursor application.GristWatchCursor, said *bytes.Buffer, now *time.Time) *application.GristWatch {
+	return &application.GristWatch{Postern: postern, Keys: watchKey{}, Every: time.Second, Cursor: cursor, Err: said, Now: func() time.Time { return *now }}
+}
+
+func addCursorGrist(postern *apptest.FakePostern, txid string) {
+	postern.AddRecord(application.PosternRecord{Txid: txid, Class: application.GristClass, To: "02aa"})
+}
+
+// mw-gq6.2033: a restarted follower asks from where the last one ended, finds
+// the grist that came while it was down, and does not say an old one again.
+func TestGristWatchKeepsItsPlaceAcrossARestartAndFindsOnlyWhatCameAfter(t *testing.T) {
+	postern := apptest.NewFakePostern()
+	for _, txid := range []string{"direct:a", "direct:b", "direct:c"} {
+		addCursorGrist(postern, txid)
+	}
+	cursor := &apptest.FakeGristWatchCursor{}
+	var said bytes.Buffer
+	now := time.Date(2026, 12, 18, 7, 0, 0, 0, time.UTC)
+	old := newCursorWatch(postern, cursor, &said, &now)
+	if _, ok := old.Waiting(context.Background()); !ok {
+		t.Fatal("the first watch did not find the grists waiting")
+	}
+	addCursorGrist(postern, "direct:d") // arrives while the follower is down
+
+	restarted := newCursorWatch(postern, cursor, &said, &now)
+	reason, ok := restarted.Waiting(context.Background())
+	sinces := postern.Sinces()
+	if got := sinces[len(sinces)-1]; got != 3 {
+		t.Fatalf("the new watch's first read asked from %d, want 3 (the kept place); all reads %v", got, sinces)
+	}
+	if !ok || !strings.Contains(reason, "direct:d") {
+		t.Fatalf("the grist that came while the follower was down gave %q, %v", reason, ok)
+	}
+	for _, old := range []string{"direct:a", "direct:b", "direct:c"} {
+		if strings.Contains(reason, old) {
+			t.Fatalf("a grist the old watch had read was said again: %q", reason)
+		}
+	}
+}
+
+func TestGristWatchReadsFromZeroWithNoKeptPlaceOrOneItCannotReadAndSaysSoOnce(t *testing.T) {
+	for name, cursor := range map[string]*apptest.FakeGristWatchCursor{
+		"none":       {},
+		"unreadable": {LoadErr: errors.New("garbled cursor file")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			postern := apptest.NewFakePostern()
+			addCursorGrist(postern, "direct:a")
+			var said bytes.Buffer
+			now := time.Date(2026, 12, 18, 7, 0, 0, 0, time.UTC)
+			watch := newCursorWatch(postern, cursor, &said, &now)
+			reason, ok := watch.Waiting(context.Background())
+			if got := postern.Sinces(); len(got) != 1 || got[0] != 0 {
+				t.Fatalf("the first read asked from %v, want 0", got)
+			}
+			if !ok || !strings.Contains(reason, "direct:a") {
+				t.Fatalf("the cold read gave %q, %v", reason, ok)
+			}
+			for range 3 {
+				now = now.Add(time.Second)
+				addCursorGrist(postern, "direct:x")
+				watch.Waiting(context.Background())
+			}
+			if name == "unreadable" && strings.Count(said.String(), "garbled cursor file") != 1 {
+				t.Fatalf("said %q, want the unreadable place once", said.String())
+			}
+			if name == "none" && strings.Contains(said.String(), "cursor") {
+				t.Fatalf("a missing place was said as a fault: %q", said.String())
+			}
+		})
+	}
+}
+
+// A kept place past the backend's newest record (an index rebuilt) is seen at
+// the first read, by the backend's head being below it: the watch says so and
+// reads from 0, so a later grist is noticed.
+func TestGristWatchWithAKeptPlacePastTheIndexReadsFromZeroAndStaysAwake(t *testing.T) {
+	postern := apptest.NewFakePostern()
+	addCursorGrist(postern, "direct:a")
+	cursor := apptest.NewFakeGristWatchCursor(900)
+	var said bytes.Buffer
+	now := time.Date(2026, 12, 18, 7, 0, 0, 0, time.UTC)
+	watch := newCursorWatch(postern, cursor, &said, &now)
+	watch.Waiting(context.Background())
+	if !strings.Contains(said.String(), "past") {
+		t.Fatalf("said %q, want the place past the index said", said.String())
+	}
+	now = now.Add(time.Second)
+	addCursorGrist(postern, "direct:b")
+	reason, ok := watch.Waiting(context.Background())
+	if !ok || !strings.Contains(reason, "direct:b") {
+		t.Fatalf("a grist after the rebuilt index gave %q, %v", reason, ok)
+	}
+	if saves := cursor.Saves(); len(saves) == 0 || saves[len(saves)-1] != 2 {
+		t.Fatalf("the place saved was %v, want it to end at 2", saves)
+	}
+}
+
+func TestGristWatchWritesItsPlaceOnlyWhenItMoves(t *testing.T) {
+	postern := apptest.NewFakePostern()
+	addCursorGrist(postern, "direct:a")
+	cursor := &apptest.FakeGristWatchCursor{}
+	var said bytes.Buffer
+	now := time.Date(2026, 12, 18, 7, 0, 0, 0, time.UTC)
+	watch := newCursorWatch(postern, cursor, &said, &now)
+	for range 5 {
+		now = now.Add(time.Second)
+		watch.Waiting(context.Background())
+	}
+	if got := cursor.Saves(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("five reads, one record: the place was written %v, want [1]", got)
+	}
+	addCursorGrist(postern, "direct:b")
+	now = now.Add(time.Second)
+	watch.Waiting(context.Background())
+	if got := cursor.Saves(); len(got) != 2 || got[1] != 2 {
+		t.Fatalf("after a new record the place was written %v, want [1 2]", got)
+	}
+}
