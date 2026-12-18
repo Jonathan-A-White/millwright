@@ -147,3 +147,86 @@ func TestAClosingOutMarkKeepsTheNumberOfTheBatchThatMadeIt(t *testing.T) {
 		t.Error("expected a batch word that is no number to be no mark")
 	}
 }
+
+// mw-gq6.1762: mw release of a story the Mayor had set aside after batch 730 took
+// it opened it, a state the batch does not expect while it lands the story.
+func TestReleaseRefusesAStoryARunningBatchHolds(t *testing.T) {
+	ctx := context.Background()
+	tracker, filed := filedAndHeld(t)
+	id := filed.Stories[0].ID
+	mustDo(t, tracker.SetStoryState(ctx, id, application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, id, batchTakenAt.Add(4*time.Minute))
+	before, err := tracker.ShowStory(ctx, id)
+	mustDo(t, err)
+
+	var out strings.Builder
+	_, err = application.Release{Tracker: tracker, Out: &out, Now: func() time.Time { return batchTakenAt }}.Run(ctx, id)
+	if err == nil {
+		t.Fatal("expected the release of a story a running batch holds to be refused")
+	}
+	for _, want := range []string{id, "batch 730", "laptop"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the refusal to name %q, got %q", want, err)
+		}
+	}
+	after, err := tracker.ShowStory(ctx, id)
+	mustDo(t, err)
+	if !after.Held() || after.Status != before.Status || strings.Join(after.Labels, ",") != strings.Join(before.Labels, ",") {
+		t.Errorf("expected the story unchanged and held, was %+v now %+v", before, after)
+	}
+}
+
+// The release of the whole epic refuses the same story, and releases nothing.
+func TestReleaseOfAnEpicRefusesWhileABatchHoldsOneOfItsStories(t *testing.T) {
+	ctx := context.Background()
+	tracker, filed := filedAndHeld(t)
+	id, other := filed.Stories[0].ID, filed.Stories[1].ID
+	mustDo(t, tracker.SetStoryState(ctx, id, application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, id, batchTakenAt.Add(4*time.Minute))
+
+	_, err := application.Release{Tracker: tracker, Out: io.Discard, Now: func() time.Time { return batchTakenAt }}.Run(ctx, filed.EpicID)
+	if err == nil || !strings.Contains(err.Error(), "batch 730") {
+		t.Fatalf("expected the release of the epic to be refused naming batch 730, got %v", err)
+	}
+	detail, err := tracker.ShowStory(ctx, other)
+	mustDo(t, err)
+	if !detail.Held() {
+		t.Errorf("expected %s to be held still, it is %s", other, detail.Status)
+	}
+}
+
+// A mark whose lease has lapsed is a batch that died: the story is released.
+func TestReleaseOpensAStoryWhoseBatchMarkHasLapsed(t *testing.T) {
+	ctx := context.Background()
+	tracker, filed := filedAndHeld(t)
+	id := filed.Stories[0].ID
+	mustDo(t, tracker.SetStoryState(ctx, id, application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, id, batchTakenAt.Add(-time.Second))
+
+	_, err := application.Release{Tracker: tracker, Out: io.Discard, Now: func() time.Time { return batchTakenAt }}.Run(ctx, id)
+	mustDo(t, err)
+	detail, err := tracker.ShowStory(ctx, id)
+	mustDo(t, err)
+	if detail.Held() {
+		t.Errorf("expected %s to be released, it is %s", id, detail.Status)
+	}
+}
+
+// A paced release leaves a story a running batch holds held, and says so.
+func TestPacedReleaseSkipsAStoryARunningBatchHolds(t *testing.T) {
+	ctx := context.Background()
+	tracker, ids := pacedList(t, 10, application.StatusHeld)
+	mustDo(t, tracker.SetStoryState(ctx, ids[0], application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, tracker, ids[0], pacedNow.Add(4*time.Minute))
+
+	released, said := pacedRelease(t, tracker, ids, false)
+	if len(released) != 0 {
+		t.Errorf("expected nothing released, got %v", released)
+	}
+	if !strings.Contains(said, "batch 730") {
+		t.Errorf("expected the paced release to name batch 730, got:\n%s", said)
+	}
+	if got := statusOf(t, tracker, ids[0]); got != application.StatusHeld {
+		t.Errorf("expected %s held still, it is %s", ids[0], got)
+	}
+}
