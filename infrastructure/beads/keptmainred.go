@@ -26,8 +26,9 @@ var mainRedHoldsQuery = "select l.issue_id as id, l.label as label from labels l
 
 // MainRedHolds implements application.MainRedHoldReader over the kept
 // connection: one query for the labels that hold a story on main's red, and
-// others, by ids, for the stories not closed and for their epics. With no connection, or when it fails (said in the
-// follower's log), it errs and the follower names no carrier by these holds.
+// others, by ids, for the stories not closed and for their epics. With no
+// connection, or when it fails (said in the follower's log), it errs and the
+// follower names no carrier by these holds.
 func (g *Gateway) MainRedHolds(ctx context.Context) ([]application.MainRedHold, error) {
 	db := g.keptDB()
 	if db == nil {
