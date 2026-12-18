@@ -66,7 +66,7 @@ var holdSites = map[string]string{
 	"application/batchsetaside.go:HoldStory":       "reason",
 	"application/retry.go:HoldStory":               "reason",
 	"application/retry.go:HoldClaimHeldBy":         "reason",
-	"application/postern.go:HoldStory":             "reason",
+	"application/posternholdepic.go:HoldStory":     "reason",
 	"application/posternapply.go:HoldStory":        "reason",
 	"application/eventcontrol.go:HoldStory":        "reason",
 	"application/foldsupersede.go:HoldStory":       "transient",

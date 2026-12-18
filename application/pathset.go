@@ -263,6 +263,13 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	if holding && !story.Held() && status != StatusOpen {
 		return domain.Path{}, fmt.Errorf("the story %s is %s, and --hold holds a held or an open story: nothing was written", id, status)
 	}
+	// A story a running batch holds is landed whatever is written on it, so holding
+	// it would only give the batch a state it does not expect (mw-gq6.2038).
+	if holding && !story.Held() {
+		if mark, taken := batchHolding(story, s.now()); taken {
+			return domain.Path{}, fmt.Errorf("holding %s: %s", id, mark.refusedForBatch(story.Merged().Rig, id))
+		}
+	}
 	releasing, err := s.releasesOnPath(ctx, story.Merged().Overlay(path).Rig)
 	if err != nil {
 		return domain.Path{}, fmt.Errorf("%w: nothing was written", err)

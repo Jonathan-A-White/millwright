@@ -1410,3 +1410,57 @@ func TestPosternReleaseTapRefusesALaptopOnlyStoryOnHostAuto(t *testing.T) {
 		}
 	})
 }
+
+// mw-gq6.2039: the Governor's Hold of a story a running batch has taken would
+// give the batch a state it does not expect, and the batch lands it all the same.
+func TestPosternHoldLeavesAStoryARunningBatchHolds(t *testing.T) {
+	ctx := context.Background()
+	f := newApplyFixture(t)
+	mustDo(t, f.tracker.SetStoryState(ctx, "mw-e.3", application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, f.tracker, "mw-e.3", batchTakenAt.Add(4*time.Minute))
+	f.action(t, "tx-hold", map[string]any{"action": "hold", "bead": "mw-e.3"})
+
+	in := f.inbox()
+	in.Now = func() time.Time { return batchTakenAt }
+	if _, err := in.Run(ctx); err != nil {
+		t.Fatalf("running the inbox: %v", err)
+	}
+
+	if got := f.status(t, "mw-e.3"); got != apptest.StatusOpen {
+		t.Errorf("expected mw-e.3 left open, got %s", got)
+	}
+	if got := f.tracker.Comments("mw-e.3"); len(got) != 0 {
+		t.Errorf("expected no comment on a refused hold, got %v", got)
+	}
+	note, _ := f.tracker.Note(ctx, application.PosternAppliedKey("tx-hold"))
+	if !strings.HasPrefix(note, "refused hold mw-e.3 txid tx-hold: ") || !strings.Contains(note, "batch 730") {
+		t.Errorf("expected the refusal noted and naming the batch, got %q", note)
+	}
+	mail, err := f.mailbox.Inbox(ctx, application.MayorMailbox)
+	mustDo(t, err)
+	if len(mail) != 1 || mail[0].Subject != "Not applied: hold mw-e.3" || !strings.Contains(mail[0].Body, "batch 730") || !strings.Contains(mail[0].Body, "laptop") {
+		t.Errorf("expected one Not applied mail naming the batch, got %+v", mail)
+	}
+}
+
+// A mark whose lease has lapsed is a batch that died: the story is held as before.
+func TestPosternHoldLeavesAStoryARunningBatchHoldsButNotOneWhoseMarkHasLapsed(t *testing.T) {
+	ctx := context.Background()
+	f := newApplyFixture(t)
+	mustDo(t, f.tracker.SetStoryState(ctx, "mw-e.3", application.RunState, application.RunQueued, "queued for batch landing"))
+	takenByBatch730(t, f.tracker, "mw-e.3", batchTakenAt.Add(-time.Second))
+	f.action(t, "tx-hold", map[string]any{"action": "hold", "bead": "mw-e.3"})
+
+	in := f.inbox()
+	in.Now = func() time.Time { return batchTakenAt }
+	if _, err := in.Run(ctx); err != nil {
+		t.Fatalf("running the inbox: %v", err)
+	}
+
+	if got := f.status(t, "mw-e.3"); got != apptest.StatusDeferred {
+		t.Errorf("expected mw-e.3 held, got %s", got)
+	}
+	if got := f.tracker.Comments("mw-e.3"); len(got) != 1 || got[0] != "HELD: by the Governor via postern, txid tx-hold" {
+		t.Errorf("expected the HELD comment, got %v", got)
+	}
+}
