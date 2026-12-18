@@ -711,9 +711,8 @@ func TestADerivedSlugThatCollidesNamesItAndSaysToPassSlug(t *testing.T) {
 			}
 		}
 	}
-	check("supersede", anEditableMemory(taken(), &recordingVault{}, &bytes.Buffer{}).Supersede(context.Background(), application.MemorySupersede{
-		Rig: "kiln", Old: "old", Source: "mw-4", Sentence: sentence,
-	}))
+	// A supersede steps past a derived slug that is taken (see
+	// TestASupersedeWhoseMadeSlugIsAnotherFactsTakesTheNextFreeOne); only add refuses.
 	check("add", anEditableMemory(taken(), &recordingVault{}, &bytes.Buffer{}).Add(context.Background(), application.MemoryAdd{
 		Rig: "kiln", Subject: "gate", Source: "mw-4", Kind: application.FactGotcha, Sentence: sentence,
 	}))
@@ -2542,5 +2541,81 @@ func TestMemoryAddNotTwin(t *testing.T) {
 		if len(files.wrote) != 0 {
 			t.Errorf("nothing should be written for an empty why: %v", files.wrote)
 		}
+	}
+}
+
+// The slug a supersede makes from its sentence is never the reason it is refused:
+// a sentence that begins as the old fact did makes the old fact's own slug, and
+// mw takes the next free one (the same words with -2, -3 ...) and says it.
+func TestASupersedeWhoseMadeSlugIsTheOldFactsTakesTheNextFreeOne(t *testing.T) {
+	sentence := "The gate runs ten parts each time, now with a retry."
+	made := application.FactSlug(sentence)
+	files := &editableFiles{files: map[string]string{made + ".md": queryFact("gate", "The gate runs ten parts each time.")}}
+	var out bytes.Buffer
+	memory := anEditableMemory(files, &recordingVault{}, &out)
+	if err := memory.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: made, Source: "mw-4", Sentence: sentence,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.String(), "superseded "+made+" with "+made+"-2\n") {
+		t.Errorf("the output does not name the new slug:\n%s", out.String())
+	}
+	if got := files.files[made+"-2.md"]; !strings.Contains(got, "supersedes: "+made+"\n") || !strings.Contains(got, "status: current") {
+		t.Errorf("the new fact:\n%s", got)
+	}
+	if got := files.files[made+".md"]; !strings.Contains(got, "status: superseded") || !strings.Contains(got, "superseded-by: "+made+"-2") {
+		t.Errorf("the old fact is not marked superseded by the new:\n%s", got)
+	}
+
+	// A second such supersede, of the new fact, finds the name after -2 free.
+	out.Reset()
+	if err := memory.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: made + "-2", Source: "mw-5", Sentence: sentence,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.String(), "superseded "+made+"-2 with "+made+"-3\n") {
+		t.Errorf("the second supersede:\n%s", out.String())
+	}
+}
+
+// A derived slug that another fact holds is stepped past the same way.
+func TestASupersedeWhoseMadeSlugIsAnotherFactsTakesTheNextFreeOne(t *testing.T) {
+	sentence := "The gate runs ten parts each time."
+	made := application.FactSlug(sentence)
+	files := &editableFiles{files: map[string]string{
+		made + ".md": queryFact("gate", "A fact."),
+		"old.md":     queryFact("gate", "The gate is old."),
+	}}
+	var out bytes.Buffer
+	if err := anEditableMemory(files, &recordingVault{}, &out).Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "old", Source: "mw-4", Sentence: sentence,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.String(), "superseded old with "+made+"-2\n") {
+		t.Errorf("the output:\n%s", out.String())
+	}
+}
+
+// A slug the caller gave and that is taken is still refused, the old fact's own too.
+func TestASupersedeWithATakenSlugOfTheCallersIsStillRefused(t *testing.T) {
+	files := &editableFiles{files: map[string]string{
+		"old.md":   queryFact("gate", "The gate is old."),
+		"taken.md": queryFact("gate", "Taken."),
+	}}
+	memory := anEditableMemory(files, &recordingVault{}, &bytes.Buffer{})
+	err := memory.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "old", Slug: "taken", Source: "mw-4", Sentence: "Anything new.",
+	})
+	if err == nil || !strings.Contains(err.Error(), `the fact "taken" of the rig kiln already exists`) || strings.Contains(err.Error(), "first five words") {
+		t.Errorf("taken slug: %v", err)
+	}
+	err = memory.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "old", Slug: "old", Source: "mw-4", Sentence: "Anything new.",
+	})
+	if err == nil || !strings.Contains(err.Error(), `the new fact needs a slug other than "old": give one with --slug`) {
+		t.Errorf("the old slug: %v", err)
 	}
 }

@@ -683,6 +683,19 @@ func (m Memory) free(rig, slug string, derived bool, files map[string]string, fa
 	return fmt.Errorf("the fact %q of the rig %s already exists", slug, rig)
 }
 
+// nextFreeSlug is slug when no fact has a file of that name, else the same words
+// with -2, -3 ... the first of them that is free. A slug mw made itself is never
+// the reason a command is refused; a slug the caller gave is not passed here.
+func nextFreeSlug(slug string, files map[string]string) string {
+	free := slug
+	for n := 2; ; n++ {
+		if _, taken := files[free+MemoryExt]; !taken {
+			return free
+		}
+		free = fmt.Sprintf("%s-%d", slug, n)
+	}
+}
+
 // Supersede writes a new current fact in place of an old one and links the two.
 func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if req.By != "" {
@@ -712,6 +725,9 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	switch old.Status {
 	case FactSuperseded, FactRetired:
 		return fmt.Errorf("the fact %q of the rig %s is already %s", old.Slug, req.Rig, old.Status)
+	}
+	if derived {
+		slug = nextFreeSlug(slug, files)
 	}
 	if slug == old.Slug {
 		return fmt.Errorf("the new fact needs a slug other than %q: give one with --slug", slug)

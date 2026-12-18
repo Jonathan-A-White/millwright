@@ -175,7 +175,8 @@ func newMemorySupersedeCmd() *cobra.Command {
 			"it). --make-room first makes room for that growth as add --make-room does (the line a Landed mail prints\n" +
 			"carries it); when nothing can be taken it writes the new fact demoted (boot: no) with the eval question\n" +
 			"make-room would give it and says 'superseded <old> with <new> demoted: no room in the boot render'. A slug made\n" +
-			"from the sentence that is taken is refused, saying to pass --slug <new>.\n" +
+			"from the sentence that is taken (by the old fact or another) is not refused: the next free one, the same words\n" +
+			"with -2, -3 ..., is used and printed in the 'superseded <old> with <new>' line; a --slug that is taken is refused.\n" +
 			"With --by <existing-slug> and no sentence, supersede adds no fact: it retires <slug> with the\n" +
 			"reason 'superseded by <existing-slug>' (as retire does, carrying eval.md questions to it) and\n" +
 			"refuses a --by slug that is unknown, not current or the same fact. --by cannot be combined\n" +
