@@ -539,6 +539,22 @@ func (c *skewedClock) jump(d time.Duration) {
 	c.offset += d
 }
 
+// jumpOnceTheStartIsKept moves the clock by by once the part's .run record is
+// written: it holds the part's start, read off that clock, so no jump can fall
+// between the process's start and the read of it, which would make the part start
+// after the jump with no silence at all (mw-6ww.185.47). The call's budget is read
+// before the start, so a jump any earlier would also spend it.
+func jumpOnceTheStartIsKept(d *detachedPartRig, clock *skewedClock, by time.Duration) {
+	go func() {
+		for waited := time.Now(); time.Since(waited) < hangGuard; time.Sleep(time.Millisecond) {
+			if text, _ := d.records.ReadRunFile(context.Background(), "mw-x.1", application.CheckPartRunFileName(1, 1)); text != "" {
+				clock.jump(by)
+				return
+			}
+		}
+	}()
+}
+
 // The silence of a detached part, and the call it waits in, are read off the
 // check's clock (CallNow), not the host's (mw-gq6.1217): a part with a long ceiling
 // that has written nothing is hung when the clock passes the ceiling, with no wait.
@@ -550,14 +566,16 @@ func TestADetachedPartIsHungWhenTheCallsClockPassesItsCeilingWithoutAWait(t *tes
 		k.PartHungAfter = time.Hour
 		k.CallNow = clock.Now
 	}
-	go func() {
-		for d.starter.startedCount() == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		clock.jump(2 * time.Hour)
-	}()
+	jumpOnceTheStartIsKept(d, clock, 2*time.Hour)
+	// A watchdog for a check that does not see the jump: it ends the call, by the
+	// clock's second jump past the budget, rather than leave the test waiting for
+	// a budget of hours that no host's time passes.
+	watchdog := time.AfterFunc(hangGuard, func() { clock.jump(10 * time.Hour) })
+	defer watchdog.Stop()
 
-	err := d.check(30 * time.Second)
+	// The call's budget is longer than the jump, so the jump cannot spend it
+	// before the silence is read: only the silence can end the call here.
+	err := d.check(5 * time.Hour)
 	if err == nil || !strings.Contains(err.Error(), "hung") || !strings.Contains(err.Error(), "no output for 2h") {
 		t.Fatalf("expected the part to be hung by the clock's jump of two hours, got %v", err)
 	}
@@ -578,12 +596,7 @@ func TestAStillRunningPartIsToldHowOldByTheCallsClock(t *testing.T) {
 		k.PartHungAfter = 100 * time.Hour
 		k.CallNow = clock.Now
 	}
-	go func() {
-		for d.starter.startedCount() == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		clock.jump(5 * time.Minute)
-	}()
+	jumpOnceTheStartIsKept(d, clock, 5*time.Minute)
 
 	err := d.check(30 * time.Second)
 	if err == nil || !strings.Contains(err.Error(), "is still running") || !strings.Contains(err.Error(), "started 5m") {
