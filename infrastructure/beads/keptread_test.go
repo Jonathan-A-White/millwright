@@ -174,12 +174,17 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 		epic := `{"rig":"lampas","branch":"main","harness":"claude","model":"opus","effort":"high","host":"desktop"}`
 		return &keptRows{cols: []string{"id", "status", "metadata"}, rows: [][]driver.Value{
 			{"lp-0", "open", epic}, {"mw-0", "open", epic}, {"lp-b", "open", `{}`},
+			// the stories held on main's red (mw-gq6.2044): one more is closed
+			{"lp-7", "open", `{}`}, {"mw-7", "in_progress", `{"rig":"millwright"}`}, {"lp-8", "closed", `{}`},
 		}}, nil
 	case strings.Contains(q, "mainred:"):
-		// the stories held on main's red: lp-7 by its epic's rig, mw-7 by its own
-		return &keptRows{cols: []string{"id", "metadata", "label"}, rows: [][]driver.Value{
-			{"lp-7", `{}`, "mainred:lp-a+lp-b"},
-			{"mw-7", `{"rig":"millwright"}`, "mainred:mw-9"},
+		// the labels that hold stories on main's red: lp-7 by its epic's rig, mw-7 by
+		// its own; one is a story closed and one a label that is fixed (mw-gq6.2044)
+		return &keptRows{cols: []string{"id", "label"}, rows: [][]driver.Value{
+			{"lp-7", "mainred:lp-a+lp-b"},
+			{"lp-8", "mainred:lp-a"},
+			{"lp-9", "mainred:fixed"},
+			{"mw-7", "mainred:mw-9"},
 		}}, nil
 	case strings.Contains(q, "run:queued"):
 		cols := []string{"id", "metadata", "status", "claimed"}
