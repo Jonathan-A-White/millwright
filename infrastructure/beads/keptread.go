@@ -413,32 +413,38 @@ func readCommentCounts(ctx context.Context, db *sql.DB, query string, all []bead
 }
 
 // queuedStoriesQuery is a row for each story in hand that carries the
-// run:queued label: its id, its own metadata, the metadata of the epic it
-// hangs from, which hold the Path the batch is landed by, its status, whether
-// an mw holds it, and whether it waits. An epic is not a story a batch lands.
-// A story that waits is one with a blocking edge (blockingKinds) to a bead not
-// closed, or to none, itself or its epic, as liveListing.blocked has it for
-// the epic's own edges; an epic that itself hangs from a waiting one is not
-// followed, which only counts such a story where mw land leaves it alone.
-var queuedStoriesQuery = "select i.id as id, i.metadata as metadata, p.metadata as parent_metadata," +
-	" i.status as status, coalesce(i.assignee, '') like 'mw@%' as claimed, " +
-	waitingSQL("i.id") + " or " + waitingSQL("p.id") + " as blocked" +
+// run:queued label: its id, its own metadata, its status, whether an mw holds
+// it, and the id of the epic it hangs from. An epic is not a story a batch
+// lands. The epic's metadata, which holds the Path the batch is landed by, and
+// whether the story waits are read apart (readQueuedStories), by the ids this
+// query found: the clause for each row that read them in this query, a
+// correlated exists over the dependencies joined to the beads, took 5.3 s of the
+// served Dolt for each of its two uses at load 18 to 25, where the rows without
+// it took 0.38 s, and passed headQueryBound (mw-gq6.2030).
+var queuedStoriesQuery = "select i.id as id, i.metadata as metadata, i.status as status," +
+	" coalesce(i.assignee, '') like 'mw@%' as claimed, d.depends_on_issue_id as parent_id" +
 	" from issues i join labels l on l.issue_id = i.id" +
 	" left join dependencies d on d.issue_id = i.id and d.type = 'parent-child'" +
-	" left join issues p on p.id = d.depends_on_issue_id" +
 	" where l.label = 'run:queued' and i.status in ('in_progress', 'open') and i.issue_type <> 'epic'" +
 	" order by i.id"
 
-// waitingSQL is a condition that holds when the bead whose id is the column id
-// has a blocking edge to a bead that is not closed or is no bead.
-func waitingSQL(id string) string {
+// waitEdgesOf is the blocking edges (blockingKinds) of the beads ids names: a
+// row for each, the bead and the bead it names, which is null for a wisp or an
+// external reference. The server finds them by the index on the bead's id,
+// where a join with the beads they name made it read every dependency there is.
+func waitEdgesOf(ids []string) string {
 	kinds := make([]string, len(blockingKinds))
 	for i, kind := range blockingKinds {
 		kinds[i] = sqlQuoted(kind)
 	}
-	return "exists (select 1 from dependencies w left join issues t on t.id = w.depends_on_issue_id" +
-		" where w.issue_id = " + id + " and w.type in (" + strings.Join(kinds, ", ") + ")" +
-		" and (t.status is null or t.status <> 'closed'))"
+	return "select w.issue_id, w.depends_on_issue_id from dependencies w" +
+		" where " + idsIn("w.issue_id", ids) + " and w.type in (" + strings.Join(kinds, ", ") + ")"
+}
+
+// beadsByIDOf is the status and the metadata of the beads ids names, read by the
+// key of the beads.
+func beadsByIDOf(ids []string) string {
+	return "select i.id, i.status, i.metadata from issues i where " + idsIn("i.id", ids)
 }
 
 // QueuedStories implements application.QueuedStoryReader over the kept
@@ -469,17 +475,75 @@ func readQueuedStories(ctx context.Context, db *sql.DB) ([]application.QueuedSto
 		return nil, err
 	}
 	defer rows.Close()
-	stories := []application.QueuedStory{}
+	type queued struct {
+		id, status, parent string
+		metadata           sql.NullString
+		claimed            bool
+	}
+	var found []queued
 	for rows.Next() {
-		var id string
-		var own, parent sql.NullString
-		var status string
-		var claimed, blocked bool
-		if err := rows.Scan(&id, &own, &parent, &status, &claimed, &blocked); err != nil {
+		var q queued
+		var parent sql.NullString
+		if err := rows.Scan(&q.id, &q.metadata, &q.status, &q.claimed, &parent); err != nil {
 			return nil, err
 		}
-		story := bead{ID: id, Metadata: metadataOf(own)}
-		defaults := domain.PathFromMetadata(bead{Metadata: metadataOf(parent)}.pathMetadata())
+		q.parent = parent.String
+		found = append(found, q)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	// Whether each waits, and the epics' metadata, are read for the ids found.
+	var ids []string
+	for _, q := range found {
+		ids = append(ids, q.id)
+		if q.parent != "" {
+			ids = append(ids, q.parent)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	edges, err := readWaitEdges(bounded, db, ids)
+	if err != nil {
+		return nil, err
+	}
+	var named []string
+	for _, q := range found {
+		if q.parent != "" {
+			named = append(named, q.parent)
+		}
+	}
+	for _, targets := range edges {
+		for _, target := range targets {
+			if target != "" {
+				named = append(named, target)
+			}
+		}
+	}
+	slices.Sort(named)
+	held, err := readBeadsByID(bounded, db, slices.Compact(named))
+	if err != nil {
+		return nil, err
+	}
+	// A bead waits when it has a blocking edge to a bead that is not closed or is
+	// no bead (an edge to a wisp or an external reference names none).
+	waits := func(id string) bool {
+		for _, target := range edges[id] {
+			if status, ok := held[target]; target == "" || !ok || status.status != "closed" {
+				return true
+			}
+		}
+		return false
+	}
+
+	stories := []application.QueuedStory{}
+	for _, q := range found {
+		story := bead{ID: q.id, Metadata: metadataOf(q.metadata)}
+		epic, hung := held[q.parent]
+		hung = hung && q.parent != ""
+		defaults := domain.PathFromMetadata(bead{Metadata: metadataOf(epic.metadata)}.pathMetadata())
 		storyPath := domain.PathFromMetadata(story.pathMetadata())
 		// A path that is not a whole one is still queued: the batch answers
 		// it, so the rig it names (none, maybe) is kept (mw-gq6.1747).
@@ -488,10 +552,72 @@ func readQueuedStories(ctx context.Context, db *sql.DB) ([]application.QueuedSto
 			rig = path.Rig
 		}
 		stories = append(stories, application.QueuedStory{
-			ID: id, Rig: rig, QueuedAt: story.queuedAt(), Status: status, Claimed: claimed, Blocked: blocked,
+			ID: q.id, Rig: rig, QueuedAt: story.queuedAt(), Status: q.status, Claimed: q.claimed,
+			Blocked: waits(q.id) || (hung && waits(q.parent)),
 		})
 	}
-	return stories, rows.Err()
+	return stories, nil
+}
+
+// readWaitEdges is the blocking edges (waitEdgesOf) of the beads ids names, as
+// the ids of the beads each names (empty for none), by the id of each bead.
+func readWaitEdges(ctx context.Context, db *sql.DB, ids []string) (map[string][]string, error) {
+	edges := map[string][]string{}
+	for chunk := range slices.Chunk(ids, sideChunk) {
+		rows, err := db.QueryContext(ctx, waitEdgesOf(chunk))
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var from string
+			var to sql.NullString
+			if err := rows.Scan(&from, &to); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			edges[from] = append(edges[from], to.String)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return edges, nil
+}
+
+// heldBead is the status and the metadata of a bead read by its id.
+type heldBead struct {
+	status   string
+	metadata sql.NullString
+}
+
+// readBeadsByID is the beads ids names that exist (beadsByIDOf), by id.
+func readBeadsByID(ctx context.Context, db *sql.DB, ids []string) (map[string]heldBead, error) {
+	held := map[string]heldBead{}
+	for chunk := range slices.Chunk(ids, sideChunk) {
+		rows, err := db.QueryContext(ctx, beadsByIDOf(chunk))
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var b heldBead
+			var status sql.NullString
+			if err := rows.Scan(&id, &status, &b.metadata); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			b.status = status.String
+			held[id] = b
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return held, nil
 }
 
 // metadataOf is a bead's metadata column read as bd prints it: an object, or

@@ -160,15 +160,24 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 			{"td-4", nil},                 // no metadata at all
 			{"td-5", `{"todo_due":"  "}`}, // a blank due is none
 		}}, nil
+	case strings.Contains(q, "select w.issue_id, w.depends_on_issue_id from dependencies w"):
+		// the blocking edges of the stories asked: lp-2 waits on a bead, and mw-1
+		// by its epic mw-0, which has an edge of its own to a bead that is none
+		// (mw-gq6.2030)
+		return &keptRows{cols: []string{"issue_id", "depends_on_issue_id"}, rows: [][]driver.Value{{"lp-2", "lp-b"}, {"mw-0", "mw-gone"}}}, nil
+	case strings.Contains(q, "select i.id, i.status, i.metadata from issues i where"):
+		epic := `{"rig":"lampas","branch":"main","harness":"claude","model":"opus","effort":"high","host":"desktop"}`
+		return &keptRows{cols: []string{"id", "status", "metadata"}, rows: [][]driver.Value{
+			{"lp-0", "open", epic}, {"mw-0", "open", epic}, {"lp-b", "open", `{}`},
+		}}, nil
 	case strings.Contains(q, "run:queued"):
-		cols := []string{"id", "metadata", "parent_metadata", "status", "claimed", "blocked"}
+		cols := []string{"id", "metadata", "status", "claimed", "parent_id"}
 		if c.s.queued.Load() {
-			epic := `{"rig":"lampas","branch":"main","harness":"claude","model":"opus","effort":"high","host":"desktop"}`
 			return &keptRows{cols: cols, rows: [][]driver.Value{
-				{"lp-2", `{"queued_at":"2026-10-18T09:30:00Z"}`, epic, "open", int64(0), int64(1)},
-				{"lp-1", `{"queued_at":"2026-10-18T09:00:00Z","size":"S"}`, epic, "in_progress", int64(1), int64(0)},
-				{"lp-3", `{}`, nil, "open", int64(0), int64(0)}, // no epic, so no path: read with no rig, for the batch to answer (mw-gq6.1747)
-				{"mw-1", `{"rig":"millwright"}`, epic, "open", int64(1), int64(1)},
+				{"lp-2", `{"queued_at":"2026-10-18T09:30:00Z"}`, "open", int64(0), "lp-0"},
+				{"lp-1", `{"queued_at":"2026-10-18T09:00:00Z","size":"S"}`, "in_progress", int64(1), "lp-0"},
+				{"lp-3", `{}`, "open", int64(0), nil}, // no epic, so no path: read with no rig, for the batch to answer (mw-gq6.1747)
+				{"mw-1", `{"rig":"millwright"}`, "open", int64(1), "mw-0"},
 			}}, nil
 		}
 		return &keptRows{cols: cols}, nil
