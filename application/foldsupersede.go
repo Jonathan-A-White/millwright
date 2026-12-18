@@ -52,6 +52,16 @@ type FoldSupersede struct {
 	// Pause waits between the tries of a wait the tracker could not write for a
 	// passing fault; nil waits for real.
 	Pause func(context.Context, time.Duration) error
+	// Now reads the clock a running batch's mark is judged live by (mw-gq6.2036);
+	// nil is the real clock.
+	Now func() time.Time
+}
+
+func (f FoldSupersede) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now() //mw:realclock the default of the injected Now, used where none is set
 }
 
 // FoldSupersedeBug is what became of one folded bug.
@@ -64,6 +74,10 @@ type FoldSupersedeBug struct {
 	// ones whose edge would make a cycle and was not made.
 	Moved   []string `json:"moved,omitempty"`
 	LeftOut []string `json:"left_out,omitempty"`
+	// HeldByBatch is the stories a running batch holds, whose wait was not moved:
+	// writing to a story the batch is landing would give it a state it does not
+	// expect (mw-gq6.2036).
+	HeldByBatch []string `json:"held_by_batch,omitempty"`
 	// RequestMoved is true when the bug's linked request moved to the fold
 	// (would, in a dry run); RequestLeft says why one stayed on the bug.
 	RequestMoved bool   `json:"request_moved,omitempty"`
@@ -202,7 +216,7 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 			failure = f.supersede(ctx, &bug, byID, needs, inFold, otherFold, landed)
 		}
 		report.Bugs = append(report.Bugs, bug)
-		f.printBug(bug, failure)
+		f.printBug(bug, byID, failure)
 		if failure != nil {
 			break
 		}
@@ -238,6 +252,12 @@ func (f FoldSupersede) supersede(ctx context.Context, bug *FoldSupersedeBug, byI
 		moved[waiter] = true
 		if reaches(needs, f.Fold, waiter) {
 			bug.LeftOut = append(bug.LeftOut, waiter)
+			continue
+		}
+		// A story a running batch holds is that batch's: a hold and a release
+		// would open it under the batch (mw-gq6.2036), so it is left as it is.
+		if _, taken := batchHolding(byID[waiter], f.now()); taken {
+			bug.HeldByBatch = append(bug.HeldByBatch, waiter)
 			continue
 		}
 		left, err := f.moveToFold(ctx, waiter, byID[waiter])
@@ -332,7 +352,7 @@ func (f FoldSupersede) sayRetry(format string, args ...any) {
 	}
 }
 
-func (f FoldSupersede) printBug(bug FoldSupersedeBug, failure error) {
+func (f FoldSupersede) printBug(bug FoldSupersedeBug, details map[string]StoryDetail, failure error) {
 	if f.Out == nil {
 		return
 	}
@@ -371,6 +391,10 @@ func (f FoldSupersede) printBug(bug FoldSupersedeBug, failure error) {
 	}
 	if bug.RequestLeft != "" {
 		line += fmt.Sprintf("; its request stays on it: %s", bug.RequestLeft)
+	}
+	for _, id := range bug.HeldByBatch {
+		mark, _ := batchHolding(details[id], f.now())
+		line += fmt.Sprintf("; %s left as it is, it is in %s (its lease holds until %s) and its wait is not moved", id, mark.inBatchWords(details[id].Merged().Rig), mark.Until.UTC().Format("15:04Z"))
 	}
 	if len(bug.LeftOut) > 0 {
 		line += fmt.Sprintf("; left out, it would make a cycle: %s waiting on %s", strings.Join(bug.LeftOut, ", "), f.Fold)
