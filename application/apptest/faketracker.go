@@ -1914,6 +1914,28 @@ func (f *FakeTracker) StoryState(_ context.Context, id, dimension string) (strin
 	return "", fmt.Errorf("no story %q", id)
 }
 
+// MainRedHolds implements application.MainRedHoldReader: the stories not closed
+// that carry a mainred state other than fixed, with the rig their path names.
+func (f *FakeTracker) MainRedHolds(_ context.Context) ([]application.MainRedHold, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.count("MainRedHolds")
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	var holds []application.MainRedHold
+	for _, id := range f.order {
+		s := f.stories[id]
+		wait := s.states[application.MainRedState]
+		if wait == "" || wait == application.MainRedFixed || s.detail.Status == StatusClosed {
+			continue
+		}
+		path, _ := s.detail.Path()
+		holds = append(holds, application.MainRedHold{ID: id, Rig: path.Rig, Wait: wait})
+	}
+	return holds, nil
+}
+
 // StoriesState implements application.StoriesState: StoryState for several
 // stories in one read.
 func (f *FakeTracker) StoriesState(_ context.Context, ids []string, dimension string) (map[string]string, error) {

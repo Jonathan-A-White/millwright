@@ -170,6 +170,12 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 		return &keptRows{cols: []string{"id", "status", "metadata"}, rows: [][]driver.Value{
 			{"lp-0", "open", epic}, {"mw-0", "open", epic}, {"lp-b", "open", `{}`},
 		}}, nil
+	case strings.Contains(q, "mainred:"):
+		// the stories held on main's red: lp-7 by its epic's rig, mw-7 by its own
+		return &keptRows{cols: []string{"id", "metadata", "label", "parent_id"}, rows: [][]driver.Value{
+			{"lp-7", `{}`, "mainred:lp-a+lp-b", "lp-0"},
+			{"mw-7", `{"rig":"millwright"}`, "mainred:mw-9", "lp-0"},
+		}}, nil
 	case strings.Contains(q, "run:queued"):
 		cols := []string{"id", "metadata", "status", "claimed", "parent_id"}
 		if c.s.queued.Load() {
@@ -412,6 +418,36 @@ func TestQueuedStoriesAreReadOverTheKeptConnectionWithoutStartingABd(t *testing.
 	}
 	if got := s.opens.Load(); got != 1 {
 		t.Fatalf("expected the one connection, got %d", got)
+	}
+}
+
+// mw-gq6.2031: the stories held on main's red by their own close-outs are read in
+// one query and one for their epics, with no bd, each with the rig its path names.
+func TestTheStoriesHeldOnMainsRedAreReadOverTheKeptConnectionWithoutStartingABd(t *testing.T) {
+	s := &keptServer{}
+	program, asked := standInSnapshotProgram(t, bdListing, bdTable)
+	g := beads.New(t.TempDir(), beads.WithProgram(program), beads.WithHeadDB(s.open(t)))
+
+	holds, err := g.MainRedHolds(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []application.MainRedHold{
+		{ID: "lp-7", Rig: "lampas", Wait: "lp-a+lp-b"},
+		{ID: "mw-7", Rig: "millwright", Wait: "mw-9"},
+	}
+	if !reflect.DeepEqual(holds, want) {
+		t.Fatalf("expected the two held stories with their rigs, got %+v", holds)
+	}
+	if got := bdsStarted(t, asked); got != 0 {
+		t.Fatalf("expected no bd started, got %d", got)
+	}
+}
+
+func TestTheStoriesHeldOnMainsRedErrWithoutAConnection(t *testing.T) {
+	g := beads.New(t.TempDir())
+	if _, err := g.MainRedHolds(context.Background()); err == nil {
+		t.Fatal("expected an error where there is no kept connection")
 	}
 }
 

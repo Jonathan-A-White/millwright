@@ -2014,8 +2014,11 @@ func (b *BatchLandings) due(ctx context.Context) ([]batchDue, error) {
 	held = held && hold.Until.After(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var due []batchDue
-	var errs []error
+	var (
+		due   []batchDue
+		errs  []error
+		holds heldReads
+	)
 	for _, name := range names {
 		rules, err := b.requirements(ctx, name)
 		if err != nil {
@@ -2025,20 +2028,17 @@ func (b *BatchLandings) due(ctx context.Context) ([]batchDue, error) {
 		settings := rules.LandingSettings()
 		q := queues[name]
 		// A rig whose last batch was held on main's own red is not gated again
-		// while main's head is where that batch held: every landing, whole or in
-		// parts, meets the same red (batches 674 and 675 of lampas, mw-gq6.1704).
-		// The carrier of that red, queued, is the one landing that does not wait:
-		// its landing moves the head (mw-gq6.1708).
-		carrier, waits := b.redCarrierDue(ctx, name, rigBatches(batches, name), q)
+		// while main's head is where that batch held (batches 674 and 675 of
+		// lampas, mw-gq6.1704). The carrier of that red, queued, is the one landing
+		// that does not wait: its landing moves the head (mw-gq6.1708).
+		carrier, waits := b.redCarrierDue(ctx, name, rigBatches(batches, name), q, settings, &holds)
 		if waits || b.waitsOnHostGap(ctx, rigBatches(batches, name)) {
 			continue
 		}
 		// A batch held red with more than one story in it is landed again in
-		// parts, at once the first time: one story's red held the rest, and the
-		// next batch would take them all again with it (batch 524 of lampas,
-		// mw-gq6.1246). The story its fixer named is left out of the others,
-		// which land together; with none named the batch lands as two halves
-		// (mw-6ww.119.11.1.2).
+		// parts, at once the first time (batch 524 of lampas, mw-gq6.1246): the
+		// story its fixer named is left out of the others, which land together;
+		// with none named it lands as two halves (mw-6ww.119.11.1.2).
 		together, heldTogether := HeldRedTogether(rigBatches(batches, name))
 		var heldIDs []string
 		if heldTogether && settings.Mode == domain.LandingBatch {

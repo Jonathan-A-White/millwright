@@ -196,3 +196,121 @@ func TestARigHeldOnMainsRedStillHoldsABatchThatDoesNotHoldTheCarrier(t *testing.
 		t.Fatalf("expected the batch held again without its gate, got %d runs, landed %v, held %q", a.checks.runs, a.report.Landed, a.report.Held)
 	}
 }
+
+// mw-gq6.2031: lampas main was red from 00:00Z by the calendar, and
+// mw-fnvjof.17.480, its one-line fix, was queued at 05:59Z with three stories
+// held on it by their own close-outs (mainred=<bead>). No batch had met the red,
+// so the rig waited batch_every like any queue, to 06:29Z. A queued story that a
+// story of its rig is held on by mainred is a carrier: due at once.
+
+// aMainRedHoldTracker counts the reads of the stories held on main's red.
+type aMainRedHoldTracker struct {
+	*apptest.FakeTracker
+	holdReads int
+	queueRead int
+}
+
+func (m *aMainRedHoldTracker) MainRedHolds(ctx context.Context) ([]application.MainRedHold, error) {
+	m.holdReads++
+	return m.FakeTracker.MainRedHolds(ctx)
+}
+
+func (m *aMainRedHoldTracker) QueuedStories(ctx context.Context) ([]application.QueuedStory, error) {
+	m.queueRead++
+	work, err := m.FakeTracker.WorkInHand(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var queued []application.QueuedStory
+	for _, d := range work.Running {
+		if path, err := d.Path(); err == nil && application.QueuedForBatch(d) {
+			queued = append(queued, application.QueuedStory{ID: d.Story.ID, Rig: path.Rig, QueuedAt: d.QueuedAt, Status: application.StatusInProgress})
+		}
+	}
+	return queued, nil
+}
+
+// heldOn is a story of rig held by its own close-out on main's red, waiting on wait.
+func (j *aLandingJob) heldOn(rig, id, wait string) {
+	j.t.Helper()
+	ctx := context.Background()
+	j.tracker.AddStory("e-"+rig, domain.Story{ID: id, Title: "The story " + id})
+	mustDo(j.t, j.tracker.ClaimStory(ctx, id))
+	mustDo(j.t, j.tracker.SetStoryState(ctx, id, application.MainRedState, wait, "main is red"))
+	mustDo(j.t, j.tracker.SetStoryState(ctx, id, application.RunState, application.RunCloseOutAgain, "main is red"))
+}
+
+func theHeldCarrierRig(t *testing.T) (*aLandingJob, *aMainRedHoldTracker, *application.BatchLandings) {
+	t.Helper()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	reader := &aMainRedHoldTracker{FakeTracker: j.tracker}
+	landings := j.landingsOn(reader)
+	landings.LandScoped = j.landScoped
+	return j, reader, landings
+}
+
+func TestAQueuedStoryAStoryIsHeldOnByItsMainRedStateIsDueAtOnceAsTheCarrier(t *testing.T) {
+	j, _, landings := theHeldCarrierRig(t)
+	j.queued("lampas", "lp-fix", 1)
+	j.heldOn("lampas", "lp-held", "lp-fix")
+	reason, due := landings.Job().Probe(context.Background())
+	if !due || !strings.Contains(reason, "lp-fix") {
+		t.Fatalf("expected the rig due at once with lp-fix as the carrier, got %q, %v", reason, due)
+	}
+	mustDo(t, landings.Job().Run(context.Background()))
+	if want := []string{"lampas only=lp-fix"}; !reflect.DeepEqual(j.asked, want) {
+		t.Fatalf("expected the carrier landed alone, got %v", j.asked)
+	}
+}
+
+func TestAQueuedStoryEitherOfTwoBeadsAStoryIsHeldOnIsDueAtOnce(t *testing.T) {
+	for _, queued := range []string{"lp-a", "lp-b"} {
+		t.Run(queued, func(t *testing.T) {
+			j, _, landings := theHeldCarrierRig(t)
+			j.queued("lampas", queued, 1)
+			j.heldOn("lampas", "lp-held", "lp-a"+application.MainRedCarrierSep+"lp-b")
+			reason, due := landings.Job().Probe(context.Background())
+			if !due || !strings.Contains(reason, queued) {
+				t.Fatalf("expected the rig due at once with %s as the carrier, got %q, %v", queued, reason, due)
+			}
+		})
+	}
+}
+
+func TestAQueueNoStoryIsHeldOnByItsMainRedStateWaitsAsToday(t *testing.T) {
+	cases := map[string]func(j *aLandingJob){
+		"fixed":                     func(j *aLandingJob) { j.heldOn("lampas", "lp-held", application.MainRedFixed) },
+		"a bead that is not queued": func(j *aLandingJob) { j.heldOn("lampas", "lp-held", "lp-elsewhere") },
+		"stories of another rig":    func(j *aLandingJob) { j.heldOn("millwright", "mw-held", "lp-fix") },
+		"no held story":             func(j *aLandingJob) {},
+	}
+	for name, hold := range cases {
+		t.Run(name, func(t *testing.T) {
+			j, _, landings := theHeldCarrierRig(t)
+			j.queued("lampas", "lp-fix", 1)
+			hold(j)
+			if reason, due := landings.Job().Probe(context.Background()); due {
+				t.Fatalf("expected the rig to wait for batch_every as today, got %q", reason)
+			}
+		})
+	}
+}
+
+func TestTheFollowersLookAddsOneReadOfTheHeldStoriesAndNoneWithNothingQueued(t *testing.T) {
+	j, reader, landings := theHeldCarrierRig(t)
+	for i := 0; i < 5; i++ {
+		landings.Job().Probe(context.Background())
+	}
+	if reader.holdReads != 0 {
+		t.Fatalf("expected no read of the held stories with nothing queued, got %d", reader.holdReads)
+	}
+	j.queued("lampas", "lp-1", 1)
+	j.queued("lampas", "lp-2", 1)
+	j.heldOn("lampas", "lp-held", "lp-1")
+	reader.holdReads, reader.queueRead = 0, 0
+	landings.Job().Probe(context.Background())
+	if reader.holdReads != 1 || reader.queueRead != 1 {
+		t.Fatalf("expected one read of the queue and one added read of the held stories, got %d and %d", reader.queueRead, reader.holdReads)
+	}
+}
