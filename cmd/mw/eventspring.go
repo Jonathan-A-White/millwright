@@ -63,7 +63,7 @@ func homeSpring(path, host string, out io.Writer) (*application.EventSpring, err
 		}
 		jobs = append(jobs, j.job)
 	}
-	if job, ok, err := gristSpringJob(host, out); err != nil {
+	if job, ok, err := gristSpringJob(host, path, out); err != nil {
 		fmt.Fprintf(out, "mw events follow: no grist job: %v\n", err)
 	} else if ok {
 		jobs = append(jobs, job)
@@ -161,7 +161,7 @@ func homeSpring(path, host string, out io.Writer) (*application.EventSpring, err
 // only while this host is home, for the home is the one host that holds the
 // mill key. The pass is the mill's own, under its own pass lock: one sprung
 // while another runs finds it busy and does nothing.
-func gristSpringJob(host string, out io.Writer) (application.SpringJob, bool, error) {
+func gristSpringJob(host, logPath string, out io.Writer) (application.SpringJob, bool, error) {
 	configured, err := config.GristConfigured()
 	if err != nil || !configured {
 		return application.SpringJob{}, false, err
@@ -186,7 +186,7 @@ func gristSpringJob(host string, out io.Writer) (application.SpringJob, bool, er
 	// GET /api/events the watch reads four times a second instead and says so
 	// once. The watch reads on a loop of its own (job.Watch below), not once
 	// in each cycle of the follower, and only while this host is home.
-	watch := &application.GristWatch{Postern: backend, Stream: backend, Keys: keys, Notices: notices, Err: out}
+	watch := &application.GristWatch{Postern: backend, Stream: backend, Keys: keys, Notices: notices, Err: out, Cursor: eventlog.NewGristWatchCursor(logPath)}
 	watch.Gate = func(ctx context.Context) bool {
 		at, err := home(ctx)
 		return err == nil && at

@@ -44,6 +44,15 @@ const gristWatchRetryMax = 30 * time.Second
 // that hangs holds the follower's cycle for no longer.
 const gristWatchTimeout = 10 * time.Second
 
+// GristWatchCursor keeps where a GristWatch has read to, between runs of the
+// follower, so the first read of a new process asks from where the last ended
+// and not from the start of the index.
+type GristWatchCursor interface {
+	// Load is the seq last saved, and false when none ever was.
+	Load(ctx context.Context) (int64, bool, error)
+	Save(ctx context.Context, seq int64) error
+}
+
 // GristWatch notices a new grist record for the mill key at the postern
 // backend (postern's docs/protocol.md section 18), for the follower's grist
 // job. It reads no grist: whether to answer it is the pass of the mill's.
@@ -72,6 +81,10 @@ type GristWatch struct {
 	// zero is DefaultGristWatchBackstop.
 	Backstop time.Duration
 	Retry    time.Duration
+	// Cursor, when set, keeps the watch's place across restarts: loaded once,
+	// before the first read, and saved when the place moves (never on a read
+	// that moves nothing). Nil keeps the place in memory only.
+	Cursor GristWatchCursor
 	// Notices, when set, is told when each new grist was noticed, for the
 	// pass the follower springs to record how long the wake took.
 	Notices *GristNotices
@@ -88,6 +101,14 @@ type GristWatch struct {
 	last    time.Time
 	said    string
 	millKey string
+	// loaded is whether the kept place was asked for; pending is the place it
+	// gave, to be checked against the backend's head before it is trusted;
+	// saved is the place last kept (or loaded), saveSaid the last failure to
+	// keep it that was said.
+	loaded   bool
+	pending  int64
+	saved    int64
+	saveSaid string
 
 	// nudge wakes Watch's loop when the stream announces a record.
 	nudge     chan struct{}
@@ -204,6 +225,9 @@ func (w *GristWatch) poll(ctx context.Context, force bool) (found string, ok, fa
 	}
 	ctx, cancel := context.WithTimeout(ctx, gristWatchTimeout)
 	defer cancel()
+	if !w.loadPlace(ctx) {
+		return "", false, true
+	}
 	records, err := w.Postern.Messages(ctx, w.newest)
 	// A read cut after some pages keeps them: the records are looked at as any
 	// are, and the next read asks from the cursor they reached, not from where
@@ -238,10 +262,67 @@ func (w *GristWatch) poll(ctx context.Context, force bool) (found string, ok, fa
 			found = "grist " + r.Txid + " arrived"
 		}
 	}
+	w.keepPlace(ctx)
 	if found != "" || err == nil && seen.Sub(began) >= gristWatchSlowRead {
 		w.timed(began, seen, previous, found)
 	}
 	return found, found != "", err != nil
+}
+
+// loadPlace takes the kept place, once, before the first read, so a new
+// process asks from where the last one ended. No place, or one that cannot be
+// read, is a read from 0 (the second said once). A place is trusted only when
+// the backend's head has not fallen below it, which an index rebuilt does: the
+// watch would then wait for records numbered past it that never come, so it
+// says so and reads from 0. When the head cannot be read the read is not made
+// and false is returned, and the next read tries again. w.mu is held.
+func (w *GristWatch) loadPlace(ctx context.Context) bool {
+	if w.Cursor == nil {
+		return true
+	}
+	if !w.loaded {
+		w.loaded = true
+		seq, kept, err := w.Cursor.Load(ctx)
+		if err != nil {
+			w.say(fmt.Errorf("reading the grist watch's kept place, reading the postern backend from 0: %w", err))
+			return true
+		}
+		if kept && seq > 0 {
+			w.pending, w.saved = seq, seq
+		}
+	}
+	if w.pending == 0 {
+		return true
+	}
+	head, err := w.Postern.Head(ctx)
+	if err != nil {
+		w.say(fmt.Errorf("checking the grist watch's kept place against the postern backend: %w", err))
+		return false
+	}
+	if head < w.pending {
+		w.say(fmt.Errorf("the grist watch's kept place %d is past the postern backend's newest record %d (index rebuilt?): reading from 0", w.pending, head))
+	} else {
+		w.newest = w.pending
+	}
+	w.pending = 0
+	return true
+}
+
+// keepPlace writes the place when it has moved since it was last kept, and
+// not otherwise. A failure to write is said once for each distinct failure
+// and does not stop the watch. w.mu is held.
+func (w *GristWatch) keepPlace(ctx context.Context) {
+	if w.Cursor == nil || w.pending != 0 || w.newest == w.saved {
+		return
+	}
+	if err := w.Cursor.Save(ctx, w.newest); err != nil {
+		if msg := err.Error(); w.Err != nil && w.saveSaid != msg {
+			fmt.Fprintf(w.Err, "mw events follow: keeping the grist watch's place: %v\n", err)
+			w.saveSaid = msg
+		}
+		return
+	}
+	w.saved, w.saveSaid = w.newest, ""
 }
 
 // timed says one read: when it began, how long it took, and how long after the
