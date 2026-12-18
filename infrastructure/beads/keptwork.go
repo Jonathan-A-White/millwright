@@ -46,9 +46,13 @@ var (
 // liveEdgesOf is the edges of the beads ids names: the server reads each
 // bead's edges by the index on the bead's id, where the join with the live
 // condition read every dependency there is, 1.0 to 1.4 s of the 90,000 at load
-// 14 and 0.4 s this way (mw-gq6.1340).
+// 14 and 0.4 s this way (mw-gq6.1340). The hint puts the dependencies first and
+// has the beads they name looked up by their key: with no statistics of the
+// dependencies the server planned a merge join over a read of all of them
+// (mw-gq6.2044).
 func liveEdgesOf(ids []string) string {
-	return "select d.issue_id, coalesce(d.depends_on_issue_id, d.depends_on_wisp_id, d.depends_on_external) as depends_on_id," +
+	return "select /*+ JOIN_ORDER(d, t) LOOKUP_JOIN(d, t) */ d.issue_id," +
+		" coalesce(d.depends_on_issue_id, d.depends_on_wisp_id, d.depends_on_external) as depends_on_id," +
 		" d.type, t.status as target_status from dependencies d" +
 		" left join issues t on t.id = d.depends_on_issue_id where " + idsIn("d.issue_id", ids) +
 		" order by d.issue_id, d.created_at"

@@ -2,6 +2,7 @@ package beads
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"strings"
@@ -208,24 +209,78 @@ func TestTheReadsOfTheQueueKeepTheirPlansInEveryStateOfTheStatisticsOfAPrivateSe
 			if want := []application.MainRedHold{{ID: "s-red", Rig: "lampas", Wait: "carrier-x"}}; !reflect.DeepEqual(holds, want) {
 				t.Fatalf("expected %+v, got %+v", want, holds)
 			}
-			// the read of the held stories' labels is planned by the labels' index or
-			// by a scan of it as the server has the statistics of the labels or not
-			// (filed apart), so only its reads of the dependencies are asked here
-			var mainRed []string
-			for _, query := range db.queries() {
-				if strings.Contains(query, "dependencies") {
-					mainRed = append(mainRed, query)
-				}
-			}
+			mainRed := db.queries()
 			if len(mainRed) == 0 {
-				t.Fatal("expected a read of the dependencies of the stories held on main's red")
+				t.Fatal("expected the reads of the stories held on main's red")
 			}
 
 			db.reset()
 			if _, ok := g.stepsOverConnection(context.Background(), "ep-held"); !ok {
 				t.Fatal("expected the steps to be read over the connection")
 			}
-			assertPlansAreSmall(t, db, append(append(queued, mainRed...), db.queries()...))
+			steps := db.queries()
+
+			// the edges of the live beads, as readLiveOverConnection asks for them
+			edges := []string{liveEdgesOf([]string{"s-free", "s-open", "ep-free"})}
+			assertPlansAreSmall(t, db, append(append(append(queued, mainRed...), steps...), edges...))
 		})
+	}
+}
+
+// The edges of the live beads give the status of the bead each names (open,
+// closed, or none for a target that is no bead), and the stories held on main's
+// red are the one the seed holds, not one labelled mainred:fixed or one closed.
+func TestTheLiveEdgesAndTheHoldsOnMainRedKeepTheirRowsOnAPrivateServer(t *testing.T) {
+	db := privateDolt(t)
+	seedQueue(t, db)
+	db.gatherStats(t, seededTables...)
+
+	rows, err := db.DB.Query(liveEdgesOf([]string{"s-open", "s-closed", "s-missing"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var from, kind string
+		var to, status sql.NullString
+		if err := rows.Scan(&from, &to, &kind, &status); err != nil {
+			t.Fatal(err)
+		}
+		got[from+" "+kind+" "+to.String] = status.String
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"s-open parent-child ep-free":         "open",
+		"s-open blocks b-open":                "open",
+		"s-closed parent-child ep-free":       "open",
+		"s-closed waits-for b-closed":         "closed",
+		"s-missing parent-child ep-free":      "open",
+		"s-missing conditional-blocks b-gone": "",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected\n%v\ngot\n%v", want, got)
+	}
+
+	// a story labelled mainred:fixed and one closed, beside the one held
+	for _, statement := range []string{
+		"insert into issues (id, status, issue_type, metadata) values ('s-fixed', 'open', 'task', '{}')",
+		"insert into labels (issue_id, label) values ('s-fixed', 'mainred:fixed')",
+		"insert into issues (id, status, issue_type, metadata) values ('s-red-closed', 'closed', 'task', '{}')",
+		"insert into labels (issue_id, label) values ('s-red-closed', 'mainred:carrier-y')",
+	} {
+		if _, err := db.DB.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	g := New(t.TempDir(), WithHeadDB(db.DB), WithKeptSaid(&strings.Builder{}))
+	holds, err := g.MainRedHolds(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []application.MainRedHold{{ID: "s-red", Rig: "lampas", Wait: "carrier-x"}}; !reflect.DeepEqual(holds, want) {
+		t.Fatalf("expected %+v, got %+v", want, holds)
 	}
 }
