@@ -148,6 +148,15 @@ func (c factoryConn) QueryContext(_ context.Context, query string, _ []driver.Na
 			}
 		}
 		return &keptRows{cols: []string{"issue_id", "label"}, rows: rows}, nil
+	case stepIDsAsked.MatchString(q):
+		// the ids of the beads that hang from a formula's root (mw-gq6.2030)
+		rows := [][]driver.Value{}
+		for _, e := range s.edges {
+			if e[1] == stepIDsAsked.FindStringSubmatch(q)[1] && e[2] == "parent-child" {
+				rows = append(rows, []driver.Value{e[0]})
+			}
+		}
+		return &keptRows{cols: []string{"issue_id"}, rows: rows}, nil
 	case strings.Contains(q, "as depends_on_id"):
 		cols := []string{"issue_id", "depends_on_id", "type"}
 		withStatus := strings.Contains(q, "target_status")
@@ -251,6 +260,9 @@ func (s *factoryServer) listed(q, id string) bool {
 	}
 	return false
 }
+
+// stepIDsAsked is the root a read of the ids of a formula's steps asks for.
+var stepIDsAsked = regexp.MustCompile(`^select d\.issue_id from dependencies d where d\.depends_on_issue_id = '([^']*)' and d\.type = 'parent-child'$`)
 
 // stepsAsked is the root a listing of a formula's steps asks for.
 var stepsAsked = regexp.MustCompile(`d\.type = 'parent-child' and d\.depends_on_issue_id = '([^']*)'`)
