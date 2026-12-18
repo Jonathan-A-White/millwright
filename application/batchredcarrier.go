@@ -53,6 +53,11 @@ func (b *BatchLandings) redCarrierDue(ctx context.Context, rig string, lines []B
 	if carrier, ok := held.redCarrierIn(q.ids); ok {
 		return carrier, false
 	}
+	if settings.Mode == domain.LandingBatch {
+		if carrier := heldCarrier(holds.read(ctx, b.Tracker), rig, q.ids); carrier != "" {
+			return carrier, false
+		}
+	}
 	return "", true
 }
 
@@ -135,31 +140,40 @@ func (b *BatchLandings) landCarrier(ctx context.Context, d batchDue) error {
 // rig's branch of the hold, ahead of the stories queued before it, and with no
 // --only leaves nothing in the queue but it: a batch of the oldest stories would
 // leave it out under batch_max, and one that held it with the rest would be one
-// more gate on a red the carrier's own landing ends.
+// more gate on a red the carrier's own landing ends. The carrier is the one the
+// rig's last batch was held on, or else the one a story of the rig held on main's
+// red names as its fix (heldCarrier), as the follower lands it (mw-gq6.2035).
 func (b BatchLand) leaveCarrierFirst(ctx context.Context, rig string, queue []BatchStory, report *BatchReport) []BatchStory {
-	if b.Metrics == nil || len(queue) < 1 {
+	if len(queue) < 1 {
 		return queue
 	}
-	held, ok := HeldOnMainRed(rigBatches(readBatches(ctx, b.Metrics), rig))
-	if !ok {
-		return queue
+	carrier, said := "", ""
+	if b.Metrics != nil {
+		if held, ok := HeldOnMainRed(rigBatches(readBatches(ctx, b.Metrics), rig)); ok {
+			if id, ok := held.redCarrierIn(storyIDs(queue)); ok {
+				at := slices.IndexFunc(queue, func(s BatchStory) bool { return s.ID == id })
+				if held.MainBranch == "" || queue[at].path.Branch == held.MainBranch {
+					carrier, said = id, "as "+BatchLabel(rig, held.Batch)+" held it"
+				}
+			}
+		}
 	}
-	carrier, ok := held.redCarrierIn(storyIDs(queue))
-	if !ok {
-		return queue
+	if carrier == "" {
+		var holds heldReads
+		if carrier = heldCarrier(holds.read(ctx, b.Next.Tracker), rig, storyIDs(queue)); carrier == "" {
+			return queue
+		}
+		said = "as the stories held on it by their own close-outs name it"
 	}
 	at := slices.IndexFunc(queue, func(s BatchStory) bool { return s.ID == carrier })
-	if held.MainBranch != "" && queue[at].path.Branch != held.MainBranch {
-		return queue
-	}
 	first := queue[at]
 	rest := slices.Concat(queue[:at:at], queue[at+1:])
 	if len(b.Only) == 0 {
 		if len(rest) > 0 {
-			report.Notes = append(report.Notes, fmt.Sprintf("%s carries main's red as %s held it, so it lands first and alone: the %d queued with it wait for the next batch", carrier, BatchLabel(rig, held.Batch), len(rest)))
+			report.Notes = append(report.Notes, fmt.Sprintf("%s carries main's red %s, so it lands first and alone: the %d queued with it wait for the next batch", carrier, said, len(rest)))
 		}
 		return []BatchStory{first}
 	}
-	report.Notes = append(report.Notes, fmt.Sprintf("%s carries main's red as %s held it, so it is put first in the batch", carrier, BatchLabel(rig, held.Batch)))
+	report.Notes = append(report.Notes, fmt.Sprintf("%s carries main's red %s, so it is put first in the batch", carrier, said))
 	return slices.Concat([]BatchStory{first}, rest)
 }

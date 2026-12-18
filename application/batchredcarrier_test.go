@@ -314,3 +314,76 @@ func TestTheFollowersLookAddsOneReadOfTheHeldStoriesAndNoneWithNothingQueued(t *
 		t.Fatalf("expected one read of the queue and one added read of the held stories, got %d and %d", reader.queueRead, reader.holdReads)
 	}
 }
+
+// mw-gq6.2035: leaveCarrierFirst and Status read a carrier from the last batch's
+// line only, so a whole-queue mw land and mw status did not know the carrier a
+// story's mainred state names, which the follower lands at once (mw-gq6.2031).
+
+// aHandLandingWithAHeldStory is a dry run of lampas with nine stories queued
+// older than lp-1.1, and a story of lampas held by its close-out on main's red,
+// waiting on wait; no batch has been held on that red.
+func aHandLandingWithAHeldStory(t *testing.T, wait string) (*application.BatchReport, string) {
+	t.Helper()
+	land, tracker, out := aBatchRig(t)
+	ctx := context.Background()
+	for i := 0; i < 9; i++ {
+		id := fmt.Sprintf("lp-1.%d", 10+i)
+		tracker.AddStory("lp-1", domain.Story{ID: id, Title: "The story " + id})
+		mustDo(t, tracker.ClaimStory(ctx, id))
+		queue(t, tracker, id)
+		mustDo(t, tracker.SetStoryMetadata(ctx, id, map[string]string{
+			application.QueuedAtField: time.Date(2026, 10, 15, 11, 59-i, 0, 0, time.UTC).Format(time.RFC3339),
+		}))
+	}
+	tracker.AddStory("lp-1", domain.Story{ID: "lp-1.99", Title: "The held story"})
+	mustDo(t, tracker.ClaimStory(ctx, "lp-1.99"))
+	mustDo(t, tracker.SetStoryState(ctx, "lp-1.99", application.MainRedState, wait, "main is red"))
+	land.Metrics = &apptest.FakeBatchMetrics{}
+	report, err := land.Run(ctx, "lampas")
+	if err != nil {
+		t.Fatalf("a dry run: %v", err)
+	}
+	return &report, out.String()
+}
+
+func TestAHandLandingPutsTheCarrierNamedByMainRedFirst(t *testing.T) {
+	report, out := aHandLandingWithAHeldStory(t, "lp-1.1") // queued after all nine
+	var got []string
+	for _, s := range report.Queue {
+		got = append(got, s.ID)
+	}
+	if want := []string{"lp-1.1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the carrier alone, got %v", got)
+	}
+	if !strings.Contains(out, "carries main's red") {
+		t.Errorf("expected a note that the carrier goes first and alone, got:\n%s", out)
+	}
+}
+
+func TestAHandLandingWithNoStoryHeldOnAQueuedBeadIsTheOldestFirstAsBefore(t *testing.T) {
+	for _, wait := range []string{"lp-1.77", application.MainRedFixed} {
+		report, _ := aHandLandingWithAHeldStory(t, wait)
+		if len(report.Queue) != domain.DefaultBatchMax || report.Queue[0].ID != "lp-1.18" {
+			t.Fatalf("expected the six oldest with the hold on %q, got %+v", wait, report.Queue)
+		}
+	}
+}
+
+// A rig whose last batch was held on main's red, at the head main still has,
+// lands the carrier a story's mainred state names, though that batch named another.
+func TestARigHeldOnMainsRedLandsTheQueuedBeadAStoryIsHeldOnAtOnce(t *testing.T) {
+	r := newARigWithItsCarrierQueued(t, false)
+	r.j.queued("lampas", "lp-fix", 1)
+	r.j.heldOn("lampas", "lp-held", "lp-fix")
+	reader := &aMainRedHoldTracker{FakeTracker: r.j.tracker}
+	r.landings = r.j.landingsOn(reader)
+	r.landings.History, r.landings.LandScoped = &apptest.FakeBatchMetrics{}, r.j.landScoped
+	line := mainRedBatch(r.j.now.Add(-10*time.Minute), 674, "abc123", "lp-1", "lp-2")
+	line.MainBug, line.MainTests = lampasCarrier, []string{"appearance.spec.ts:207"}
+	mustDo(t, r.landings.History.(*apptest.FakeBatchMetrics).AppendBatch(context.Background(), line))
+	r.landings.MainHead = func(context.Context, string, string) (string, error) { return "abc123", nil }
+	mustDo(t, r.landings.Job().Run(context.Background()))
+	if want := []string{"lampas only=lp-fix"}; !reflect.DeepEqual(r.j.asked, want) {
+		t.Fatalf("expected lp-fix landed alone, got %v", r.j.asked)
+	}
+}
