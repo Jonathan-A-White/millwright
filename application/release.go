@@ -76,8 +76,19 @@ type Release struct {
 	// queue. It is written on each story it lets through.
 	OverDamper string
 
+	// Now reads the clock a running batch's mark is judged live by (mw-gq6.1762).
+	// Nil is the real clock.
+	Now func() time.Time
+
 	// Out is where the tree is printed. A nil Out prints nothing.
 	Out io.Writer
+}
+
+func (r Release) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now() //mw:realclock the default of the injected Now, used where none is set
 }
 
 // Run releases the held stories of one already-filed epic and reports the epic
@@ -125,6 +136,9 @@ func (r Release) Run(ctx context.Context, epicID string) (FiledPlan, error) {
 		return found, err
 	}
 	if err := r.checkRunnable(ctx, heldDetails); err != nil {
+		return found, err
+	}
+	if err := r.checkNoBatchHolds(heldDetails); err != nil {
 		return found, err
 	}
 	refs := make([]heldRef, 0, len(held))
@@ -209,6 +223,9 @@ func (r Release) story(ctx context.Context, id string) (FiledPlan, error) {
 	if err := r.checkRunnable(ctx, []StoryDetail{detail}); err != nil {
 		return found, err
 	}
+	if err := r.checkNoBatchHolds([]StoryDetail{detail}); err != nil {
+		return found, err
+	}
 	if err := r.checkWordHolds(ctx, []heldRef{{ID: id, Parent: detail.EpicID}}); err != nil {
 		return found, err
 	}
@@ -221,6 +238,31 @@ func (r Release) story(ctx context.Context, id string) (FiledPlan, error) {
 	found.Released = true
 	r.print(fmt.Sprintf("released 1: %s\n", id))
 	return found, nil
+}
+
+// checkNoBatchHolds refuses the release of any of these held stories that a
+// running batch holds: one queued for batch landing that carries a live
+// closing-out mark, which holdQueue writes on every story a batch takes. A batch
+// lands such a story whatever its state, so opening it gives the batch a state it
+// does not expect (mw-gq6.1762); nothing has been released when it refuses.
+func (r Release) checkNoBatchHolds(details []StoryDetail) error {
+	var refusals []string
+	for _, detail := range details {
+		mark, taken := batchHolding(detail, r.now())
+		if !taken {
+			continue
+		}
+		rig := detail.Merged().Rig
+		id := detail.Story.ID
+		refusals = append(refusals, fmt.Sprintf("%s is in %s: it has been taken by %s (its lease holds until %s), and the batch lands it as it stands, "+
+			"so opening it now would give the batch a state it does not expect",
+			id, mark.inBatchWords(rig), mark.batchWords(rig), mark.Until.UTC().Format("15:04Z")))
+	}
+	if len(refusals) == 0 {
+		return nil
+	}
+	return fmt.Errorf("releasing refused, nothing released: %s\nRelease it once that batch has ended, or its mark has lapsed",
+		strings.Join(refusals, "\n"))
 }
 
 // heldRef is a held story to be released and the bead it hangs from.
@@ -626,7 +668,7 @@ func (r ReleasePaced) Run(ctx context.Context, ids []string) ([]string, error) {
 		return nil, nil
 	}
 
-	chosen, err := r.choose(ctx, held, byID, room)
+	chosen, err := r.choose(ctx, held, byID, room, now)
 	if err != nil {
 		return nil, err
 	}
@@ -722,7 +764,7 @@ func checkPace(ctx context.Context, readings UsageReadings, line float64, max in
 // own landing (a live URL of a served rig, or judged after the fix lands, which
 // no Builder can meet: mw-gq6.1691); one that does is skipped and named. It reads
 // comments only for as many stories as it needs.
-func (r ReleasePaced) choose(ctx context.Context, held []string, details map[string]StoryDetail, room int) ([]string, error) {
+func (r ReleasePaced) choose(ctx context.Context, held []string, details map[string]StoryDetail, room int, now time.Time) ([]string, error) {
 	var chosen []string
 	var chosenDetails []StoryDetail
 	for from := 0; from < len(held) && len(chosen) < room; {
@@ -752,6 +794,13 @@ func (r ReleasePaced) choose(ctx context.Context, held []string, details map[str
 			}
 			if line := notRunnableRefusal(ctx, r.Rules, id, story.Merged().Rig, story.Acceptance); line != "" {
 				r.print(fmt.Sprintf("%s, skipped (mw release --force \"<why>\" %s to release it anyway)\n", line, id))
+				continue
+			}
+			// A story a running batch holds is that batch's: opening it would give
+			// the batch a state it does not expect (mw-gq6.1762).
+			if mark, taken := batchHolding(story, now); taken {
+				r.print(fmt.Sprintf("%s is in %s, skipped (its lease holds until %s)\n", id,
+					mark.inBatchWords(story.Merged().Rig), mark.Until.UTC().Format("15:04Z")))
 				continue
 			}
 			if hold, _, word := wordHold(id, comments[id], nil, ""); word {

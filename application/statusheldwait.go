@@ -35,8 +35,9 @@ func (s Status) heldWaits(ctx context.Context, rigs map[string][]string) map[str
 
 // waitsOnMainsRed says the rig's last batch was held on main's own red and main's
 // head is still the one it was held at, as BatchLandings.waitsOnMain judges it,
-// unless the carrier of that red is queued: it is landed alone and does not wait
-// (mw-gq6.1708). A head that cannot be read waits for nothing.
+// unless the carrier of that red is queued, named by that batch's line or by a
+// story held on main's red (heldCarrier): it is landed alone and does not wait
+// (mw-gq6.1708, mw-gq6.2035). A head that cannot be read waits for nothing.
 func (s Status) waitsOnMainsRed(ctx context.Context, rig string, lines []BatchMetric, queued []string) (string, bool) {
 	held, ok := HeldOnMainRed(lines)
 	if !ok || s.MainHead == nil || held.MainBranch == "" {
@@ -47,6 +48,10 @@ func (s Status) waitsOnMainsRed(ctx context.Context, rig string, lines []BatchMe
 		return "", false
 	}
 	if _, carried := held.redCarrierIn(queued); carried {
+		return "", false
+	}
+	var holds heldReads
+	if heldCarrier(holds.read(ctx, s.Tracker), rig, queued) != "" {
 		return "", false
 	}
 	say := fmt.Sprintf("its batch held on main's red at %s: waiting for main's head to move", shortHead(held.MainHead))

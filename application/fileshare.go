@@ -63,22 +63,35 @@ func IsRedMainCarrier(detail StoryDetail) bool {
 }
 
 // waitsOnTheCarrier says a story's landing is itself held on the bug that carries
-// main's red, so that bug must not wait for it: it is queued for its batch on
-// the same target as the carrier, which the batch holds on main's red, or it is
-// held on main's red by its own close-out (MainRedState). Each lands only after
-// the carrier does, so a carrier held for its files would be a cycle with no end
-// (lampas mw-y1k16cd and mw-fnvjof.17.263, mw-gq6.1705). A story a Builder is
-// running, or one held or refused for any other reason, is no such story.
+// main's red, so that bug must not wait for it. The carrier is the bug filed
+// under a title of IsRedMainCarrier, or any story another story is held on by its
+// own close-out (MainRedState names it, mw-gq6.2034). For a titled carrier the
+// other is queued for its batch on the same target, which the batch holds on
+// main's red, or is held on main's red by its own close-out whatever bead it
+// waits on; for any carrier it is held on that carrier's own id. Each lands only
+// after the carrier does, so a carrier held for its files would be a cycle with
+// no end (lampas mw-y1k16cd and mw-fnvjof.17.263, mw-gq6.1705). A story a Builder
+// is running, or one held or refused for any other reason, is no such story.
 func waitsOnTheCarrier(carrier, other StoryDetail) bool {
 	if other.Merged().Branch != carrier.Merged().Branch {
 		return false
 	}
-	if QueuedForBatch(other) {
+	titled := IsRedMainCarrier(carrier)
+	if titled && QueuedForBatch(other) {
 		return true
 	}
 	for _, label := range other.Labels {
-		if wait, held := strings.CutPrefix(strings.TrimSpace(label), MainRedState+":"); held && wait != MainRedFixed {
+		wait, held := strings.CutPrefix(strings.TrimSpace(label), MainRedState+":")
+		if !held || wait == MainRedFixed {
+			continue
+		}
+		if titled {
 			return true
+		}
+		for _, bead := range strings.Split(wait, MainRedCarrierSep) {
+			if strings.TrimSpace(bead) == carrier.Story.ID {
+				return true
+			}
 		}
 	}
 	return false
@@ -168,7 +181,6 @@ func (f *fileShares) shared(ctx context.Context, ready StoryDetail) (FileShare, 
 		return FileShare{}, false
 	}
 	ours := domain.FileList(path.Files)
-	carrier := IsRedMainCarrier(ready)
 	expects := f.filesExpected(ctx, path.Rig)
 	settled := f.requirements(ctx, path.Rig).MergeRules()
 	if len(ours) == 0 {
@@ -186,9 +198,9 @@ func (f *fileShares) shared(ctx context.Context, ready StoryDetail) (FileShare, 
 		if running.Story.ID == ready.Story.ID || theirs.Rig != path.Rig || claimsNoFiles(theirs) {
 			continue
 		}
-		// A red-main carrier lands first and a story whose landing waits on it
-		// meets it at the batch (mw-gq6.1705).
-		if carrier && waitsOnTheCarrier(ready, running) {
+		// A carrier of main's red lands first and a story whose landing waits on it
+		// meets it at the batch (mw-gq6.1705, mw-gq6.2034).
+		if waitsOnTheCarrier(ready, running) {
 			continue
 		}
 		// What the story has really changed, as mw next recorded it where any host
@@ -212,13 +224,13 @@ func (f *fileShares) shared(ctx context.Context, ready StoryDetail) (FileShare, 
 // target has nothing to lose, and holds nothing back. A story held on another
 // host has its branch there, which this host cannot read: it holds nothing back.
 func (f *fileShares) sharedWithKept(ctx context.Context, ours []string, settled domain.MergeRules, ready StoryDetail) (FileShare, bool) {
-	rig, readyID, carrier := ready.Merged().Rig, ready.Story.ID, IsRedMainCarrier(ready)
+	rig, readyID := ready.Merged().Rig, ready.Story.ID
 	for _, held := range f.kept {
 		theirs := held.Merged()
 		if held.Story.ID == readyID || theirs.Rig != rig || claimsNoFiles(theirs) {
 			continue
 		}
-		if carrier && waitsOnTheCarrier(ready, held) {
+		if waitsOnTheCarrier(ready, held) {
 			continue
 		}
 		branch := f.branchChanged(ctx, held)

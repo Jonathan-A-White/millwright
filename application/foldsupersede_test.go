@@ -422,3 +422,49 @@ func TestFoldSupersedeStopsOnAPassingFaultThatLastsAndNamesIt(t *testing.T) {
 		t.Errorf("mw-b.2 was superseded with its dependent's wait unmoved")
 	}
 }
+
+// mw-gq6.2036: the move of a wait held an open dependent and released it back,
+// which opened a story a running batch (batch 730) holds under that batch. Such a
+// dependent is left as it is, its wait is not moved, and the batch is named.
+func TestFoldDoesNotHoldAStoryARunningBatchHolds(t *testing.T) {
+	ctx := context.Background()
+	tracker := &loggedFoldTracker{FakeTracker: supersedeTracker(t)}
+	if err := tracker.SetStoryState(ctx, "mw-d.1", application.RunState, application.RunQueued, "queued for batch landing"); err != nil {
+		t.Fatal(err)
+	}
+	takenByBatch730(t, tracker.FakeTracker, "mw-d.1", batchTakenAt.Add(4*time.Minute))
+	before, err := tracker.ShowStory(ctx, "mw-d.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	report, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &out, Now: func() time.Time { return batchTakenAt }}.Run(ctx)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	for _, entry := range tracker.log {
+		if strings.Contains(entry, "mw-d.1") {
+			t.Errorf("expected no write to the story a batch holds, got %q (log %v)", entry, tracker.log)
+		}
+	}
+	after, err := tracker.ShowStory(ctx, "mw-d.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != before.Status || strings.Join(after.Labels, ",") != strings.Join(before.Labels, ",") {
+		t.Errorf("expected the story unchanged, was %+v now %+v", before, after)
+	}
+	line := lineWith(out.String(), "mw-b.2")
+	if !strings.Contains(line, "batch 730") || !strings.Contains(line, "mw-d.1") {
+		t.Errorf("expected the line for mw-b.2 to name mw-d.1 and batch 730, got %q", line)
+	}
+	for _, bug := range report.Bugs {
+		if bug.ID == "mw-b.2" && (len(bug.Moved) != 0 || len(bug.HeldByBatch) != 1) {
+			t.Errorf("expected mw-b.2 to move nothing and name the batch's story, got %+v", bug)
+		}
+	}
+	if tracker.SupersededBy("mw-b.2") != "mw-f" {
+		t.Errorf("expected mw-b.2 still superseded by the fold")
+	}
+}

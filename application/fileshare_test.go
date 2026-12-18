@@ -215,6 +215,39 @@ func TestACarrierIsNotHeldOnAStoryHeldOnItsRedOrOnAnotherTarget(t *testing.T) {
 	}
 }
 
+// A fix with a plain title is a carrier too when a story is held on it by that
+// story's own mainred state (mw-gq6.2034): it may not wait for the files of the
+// stories held on it, whose landing waits for it.
+func TestAReadyFixAStoryIsHeldOnByItsMainRedStateIsNotHeldBackByThatStoriesFiles(t *testing.T) {
+	fix := openStory("mw-t.2", "bugfix", "a.go")
+	fix.Story.Title = "[bug] the report drops a line"
+	heldOn := func(wait string) StoryDetail {
+		held := openStory("mw-t.1", "feature", "a.go")
+		held.Status = "in_progress"
+		held.Labels = []string{RunState + ":" + RunCloseOutAgain, MainRedState + ":" + wait}
+		return held
+	}
+	// A story running its close-out again, held on the fix, and a kept one.
+	running := &fileShares{rules: filesRules()}
+	running.add(heldOn("mw-t.9" + MainRedCarrierSep + "mw-t.2"))
+	if got, waits := running.shared(context.Background(), fix); waits {
+		t.Fatalf("the fix waits for the story held on it: %+v", got)
+	}
+	kept := &fileShares{rules: filesRules(), changes: branchChangesStub{"a.go"}, rigs: map[string]string{"lampas": "/rig"}}
+	kept.addKept(heldOn("mw-t.2"))
+	if got, waits := kept.shared(context.Background(), fix); waits {
+		t.Fatalf("the fix waits for the held story that names it: %+v", got)
+	}
+	// A story held on another bead, or on a fix that is done, does not free it.
+	for _, wait := range []string{"mw-t.9", MainRedFixed} {
+		other := &fileShares{rules: filesRules()}
+		other.add(heldOn(wait))
+		if _, waits := other.shared(context.Background(), fix); !waits {
+			t.Errorf("the fix does not wait for a story held on %q that shares its file", wait)
+		}
+	}
+}
+
 func TestACarrierIsRecognisedByTheTitleMwNextAndMwLandFileItUnder(t *testing.T) {
 	for title, want := range map[string]bool{
 		"[bug] main is red: TestA, TestB":                true,
