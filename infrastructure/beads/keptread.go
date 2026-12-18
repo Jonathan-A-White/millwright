@@ -413,18 +413,19 @@ func readCommentCounts(ctx context.Context, db *sql.DB, query string, all []bead
 }
 
 // queuedStoriesQuery is a row for each story in hand that carries the
-// run:queued label: its id, its own metadata, its status, whether an mw holds
-// it, and the id of the epic it hangs from. An epic is not a story a batch
-// lands. The epic's metadata, which holds the Path the batch is landed by, and
-// whether the story waits are read apart (readQueuedStories), by the ids this
-// query found: the clause for each row that read them in this query, a
-// correlated exists over the dependencies joined to the beads, took 5.3 s of the
-// served Dolt for each of its two uses at load 18 to 25, where the rows without
-// it took 0.38 s, and passed headQueryBound (mw-gq6.2030).
+// run:queued label: its id, its own metadata, its status, and whether an mw
+// holds it. An epic is not a story a batch lands. The epic each hangs from, the
+// epic's metadata, which holds the Path the batch is landed by, and whether the
+// story waits are read apart (readQueuedStories), by the ids this query found:
+// the clause for each row that read them in this query, a correlated exists over
+// the dependencies joined to the beads, took 5.3 s of the served Dolt for each of
+// its two uses at load 18 to 25, where the rows without it took 0.38 s, and
+// passed headQueryBound (mw-gq6.2030). A left join with the dependencies, too,
+// was planned as a read of every dependency whenever the server had gathered the
+// statistics of the labels and not yet those of the beads (mw-gq6.2043).
 var queuedStoriesQuery = "select i.id as id, i.metadata as metadata, i.status as status," +
-	" coalesce(i.assignee, '') like 'mw@%' as claimed, d.depends_on_issue_id as parent_id" +
+	" coalesce(i.assignee, '') like 'mw@%' as claimed" +
 	" from issues i join labels l on l.issue_id = i.id" +
-	" left join dependencies d on d.issue_id = i.id and d.type = 'parent-child'" +
 	" where l.label = 'run:queued' and i.status in ('in_progress', 'open') and i.issue_type <> 'epic'" +
 	" order by i.id"
 
@@ -439,6 +440,42 @@ func waitEdgesOf(ids []string) string {
 	}
 	return "select w.issue_id, w.depends_on_issue_id from dependencies w" +
 		" where " + idsIn("w.issue_id", ids) + " and w.type in (" + strings.Join(kinds, ", ") + ")"
+}
+
+// parentEdgesOf is the edge each of the beads ids names has to the epic it hangs
+// from: a row for each, the bead and the epic, read by the index on the bead's id.
+func parentEdgesOf(ids []string) string {
+	return "select p.issue_id, p.depends_on_issue_id from dependencies p" +
+		" where " + idsIn("p.issue_id", ids) + " and p.type = 'parent-child'"
+}
+
+// readParents is the epic each of the beads ids names hangs from (parentEdgesOf),
+// by the id of the bead; a bead hung from none has no entry.
+func readParents(ctx context.Context, db *sql.DB, ids []string) (map[string]string, error) {
+	parents := map[string]string{}
+	for chunk := range slices.Chunk(ids, sideChunk) {
+		rows, err := db.QueryContext(ctx, parentEdgesOf(chunk))
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var from string
+			var to sql.NullString
+			if err := rows.Scan(&from, &to); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if _, kept := parents[from]; !kept && to.String != "" {
+				parents[from] = to.String
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return parents, nil
 }
 
 // beadsByIDOf is the status and the metadata of the beads ids names, read by the
@@ -483,11 +520,9 @@ func readQueuedStories(ctx context.Context, db *sql.DB) ([]application.QueuedSto
 	var found []queued
 	for rows.Next() {
 		var q queued
-		var parent sql.NullString
-		if err := rows.Scan(&q.id, &q.metadata, &q.status, &q.claimed, &parent); err != nil {
+		if err := rows.Scan(&q.id, &q.metadata, &q.status, &q.claimed); err != nil {
 			return nil, err
 		}
-		q.parent = parent.String
 		found = append(found, q)
 	}
 	if err := rows.Err(); err != nil {
@@ -495,10 +530,22 @@ func readQueuedStories(ctx context.Context, db *sql.DB) ([]application.QueuedSto
 	}
 	rows.Close()
 
-	// Whether each waits, and the epics' metadata, are read for the ids found.
+	// The epic each hangs from, whether each waits, and the epics' metadata, are
+	// read for the ids found.
 	var ids []string
 	for _, q := range found {
 		ids = append(ids, q.id)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	parents, err := readParents(bounded, db, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range found {
+		found[i].parent = parents[found[i].id]
+	}
+	for _, q := range found {
 		if q.parent != "" {
 			ids = append(ids, q.parent)
 		}

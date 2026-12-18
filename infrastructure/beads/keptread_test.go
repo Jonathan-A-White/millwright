@@ -165,6 +165,11 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 		// by its epic mw-0, which has an edge of its own to a bead that is none
 		// (mw-gq6.2030)
 		return &keptRows{cols: []string{"issue_id", "depends_on_issue_id"}, rows: [][]driver.Value{{"lp-2", "lp-b"}, {"mw-0", "mw-gone"}}}, nil
+	case strings.Contains(q, "select p.issue_id, p.depends_on_issue_id from dependencies p"):
+		// the epic each story asked hangs from (mw-gq6.2043): lp-3 hangs from none
+		return &keptRows{cols: []string{"issue_id", "depends_on_issue_id"}, rows: [][]driver.Value{
+			{"lp-2", "lp-0"}, {"lp-1", "lp-0"}, {"mw-1", "mw-0"}, {"lp-7", "lp-0"}, {"mw-7", "lp-0"},
+		}}, nil
 	case strings.Contains(q, "select i.id, i.status, i.metadata from issues i where"):
 		epic := `{"rig":"lampas","branch":"main","harness":"claude","model":"opus","effort":"high","host":"desktop"}`
 		return &keptRows{cols: []string{"id", "status", "metadata"}, rows: [][]driver.Value{
@@ -172,18 +177,18 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 		}}, nil
 	case strings.Contains(q, "mainred:"):
 		// the stories held on main's red: lp-7 by its epic's rig, mw-7 by its own
-		return &keptRows{cols: []string{"id", "metadata", "label", "parent_id"}, rows: [][]driver.Value{
-			{"lp-7", `{}`, "mainred:lp-a+lp-b", "lp-0"},
-			{"mw-7", `{"rig":"millwright"}`, "mainred:mw-9", "lp-0"},
+		return &keptRows{cols: []string{"id", "metadata", "label"}, rows: [][]driver.Value{
+			{"lp-7", `{}`, "mainred:lp-a+lp-b"},
+			{"mw-7", `{"rig":"millwright"}`, "mainred:mw-9"},
 		}}, nil
 	case strings.Contains(q, "run:queued"):
-		cols := []string{"id", "metadata", "status", "claimed", "parent_id"}
+		cols := []string{"id", "metadata", "status", "claimed"}
 		if c.s.queued.Load() {
 			return &keptRows{cols: cols, rows: [][]driver.Value{
-				{"lp-2", `{"queued_at":"2026-10-18T09:30:00Z"}`, "open", int64(0), "lp-0"},
-				{"lp-1", `{"queued_at":"2026-10-18T09:00:00Z","size":"S"}`, "in_progress", int64(1), "lp-0"},
-				{"lp-3", `{}`, "open", int64(0), nil}, // no epic, so no path: read with no rig, for the batch to answer (mw-gq6.1747)
-				{"mw-1", `{"rig":"millwright"}`, "open", int64(1), "mw-0"},
+				{"lp-2", `{"queued_at":"2026-10-18T09:30:00Z"}`, "open", int64(0)},
+				{"lp-1", `{"queued_at":"2026-10-18T09:00:00Z","size":"S"}`, "in_progress", int64(1)},
+				{"lp-3", `{}`, "open", int64(0)}, // no epic, so no path: read with no rig, for the batch to answer (mw-gq6.1747)
+				{"mw-1", `{"rig":"millwright"}`, "open", int64(1)},
 			}}, nil
 		}
 		return &keptRows{cols: cols}, nil
