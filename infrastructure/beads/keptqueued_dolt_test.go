@@ -71,6 +71,10 @@ func seedQueue(t *testing.T, db *recordedDB) {
 	bead("s-related", "open", "task", "", `{"rig":"millwright"}`)
 	edge("s-related", "b-open", "relates-to")
 	queued("s-related")
+	// a story held on main's red, which no queue reads
+	bead("s-red", "open", "task", "", `{}`)
+	edge("s-red", "ep-free", "parent-child")
+	exec("insert into labels (issue_id, label) values ('s-red', 'mainred:carrier-x')")
 	// a story a batch does not land: an epic, and one closed
 	bead("ep-queued", "open", "epic", "", path)
 	queued("ep-queued")
@@ -102,9 +106,9 @@ func seedQueue(t *testing.T, db *recordedDB) {
 func TestQueuedStoriesAreReadFromAPrivateServerAsTheClauseForEachRowReadThem(t *testing.T) {
 	db := privateDolt(t)
 	seedQueue(t, db)
+	db.gatherStats(t, seededTables...)
 	g := New(t.TempDir(), WithHeadDB(db.DB))
 
-	db.reset()
 	got, err := g.QueuedStories(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -128,23 +132,22 @@ func TestQueuedStoriesAreReadFromAPrivateServerAsTheClauseForEachRowReadThem(t *
 		t.Fatalf("expected\n%+v\ngot\n%+v", want, got)
 	}
 
-	for _, query := range db.queries() {
+	assertPlansAreSmall(t, db, db.queries())
+}
+
+// assertPlansAreSmall fails for each of queries whose plan has a fault
+// (planFaults).
+func assertPlansAreSmall(t *testing.T, db *recordedDB, queries []string) {
+	t.Helper()
+	for _, query := range queries {
 		plan, err := db.plan(query)
 		if err != nil {
 			t.Fatalf("the plan of %q: %v", query, err)
 		}
 		t.Logf("QUERY %s\nPLAN\n%s", query, plan)
-		lowered := strings.ToLower(plan)
-		if strings.Contains(lowered, "exists") || strings.Contains(lowered, "subquery") {
-			t.Errorf("the server reads a subquery for each row in the plan of\n%s\n%s", query, plan)
-		}
-		// a first key with no end is a read of the whole table (the plan of an edge
-		// read by a join with the beads it names was one over every dependency)
-		if strings.Contains(plan, "{[NULL, ∞)") {
-			t.Errorf("the server reads a whole table in the plan of\n%s\n%s", query, plan)
-		}
-		if strings.Contains(lowered, "name: issues") || strings.Contains(lowered, "name: dependencies") {
-			t.Errorf("the server reads every row of a table in the plan of\n%s\n%s", query, plan)
+		if faults := planFaults(plan); len(faults) > 0 {
+			t.Errorf("the server reads every row of a table, or a subquery for each row (%s), in the plan of\n%s\n%s",
+				strings.Join(faults, ", "), query, plan)
 		}
 	}
 }
@@ -156,10 +159,10 @@ func TestQueuedStoriesAreReadFromAPrivateServerAsTheClauseForEachRowReadThem(t *
 func TestTheStepsOfARootAreReadByTheirIdsFromAPrivateServer(t *testing.T) {
 	db := privateDolt(t)
 	seedQueue(t, db)
+	db.gatherStats(t, seededTables...)
 	var said strings.Builder
 	g := New(t.TempDir(), WithHeadDB(db.DB), WithKeptSaid(&said))
 
-	db.reset()
 	steps, ok := g.stepsOverConnection(context.Background(), "ep-held")
 	if !ok {
 		t.Fatalf("expected the steps to be read over the connection: %s", said.String())
@@ -175,16 +178,54 @@ func TestTheStepsOfARootAreReadByTheirIdsFromAPrivateServer(t *testing.T) {
 		t.Fatalf("expected no steps of a bead nothing hangs from, got %+v, %v", none, ok)
 	}
 
-	for _, query := range db.queries() {
-		plan, err := db.plan(query)
-		if err != nil {
-			t.Fatalf("the plan of %q: %v", query, err)
-		}
-		t.Logf("QUERY %s\nPLAN\n%s", query, plan)
-		lowered := strings.ToLower(plan)
-		if strings.Contains(plan, "{[NULL, ∞)") || strings.Contains(lowered, "name: issues") || strings.Contains(lowered, "name: dependencies") ||
-			strings.Contains(lowered, "subquery") || strings.Contains(lowered, "semilookupjoin") {
-			t.Errorf("the server reads every row of a table in the plan of\n%s\n%s", query, plan)
-		}
+	assertPlansAreSmall(t, db, db.queries())
+}
+
+// The reads of the queue keep their plans whichever of the tables the server has
+// gathered the statistics of: its collector works through the tables one after
+// another, and the plan of the queue's read, made after the statistics of the
+// labels and before those of the beads, joined the dependencies as a table read
+// whole, and failed the gate now and then (mw-gq6.2043). Every set of the three
+// tables is put in the server in turn, and each read is planned under it.
+func TestTheReadsOfTheQueueKeepTheirPlansInEveryStateOfTheStatisticsOfAPrivateServer(t *testing.T) {
+	db := privateDolt(t)
+	seedQueue(t, db)
+	g := New(t.TempDir(), WithHeadDB(db.DB), WithKeptSaid(&strings.Builder{}))
+
+	for _, state := range statsStates() {
+		t.Run("gathered:"+strings.Join(state, ","), func(t *testing.T) {
+			db.gatherStats(t, state...)
+			if _, err := g.QueuedStories(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			queued := db.queries()
+
+			db.reset()
+			holds, err := g.MainRedHolds(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []application.MainRedHold{{ID: "s-red", Rig: "lampas", Wait: "carrier-x"}}; !reflect.DeepEqual(holds, want) {
+				t.Fatalf("expected %+v, got %+v", want, holds)
+			}
+			// the read of the held stories' labels is planned by the labels' index or
+			// by a scan of it as the server has the statistics of the labels or not
+			// (filed apart), so only its reads of the dependencies are asked here
+			var mainRed []string
+			for _, query := range db.queries() {
+				if strings.Contains(query, "dependencies") {
+					mainRed = append(mainRed, query)
+				}
+			}
+			if len(mainRed) == 0 {
+				t.Fatal("expected a read of the dependencies of the stories held on main's red")
+			}
+
+			db.reset()
+			if _, ok := g.stepsOverConnection(context.Background(), "ep-held"); !ok {
+				t.Fatal("expected the steps to be read over the connection")
+			}
+			assertPlansAreSmall(t, db, append(append(queued, mainRed...), db.queries()...))
+		})
 	}
 }

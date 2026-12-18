@@ -96,8 +96,75 @@ func privateDolt(t *testing.T) *recordedDB {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
+	// The server gathers the statistics its planner reads in the background, table
+	// by table, and a plan made while only some tables had theirs was a different
+	// one (mw-gq6.2043); the collector is stopped, so the state of the statistics
+	// is what gatherStats says and nothing else.
+	if _, err := recorded.DB.Exec("call dolt_stats_stop()"); err != nil {
+		t.Fatal(err)
+	}
 	recorded.reset()
 	return recorded
+}
+
+// seededTables are the tables of the beads' own that the seeded queue fills.
+var seededTables = []string{"issues", "labels", "dependencies"}
+
+// gatherStats puts the statistics of the server in one known state: every
+// statistic it held is dropped, and then those of the tables named are gathered,
+// none for none.
+func (r *recordedDB) gatherStats(t *testing.T, tables ...string) {
+	t.Helper()
+	for _, statement := range append([]string{"call dolt_stats_purge()"}, analyses(tables)...) {
+		if _, err := r.DB.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	r.reset()
+}
+
+func analyses(tables []string) []string {
+	var statements []string
+	for _, table := range tables {
+		statements = append(statements, "analyze table "+table)
+	}
+	return statements
+}
+
+// statsStates is every set of the seeded tables whose statistics may have been
+// gathered when a plan is asked for: the server's collector passes through each
+// of them while it works over a vault's tables one after another.
+func statsStates() [][]string {
+	var states [][]string
+	for mask := 0; mask < 1<<len(seededTables); mask++ {
+		var state []string
+		for i, table := range seededTables {
+			if mask&(1<<i) != 0 {
+				state = append(state, table)
+			}
+		}
+		states = append(states, state)
+	}
+	return states
+}
+
+// planFaults is what a plan says that a read of a few rows may not: a subquery
+// for each row, a first key with no end, or every row of the beads or of the
+// dependencies read as a table (mw-gq6.2030).
+func planFaults(plan string) []string {
+	lowered := strings.ToLower(plan)
+	var faults []string
+	for _, fault := range []string{"exists", "subquery", "semilookupjoin", "name: issues", "name: dependencies"} {
+		if strings.Contains(lowered, fault) {
+			faults = append(faults, fault)
+		}
+	}
+	// a first key with no end is a read of the whole table (the plan of an edge
+	// read by a join with the beads it names was one over every dependency)
+	if strings.Contains(plan, "{[NULL, ∞)") {
+		faults = append(faults, "{[NULL, ∞)")
+	}
+	return faults
 }
 
 // privateSchema is the part of the beads' tables the kept reads of the queue
