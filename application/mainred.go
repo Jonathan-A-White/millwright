@@ -262,6 +262,13 @@ type MainRed struct {
 	// waits on, on the story held: a story held on such a bug would wait for a
 	// bug that waits for it (mw-gq6.1908).
 	PassedOver []PassedOverCarrier
+
+	// Unchecked is why main alone was not seen red, when the check of it was cut
+	// at its bound and every failing file is carried by an open bug (Carriers):
+	// the story is held on them though main was not seen red (mw-gq6.2029). Bug
+	// then holds the carriers joined by MainRedCarrierSep.
+	Unchecked string
+	Carriers  []string
 }
 
 // PassedOverCarrier is an open bug that would have carried main's red but waits
@@ -302,6 +309,9 @@ func (m MainRed) Reason() Reason {
 // RefusedWhy is the why of a refusal for tests the target (or a host's run of it)
 // fails too: main is red, or the host has a gap.
 func (m MainRed) RefusedWhy(target, command string) string {
+	if m.Unchecked != "" {
+		return m.uncheckedWhy()
+	}
 	if g := m.Gap; g != nil {
 		return fmt.Sprintf("host gap: %s: %s; %s fail on %s alone on %s too (`%s`) and pass on %s, so the failure is not this branch's", g.Host, g.Line, m.tests(), target, g.Host, command, g.Home)
 	}
@@ -310,6 +320,9 @@ func (m MainRed) RefusedWhy(target, command string) string {
 
 // HeldOn is whose fix a story held on this finding waits for.
 func (m MainRed) HeldOn() string {
+	if m.Unchecked != "" {
+		return m.carriedBySaid()
+	}
 	if m.Gap != nil {
 		return m.Gap.Host + "'s fix"
 	}
@@ -639,10 +652,16 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		labelNotRun(report, tests, why)
 		return nil
 	}
+	// A run cut at its bound is no verdict on the story: where every failing file
+	// is carried by an open bug the story is held on them (mw-gq6.2029).
+	cutRun := func(why string) *MainRed {
+		notRun(why)
+		return n.heldOnCarriersOfACutRun(ctx, c, report, tests, why, began)
+	}
 	before, _ := n.readLoad(ctx)
 	run, err, cut := runOnMain()
 	if cut != "" {
-		return notRun(cut)
+		return cutRun(cut)
 	}
 	if err == nil && run.Ran && !run.NotRun && !run.Passed {
 		// A failure read with the host far over its cores is the host's more than
@@ -650,13 +669,13 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		// the run is made once more; the second run's result stands.
 		busy, again, waitErr := n.waitToRunAgain(ctx, c, report, mainAloneRun, "them", before, false)
 		if waitErr != nil {
-			return notRun(firstLine(waitErr.Error()))
+			return cutRun(firstLine(waitErr.Error()))
 		}
 		if again {
 			first := run.Checked
 			run, err, cut = runOnMain()
 			if cut != "" {
-				return notRun(cut)
+				return cutRun(cut)
 			}
 			report.Notes = append(report.Notes, ranTwice(mainAloneRun, n.Host, busy, first, run.Checked, err))
 		}
@@ -997,6 +1016,10 @@ func (n Next) whoseFailure(ctx context.Context, c *closeOut, report *NextReport,
 // are the close-out's only writes to beads that are not the story's own; a bug
 // that could not be filed leaves red.Bug empty and says so.
 func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, red *MainRed) {
+	if len(red.Carriers) > 0 {
+		// Found by the files each carries (mw-gq6.2029).
+		return
+	}
 	if lister, ok := n.Tracker.(TesterStories); ok {
 		stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.StoriesSince(ctx, time.Time{}) })
 		if err != nil {
@@ -1191,20 +1214,25 @@ func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport
 	// The wait is what holds the story: written first, and a story that cannot be
 	// made to wait is not held (a hold on a bead it does not wait on parks it for
 	// good), so the close-out goes on as it would have (mw-gq6.1911).
-	if err := writeRetrying(ctx, n, report, "the wait on main's fix", func() error { return n.Tracker.AddBlocker(ctx, c.id, carrier) }); err != nil {
-		why := fmt.Sprintf("%s could not be made to wait on %s: %v; it was not held on main's red", c.id, carrier, err)
-		if red.NewBug {
-			why += fmt.Sprintf(" (%s was filed held by mw next for main's red, for the Mayor)", carrier)
+	for _, bead := range strings.Split(carrier, MainRedCarrierSep) {
+		if err := writeRetrying(ctx, n, report, "the wait on main's fix", func() error { return n.Tracker.AddBlocker(ctx, c.id, bead) }); err != nil {
+			why := fmt.Sprintf("%s could not be made to wait on %s: %v; it was not held on main's red", c.id, bead, err)
+			if red.NewBug {
+				why += fmt.Sprintf(" (%s was filed held by mw next for main's red, for the Mayor)", bead)
+			}
+			report.Notes = append(report.Notes, why)
+			n.saidInEvents(ctx, report, c, why)
+			return NextReport{}, false
 		}
-		report.Notes = append(report.Notes, why)
-		n.saidInEvents(ctx, report, c, why)
-		return NextReport{}, false
 	}
 	report.MainRed = red
 	report.Reason = red.Reason()
 	report.Why = fmt.Sprintf("main is red: %s, carried by %s", red.tests(), carrier)
 	if red.Gap != nil {
 		report.Why = fmt.Sprintf("host gap: %s: %s; %s passes %s by name; carried by %s", red.Gap.Host, red.Gap.Line, red.Gap.Home, red.tests(), carrier)
+	}
+	if red.Unchecked != "" {
+		report.Why = red.uncheckedWhy()
 	}
 
 	note := fmt.Sprintf("mw next on %s did not blame %s (%s): the rig's tests fail on the merged result in %s, and `%s` fails them on %s alone too (checked in %s). Main is red.\n\n"+
@@ -1221,6 +1249,15 @@ func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport
 			"the next dispatch tick after %s is closed runs its close-out alone again, not a new Builder session. Nothing was pushed.",
 			n.Host, c.id, ReasonHostGap, c.target, red.Command, c.target, red.Took.Round(time.Second), gap.Home, red.tests(), gap.Host, gap.Line,
 			carrier, gap.Host, c.worktree, c.branch, carrier)
+	}
+	if red.Unchecked != "" {
+		// Main was not seen red: its check was cut, and the bugs that carry the
+		// failing files hold the story (mw-gq6.2029).
+		subject = MailMainNotChecked
+		note = fmt.Sprintf("mw next on %s did not blame %s: %s. The check of the failing tests on %s alone was cut (%s), so main was not seen red, and it was not seen green. "+
+			"Every failing file (%s) is in the files key of an open bug, %s, so the story is held on them: its claim, worktree %s and branch %s are kept, it was not sent back, no attempt was counted, and "+
+			"the next dispatch tick after the last of them is closed runs its close-out alone again, not a new Builder session. Nothing was pushed.",
+			n.Host, c.id, report.Why, c.target, red.Unchecked, red.tests(), red.carriedBySaid(), c.worktree, c.branch)
 	}
 	if red.NewBug {
 		note += fmt.Sprintf("\n\n%s was filed held by mw next, for the Mayor.", red.Bug)
@@ -1259,12 +1296,14 @@ func mainRedWaitOver(ctx context.Context, tracker WorkTracker, id string) (wait 
 	if wait == "" || wait == MainRedFixed {
 		return wait, true, nil
 	}
-	beads, err := tracker.ShowBeads(ctx, []string{wait})
+	// A story held on several bugs (MainRedCarrierSep) waits for the last of them.
+	ids := strings.Split(wait, MainRedCarrierSep)
+	beads, err := tracker.ShowBeads(ctx, ids)
 	if err != nil {
 		return wait, false, err
 	}
 	for _, d := range beads {
-		if d.Story.ID == wait && !d.Closed() {
+		if slices.Contains(ids, d.Story.ID) && !d.Closed() {
 			return wait, false, nil
 		}
 	}
