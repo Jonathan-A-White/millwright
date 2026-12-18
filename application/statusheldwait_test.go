@@ -126,3 +126,15 @@ func TestStatusCallsTheCarrierOfMainsRedQueuedTooLongNotWaiting(t *testing.T) {
 		t.Fatalf("expected the queued carrier of main's red not to be excused, got:\n%s", printed)
 	}
 }
+
+// mw-gq6.2035: a queued story that a story of the rig is held on by its mainred
+// state is landed at once, so the rig does not wait for main's head to move.
+func TestStatusCallsAQueuedStoryAHeldStoryWaitsOnQueuedTooLongNotWaiting(t *testing.T) {
+	q := newAQueuedStoryOnMillwright(t)
+	q.hold(false, "mw-gq6.61", "mw-gq6.62")
+	storyOn(t, q.tracker, "mw-gq6.63", "A story held on main's red", "vps")
+	mustDo(t, q.tracker.SetStoryState(context.Background(), "mw-gq6.63", application.MainRedState, "mw-gq6.60", "main is red"))
+	if printed := q.printed(t); !strings.Contains(printed, "QUEUED TOO LONG") {
+		t.Fatalf("expected the carrier named by mainred not to be excused, got:\n%s", printed)
+	}
+}
