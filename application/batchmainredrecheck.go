@@ -23,8 +23,8 @@ func (r *BatchReport) keepMainRed(red *MainRed) {
 // head, with no gate run: a gate costs half an hour, and the red was not touched
 // by the move (batch 677 of lampas, mw-gq6.1706). When they pass, or fail other
 // than as before, or cannot be run, or the carrier is closed (its fix is the
-// move), or the hold kept no tests, or the batch holds the carrier itself (its
-// own gate proves its fix, mw-gq6.1708), the batch goes on to its gate as
+// move), or the hold kept no tests, or the batch holds the carrier itself, the line's or
+// one a story's mainred names (its own gate proves its fix, mw-gq6.1708, mw-gq6.2040), the batch goes on to its gate as
 // before. It says whether the batch was held.
 func (b BatchLand) mainStillRed(ctx context.Context, rigDir string, report *BatchReport, nr *NextReport) bool {
 	if b.Metrics == nil || b.Next.Tracker == nil {
@@ -38,6 +38,13 @@ func (b BatchLand) mainStillRed(ctx context.Context, rigDir string, report *Batc
 	// own gate proves the fix, and its landing is what moves main (mw-gq6.1708).
 	if _, ok := held.redCarrierIn(storyIDs(report.Queue)); ok {
 		nr.Notes = append(nr.Notes, fmt.Sprintf("%s, which carries %s's red, is in this batch: it is gated without a check of the red first", held.MainBug, report.Target))
+		return false
+	}
+	// So is a batch of a bead a story held on main's red names as its fix (mainred),
+	// though the hold line names another bug (mw-gq6.2040).
+	var holds heldReads
+	if id := heldCarrier(holds.read(ctx, b.Next.Tracker), report.Rig, storyIDs(report.Queue)); id != "" {
+		nr.Notes = append(nr.Notes, fmt.Sprintf("%s, which the stories held on main's red name as its fix, is in this batch: it is gated without a check of the red first", id))
 		return false
 	}
 	n := b.Next

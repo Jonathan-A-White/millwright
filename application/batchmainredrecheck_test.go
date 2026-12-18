@@ -117,6 +117,32 @@ func TestARigHeldOnMainsRedWhoseCarrierIsClosedGatesTheBatchWithoutTheCheck(t *t
 	}
 }
 
+// A queue of the one bead a story held on main's red names as its fix (mainred),
+// while the hold line names another bug, holds the carrier all the same: it is
+// gated, as a batch of the line's own carrier is (mw-gq6.2040).
+func TestABatchOfTheCarrierNamedByMainRedIsGatedWithoutTheCheckOfMain(t *testing.T) {
+	a := newAMainRedRecheck(t, failingOnMain("--- FAIL: TestA (0.01s)\n--- FAIL: TestB (0.01s)\nFAIL\n"))
+	ctx := context.Background()
+	fix := a.report.Queue[1].ID
+	a.report.Queue = a.report.Queue[1:]
+	a.tracker.AddStory("mw-e", domain.Story{ID: "mw-e.50", Title: "The story held on the fix"})
+	if err := a.tracker.ClaimStory(ctx, "mw-e.50"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tracker.SetStoryState(ctx, "mw-e.50", application.MainRedState, fix, "main is red"); err != nil {
+		t.Fatal(err)
+	}
+	a.run(t)
+
+	r := a.report
+	if len(a.named.asked) != 0 {
+		t.Errorf("expected main not asked while the batch holds the carrier a story names, got %v", a.named.asked)
+	}
+	if a.checks.runs != 1 || strings.Contains(r.Held, "main is red") {
+		t.Errorf("expected the batch gated, got %d runs, held %q", a.checks.runs, r.Held)
+	}
+}
+
 // A line that names no tests (one written before the fields, or a host's gap) is
 // gated as before.
 func TestARigHeldOnMainsRedWithNoTestsKeptIsGatedAsBefore(t *testing.T) {
