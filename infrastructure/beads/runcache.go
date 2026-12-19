@@ -175,8 +175,19 @@ var cachedLeaves = []string{TypeMail, TypeEvent}
 // out those of the types in leave. With a run cache it is the one list the
 // cache keeps (less mail and event beads), narrowed here; the slice is the
 // caller's to reorder.
+//
+// With no run cache it is read over the kept connection first when there is one,
+// and by bd only when there is none or it failed, as a snapshot's listing is: a
+// bd list of every bead with every text was three connections of the server and
+// seconds of a doctor run's budget (mw-gq6.2054). The connection leaves mail and
+// event beads out, so it answers only a read that leaves them out too.
 func (g *Gateway) listing(ctx context.Context, leave ...string) ([]bead, error) {
 	if g.cache == nil {
+		if slices.Contains(leave, TypeMail) && slices.Contains(leave, TypeEvent) {
+			if all, ok := g.listAllOverConnection(ctx); ok {
+				return withoutTypes(all, leave), nil
+			}
+		}
 		return g.listFromBd(ctx, leave)
 	}
 	kept, err := g.cache.beads.get(func() ([]bead, error) {

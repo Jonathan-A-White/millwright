@@ -59,11 +59,6 @@ func (g *Gateway) Snapshot(ctx context.Context) (application.WorkTracker, error)
 // listing the cache keeps, and not a second read of every bead; otherwise it is
 // read over the kept connection when there is one, and by bd when there is not.
 func (g *Gateway) snapshotListing(ctx context.Context) ([]bead, error) {
-	if g.cache == nil {
-		if all, ok := g.listAllOverConnection(ctx); ok {
-			return all, nil
-		}
-	}
 	return g.listing(ctx, cachedLeaves...)
 }
 
