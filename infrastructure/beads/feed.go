@@ -28,14 +28,20 @@ const (
 	newestQuery = "select max(t.at) as newest from (select max(created_at) as at from events" +
 		" union all select max(created_at) as at from comments) t"
 	// changesQuery and commentsQuery take the since time for {since}, as bd
-	// stores it: UTC, to the second.
+	// stores it: UTC, to the second. Each finds the rows of the time first, in a
+	// derived table the server reads by the table's created_at index, and then
+	// looks their beads up by id: written as one join with the time a condition of
+	// it, the server read every row of the table by its bead and filtered them
+	// (395,000 events, 2 to 5 s a pass, mw-gq6.2052).
 	changesQuery = "select e.id as k, e.issue_id as id, e.event_type as what, e.actor as actor, e.created_at as at, " + feedBead +
-		" from events e join issues i on i.id = e.issue_id " + feedRun +
-		" where e.created_at >= '{since}' and i.issue_type <> 'event'" +
+		" from (select id, issue_id, event_type, actor, created_at from events where created_at >= '{since}') e" +
+		" join issues i on i.id = e.issue_id " + feedRun +
+		" where i.issue_type <> 'event'" +
 		" group by e.id, e.issue_id, e.event_type, e.actor, e.created_at, i.issue_type, i.status, i.assignee order by e.created_at"
 	commentsQuery = "select c.id as k, c.issue_id as id, c.author as actor, c.text as text, c.created_at as at, " + feedBead +
-		" from comments c join issues i on i.id = c.issue_id " + feedRun +
-		" where c.created_at >= '{since}' and i.issue_type <> 'event'" +
+		" from (select id, issue_id, author, text, created_at from comments where created_at >= '{since}') c" +
+		" join issues i on i.id = c.issue_id " + feedRun +
+		" where i.issue_type <> 'event'" +
 		" group by c.id, c.issue_id, c.author, c.text, c.created_at, i.issue_type, i.status, i.assignee order by c.created_at"
 )
 

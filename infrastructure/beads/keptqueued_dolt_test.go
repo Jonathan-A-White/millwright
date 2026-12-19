@@ -284,3 +284,211 @@ func TestTheLiveEdgesAndTheHoldsOnMainRedKeepTheirRowsOnAPrivateServer(t *testin
 		t.Fatalf("expected %+v, got %+v", want, holds)
 	}
 }
+
+// feedTables are the tables the follower's reads of the changes touch and whose
+// statistics the server may have gathered, or not, when a plan is asked for.
+var feedTables = []string{"issues", "labels", "events", "comments"}
+
+// feedStatsStates is each set of feedTables a plan may be made under.
+func feedStatsStates() [][]string {
+	var states [][]string
+	for mask := 0; mask < 1<<len(feedTables); mask++ {
+		var state []string
+		for i, table := range feedTables {
+			if mask&(1<<i) != 0 {
+				state = append(state, table)
+			}
+		}
+		states = append(states, state)
+	}
+	return states
+}
+
+// feedNewest is the time of the newest change of the seeded feed.
+var feedNewest = time.Date(2026, 12, 19, 16, 30, 0, 0, time.UTC)
+
+// seedFeed fills the private server as a vault with a long history is: the
+// beads of seedQueue, tens of thousands of events and comments spread over days
+// behind them, and in the last minutes before feedNewest a change of a bead with
+// a run:* label (s-free), of one with none (b-open) and of an event bead (ev-1),
+// each at a time of its own (mw-gq6.2052).
+func seedFeed(t *testing.T, db *recordedDB) {
+	t.Helper()
+	seedQueue(t, db)
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := db.DB.Exec(statement); err != nil {
+			t.Fatalf("%.200s: %v", statement, err)
+		}
+	}
+	exec("insert into issues (id, status, issue_type, metadata) values ('ev-1', 'closed', 'event', '{}')")
+	stamp := func(ago time.Duration) string { return feedNewest.Add(-ago).Format(time.DateTime) }
+	var events, comments []string
+	flush := func() {
+		if len(events) > 0 {
+			exec("insert into events (id, issue_id, event_type, actor, created_at) values " + strings.Join(events, ", "))
+			events = nil
+		}
+		if len(comments) > 0 {
+			exec("insert into comments (id, issue_id, author, text, created_at) values " + strings.Join(comments, ", "))
+			comments = nil
+		}
+	}
+	// the history: one change every 20 s, back from an hour before the newest
+	for i := 0; i < 40000; i++ {
+		at := stamp(time.Hour + time.Duration(i)*20*time.Second)
+		events = append(events, fmt.Sprintf("('e-old-%d', 'old-%d', 'status_changed', 'mw@laptop', '%s')", i, i%3000, at))
+		if i%2 == 0 {
+			comments = append(comments, fmt.Sprintf("('c-old-%d', 'old-%d', 'mw@laptop', 'note %d', '%s')", i, i%3000, i, at))
+		}
+		if len(events) == 5000 {
+			flush()
+		}
+	}
+	flush()
+	// the last minutes
+	for _, change := range []struct {
+		bead string
+		ago  time.Duration
+	}{{"ev-1", 4 * time.Minute}, {"b-open", 3 * time.Minute}, {"s-free", 2 * time.Minute}, {"old-0", 0}} {
+		events = append(events, fmt.Sprintf("('e-new-%s', '%s', 'label_added', 'mw@laptop', '%s')", change.bead, change.bead, stamp(change.ago)))
+		comments = append(comments, fmt.Sprintf("('c-new-%s', '%s', 'mw@laptop', 'ANSWER x, txid direct:abc: yes', '%s')",
+			change.bead, change.bead, stamp(change.ago+time.Second)))
+	}
+	flush()
+}
+
+// The follower's reads of what changed are planned by the time of the change: the
+// events found by events.created_at from the since time and the beads they
+// belong to looked up by id, not every event read by its bead and filtered by
+// the time (395,000 rows, 2 to 5 s a pass on 2026-12-19, mw-gq6.2052). The plan
+// holds in every state of the statistics of the four tables the reads touch.
+func TestTheFollowersReadsOfTheChangesAreOfTheRecentRowsOnlyOnAPrivateServer(t *testing.T) {
+	db := privateDolt(t)
+	seedFeed(t, db)
+	since := feedNewest.Add(-5 * time.Minute).Format(time.DateTime)
+	for _, state := range feedStatsStates() {
+		t.Run("gathered:"+strings.Join(state, ","), func(t *testing.T) {
+			db.gatherStats(t, state...)
+			for _, read := range []struct{ name, query, index string }{
+				{"changes", changesQuery, "index: [events.created_at]"},
+				{"comments", commentsQuery, "index: [comments.created_at]"},
+			} {
+				query := strings.ReplaceAll(read.query, "{since}", since)
+				plan, err := db.plan(query)
+				if err != nil {
+					t.Fatalf("the plan of the %s read: %v", read.name, err)
+				}
+				t.Logf("%s\n%s", read.name, plan)
+				if !strings.Contains(plan, read.index) || !strings.Contains(plan, "{["+since) {
+					t.Errorf("expected the %s read to read by %s from the since time %s, the plan is\n%s", read.name, read.index, since, plan)
+				}
+				if faults := planFaults(plan); len(faults) > 0 {
+					t.Errorf("the %s read has a fault in its plan (%s):\n%s", read.name, strings.Join(faults, ", "), plan)
+				}
+			}
+		})
+	}
+}
+
+// the reads as they were before mw-gq6.2052: every row of the table found by its
+// bead and then filtered by the time
+const (
+	changesQueryBefore = "select e.id as k, e.issue_id as id, e.event_type as what, e.actor as actor, e.created_at as at, " + feedBead +
+		" from events e join issues i on i.id = e.issue_id " + feedRun +
+		" where e.created_at >= '{since}' and i.issue_type <> 'event'" +
+		" group by e.id, e.issue_id, e.event_type, e.actor, e.created_at, i.issue_type, i.status, i.assignee order by e.created_at"
+	commentsQueryBefore = "select c.id as k, c.issue_id as id, c.author as actor, c.text as text, c.created_at as at, " + feedBead +
+		" from comments c join issues i on i.id = c.issue_id " + feedRun +
+		" where c.created_at >= '{since}' and i.issue_type <> 'event'" +
+		" group by c.id, c.issue_id, c.author, c.text, c.created_at, i.issue_type, i.status, i.assignee order by c.created_at"
+)
+
+// stringRows is every row of query as text, one slice of cells to a row, in the
+// order the server gave them.
+func stringRows(t *testing.T, db *recordedDB, query string) [][]string {
+	t.Helper()
+	rows, err := db.DB.Query(query)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, query)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := [][]string{cols}
+	for rows.Next() {
+		cells := make([]sql.NullString, len(cols))
+		pointers := make([]any, len(cols))
+		for i := range cells {
+			pointers[i] = &cells[i]
+		}
+		if err := rows.Scan(pointers...); err != nil {
+			t.Fatal(err)
+		}
+		row := make([]string, len(cols))
+		for i, cell := range cells {
+			row[i] = cell.String
+			if !cell.Valid {
+				row[i] = "<null>"
+			}
+		}
+		all = append(all, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+// The reads give the rows, in the order, they gave before: the change of a bead
+// with a run:* label, of one with none, and not that of an event bead; over a
+// window of minutes, one of a day and one with no row in it.
+func TestTheFollowersReadsOfTheChangesGiveTheRowsTheyGaveBeforeOnAPrivateServer(t *testing.T) {
+	db := privateDolt(t)
+	seedFeed(t, db)
+	db.gatherStats(t, feedTables...)
+	g := New(t.TempDir(), WithHeadDB(db.DB), WithKeptSaid(&strings.Builder{}))
+
+	for _, since := range []time.Time{feedNewest.Add(-5 * time.Minute), feedNewest.Add(-24 * time.Hour), feedNewest.Add(time.Minute)} {
+		at := since.Format(time.DateTime)
+		for _, read := range []struct{ name, now, before string }{
+			{"changes", changesQuery, changesQueryBefore},
+			{"comments", commentsQuery, commentsQueryBefore},
+		} {
+			now := stringRows(t, db, strings.ReplaceAll(read.now, "{since}", at))
+			before := stringRows(t, db, strings.ReplaceAll(read.before, "{since}", at))
+			if !reflect.DeepEqual(now, before) {
+				t.Errorf("the %s read since %s: expected\n%v\ngot\n%v", read.name, at, before, now)
+			}
+			if since.Equal(feedNewest.Add(-5 * time.Minute)) {
+				var beads []string
+				for _, row := range now[1:] {
+					beads = append(beads, row[1])
+				}
+				if want := []string{"b-open", "s-free", "old-0"}; !reflect.DeepEqual(beads, want) {
+					t.Errorf("the %s read since %s: expected the beads %v (the event bead left out), got %v", read.name, at, want, beads)
+				}
+			}
+			if since.After(feedNewest) && len(now) != 1 {
+				t.Errorf("the %s read since %s: expected no row, got %v", read.name, at, now[1:])
+			}
+		}
+	}
+
+	got, err := g.BeadChanges(context.Background(), feedNewest.Add(-5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, c := range got {
+		ids = append(ids, c.Bead.ID)
+	}
+	if want := []string{"b-open", "b-open", "s-free", "s-free", "old-0", "old-0"}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("expected the changes of %v, got %v", want, ids)
+	}
+	if run := got[2].Bead.Run; run != "queued" {
+		t.Fatalf("expected the bead s-free to carry its run state queued, got %q", run)
+	}
+}

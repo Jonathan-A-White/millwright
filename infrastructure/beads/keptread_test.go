@@ -214,7 +214,7 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 			{"c", int64(9), "t-1.1", "mw@laptop", "RAN step x", "2026-10-01 11:30:00"},
 			{"k", "", "some.note", "its value", "", nil},
 		}}, nil
-	case strings.Contains(q, "from events e"):
+	case strings.Contains(q, "from events where created_at"):
 		return &keptRows{cols: []string{"k", "id", "what", "actor", "text", "at", "type", "status", "assignee", "labels"}, rows: [][]driver.Value{
 			{"7", "t-1.1", "updated", "mw@laptop", nil, "2026-10-01 11:00:00", "task", "in_progress", "mw@laptop", "run:running"},
 		}}, nil
@@ -224,7 +224,7 @@ func (c keptConn) QueryContext(_ context.Context, query string, _ []driver.Named
 			{"c", int64(12), "t-9", "mw@laptop", "PROPOSED VERIFIED by the Governor's use, from tx-2 (2026-10-02T10:00:00Z): it shows (confidence 0.8, sonnet, run r-2)", "2026-10-03 11:00:00"},
 			{"c", int64(11), "t-9", "mw@laptop", "VERIFIED by the Governor", "2026-10-03 10:00:00"},
 		}}, nil
-	case strings.Contains(q, "from comments c join"):
+	case strings.Contains(q, "from comments where created_at"):
 		return &keptRows{cols: []string{"k", "id", "actor", "text", "at", "type", "status", "assignee", "labels"}, rows: nil}, nil
 	}
 	return nil, fmt.Errorf("unexpected query %q", query)

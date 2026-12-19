@@ -149,10 +149,13 @@ func statsStates() [][]string {
 }
 
 // planFaults is what a plan says that a read of a few rows may not: a subquery
-// for each row, a first key with no end, or every row of the beads or of the
-// dependencies read as a table (mw-gq6.2030).
+// for each row (a derived table, SubqueryAlias, is none), a first key with no
+// end, or every row of the beads or of the dependencies read as a table
+// (mw-gq6.2030).
 func planFaults(plan string) []string {
-	lowered := strings.ToLower(plan)
+	// a derived table is a SubqueryAlias node, read once; a subquery for each row
+	// is a Subquery or an exists
+	lowered := strings.ReplaceAll(strings.ToLower(plan), "subqueryalias", "")
 	var faults []string
 	for _, fault := range []string{"exists", "subquery", "semilookupjoin", "name: issues", "name: dependencies"} {
 		if strings.Contains(lowered, fault) {
@@ -167,17 +170,23 @@ func planFaults(plan string) []string {
 	return faults
 }
 
-// privateSchema is the part of the beads' tables the kept reads of the queue
-// touch, with the keys the beads' own tables carry on the columns they are read
-// by: the bead's id, a dependency's issue and the issue it names, a label's
-// issue and the label.
+// privateSchema is the part of the beads' tables the kept reads of the queue and
+// the follower's reads touch, with the keys the beads' own tables carry on the
+// columns they are read by: the bead's id, a dependency's issue and the issue it
+// names, a label's issue and the label, an event's or a comment's issue and time.
 var privateSchema = []string{
 	"create table issues (id varchar(255) primary key, status varchar(32) not null default 'open'," +
 		" issue_type varchar(32) not null default 'task', assignee varchar(255), metadata json," +
 		" title varchar(500) not null default '', description text, acceptance_criteria text, estimated_minutes int," +
 		" created_at datetime, started_at datetime, updated_at datetime, closed_at datetime, priority int not null default 2," +
 		" index idx_issues_status (status))",
-	"create table comments (id bigint primary key auto_increment, issue_id varchar(255) not null, text text, index idx_comments_issue (issue_id))",
+	"create table comments (id char(36) primary key, issue_id varchar(255) not null, author varchar(255) not null default ''," +
+		" text longtext, created_at datetime not null default current_timestamp," +
+		" index idx_comments_created_at (created_at), index idx_comments_issue (issue_id)," +
+		" index idx_comments_issue_created_id (issue_id, created_at, id))",
+	"create table events (id char(36) primary key, issue_id varchar(255) not null, event_type varchar(32) not null," +
+		" actor varchar(255) not null default '', created_at datetime not null default current_timestamp," +
+		" index idx_events_created_at (created_at), index idx_events_issue (issue_id))",
 	"create table leases (issue_id varchar(255) primary key, lease_expires_at datetime)",
 	"create table labels (issue_id varchar(255) not null, label varchar(255) not null," +
 		" primary key (issue_id, label), index idx_labels_label (label))",

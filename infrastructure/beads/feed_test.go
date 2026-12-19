@@ -34,8 +34,8 @@ for a in "$@"; do last="$a"; done
 printf '%%s\n' "$last" >> %[1]q
 case "$last" in
 *"as newest"*) printf '[{"newest":"2026-10-01T13:00:09Z"}]' ;;
-*"from comments c "*) cat %[2]q ;;
-*"from events e "*) cat %[3]q ;;
+*"from comments where"*) cat %[2]q ;;
+*"from events where"*) cat %[3]q ;;
 *) cat %[4]q ;;
 esac
 `, asked, filepath.Join(dir, "comments"), filepath.Join(dir, "changes"), filepath.Join(dir, "states"))
