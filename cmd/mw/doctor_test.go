@@ -31,6 +31,22 @@ func closedDoctorPort(t *testing.T) string {
 	return addr
 }
 
+// leaveThisHostsTempAndClockAlone makes a run of the whole doctor table read
+// an empty temp directory (tmp-size and tmp-leftovers walk os.TempDir(), which
+// is 51 GB on the Laptop) and a host that is not WSL (clock-steps samples the
+// wall clock for 90 s on one that is), so the run's time and report do not
+// depend on the machine it runs on (mw-gq6.2051).
+func leaveThisHostsTempAndClockAlone(t *testing.T) {
+	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho none\n"
+	if err := os.WriteFile(filepath.Join(bin, "systemd-detect-virt"), []byte(script), 0o755); err != nil {
+		t.Fatalf("writing the stand-in systemd-detect-virt: %v", err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // mw doctor's table is wired here, and nothing else says what order it
 // runs in: this is the one place that order can regress unnoticed.
 // Everything in this scenario reads cannot-tell — no real systemctl, netsh
@@ -38,6 +54,7 @@ func closedDoctorPort(t *testing.T) string {
 // without touching this host's own units or the network.
 func TestDoctorTableRunsWifiBeforeTunnel(t *testing.T) {
 	closed := closedDoctorPort(t)
+	leaveThisHostsTempAndClockAlone(t)
 	vault := t.TempDir()
 	mwConfig(t, fmt.Sprintf("vault = %q\nhost = \"laptop\"\n\n[doctor]\nreach = [%q]\n", vault, closed))
 
@@ -56,6 +73,17 @@ func TestDoctorTableRunsWifiBeforeTunnel(t *testing.T) {
 	}
 	if wifiAt > tunnelAt {
 		t.Fatalf("expected wifi to run before tunnel, got:\n%s", report)
+	}
+	// The run touched nothing of this host: its clock was not sampled for
+	// 90 s and its own /tmp was not walked (mw-gq6.2051).
+	for _, want := range []string{
+		"clock-steps: ok (n/a: not a WSL host (systemd-detect-virt says none))",
+		"tmp-size: ok",
+		"tmp-leftovers: ok",
+	} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("expected the whole-table run to leave this host's clock and temp directory alone (%q), got:\n%s", want, report)
+		}
 	}
 }
 
