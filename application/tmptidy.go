@@ -150,6 +150,16 @@ type TmpSizeCheck struct {
 var _ DoctorCheck = (*TmpSizeCheck)(nil)
 var _ DoctorCureEndsEpisode = (*TmpSizeCheck)(nil)
 var _ DoctorCoolingQuiet = (*TmpSizeCheck)(nil)
+var _ DoctorEarlyProbe = (*TmpSizeCheck)(nil)
+
+// TmpLeftoversName is what the tmp-leftovers check is called, whose cure deletes
+// what the walk of tmp-size reads.
+const TmpLeftoversName = "tmp-leftovers"
+
+// NotBesideCureOf implements DoctorEarlyProbe: the walk of /tmp takes tens of
+// seconds, so it begins with the run; the cure of tmp-leftovers removes files
+// under /tmp and waits for it (mw-gq6.2054).
+func (c *TmpSizeCheck) NotBesideCureOf() []string { return []string{TmpLeftoversName} }
 
 // Name implements DoctorCheck.
 func (c *TmpSizeCheck) Name() string { return TmpSizeName }

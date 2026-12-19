@@ -515,8 +515,8 @@ func newDoctorCmd() *cobra.Command {
 				return mwGateway(vault, host).SetNote(ctx, application.DoctorNoteKey(host, doctor.WSLDiskFitsName), text)
 			}
 			// The wall clock stepping back on a WSL host, sampled for 90 s at most once
-			// an hour, last in the table so the run's budget is not spent before it
-			// (mw-6ww.185.12). A faulty verdict reaches the home's DAMPERS as a
+			// an hour. The sample begins with the run, beside the other checks, and is
+			// read when the table reaches it, last (mw-gq6.2054, mw-6ww.185.12). A faulty verdict reaches the home's DAMPERS as a
 			// 'doctor: <host>: clock-steps faulty' line with the rest of the host's.
 			clockSteps := doctor.NewClockSteps()
 			clockSteps.State = store

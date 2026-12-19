@@ -11,6 +11,7 @@ import (
 var (
 	_ application.DoctorCheck           = (*ClockSteps)(nil)
 	_ application.DoctorLongProbe       = (*ClockSteps)(nil)
+	_ application.DoctorEarlyProbe      = (*ClockSteps)(nil)
 	_ application.DoctorStandsAfterCure = (*ClockSteps)(nil)
 )
 
@@ -124,6 +125,11 @@ func (c *ClockSteps) Name() string { return ClockStepsName }
 // ProbeBudget implements application.DoctorLongProbe: the sample is 90 s, over
 // the run's one-minute budget for a check, with a margin for the state.
 func (c *ClockSteps) ProbeBudget() time.Duration { return ClockStepsSample + 30*time.Second }
+
+// NotBesideCureOf implements application.DoctorEarlyProbe: the 90 s sample waits
+// nearly all its time, so it begins with the run and is read when the table
+// reaches it (mw-gq6.2054). It reads the clocks, which no cure changes.
+func (c *ClockSteps) NotBesideCureOf() []string { return nil }
 
 func (c *ClockSteps) now() time.Time {
 	if c.Now == nil {

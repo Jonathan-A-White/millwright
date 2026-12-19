@@ -461,6 +461,10 @@ type Doctor struct {
 	// began is when Run started, which RunBudget counts from.
 	began time.Time
 
+	// early is the probes begun at the start of the run, by check name
+	// (DoctorEarlyProbe).
+	early map[string]*earlyProbe
+
 	// noted is the keys of this host's notes as Run found them: a check that
 	// is ok clears its note only when it is there (nil, when the listing
 	// failed or there is no Notes, clears every one).
@@ -511,12 +515,17 @@ func (d Doctor) Run(ctx context.Context, name string, dryRun bool) (DoctorReport
 	d.logCut = new(bool)
 	if dryRun {
 		ctx = context.WithValue(ctx, doctorDryRunKey{}, true)
-	} else {
+	}
+	// The probes that wait begin first, so what they wait for is not spent
+	// behind the notes' listing or the checks before them.
+	d.early = d.beginEarly(ctx, checks)
+	if !dryRun {
 		d.noted = d.readNoted(ctx)
 	}
 	var report DoctorReport
 	for _, check := range checks {
-		if d.runSpent() {
+		// A check begun with the run has its answer, or its own cut, already.
+		if d.runSpent() && d.early[check.Name()] == nil {
 			report.Results = append(report.Results, DoctorResult{Check: check.Name(), Verdict: "cannot-tell", Reason: d.overRunBudget()})
 			continue
 		}
@@ -580,8 +589,8 @@ func (d Doctor) names() []string {
 // and reports what happened.
 func (d Doctor) one(ctx context.Context, check DoctorCheck, dryRun bool) (DoctorResult, error) {
 	name := check.Name()
-	verdict, reason, late := d.probe(ctx, check)
-	if verdict == DoctorCannotTell && d.retriable(reason) {
+	verdict, reason, late, early := d.firstProbe(ctx, check)
+	if verdict == DoctorCannotTell && !early && d.retriable(reason) {
 		if v, r, l, again := d.probeAgain(ctx, check); again {
 			verdict, reason, late = v, r, l
 		}
@@ -1003,6 +1012,7 @@ func (d Doctor) faulty(ctx context.Context, check DoctorCheck, reason string, dr
 		return DoctorResult{Check: name, Verdict: "would-cure", Reason: reason, WayBack: check.WayBack()}, nil
 	}
 
+	d.beforeCure(name)
 	cureErr, cut := d.step(ctx, check.Cure)
 	if cut {
 		cureErr = fmt.Errorf("the cure %w", cureErr)

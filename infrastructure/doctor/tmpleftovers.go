@@ -22,7 +22,7 @@ var (
 
 // TmpLeftoversName is what the check is called: in the log, and on the
 // command line as `mw doctor tmp-leftovers`.
-const TmpLeftoversName = "tmp-leftovers"
+const TmpLeftoversName = application.TmpLeftoversName
 
 // tmpLeftoversSpoolGlob matches the dolt spool files a killed bd process can
 // leave behind under TmpDir.
