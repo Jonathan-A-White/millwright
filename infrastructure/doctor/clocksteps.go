@@ -20,13 +20,13 @@ const ClockStepsName = "clock-steps"
 
 // The sample: the wall clock is read against the monotonic clock every
 // ClockStepsInterval for ClockStepsSample, and a step back of over
-// ClockStepsLine in one interval is a fault. The desktop's WSL2 wall clock
-// stepped back about 1.3 s roughly twice a minute (mw-3evcnk.7), which ordered
-// tests read as a gap of -2815 ms (mw-xhtcup.20, mw-5r3p30.280).
+// ClockStepsLine in one interval is a fault. The interval, the line and the
+// comparison are application's, which mw suite watches with as well
+// (mw-gq6.2050); only the length of the sample is the check's.
 const (
-	ClockStepsInterval = 100 * time.Millisecond
+	ClockStepsInterval = application.ClockStepsInterval
 	ClockStepsSample   = 90 * time.Second
-	ClockStepsLine     = 100 * time.Millisecond
+	ClockStepsLine     = application.ClockStepsLine
 )
 
 // ClockStepsEvery is how seldom the host samples: at most once an hour, so that
@@ -57,11 +57,38 @@ const ClockStepsCause = "two clock disciplines on WSL2: Hyper-V's implicit time 
 	"kernelCommandLine = hv_utils.timesync_implicit=0 under [wsl2] in %USERPROFILE%\\.wslconfig, then `wsl --shutdown` " +
 	"(WSL 2.5.4 and later may ignore that option: microsoft/WSL#12765)"
 
-// ClockReading is the wall clock and the monotonic clock read together. Mono
-// counts from any fixed start; only differences of it are read.
-type ClockReading struct {
-	Wall time.Time
-	Mono time.Duration
+// ClockReading is the wall clock and the monotonic clock read together.
+type ClockReading = application.ClockReading
+
+// RealClock is the host's two clocks, read and waited on for real
+// (application.HostClock). Mono counts from the first Read; only differences of
+// it are read.
+type RealClock struct {
+	base time.Time
+}
+
+var _ application.HostClock = (*RealClock)(nil)
+
+// Read implements application.HostClock.
+func (c *RealClock) Read() ClockReading {
+	if c.base.IsZero() {
+		//mw:realclock the monotonic clock's start, which only differences of are read
+		c.base = time.Now()
+	}
+	//mw:realclock the wall clock and the monotonic clock are what the check compares
+	at := time.Now()
+	// Round(0) strips the monotonic reading, so Wall is the wall clock alone.
+	return ClockReading{Wall: at.Round(0), Mono: at.Sub(c.base)}
+}
+
+// Sleep implements application.HostClock.
+func (c *RealClock) Sleep(ctx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }
 
 // ClockSteps is the check that a WSL host's wall clock does not step back. It
@@ -85,7 +112,7 @@ type ClockSteps struct {
 	Note func(ctx context.Context, text string) error
 
 	last string
-	base time.Time
+	real RealClock
 }
 
 // NewClockSteps is the check over the real clocks.
@@ -106,31 +133,25 @@ func (c *ClockSteps) now() time.Time {
 	return c.Now()
 }
 
-func (c *ClockSteps) read() ClockReading {
-	if c.Read != nil {
-		return c.Read()
+// clock is the check's two clocks as application reads them: the injected
+// Read and Sleep, or the real ones.
+func (c *ClockSteps) clock() application.HostClock { return checkClock{c} }
+
+type checkClock struct{ c *ClockSteps }
+
+func (k checkClock) Read() ClockReading {
+	if k.c.Read != nil {
+		return k.c.Read()
 	}
-	if c.base.IsZero() {
-		//mw:realclock the monotonic clock's start, which only differences of are read
-		c.base = time.Now()
-	}
-	//mw:realclock the wall clock and the monotonic clock are what the check compares
-	at := time.Now()
-	// Round(0) strips the monotonic reading, so Wall is the wall clock alone.
-	return ClockReading{Wall: at.Round(0), Mono: at.Sub(c.base)}
+	return k.c.real.Read()
 }
 
-func (c *ClockSteps) sleep(ctx context.Context, d time.Duration) {
-	if c.Sleep != nil {
-		c.Sleep(ctx, d)
+func (k checkClock) Sleep(ctx context.Context, d time.Duration) {
+	if k.c.Sleep != nil {
+		k.c.Sleep(ctx, d)
 		return
 	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-	}
+	k.c.real.Sleep(ctx, d)
 }
 
 // Probe implements application.DoctorCheck.
@@ -180,22 +201,17 @@ func (c *ClockSteps) verdict(found []string) (application.Verdict, string) {
 
 // sample reads both clocks every ClockStepsInterval for ClockStepsSample and
 // returns each step back of over ClockStepsLine, as how far back it went. It is
-// not ok when ctx ended before the sample did.
+// not ok when ctx ended before the sample did. The reading and the comparison are
+// application's, which a suite watches with too.
 func (c *ClockSteps) sample(ctx context.Context) (steps []time.Duration, ok bool) {
-	prev := c.read()
-	began := prev.Mono
-	for prev.Mono-began < ClockStepsSample {
-		c.sleep(ctx, ClockStepsInterval)
-		if ctx.Err() != nil {
-			return nil, false
-		}
-		next := c.read()
-		// The wall clock's advance less the monotonic clock's: negative past the
-		// line is a step back, positive a forward jump, which is no fault.
-		if drift := next.Wall.Sub(prev.Wall) - (next.Mono - prev.Mono); drift < -ClockStepsLine {
-			steps = append(steps, -drift)
-		}
-		prev = next
+	seen, ok := application.SampleClockSteps(ctx, c.clock(), func(began, now ClockReading) bool {
+		return now.Mono-began.Mono >= ClockStepsSample
+	})
+	if !ok {
+		return nil, false
+	}
+	for _, step := range seen {
+		steps = append(steps, step.Back)
 	}
 	return steps, true
 }

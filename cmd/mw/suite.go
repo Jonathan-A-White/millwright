@@ -6,6 +6,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
+	"github.com/Jonathan-A-White/millwright/infrastructure/doctor"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostload"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
@@ -48,7 +49,10 @@ func newSuiteCmd() *cobra.Command {
 			"output capped as a gate log is), and a summary to runs/suite/<rig>/<UTC date>.json: main's\n" +
 			"sha, when it started, how long it took, the load it started at, whether it gave up waiting,\n" +
 			"and each failing file with its first failing test, the first lines of its error, and\n" +
-			"whether it is flaky. Both are committed in the vault, not pushed; mw sync carries them. A\n" +
+			"whether it is flaky; and, when the host's wall clock stepped back by over 100 ms while a command\n" +
+			"line ran, a clock_steps_back key with how many, the largest and the first 200 (the bug, comment and\n" +
+			"mail then say so in one line; nothing filed or counted as failed changes for it). Both are\n" +
+			"committed in the vault, not pushed; mw sync carries them. A\n" +
 			"second run on the same UTC day replaces the first's files.\n\n" +
 			"With --file, what it found is then written down in the tracker: each failing file gets one\n" +
 			"held [bug] under the rig's suite_epic (labels bug,suite, the epic's path and files=<file>), or,\n" +
@@ -117,6 +121,7 @@ func newSuiteCmd() *cobra.Command {
 				Files:        files,
 				Filer:        filer,
 				Load:         hostload.Proc{},
+				Clock:        &doctor.RealClock{},
 				GateLock:     hostGateLock(),
 				Parts:        partTable(gateParts(configuredParts)),
 				LoadBound:    calmBound,

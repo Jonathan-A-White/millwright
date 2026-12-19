@@ -320,6 +320,9 @@ func suiteBugDescription(report SuiteReport, file SuiteFile, movedTo string) str
 	}
 	fmt.Fprintf(&b, "Main's sha: %s\n", report.Result.Sha)
 	fmt.Fprintf(&b, "The day's log, in the vault: %s\n\n", report.LogPath)
+	if said := report.Result.ClockSteps.Said(); said != "" {
+		b.WriteString(said + "\n\n")
+	}
 	b.WriteString(SuiteFoundBy)
 	return b.String()
 }
@@ -331,6 +334,9 @@ func suiteComment(report SuiteReport, file SuiteFile) string {
 		fmt.Fprintf(&b, "\nFirst error lines:\n%s", file.Error)
 	}
 	fmt.Fprintf(&b, "\nThe day's log, in the vault: %s", report.LogPath)
+	if said := report.Result.ClockSteps.Said(); said != "" {
+		b.WriteString("\n" + said)
+	}
 	return b.String()
 }
 
@@ -378,6 +384,9 @@ func suiteMail(host string, report SuiteReport, filed []SuiteFiled, failures []s
 	}
 	for _, failure := range failures {
 		fmt.Fprintf(&b, "not filed  %s\n", failure)
+	}
+	if said := result.ClockSteps.Said(); said != "" {
+		fmt.Fprintf(&b, "%s\n", said)
 	}
 	if report.LogPath != "" {
 		fmt.Fprintf(&b, "\nThe day's log, in the vault: %s\n", report.LogPath)

@@ -119,6 +119,12 @@ type Suite struct {
 	// suite_epic and mails the Mayor (mw suite --file); nil does neither.
 	Filer *SuiteFiler
 
+	// Clock, when it is set, is how the host's wall clock is watched against its
+	// monotonic clock all through each command line the run runs, so that the result
+	// can say the clock went back while the tests ran (mw-gq6.2050). nil watches
+	// nothing.
+	Clock HostClock
+
 	Host string
 	// Rigs, Tests and ChangedSpecs are the config file's tables, by rig name.
 	Rigs         map[string]string
@@ -187,6 +193,10 @@ type SuiteResult struct {
 	// the host did not calm for, so they were not run again and are filed as
 	// nothing (mw-gq6.1069). A result with any is not passed.
 	SkippedForLoad []SuiteSkipped `json:"skipped_for_load,omitempty"`
+	// ClockSteps says the host's wall clock went back while the command lines ran
+	// (mw-gq6.2050); a run with none writes no key. It is said and never used to
+	// excuse a failure: nothing that is filed, held or counted reads it.
+	ClockSteps *SuiteClockSteps `json:"clock_steps_back,omitempty"`
 }
 
 // SuiteSkipped is one failure a suite did not stand behind because the host was
@@ -672,12 +682,16 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		return take(before)
 	}
 	var lines []SuiteLine
+	var clockSteps []ClockStep
 	runLine := func(dir, command string) (Checked, error) {
 		held = false
 		defer giveBack()
 		ran = append(ran, command)
 		began := s.now()
+		// The watch ends with the line, and is over before runLine returns.
+		stopWatch := WatchClockSteps(ctx, s.Clock)
 		checked, err := runTestsLine(ctx, s.Runner, rig, dir, command)
+		clockSteps = append(clockSteps, stopWatch()...)
 		lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
 		return checked, err
 	}
@@ -880,6 +894,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	result.DurationSeconds = math.Round(s.now().UTC().Sub(started).Seconds()*1000) / 1000
 	result.GateWaitedSeconds = math.Round(gateWaited.Seconds()*1000) / 1000
 	result.Lines = lines
+	result.ClockSteps = suiteClockSteps(clockSteps)
 	result.Passed = len(result.Failing) == 0 && len(result.Unnamed) == 0 && len(result.SkippedForLoad) == 0
 
 	day := started.Format("2006-01-02")
