@@ -2109,8 +2109,12 @@ const DefaultBatchRecheck = time.Minute
 // does not hold back another rig's (mw-gq6.803): the gate lock and the merge
 // slot keep apart what must not overlap. While any landing runs, the pass
 // looks again every Recheck for a rig that has fallen due since, and lands it
-// too; a rig is landed once in a pass. A rig whose landing failed does not stop
-// the others; the pass then fails, naming each.
+// too. A rig is marked started for as long as its own landing runs, so that two
+// of one rig never run at once; when it ends the mark goes (landingEnd), and due
+// alone says when the rig is begun again, though another rig's landing goes on
+// (mw-gq6.2048). A landing that may still run apart (ErrLeftRunning, ErrHostLost)
+// keeps its mark to the pass's end. A rig whose landing failed does not stop the
+// others; the pass then fails, naming each.
 func (b *BatchLandings) run(ctx context.Context) error {
 	due, err := b.due(ctx)
 	due, perr := b.pending(ctx, due)
@@ -2122,31 +2126,19 @@ func (b *BatchLandings) run(ctx context.Context) error {
 		errs    = []error{err, perr}
 		started = map[string]bool{}
 		running int
-		ended   = make(chan struct{}, len(due))
+		ended   = make(chan landingEnd, len(due))
 	)
 	start := func(d batchDue) {
 		started[d.rig] = true
 		running++
 		go func() {
-			defer func() { ended <- struct{}{} }()
-			err := b.landRig(ctx, d)
-			if err == nil {
-				b.noteNothingLanded(ctx, d)
-				return
+			end, err := b.landInPass(ctx, d)
+			if err != nil {
+				errMu.Lock()
+				errs = append(errs, err)
+				errMu.Unlock()
 			}
-			// ErrLeftRunning: the landing goes on apart, and the follower that
-			// comes back tells it.
-			if !errors.Is(err, ErrLeftRunning) && !errors.Is(err, ErrHostLost) { // a lost host ran no batch (mw-d3n4ym0)
-				b.mu.Lock()
-				if b.failed == nil {
-					b.failed = map[string]time.Time{}
-				}
-				b.failed[d.rig] = b.now()
-				b.mu.Unlock()
-			}
-			errMu.Lock()
-			errs = append(errs, fmt.Errorf("landing %s: %w", d.rig, err))
-			errMu.Unlock()
+			ended <- end
 		}()
 	}
 	for _, d := range due {
@@ -2167,8 +2159,11 @@ func (b *BatchLandings) run(ctx context.Context) error {
 	defer tick.Stop()
 	for running > 0 {
 		select {
-		case <-ended:
+		case end := <-ended:
 			running--
+			if !end.runsApart {
+				delete(started, end.rig)
+			}
 		case <-tick.C:
 			if ctx.Err() != nil {
 				continue

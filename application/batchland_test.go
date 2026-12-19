@@ -1537,3 +1537,208 @@ func TestABatchTakesNoMoreStoriesThanBatchMaxTheOldestFirst(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.2048: the follower began a rig's landing once in a pass, and a pass
+// lasted as long as any rig's landing, so a rig whose landing had ended (failed
+// or well) waited for the slowest rig's to end before it was begun again,
+// though due had said when it might be (spell-forge, 68 minutes, behind lampas).
+
+// passGuard bounds a wait for a landing the test expects the follower to begin.
+const passGuard = 10 * time.Second
+
+// aPassOfTwoRigs is twoRigLandings run as one pass: lampas' landing runs on
+// until the test ends it, millwright's is as the test's func says, and the clock
+// is the test's. It counts each rig's landings and the most of one rig's that
+// ran at the same time.
+type aPassOfTwoRigs struct {
+	t        *testing.T
+	j        *aLandingJob
+	landings *application.BatchLandings
+	release  chan struct{}
+	done     chan error
+
+	mu       sync.Mutex
+	now      time.Time
+	calls    map[string]int
+	inFlight map[string]int
+	most     map[string]int
+}
+
+// beginAPassOfTwoRigs starts the pass; millwright is called with the number of
+// millwright's landing (1, 2 ...) and what it returns ends that landing.
+func beginAPassOfTwoRigs(t *testing.T, millwright func(p *aPassOfTwoRigs, call int) error) *aPassOfTwoRigs {
+	t.Helper()
+	p := &aPassOfTwoRigs{t: t, release: make(chan struct{}), done: make(chan error, 1),
+		calls: map[string]int{}, inFlight: map[string]int{}, most: map[string]int{}}
+	land := func(ctx context.Context, rig string, _ bool) error {
+		p.mu.Lock()
+		p.calls[rig]++
+		call := p.calls[rig]
+		p.inFlight[rig]++
+		p.most[rig] = max(p.most[rig], p.inFlight[rig])
+		p.mu.Unlock()
+		defer func() { p.mu.Lock(); p.inFlight[rig]--; p.mu.Unlock() }()
+		if rig == "lampas" {
+			<-p.release // lampas' batch goes on
+			return nil
+		}
+		return millwright(p, call)
+	}
+	p.j, p.landings = twoRigLandings(t, land)
+	p.now = p.j.now
+	p.landings.Now = func() time.Time { p.mu.Lock(); defer p.mu.Unlock(); return p.now }
+	p.landings.Recheck = 5 * time.Millisecond
+	go func() { p.done <- p.landings.Job().Run(context.Background()) }()
+	t.Cleanup(func() { p.finish() })
+	return p
+}
+
+func (p *aPassOfTwoRigs) advance(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.now = p.now.Add(d)
+}
+
+func (p *aPassOfTwoRigs) called(rig string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls[rig]
+}
+
+// waitFor waits until rig has been landed n times.
+func (p *aPassOfTwoRigs) waitFor(rig string, n int) {
+	p.t.Helper()
+	for deadline := time.Now().Add(passGuard); p.called(rig) < n; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			p.t.Fatalf("%s was landed %d times, want %d, while lampas' landing was still running", rig, p.called(rig), n)
+		}
+	}
+}
+
+// stillAt says rig has been landed n times after many rechecks.
+func (p *aPassOfTwoRigs) stillAt(rig string, n int, why string) {
+	p.t.Helper()
+	time.Sleep(60 * time.Millisecond) // a dozen rechecks
+	if got := p.called(rig); got != n {
+		p.t.Fatalf("%s was landed %d times, want %d: %s", rig, got, n, why)
+	}
+}
+
+func (p *aPassOfTwoRigs) finish() error {
+	select {
+	case <-p.release:
+	default:
+		close(p.release)
+	}
+	select {
+	case err := <-p.done:
+		p.done <- err
+		return err
+	case <-time.After(passGuard):
+		p.t.Error("the pass did not end")
+		return nil
+	}
+}
+
+func (p *aPassOfTwoRigs) neverTwoAtOnce() {
+	p.t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for rig, most := range p.most {
+		if most > 1 {
+			p.t.Errorf("%d landings of %s ran at the same time", most, rig)
+		}
+	}
+}
+
+func TestARigWhoseLandingFailedIsBegunAgainAfterBatchEveryWhileAnotherRigsLandingRuns(t *testing.T) {
+	p := beginAPassOfTwoRigs(t, func(_ *aPassOfTwoRigs, call int) error {
+		if call == 1 {
+			return errors.New("git fetch origin: SSL connection timeout")
+		}
+		return nil
+	})
+	p.waitFor("millwright", 1)
+	// Before batch_every has passed the failed rig is left be.
+	p.stillAt("millwright", 1, "its landing failed, and batch_every had not passed")
+	p.advance(domain.DefaultBatchEvery - time.Minute)
+	p.stillAt("millwright", 1, "batch_every had still not passed")
+	p.advance(2 * time.Minute)
+	p.waitFor("millwright", 2)
+	if got := p.called("lampas"); got != 1 {
+		t.Errorf("lampas was landed %d times, want the one landing still running", got)
+	}
+	err := p.finish()
+	if err == nil || !strings.Contains(err.Error(), "landing millwright") {
+		t.Errorf("expected the pass to tell millwright's failed landing, got %v", err)
+	}
+	p.neverTwoAtOnce()
+}
+
+func TestARigWhoseLandingEndedWellIsLandedAgainWhenANewStoryFallsDueWhileAnotherRigsLandingRuns(t *testing.T) {
+	p := beginAPassOfTwoRigs(t, func(p *aPassOfTwoRigs, call int) error {
+		return p.j.land(context.Background(), "millwright", false) // takes both its stories
+	})
+	p.waitFor("millwright", 1)
+	p.stillAt("millwright", 1, "its queue was empty")
+	p.j.queued("millwright", "millwright-3", 600)
+	p.stillAt("millwright", 1, "one story is fewer than batch_min")
+	p.j.queued("millwright", "millwright-4", 600)
+	p.waitFor("millwright", 2)
+	p.stillAt("millwright", 2, "the new story had been landed")
+	mustDo(t, p.finish())
+	p.neverTwoAtOnce()
+}
+
+func TestARigWhoseLandingTookNothingIsNotLandedAgainWhileItsQueueIsAsItWasUntilBatchEvery(t *testing.T) {
+	p := beginAPassOfTwoRigs(t, func(*aPassOfTwoRigs, int) error { return nil }) // "nothing is queued for batch landing"
+	p.waitFor("millwright", 1)
+	p.stillAt("millwright", 1, "it took nothing and its queue was as it was")
+	p.advance(domain.DefaultBatchEvery - time.Minute)
+	p.stillAt("millwright", 1, "batch_every had not passed")
+	p.advance(2 * time.Minute)
+	p.waitFor("millwright", 2)
+	mustDo(t, p.finish())
+	p.neverTwoAtOnce()
+}
+
+func TestARigWhoseLandingWasLeftRunningOrLostItsHostIsNotBegunAgainWhileItMayStillRun(t *testing.T) {
+	for name, ended := range map[string]error{
+		"left running": fmt.Errorf("%w: the wait ended", application.ErrLeftRunning),
+		"host lost":    fmt.Errorf("mw land millwright on cloud14 failed (exit status 255): %w", application.ErrHostLost),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := beginAPassOfTwoRigs(t, func(*aPassOfTwoRigs, int) error { return ended })
+			p.waitFor("millwright", 1)
+			p.advance(2 * domain.DefaultBatchEvery)
+			p.stillAt("millwright", 1, "its landing may still be running apart")
+			err := p.finish()
+			if !errors.Is(err, ended) {
+				t.Errorf("expected the pass to tell how millwright's landing ended, got %v", err)
+			}
+			p.neverTwoAtOnce()
+		})
+	}
+}
+
+func TestTwoLandingsOfOneRigNeverRunAtTheSameTime(t *testing.T) {
+	release := make(chan struct{})
+	p := beginAPassOfTwoRigs(t, func(p *aPassOfTwoRigs, call int) error {
+		if call == 1 {
+			<-release // millwright's own landing runs on, and its queue is due at every look
+			return errors.New("the gate was red")
+		}
+		return nil
+	})
+	p.waitFor("millwright", 1)
+	p.advance(3 * domain.DefaultBatchEvery)
+	p.stillAt("millwright", 1, "its own landing was still running")
+	close(release)
+	for deadline := time.Now().Add(passGuard); p.called("millwright") < 2 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		p.advance(domain.DefaultBatchEvery) // the failure is stamped at the clock as it is then
+	}
+	p.waitFor("millwright", 2)
+	p.stillAt("millwright", 2, "the second landing was run again")
+	p.finish()
+	p.neverTwoAtOnce()
+}
