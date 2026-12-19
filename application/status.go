@@ -976,9 +976,9 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 	waits := s.batchWaits(ctx, work)
 	// A host that gives way keeps its claims and its sessions are silent: its own
 	// stories are frozen, not stranded (mw-2891blf.3).
-	s.hereGivesWay = s.giveWays().Of(ctx, s.Host, s.now())
-	report.HereGivesWay = s.hereGivesWay
-	if s.hereGivesWay.Stands {
+	here := s.givingWay(s.giveWays().Of(ctx, s.Host, s.now()))
+	report.HereGivesWay = here.hereGivesWay
+	if here.hereGivesWay.Stands {
 		report.HereGivesWay.Stories = len(work.RunningOn(s.Host))
 	}
 	runningRead := map[string]func() (RunningStory, error){}
@@ -986,7 +986,7 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 	runningHere := work.RunningOnLive(s.Host, s.now())
 	for _, detail := range runningHere {
 		if !detail.Hitl() {
-			runningRead[detail.Story.ID] = later(func() (RunningStory, error) { return s.running(ctx, detail) })
+			runningRead[detail.Story.ID] = later(func() (RunningStory, error) { return here.running(ctx, detail) })
 		}
 	}
 	away := work.ClaimsAway(s.Host)
@@ -1396,7 +1396,7 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 			report.OpenButClaimed = append(report.OpenButClaimed, detail)
 		}
 	}
-	report.NoSessionClaims = s.withoutGivingWay(ctx, work.NoSessionClaims(s.now()))
+	report.NoSessionClaims = here.withoutGivingWay(ctx, work.NoSessionClaims(s.now()))
 	report.NoSessionRuns = s.runStates(ctx, report.NoSessionClaims)
 
 	if dampersRead != nil {
