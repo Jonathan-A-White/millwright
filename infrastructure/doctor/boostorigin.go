@@ -79,7 +79,7 @@ func (g GitBoostOrigin) git(ctx context.Context, args ...string) ([]byte, error)
 	cmd := exec.CommandContext(ctx, program, append([]string{"-C", g.Dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	// A fetch that hangs holds the pipes of its children; end them with it.
-	cmd.WaitDelay = time.Second
+	cmd.WaitDelay = 10 * time.Second
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil {
