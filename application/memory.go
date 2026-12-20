@@ -543,6 +543,9 @@ func (m Memory) newFact(ctx context.Context, req MemoryAdd) (RigFact, []RigFact,
 	if err != nil {
 		return RigFact{}, nil, err
 	}
+	if derived {
+		slug = nextFreeSlug(slug, files)
+	}
 	if err := m.free(req.Rig, slug, derived, files, facts); err != nil {
 		return RigFact{}, nil, err
 	}

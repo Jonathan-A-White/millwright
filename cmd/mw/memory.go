@@ -101,8 +101,9 @@ func newMemoryAddCmd() *cobra.Command {
 			"exits non-zero. A sentence that nearly repeats a current fact (at least 3 shared long words and 3/4 of\n" +
 			"all its long words shared) is refused, naming that fact's slug and sentence, and nothing is written, unless\n" +
 			"--not-twin \"<why>\" says why it is not a twin (an empty why is refused). It makes the folder of a rig the config names that the seat keeps nothing of; it refuses\n" +
-			"a rig the config does not name and has no folder, a slug that already has a file\n" +
-			"(one flagged recheck is to be superseded or retired), a sentence with a newline and a kind\n" +
+			"a rig the config does not name and has no folder, a --slug that already has a file\n" +
+			"(one flagged recheck is to be superseded or retired; a slug made from the sentence that is taken\n" +
+			"is stepped to the next free one, with -2, -3 ..., and printed in the 'added <slug>' line), a sentence with a newline and a kind\n" +
 			"that is not gotcha or decision. An add that takes the boot render over its budget still writes the\n" +
 			"fact, then WARNs with the overage and the command `mw memory make-room <rig> --bytes 0`, or, when make-room\n" +
 			"could take nothing, says 'make-room frees nothing' and gives `mw memory demote <rig> <slug> --question '<terms>'`\n" +

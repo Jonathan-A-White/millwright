@@ -690,34 +690,6 @@ func TestSupersedePrintsTheRenderSizeAndWarnsOverTheBudget(t *testing.T) {
 	}
 }
 
-func TestADerivedSlugThatCollidesNamesItAndSaysToPassSlug(t *testing.T) {
-	sentence := "The gate runs ten parts each time."
-	derived := application.FactSlug(sentence)
-	taken := func() *editableFiles {
-		f := &editableFiles{files: map[string]string{
-			derived + ".md": queryFact("gate", "A fact."),
-			"old.md":        queryFact("gate", "The gate is old."),
-		}}
-		return f
-	}
-	check := func(verb string, err error) {
-		t.Helper()
-		if err == nil {
-			t.Fatalf("%s: expected a refusal", verb)
-		}
-		for _, want := range []string{`"` + derived + `"`, "--slug <new>"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: the error lacks %q: %v", verb, want, err)
-			}
-		}
-	}
-	// A supersede steps past a derived slug that is taken (see
-	// TestASupersedeWhoseMadeSlugIsAnotherFactsTakesTheNextFreeOne); only add refuses.
-	check("add", anEditableMemory(taken(), &recordingVault{}, &bytes.Buffer{}).Add(context.Background(), application.MemoryAdd{
-		Rig: "kiln", Subject: "gate", Source: "mw-4", Kind: application.FactGotcha, Sentence: sentence,
-	}))
-}
-
 func TestAnExplicitSlugThatCollidesDoesNotClaimItWasDerived(t *testing.T) {
 	files := &editableFiles{files: map[string]string{"taken.md": queryFact("bd", "A fact.")}}
 	err := anEditableMemory(files, &recordingVault{}, &bytes.Buffer{}).Add(context.Background(), application.MemoryAdd{
@@ -2617,5 +2589,51 @@ func TestASupersedeWithATakenSlugOfTheCallersIsStillRefused(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), `the new fact needs a slug other than "old": give one with --slug`) {
 		t.Errorf("the old slug: %v", err)
+	}
+}
+
+// The slug an add makes from its sentence is never the reason it is refused:
+// when another fact holds it, mw takes the next free one (the same words with
+// -2, -3 ...) and says it. A slug the caller gave and that is taken is still refused
+// (TestAnExplicitSlugThatCollidesDoesNotClaimItWasDerived).
+func TestAnAddWhoseMadeSlugIsTakenTakesTheNextFreeOne(t *testing.T) {
+	sentence := "The gate runs ten parts each time."
+	made := application.FactSlug(sentence)
+	files := &editableFiles{files: map[string]string{made + ".md": queryFact("gate", "A fact.")}}
+	var out bytes.Buffer
+	memory := anEditableMemory(files, &recordingVault{}, &out)
+	if err := memory.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "gate", Source: "mw-4", Kind: application.FactGotcha, Sentence: sentence,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "added "+made+"-2") {
+		t.Errorf("the output does not name the new slug:\n%s", out.String())
+	}
+	if got := files.files[made+"-2.md"]; !strings.Contains(got, "status: current") || !strings.Contains(got, sentence) {
+		t.Errorf("the new fact:\n%s", got)
+	}
+	if got := files.files[made+".md"]; got != queryFact("gate", "A fact.") {
+		t.Errorf("the fact that held the slug was changed:\n%s", got)
+	}
+
+	// A second add of the same words finds the name after -2 free.
+	out.Reset()
+	notTwin := "a different fact that happens to begin alike"
+	if err := memory.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "gate", Source: "mw-5", Kind: application.FactGotcha, Sentence: sentence, NotTwin: &notTwin,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "added "+made+"-3") {
+		t.Errorf("the second add:\n%s", out.String())
+	}
+
+	// A slug the caller gave and that is taken is still refused.
+	err := memory.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "gate", Source: "mw-6", Kind: application.FactGotcha, Slug: made, Sentence: "Another one.",
+	})
+	if err == nil || !strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "first five words") {
+		t.Errorf("a given slug that is taken: %v", err)
 	}
 }
