@@ -137,6 +137,9 @@ type DamperAlarm struct {
 	// Wait marks an alarm that is a wait on a host's room (load), not a fault:
 	// the Mayor's to know and nobody's to be paged for (mw-gq6.870).
 	Wait bool
+	// Detail, when set, says for a bead of the alarm what of it counts, on the one
+	// line the bead has in FullList.
+	Detail map[string]string
 }
 
 // DampersReport is what the alarms found, with the counts mw doctor repeats.
@@ -307,6 +310,9 @@ func (r DampersReport) FullList() string {
 		}
 		out.WriteString(head + "\n")
 		for _, bead := range alarm.Beads {
+			if detail := alarm.Detail[bead]; detail != "" {
+				bead += " (" + detail + ")"
+			}
 			out.WriteString("  " + bead + "\n")
 		}
 	}
@@ -481,7 +487,7 @@ func ReadDampers(facts DamperFacts, limits DamperLimits) DampersReport {
 	}
 	sort.Strings(rigs)
 
-	queue := append(append(slices.Clone(cards), demos...), hands...)
+	queue := reviewBeads(cards, demos, hands)
 
 	report.Counts = DamperCounts{
 		ReadyP1: len(readyP1), P1Untouched: len(untouched), DemosWaiting: len(oldDemos),
@@ -549,8 +555,12 @@ func ReadDampers(facts DamperFacts, limits DamperLimits) DampersReport {
 	}
 	report.Alarms = append(report.Alarms, LaneAlarms(facts.Work, facts.Graph, facts.FeatureFloor, limits.ReadyFixesPerRig)...)
 	if len(queue) > limits.ReviewQueue {
-		add(DamperReview, fmt.Sprintf("his review queue is %d: %d cards, %d demos, %d hands steps (limit %d)",
-			len(queue), len(cards), len(demos), len(hands), limits.ReviewQueue), uniqueStrings(queue))
+		report.Alarms = append(report.Alarms, DamperAlarm{
+			Principle: DamperReview,
+			Text: fmt.Sprintf("his review queue is %d beads: %d cards, %d demos, %d hands steps (limit %d)",
+				len(queue), len(cards), len(demos), len(hands), limits.ReviewQueue),
+			Beads: queue, Detail: reviewDetails(facts),
+		})
 	}
 	return report
 }
@@ -664,7 +674,7 @@ func QueuedDemos(work WorkInHand) []StoryDetail {
 
 // reviewQueue is his review queue as mw stuck --dampers counts it, by bead: the
 // cards still open, the live demos and the hands steps unrun, one entry for each
-// item. The sleep pass's needs-you.txt reads it through here, so that it and his
+// item; the queue's size is reviewBeads', each bead once. The sleep pass's needs-you.txt reads it through here, so that it and his
 // phone count the same things.
 func reviewQueue(facts DamperFacts) (cards, demos, hands []string) {
 	closed := closedBeads(facts.Graph)
@@ -703,6 +713,19 @@ func damperCards(notes map[string]string, closed map[string]bool) []string {
 // for, one entry for each step, in key order: the steps mw hands list prints.
 func damperHands(notes map[string]string, closed map[string]bool) []string {
 	var beads []string
+	for _, step := range unrunHands(notes, closed) {
+		beads = append(beads, step.bead)
+	}
+	return beads
+}
+
+// unrunHand is one hands step with no run recorded, on its bead.
+type unrunHand struct{ bead, id string }
+
+// unrunHands are the hands steps, on beads not closed, that no run was recorded
+// for and no newer step replaced, in key order.
+func unrunHands(notes map[string]string, closed map[string]bool) []unrunHand {
+	var steps []unrunHand
 	for _, key := range sortedKeys(notes) {
 		bead, ok := strings.CutPrefix(key, HandsStepsKey(""))
 		if !ok || closed[bead] {
@@ -713,11 +736,57 @@ func damperHands(notes map[string]string, closed map[string]bool) []string {
 		}
 		for _, step := range viewHandsSteps(bead, notes) {
 			if step.Ran == nil && step.SupersededBy == "" && step.Retired == "" {
-				beads = append(beads, bead)
+				steps = append(steps, unrunHand{bead: bead, id: step.ID})
 			}
 		}
 	}
-	return beads
+	return steps
+}
+
+// reviewBeads are the beads of his review queue, each once: a bead that is a
+// card and a demo, or has two hands steps, is one bead to look at, and it is
+// counted once (mw-gq6.2061). The size of the queue is len of this, wherever the
+// queue is counted.
+func reviewBeads(cards, demos, hands []string) []string {
+	return uniqueStrings(append(append(slices.Clone(cards), demos...), hands...))
+}
+
+// reviewDetails say, for each bead of the queue that is more than one plain
+// item, what of it waits for him, on one line: "card, demo, hands steps h1 h2".
+// A bead is named once.
+func reviewDetails(facts DamperFacts) map[string]string {
+	closed := closedBeads(facts.Graph)
+	kinds := map[string][]string{}
+	for _, bead := range damperCards(facts.Notes, closed) {
+		kinds[bead] = append(kinds[bead], "card")
+	}
+	for _, d := range QueuedDemos(facts.Work) {
+		kinds[d.Story.ID] = append(kinds[d.Story.ID], "demo")
+	}
+	steps := map[string][]string{}
+	var order []string
+	for _, step := range unrunHands(facts.Notes, closed) {
+		if len(steps[step.bead]) == 0 {
+			order = append(order, step.bead)
+		}
+		steps[step.bead] = append(steps[step.bead], step.id)
+	}
+	for _, bead := range order {
+		word := "hands steps"
+		if len(steps[bead]) == 1 {
+			word = "hands step"
+		}
+		kinds[bead] = append(kinds[bead], word+" "+strings.Join(steps[bead], " "))
+	}
+	details := map[string]string{}
+	for bead, parts := range kinds {
+		// A bead that is only a card, or only a demo, is its bare id; what is said
+		// of one is what makes it count for more than a plain item.
+		if len(parts) > 1 || strings.HasPrefix(parts[0], "hands step") {
+			details[bead] = strings.Join(parts, ", ")
+		}
+	}
+	return details
 }
 
 // DamperSurvey reads the facts the alarms are judged from out of the tracker:

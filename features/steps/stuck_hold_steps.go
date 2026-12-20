@@ -2,6 +2,7 @@ package steps
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ type stuckHoldContext struct {
 	comments map[string][]application.Comment
 	held     []application.TriageBead
 	report   application.StuckReport
+	// dampers is what mw stuck --dampers found, and printed what it prints.
+	dampers application.DampersReport
+	printed string
 }
 
 // stuckHoldBeads is the sleep pass's view of the held beads: application.SleepHolds.
@@ -50,6 +54,13 @@ func InitializeStuckHoldScenario(ctx *godog.ScenarioContext) {
 	ctx.When(`^mw stuck looks$`, c.stuckLooks)
 	ctx.Then(`^mw stuck lists no root$`, c.noRoot)
 	ctx.Then(`^mw stuck lists the root "([^"]*)"$`, c.theRoot)
+	ctx.Given(`^a queued demo "([^"]*)"$`, c.aQueuedDemo)
+	ctx.Given(`^a card open on "([^"]*)"$`, c.aCardOpenOn)
+	ctx.Given(`^a bead "([^"]*)" with the unrun hands steps "([^"]*)" and "([^"]*)"$`, c.aBeadWithHandsSteps)
+	ctx.When(`^mw stuck --dampers looks with a review queue limit of (\d+)$`, c.dampersLook)
+	ctx.Then(`^his review queue counts (\d+) beads$`, c.queueCounts)
+	ctx.Then(`^mw stuck --dampers lists "([^"]*)" on one line, "([^"]*)"$`, c.listedOnOneLine)
+	ctx.Then(`^mw stuck --dampers names "([^"]*)" once$`, c.namedOnce)
 	ctx.Then(`^the sleep pass's old-holds line for "([^"]*)" has the reason "([^"]*)"$`, c.theOldHoldReason)
 }
 
@@ -109,4 +120,75 @@ func (c *stuckHoldContext) theOldHoldReason(id, want string) error {
 		}
 	}
 	return fmt.Errorf("the old-holds lines %+v do not name %s", holds, id)
+}
+
+func (c *stuckHoldContext) aQueuedDemo(id string) error {
+	c.tracker.AddStory("mw-s", domain.Story{ID: id, Title: "Demo " + id})
+	return c.tracker.SetLabels(id, application.LabelDemo)
+}
+
+func (c *stuckHoldContext) aCardOpenOn(id string) error {
+	note, err := json.Marshal(map[string]any{
+		"txid": "q-" + id, "options": []string{"A", "B"}, "q": "Which way?",
+		"asked": stuckHoldNow.Add(-2 * time.Hour).Format(time.RFC3339),
+	})
+	if err != nil {
+		return err
+	}
+	return c.tracker.SetNote(context.Background(), application.PosternQuestionKey(id), string(note))
+}
+
+func (c *stuckHoldContext) aBeadWithHandsSteps(id, first, second string) error {
+	c.tracker.AddStory("mw-s", domain.Story{ID: id, Title: "Needs hands " + id})
+	var records []application.HandsStepRecord
+	for _, step := range []string{first, second} {
+		records = append(records, application.HandsStepRecord{
+			HandsStep: domain.HandsStep{ID: step, Host: "laptop", As: "root", Run: "true"},
+		})
+	}
+	raw, err := json.Marshal(records)
+	if err != nil {
+		return err
+	}
+	return c.tracker.SetNote(context.Background(), application.HandsStepsKey(id), string(raw))
+}
+
+func (c *stuckHoldContext) dampersLook(limit int) error {
+	var err error
+	c.dampers, err = application.DamperSurvey{
+		Tracker: c.tracker, Notes: c.tracker, Graph: c.graph,
+		Limits: application.DamperLimits{ReviewQueue: limit}, Now: func() time.Time { return stuckHoldNow },
+	}.DamperCounts(context.Background())
+	c.printed = c.dampers.FullList() + c.dampers.QueueLines()
+	return err
+}
+
+func (c *stuckHoldContext) queueCounts(want int) error {
+	if got := c.dampers.Counts.ReviewQueue; got != want {
+		return fmt.Errorf("his review queue counts %d beads, want %d:\n%s", got, want, c.printed)
+	}
+	return nil
+}
+
+func (c *stuckHoldContext) listedOnOneLine(id, detail string) error {
+	want := "  " + id + " (" + detail + ")"
+	for _, line := range strings.Split(c.printed, "\n") {
+		if line == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("mw stuck --dampers has no line %q:\n%s", want, c.printed)
+}
+
+func (c *stuckHoldContext) namedOnce(id string) error {
+	count := 0
+	for _, line := range strings.Split(c.printed, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), id) {
+			count++
+		}
+	}
+	if count != 1 {
+		return fmt.Errorf("mw stuck --dampers names %s on %d lines, want one:\n%s", id, count, c.printed)
+	}
+	return nil
 }
