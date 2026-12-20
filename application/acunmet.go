@@ -314,11 +314,11 @@ func hasNumberedCriterion(acceptance string) bool {
 // are unmet (saysOnlyOptionalUnmet) and those that say 'not done' of work outside
 // the acceptance (saysNotDoneOutsideAcceptance) and those that give an allowed
 // reason for a criterion not run (saysUnmetForAllowedReason, mw-gq6.1997).
-func withoutOptionalUnmet(sentences []unmetSentence, acceptance string) []string {
-	var kept []string
+func withoutOptionalUnmet(sentences []unmetSentence, acceptance string) []unmetSentence {
+	var kept []unmetSentence
 	for _, s := range sentences {
 		if !saysOnlyOptionalUnmet(s, acceptance) && !saysNotDoneOutsideAcceptance(s, acceptance) && !saysUnmetForAllowedReason(s) {
-			kept = append(kept, s.text)
+			kept = append(kept, s)
 		}
 	}
 	return kept
