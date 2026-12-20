@@ -308,3 +308,28 @@ func TestBdListOrReadyOfAnEpicOf500ChildrenOrFewerRunsAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.2091: bd hands a parent's labels down to a child made with --parent, so
+// mw bd adds --no-inherit-labels unless the caller says --inherit-labels.
+func TestMwBdCreateUnderAParentSaysNoInheritLabelsUnlessAskedToInherit(t *testing.T) {
+	bdWorld(t)
+	for _, tc := range []struct {
+		args       []string
+		want, deny string
+	}{
+		{args: []string{"create", "a slice", "--parent", "mw-x.1", "-p", "3"}, want: "args:create a slice --parent mw-x.1 -p 3 --no-inherit-labels "},
+		{args: []string{"create", "a slice", "--parent", "mw-x.1", "--inherit-labels"}, want: "args:create a slice --parent mw-x.1 ", deny: "inherit-labels"},
+		{args: []string{"create", "a top bead"}, want: "args:create a top bead ", deny: "inherit-labels"},
+	} {
+		out, err := runMw(t, append([]string{"bd"}, tc.args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", tc.args, err, out)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("%v: bd was run as %q, want it to say %q", tc.args, out, tc.want)
+		}
+		if tc.deny != "" && strings.Contains(out, tc.deny) {
+			t.Errorf("%v: bd was run as %q, want no %q", tc.args, out, tc.deny)
+		}
+	}
+}

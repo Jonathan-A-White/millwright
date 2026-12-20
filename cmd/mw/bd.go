@@ -113,6 +113,9 @@ func newBdCmd() *cobra.Command {
 			"holding a live claim lease) is refused, naming the claimer, and nothing is written: it would leave that run\n" +
 			"held mid-work. " + application.BdOverClaimFlag + " \"<why>\" lets it land and writes the why on the bead as an " + application.OverClaimPrefix + "\n" +
 			"comment; bd never sees the flag. A bead that cannot be read is held as before.\n\n" +
+			"A bd create (or new) with --parent is run with --no-inherit-labels added, because bd hands a parent's\n" +
+			"labels (his-priority, hitl) down to the child, and a child filed by a Clerk or the Mayor would then say the\n" +
+			"Governor set what he never saw (mw-gq6.2091). " + application.BdInheritLabelsFlag + " keeps the parent's labels; bd never sees it.\n\n" +
 			"A Builder's session runs it as `bd`, through a script ahead of the real bd on its PATH. The real bd\n" +
 			"is named in " + bdRealEnv + ", or is the first bd on PATH.\n\n" +
 			"Before it runs bd it waits for this host's turn (one mw bd at a time) and for quiet: no other bd\n" +

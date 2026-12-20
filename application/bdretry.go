@@ -217,6 +217,7 @@ func (r BdRetry) Run(ctx context.Context, args []string) (int, error) {
 	if refused || r.guardBigParentList(ctx, args) {
 		return 1, nil
 	}
+	run = withoutInheritedLabels(run)
 	exit, err := r.attempt(ctx, run)
 	if err == nil && exit == 0 {
 		r.noteClosed(ctx, run)
