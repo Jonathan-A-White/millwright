@@ -783,8 +783,8 @@ func (g *Gateway) SetStoryPriority(ctx context.Context, id string, priority int)
 	return err
 }
 
-// EditStory implements application.WorkTracker: one bd update --title and/or
-// --description, for whichever the edit names.
+// EditStory implements application.WorkTracker: one bd update --title, --description
+// and/or --acceptance, for whichever the edit names.
 func (g *Gateway) EditStory(ctx context.Context, id string, edit application.StoryEdit) error {
 	args := []string{"update", id}
 	if edit.Title != nil {
@@ -809,6 +809,9 @@ func (g *Gateway) EditStory(ctx context.Context, id string, edit application.Sto
 	}
 	if edit.Description != nil {
 		args = append(args, "--description", *edit.Description, "--allow-empty-description")
+	}
+	if edit.Acceptance != nil {
+		args = append(args, "--acceptance", *edit.Acceptance)
 	}
 	if len(args) == 2 {
 		return nil

@@ -3489,6 +3489,31 @@ func TestCriteriaGuardThatIsNotABooleanIsAnErrorNamingTheKey(t *testing.T) {
 	}
 }
 
+// mw-gq6.2060: findings.join_folds is true when the file, the table or the key is
+// missing, false when the config says false, and an error naming the key for
+// any other value.
+func TestJoinFoldsIsOnUntilTheConfigSaysFalse(t *testing.T) {
+	for _, body := range []string{"", "host = \"laptop\"\n", "[findings]\n", "[closeout]\ncriteria_guard = false\n", "[findings]\njoin_folds = true\n"} {
+		writeConfig(t, body)
+		if on, err := config.JoinFolds(); err != nil || !on {
+			t.Errorf("config %q: expected join_folds on, got %v, %v", body, on, err)
+		}
+	}
+	writeConfig(t, "[findings]\njoin_folds = false # back to the placeholder\n")
+	if on, err := config.JoinFolds(); err != nil || on {
+		t.Errorf("expected join_folds off, got %v, %v", on, err)
+	}
+}
+
+func TestJoinFoldsThatIsNotABooleanIsAnErrorNamingTheKey(t *testing.T) {
+	for _, bad := range []string{"\"maybe\"", "2", "yes please"} {
+		writeConfig(t, "[findings]\njoin_folds = "+bad+"\n")
+		if _, err := config.JoinFolds(); err == nil || !strings.Contains(err.Error(), "findings.join_folds") {
+			t.Errorf("join_folds = %s: expected an error naming findings.join_folds, got %v", bad, err)
+		}
+	}
+}
+
 // mw-gq6.2061: digest.max_questions and digest.provisional_after default to 5 and
 // 2, accept 0 (which turns each off), and refuse what is not a whole number.
 func TestDigestSettingsDefaultToFiveAndTwoWhenTheFileTableOrKeyIsMissing(t *testing.T) {

@@ -322,6 +322,7 @@ func newNextCmd() *cobra.Command {
 				Rechecks:       recheckSuite,
 				// A finding main already fixes is not filed as a bug (mw-gq6.1245).
 				FindingChecks: recheckSuite,
+				JoinFolds:     findingsJoinFolds(cmd.ErrOrStderr()),
 				Vault:         files,
 				Rules:         files,
 				Files:         files,

@@ -40,12 +40,19 @@ func CriteriaGuard() (bool, error) {
 // closeoutSwitch is a true-or-false key of the `[closeout]` table, true when
 // missing.
 func closeoutSwitch(key, name string) (bool, error) {
+	return tableSwitch(CloseoutTable, key, name)
+}
+
+// tableSwitch is a true-or-false key of a config table, true when the file, the
+// table or the key is missing; a value that is not true or false is an error
+// naming the key as name.
+func tableSwitch(tableName, key, name string) (bool, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return false, fmt.Errorf("there is no home directory to read %s in: %w", File, err)
 	}
 	path := filepath.Join(home, File)
-	table, err := tableIn(path, CloseoutTable)
+	table, err := tableIn(path, tableName)
 	if err != nil {
 		return false, err
 	}

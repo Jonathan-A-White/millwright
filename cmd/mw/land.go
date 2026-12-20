@@ -220,6 +220,7 @@ func newLandCmd() *cobra.Command {
 				Mailbox:  gateway,
 				// A finding main already fixes is not filed as a bug (mw-gq6.1245).
 				FindingChecks: recheckSuite,
+				JoinFolds:     findingsJoinFolds(cmd.ErrOrStderr()),
 				// A batch's turns end once they waited this long for other gates (mw-gq6.1420).
 				GateTurnsLimit: gateTurnsLimit,
 				Memory:         gateway,

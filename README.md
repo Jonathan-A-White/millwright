@@ -32,6 +32,7 @@ Standing up your own? Start with [Setting up a vault](docs/setting-up-a-vault.md
 - [Changing one key of the config file](#changing-one-key-of-the-config-file)
   - [The `[session]` table: deny rules for story sessions](#the-session-table-deny-rules-for-story-sessions)
   - [The `[closeout]` table: the open-steps guard and the criteria check](#the-closeout-table-the-open-steps-guard-and-the-criteria-check)
+  - [The `[findings]` table: findings join their fold](#the-findings-table-findings-join-their-fold)
   - [The `[digest]` table: a digest he can answer](#the-digest-table-a-digest-he-can-answer)
 - [Setting a story's path](#setting-a-storys-path)
 - [Booting a session into a seat](#booting-a-session-into-a-seat)
@@ -1152,6 +1153,34 @@ sentence names (`the story's AC 3: <its words>`). A sentence names a criterion b
 its number (`AC 3`, `AC3`, `acceptance criterion 3`) or by the words "the
 acceptance criteria" as the subject of the phrase ("the acceptance criteria were
 not met"); the words "acceptance criteria" elsewhere in prose name none.
+
+### The `[findings]` table: findings join their fold
+
+```toml
+[findings]
+join_folds = true   # the default: false restores the filing as it was
+```
+
+A Builder's `Found, not fixed:` lines used to be filed by `mw next` as held bugs:
+the first two, and one bead, 'N more findings not fixed, past the first 2', for
+the rest. With `findings.join_folds` true (the default; mw-gq6.2060) a finding is
+first read for its rig, its folder (the directory of the files it names) and its
+class (a `class:<slug>` it carries, else the screen its words lead with, as in
+`Parser: drops a line (application/parse.go:12)`). When an open fold of the same
+rig, folder and class stands (a story whose title `mw fold` reads as a fold), the
+finding is added to its acceptance list as one numbered line, the finding's own
+check after its words, and no bead is filed; the close-out's report says `joined
+to <fold>: <line>`, and the fold gets a comment naming the story that found it.
+A fold holds at most 8 lines: the ninth finding opens a second fold, titled as
+the first with ` (part 2)`, and goes on it. Where no fold matches and the folder
+already holds 3 open bugs of the same class, `mw next` opens the fold, held,
+listing the 3 bugs under 'Folded bugs' with their checks in its acceptance (each
+bug then waits on the fold, as the fold rule says), and the finding joins it.
+A finding that matches no fold is filed as a bug of its own, and there is no
+placeholder bead. `join_folds = false` (`mw config set findings.join_folds
+false`) restores the filing as it was, placeholder included; a value that is not
+true or false is an error naming the key, said on standard error; the
+close-out then joins, as the default does. See `features/found_not_fixed.feature`.
 
 ### The `[digest]` table: a digest he can answer
 

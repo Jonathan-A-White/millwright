@@ -119,6 +119,8 @@ type nextContext struct {
 	refusal      []string                         // what the origin's hook says when it refuses a push
 
 	lastEpic     string
+	joinFoldsOff bool   // [findings] join_folds = false (mw-gq6.2060)
+	openedFold   string // the fold a step named last
 	ledgerBefore []string
 	afterFirst   []string // the ledger as the first close-out of a scenario left it
 	originBefore string
@@ -281,6 +283,7 @@ func InitializeNextScenario(ctx *godog.ScenarioContext) {
 	registerNextCommonErrorsSteps(ctx, c)
 	registerAcNotMetSteps(ctx, c)
 	registerFoundNotFixedSteps(ctx, c)
+	registerFoundFoldSteps(ctx, c)
 	registerAcceptanceChangedSteps(ctx, c)
 	registerTesterSteps(ctx, c)
 	registerNextCrossSlotSteps(ctx, c)
@@ -1196,6 +1199,7 @@ func (c *nextContext) nextUseCase() application.Next {
 		Host: nextHost,
 		Rigs: rigs,
 
+		JoinFolds:       !c.joinFoldsOff,
 		RetryFromBranch: !c.fromMain,
 		HasGristTestKey: c.hostGristKey(),
 		RescopedByMayor: c.rescopedBy,
