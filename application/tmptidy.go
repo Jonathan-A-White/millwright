@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -193,8 +194,8 @@ func (c *TmpSizeCheck) Probe(ctx context.Context) (Verdict, string) {
 }
 
 // cannotCure reports, when the tidy would not bring total under Warn, the line
-// that says so and names the three biggest top-level entries it does not cover
-// (mw-gq6.1781), all from the one survey the probe made (mw-gq6.1796).
+// that says so and names the three biggest groups of the top-level entries it does not cover
+// (mw-gq6.1781, mw-gq6.2086), all from the one survey the probe made (mw-gq6.1796).
 func (c *TmpSizeCheck) cannotCure(survey TmpSurvey) (string, int64, bool) {
 	total := survey.Total
 	now := time.Now
@@ -213,18 +214,64 @@ func (c *TmpSizeCheck) cannotCure(survey TmpSurvey) (string, int64, bool) {
 	}
 	line := fmt.Sprintf("%s: %s holds %.1f GB, over %.0f GB; the cure (mw host tidy tmp) cannot bring it under, as it frees %.1f GB",
 		c.Host, c.Dir, float64(total)/1e9, float64(c.warn())/1e9, float64(freeable)/1e9)
-	if rest := survey.Uncovered; len(rest) > 0 {
-		sort.SliceStable(rest, func(i, j int) bool { return rest[i].Size > rest[j].Size })
-		if len(rest) > 3 {
-			rest = rest[:3]
-		}
-		var named []string
-		for _, e := range rest {
-			named = append(named, fmt.Sprintf("%s %.1f GB", filepath.Base(e.Path), float64(e.Size)/1e9))
-		}
+	if named := biggestTmpGroups(survey.Uncovered, 3); len(named) > 0 {
 		line += "; the biggest it does not cover: " + strings.Join(named, ", ")
 	}
 	return line, freeable, true
+}
+
+// tmpRandomEnd matches a name that ends in the random part mkdtemp or mktemp
+// adds: 6 or more letters and digits after '-', '_' or '.'. Group 1 is the name
+// with that part taken off, the separator kept.
+var tmpRandomEnd = regexp.MustCompile(`^(.+[-_.])[A-Za-z0-9]{6,}$`)
+
+// biggestTmpGroups groups the entries by their name once the random end is taken
+// off (mw-gq6.2086) and says the n biggest groups, each by its summed size: a
+// group of several as "name-* 7.5 GB (560 entries)", an entry alone in its group
+// by its whole name. It reads only the entries it is given and leaves them as
+// they were.
+func biggestTmpGroups(entries []TmpEntry, n int) []string {
+	type group struct {
+		key   string
+		whole string // the name of its one entry
+		size  int64
+		count int
+	}
+	var groups []*group
+	byKey := map[string]*group{}
+	for _, e := range entries {
+		name := filepath.Base(e.Path)
+		key := name
+		if m := tmpRandomEnd.FindStringSubmatch(name); m != nil {
+			key = m[1] + "*"
+		}
+		g := byKey[key]
+		if g == nil {
+			g = &group{key: key, whole: name}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		g.size += e.Size
+		g.count++
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].size != groups[j].size {
+			return groups[i].size > groups[j].size
+		}
+		return groups[i].key < groups[j].key
+	})
+	if len(groups) > n {
+		groups = groups[:n]
+	}
+	var named []string
+	for _, g := range groups {
+		if g.count == 1 {
+			named = append(named, fmt.Sprintf("%s %.1f GB", g.whole, float64(g.size)/1e9))
+			continue
+		}
+		named = append(named, fmt.Sprintf("%s %.1f GB (%d entries)", g.key, float64(g.size)/1e9, g.count))
+	}
+	return named
 }
 
 // Cure implements DoctorCheck: the tidy.
