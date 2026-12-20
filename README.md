@@ -31,7 +31,7 @@ Standing up your own? Start with [Setting up a vault](docs/setting-up-a-vault.md
 - [The factory's investments](#the-factorys-investments)
 - [Changing one key of the config file](#changing-one-key-of-the-config-file)
   - [The `[session]` table: deny rules for story sessions](#the-session-table-deny-rules-for-story-sessions)
-  - [The `[closeout]` table: the open-steps guard](#the-closeout-table-the-open-steps-guard)
+  - [The `[closeout]` table: the open-steps guard and the criteria check](#the-closeout-table-the-open-steps-guard-and-the-criteria-check)
 - [Setting a story's path](#setting-a-storys-path)
 - [Booting a session into a seat](#booting-a-session-into-a-seat)
 - [Dispatching a story](#dispatching-a-story)
@@ -1092,11 +1092,12 @@ report; a box already level gets no ssh. An unset or empty `deny` on the home
 sets no box and empties none. `mw doctor boost-config` names a home whose list
 differs from the file's, and cures it with the same export.
 
-### The `[closeout]` table: the open-steps guard
+### The `[closeout]` table: the open-steps guard and the criteria check
 
 ```toml
 [closeout]
 open_steps_guard = true   # the default: false installs no guard
+criteria_guard = true     # the default: false ends the criteria check only
 ```
 
 A Builder that ended its session with a formula step open cost a whole second
@@ -1126,6 +1127,30 @@ byte for byte what they were. It is for Claude sessions only: Codex runs `codex
 exec` with no Stop hook, and the Tester, a batch's fixer and the seats' windows
 are not given it. The measure is the open-steps "left open" count in `mw report`.
 See `features/open_steps_guard.feature`.
+
+When every step is closed, the guard reads the story's closing comment written
+after the branch's newest commit. With `closeout.criteria_guard` true (the
+default; mw-gq6.2058) it asks that each acceptance criterion has a line of its own
+there, beginning with its number: `AC 3 met: <proof>` or `AC 3 not met: <why>`
+(`AC 1-4 met: ...` and `AC 1, 2 and 4 met: ...` cover each number). A criterion
+with no such line, or a line that says it unmet as the close-out would refuse it,
+holds the session back once, counted in `runs/<story>/criteria-guard.<session>`
+and inside the guard's 3, with the acceptance line of each criterion and the two
+ways on: finish it now, or ask the Mayor for a rescope in the same session. A
+criterion not run for an allowed reason (it needs his phone, another host, or it
+is hitl) or handed to the Mayor where its own text says he runs it does not hold
+it. `closeout.criteria_guard = false` (`mw config set closeout.criteria_guard
+false`) ends this check only: the open-steps guard, its hold for a missing or
+unmet closing comment, and the close-out's `unmet-criterion` refusal stand. A
+value that is not true or false is an error naming the key, and `mw step guard`
+then keeps the check on.
+
+The `unmet-criterion` refusal of `mw next` prints, under each sentence of the
+closing comment it matched, the story's acceptance line of every criterion the
+sentence names (`the story's AC 3: <its words>`). A sentence names a criterion by
+its number (`AC 3`, `AC3`, `acceptance criterion 3`) or by the words "the
+acceptance criteria" as the subject of the phrase ("the acceptance criteria were
+not met"); the words "acceptance criteria" elsewhere in prose name none.
 
 ## Setting a story's path
 

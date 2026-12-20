@@ -39,6 +39,24 @@ func TestStepGuardSessionIsMwStepGuardUnlessTheConfigTurnsItOff(t *testing.T) {
 	}
 }
 
+// mw-gq6.2058: the guard runs its criteria check unless the host's config says
+// closeout.criteria_guard = false, which leaves the guard itself installed.
+func TestStepGuardCriteriaIsOnUnlessTheConfigTurnsItOff(t *testing.T) {
+	for _, body := range []string{"", "[closeout]\ncriteria_guard = true\n", "[closeout]\ncriteria_guard = \"maybe\"\n"} {
+		writeStepConfig(t, body)
+		if !stepGuardCriteria() {
+			t.Errorf("config %q: expected the criteria check on", body)
+		}
+	}
+	writeStepConfig(t, "[closeout]\ncriteria_guard = false\n")
+	if stepGuardCriteria() {
+		t.Errorf("expected the criteria check off when the config says false")
+	}
+	if got := stepGuardSession(); len(got) != 3 {
+		t.Errorf("expected the guard still installed with only criteria_guard false, got %v", got)
+	}
+}
+
 func TestStepGovernorTakesAReason(t *testing.T) {
 	cmd := newStepGovernorCmd()
 	cmd.SetArgs([]string{"mw-gq6.1", "mw-mol-x"})
