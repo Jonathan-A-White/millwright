@@ -4,7 +4,8 @@ import (
 	"os"
 	"syscall"
 	"testing"
-	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // A SIGTERM is what systemd sends to stop the dispatch unit, and what a
@@ -21,7 +22,7 @@ func TestSignalContextEndsWhenTheProcessIsSentSIGTERM(t *testing.T) {
 
 	select {
 	case <-ctx.Done():
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the context to end when the process is sent SIGTERM")
 	}
 }
@@ -36,7 +37,7 @@ func TestSignalContextEndsWhenTheProcessIsSentSIGINT(t *testing.T) {
 
 	select {
 	case <-ctx.Done():
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the context to end when the process is sent SIGINT")
 	}
 }

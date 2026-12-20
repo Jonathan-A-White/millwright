@@ -9,6 +9,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain/events"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.1387: the grist smoke of a level pass waits for the mill's answer
@@ -51,7 +52,7 @@ func TestAGristLevelPassIsMarkedWhileItWaitsForTheMill(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the grist-level pass never began")
 	}
 

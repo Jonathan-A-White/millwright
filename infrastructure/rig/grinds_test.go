@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // An app's grind is read from its checkout's local main at a commit: what is
@@ -196,8 +197,8 @@ func TestAHungFetchIsKilledAtTheRefreshLimitAndCountsAsTimedOut(t *testing.T) {
 		if !errors.Is(err, application.ErrGrindRefreshTimedOut) {
 			t.Fatalf("expected a timed-out refresh, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the refresh was still hanging after 5 seconds: its fetch has no time limit")
+	case <-hangguard.After():
+		t.Fatal("the refresh was still hanging at the hang guard: its fetch has no time limit")
 	}
 }
 

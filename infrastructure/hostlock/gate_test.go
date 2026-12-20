@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestAFreeGateLockIsTakenAtOnceWithNoWait(t *testing.T) {
@@ -129,7 +130,7 @@ func takeInTheBackground(t *testing.T, dir, holder string, order *[]string, mu *
 	}()
 	select {
 	case <-waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatalf("%s never found the gate lock held", holder)
 	}
 }
@@ -158,7 +159,7 @@ func TestWaitersTakeTheGateLockInTheOrderTheyBeganWaiting(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(20 * time.Second):
+			case <-hangguard.After():
 				t.Fatal("a waiter never took the gate lock")
 			}
 		}
@@ -459,7 +460,7 @@ func takeInTheBackgroundUnder(t *testing.T, ctx context.Context, dir, holder str
 	}()
 	select {
 	case <-waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatalf("%s never found the gate lock held", holder)
 	}
 }
@@ -492,7 +493,7 @@ func TestABatchsWaitForTheGateLockGoesAheadOfStoriesThatQueuedBeforeIt(t *testin
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(20 * time.Second):
+			case <-hangguard.After():
 				t.Fatal("a waiter never took the gate lock")
 			}
 		}
@@ -617,7 +618,7 @@ func TestAGateLockCapDoesNotCountAGiveWay(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "mw-a") {
 			t.Fatalf("expected a refusal naming the holder, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the wait to give up once its cap was spent outside the give-way")
 	}
 }
@@ -657,7 +658,7 @@ func TestAP1StorysWaitForTheGateLockGoesAheadOfP3sThatQueuedBeforeIt(t *testing.
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(20 * time.Second):
+			case <-hangguard.After():
 				t.Fatal("a waiter never took the gate lock")
 			}
 		}

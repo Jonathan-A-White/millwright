@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aBdThatRefusesLongTitles is a stand-in for bd that refuses a create whose
@@ -58,7 +58,7 @@ func TestACreateCutsATitleOverBdsLimitAndKeepsTheWholeInTheDescription(t *testin
 	if len(long) <= domain.MaxTitleLength {
 		t.Fatalf("the fixture's title is only %d bytes", len(long))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 
 	for _, create := range []struct {
@@ -142,7 +142,7 @@ func TestAnEditCutsATitleOverBdsLimit(t *testing.T) {
 	if len(long) <= domain.MaxTitleLength {
 		t.Fatalf("the fixture's title is only %d bytes", len(long))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 	notes := "the new notes"
 

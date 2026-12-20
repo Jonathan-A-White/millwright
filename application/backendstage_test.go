@@ -15,6 +15,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // fakeBuilds is the backend's git and build, held in memory: Changes says what a
@@ -743,7 +744,7 @@ func TestTheHomesTickStagesABackendCommitThatNamesNoStory(t *testing.T) {
 
 // meet makes n callers wait for one another at a point, so that all of them are
 // past what came before it when any of them goes on; one that never comes costs
-// the rest two seconds, not a hang.
+// the rest the hang guard, which a test that is right never meets.
 func meet(n int) func() {
 	var mu sync.Mutex
 	arrived := 0
@@ -757,7 +758,7 @@ func meet(n int) func() {
 		mu.Unlock()
 		select {
 		case <-all:
-		case <-time.After(2 * time.Second):
+		case <-hangguard.After():
 		}
 	}
 }

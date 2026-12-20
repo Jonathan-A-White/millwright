@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // pipeGrace is how long these tests let a finished line close its output: they
@@ -348,14 +349,14 @@ func TestHeartbeatLineEndsWhenTheHarnessEndsAtOnce(t *testing.T) {
 				l.Heartbeat = []string{heartbeat}
 				l.HeartbeatLog = filepath.Join(t.TempDir(), "heartbeat-1.log")
 				line := WithHeartbeat("true", l)
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := hangguard.Context(context.Background())
 				defer cancel()
 				cmd := exec.CommandContext(ctx, shell, "-c", line)
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 				cmd.WaitDelay = pipeGrace
 				if err := cmd.Run(); err != nil {
-					t.Errorf("expected the line to end cleanly within 20s, got %v (%q)", err, line)
+					t.Errorf("expected the line to end cleanly, got %v (%q)", err, line)
 				}
 			})
 		}
@@ -374,6 +375,7 @@ func TestHeartbeatLogKeepsTheHeartbeatsWordsAndIsNotHeldByWhatTheHarnessLeaves(t
 	l.Heartbeat = []string{heartbeat}
 	l.HeartbeatLog = filepath.Join(dir, "heartbeat-1.log")
 	line := WithHeartbeat("sleep 1; (sleep 25 &)", l)
+	// a real-time wait: the subject is the time itself: the line ends at 15 s though a process it left runs 25 s
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", line)

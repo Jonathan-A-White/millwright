@@ -272,6 +272,7 @@ func TestAzureTimesOut(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
+		// a real-time wait: the subject is the client's 100 ms Timeout; this is only the stub's own cap, so its server can close, and nothing waits for it
 		case <-time.After(5 * time.Second):
 		}
 	}))

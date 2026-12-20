@@ -14,6 +14,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain/events"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // shipKeys signs a record "transaction" that is the payload in hex, so a test
@@ -765,7 +766,7 @@ func TestFollowKeepsWritingEventsNudgingAndSpringingWhileTheShipperHangsOnAPendi
 	w := newEventsWorld()
 	w.log = f.log
 	nudger, springer := &countingNudger{}, &countingSpringer{}
-	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, stop := hangguard.Context(context.Background())
 	defer stop()
 	head := &apptest.FakeHead{Heads: []string{"a", "b"}}
 	var sent bool

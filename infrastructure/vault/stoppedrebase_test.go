@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/gittest"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // These tests are of a rebase that a pull left stopped in the vault
@@ -275,7 +276,7 @@ func TestAPullEndedInTheMiddleOfItsRebaseLeavesNoStoppedRebase(t *testing.T) {
 	letGo()
 	select {
 	case <-done:
-	case <-time.After(20 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the pull to return")
 	}
 

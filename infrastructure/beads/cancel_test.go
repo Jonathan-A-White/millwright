@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // alive reports whether a process is still running, without disturbing it.
@@ -89,8 +90,8 @@ func TestACancelledSyncKillsBdAndWhateverItStarted(t *testing.T) {
 		if !strings.Contains(err.Error(), "stopped") {
 			t.Fatalf("expected the failure to say the sync was stopped, got %q", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("expected the cancelled sync to return within a few seconds, not hang")
+	case <-hangguard.After():
+		t.Fatal("expected the cancelled sync to return, not hang")
 	}
 
 	deadline := time.Now().Add(3 * time.Second)

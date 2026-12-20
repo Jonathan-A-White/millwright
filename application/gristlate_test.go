@@ -8,6 +8,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // A grist that arrives while a pass is grinding another is picked up by that
@@ -33,7 +34,7 @@ func TestGristGrindPicksUpAGristThatArrivesWhileAnotherGrinds(t *testing.T) {
 	enters(t, entered, 1)
 	hold <- struct{}{}
 
-	deadline := time.After(5 * time.Second)
+	deadline := hangguard.After()
 	for len(backend.Delivered()) < 1 {
 		select {
 		case <-deadline:

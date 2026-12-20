@@ -12,6 +12,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/gittest"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // A Builder's session can end while a test run it started in the background goes
@@ -49,7 +50,7 @@ func startIn(t *testing.T, dir, script string) (pid int, gone func() bool) {
 		select {
 		case <-done:
 			return true
-		case <-time.After(5 * time.Second):
+		case <-hangguard.After():
 			return false
 		}
 	}

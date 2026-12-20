@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestStartArgsCarryTheSessionAndKeepTheWindowAfterTheCommandExits(t *testing.T) {
@@ -162,7 +163,7 @@ func standInTmuxAnsweringAfter(t *testing.T, delay time.Duration, printed ...str
 
 func TestWaitGivesUpOnAPaneThatStaysDeadWithNoStatusAndSaysItsExitIsUnknown(t *testing.T) {
 	runner := standInTmux(t, "1||")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := hangguard.Context(t.Context())
 	defer cancel()
 
 	started := time.Now()
@@ -190,7 +191,7 @@ func TestWaitStillReadsTheStatusOfAPaneReapedAfterAGap(t *testing.T) {
 	// on the clock.
 	runner := standInTmuxAnsweringAfter(t, 200*time.Millisecond, "1||", "1||", "1|3|")
 	runner.grace = time.Minute
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := hangguard.Context(t.Context())
 	defer cancel()
 
 	status, err := runner.Wait(ctx, "mw-gq6_4")

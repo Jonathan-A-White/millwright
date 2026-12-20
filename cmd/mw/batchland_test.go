@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // heldLand writes a program that stands for mw: it notes its arguments, runs
@@ -58,7 +60,7 @@ func TestABatchLandInFlightOutlivesTheFollowerStoppingAndIsWaitedForOnce(t *test
 	stop() // the follower stopping, for a landing of the factory rig
 	select {
 	case <-ended:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the stopped follower's wait did not end with its context")
 	}
 

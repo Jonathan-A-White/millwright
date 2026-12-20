@@ -12,6 +12,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // scriptedClock is an injected pair of clocks for a suite: the monotonic one
@@ -88,7 +89,7 @@ type waitedFor struct {
 func (w waitedFor) RunLine(ctx context.Context, rig, dir, command string) (application.Checked, error) {
 	select {
 	case <-w.clock.drained:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		w.t.Error("the suite's watcher never read the clocks while a command line ran")
 	}
 	if w.during != nil {

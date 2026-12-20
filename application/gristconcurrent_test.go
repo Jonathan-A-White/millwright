@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // A mill that grinds up to slots grists at once, with n grists waiting, the
@@ -50,7 +51,7 @@ func enters(t *testing.T, entered <-chan struct{}, want int) {
 	for i := 0; i < want; i++ {
 		select {
 		case <-entered:
-		case <-time.After(10 * time.Second):
+		case <-hangguard.After():
 			t.Fatalf("expected %d grinds to start, %d did", want, i)
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // The two files a close-out may commit in the vault, and the message it commits
@@ -188,7 +189,7 @@ func TestACloseOutWaitingForItsHostsMergeSlotLeavesTheSlotAcrossHostsToTheOtherH
 	}()
 	select {
 	case <-desktop.waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected close-out B to wait for the desktop's merge slot")
 	}
 
@@ -208,7 +209,7 @@ func TestACloseOutWaitingForItsHostsMergeSlotLeavesTheSlotAcrossHostsToTheOtherH
 	var got ended
 	select {
 	case got = <-b:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected close-out B to end once A gave the desktop's slot back")
 	}
 	if got.err != nil || !got.report.Landed || desktopPolls.Load() != 0 {
@@ -321,7 +322,7 @@ func TestACloseOutWaitingForItsHostsGateLockLeavesTheSlotAcrossHostsToTheOtherHo
 	}()
 	select {
 	case <-waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected close-out A to wait for the desktop's gate lock")
 	}
 
@@ -341,7 +342,7 @@ func TestACloseOutWaitingForItsHostsGateLockLeavesTheSlotAcrossHostsToTheOtherHo
 	var got endedRun
 	select {
 	case got = <-a:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected close-out A to end once the other gate gave the lock back")
 	}
 	if got.err != nil || !got.report.Landed || desktopPolls.Load() != 0 {

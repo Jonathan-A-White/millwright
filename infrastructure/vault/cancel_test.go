@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // alive reports whether a process is still running, without disturbing it.
@@ -88,8 +89,8 @@ func TestACancelledPushKillsGitAndWhateverItStarted(t *testing.T) {
 		if !strings.Contains(err.Error(), "stopped") {
 			t.Fatalf("expected the failure to say it was stopped, got %q", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("expected the cancelled push to return within a few seconds, not hang")
+	case <-hangguard.After():
+		t.Fatal("expected the cancelled push to return, not hang")
 	}
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -165,7 +166,7 @@ func TestAStalledFetchFailsNamingTheStallRatherThanHanging(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the stalled fetch to fail promptly, not hang")
 	}
 	if err == nil {
