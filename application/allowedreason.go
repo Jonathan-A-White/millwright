@@ -14,9 +14,9 @@ var (
 	// negatedReason ends a clause that denies the reason that follows it.
 	negatedReason = regexp.MustCompile(`(?i)(?:\bnot|\bno|n't|\bnever|\bwithout)\s+$`)
 	// nextCriterionClause is a comma that starts a clause naming another
-	// criterion, ', AC 2' or ', and AC 2': the end of what a reason before it
+	// criterion, ', AC 2', ', ACs 2 and 3' or ', and AC 2': the end of what a reason before it
 	// explains (mw-gq6.2008).
-	nextCriterionClause = regexp.MustCompile(`(?i),\s+(?:and\s+)?(?:AC ?\d|acceptance criteri)`)
+	nextCriterionClause = regexp.MustCompile(`(?i),\s+(?:and\s+)?(?:ACs? ?\d|acceptance criteri)`)
 )
 
 // saysUnmetForAllowedReason reports whether sentence gives an allowed reason

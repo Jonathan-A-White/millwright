@@ -61,3 +61,26 @@ func TestAnAllowedReasonOfOneCriterionDoesNotHideAnother(t *testing.T) {
 		})
 	}
 }
+
+// A comma before 'ACs 2 and 3' starts a next criterion's clause as 'AC 2'
+// does, so a reason given for them does not hide an unmet before it.
+func TestAllowedReasonStopsAtACsPlural(t *testing.T) {
+	acceptance := "1. The build passes.\n2. The screen shows the new label.\n3. The phone shows it too."
+	cases := []struct {
+		name    string
+		comment string
+		unmet   int
+	}{
+		{"unmet then plural, joined by a comma", "AC 1 not met, ACs 2 and 3 not run: needs his phone", 1},
+		{"unmet then plural, joined by a comma and and", "AC 1 not met, and ACs 2 and 3 not run: needs his phone", 1},
+		{"a reason for the plural alone", "AC 1 met, ACs 2 and 3 not run: needs his phone", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			unmet, _ := application.UnmetCriteriaAfterHandoff(c.comment, acceptance)
+			if len(unmet) != c.unmet {
+				t.Errorf("expected %d unmet, got %q", c.unmet, unmet)
+			}
+		})
+	}
+}
