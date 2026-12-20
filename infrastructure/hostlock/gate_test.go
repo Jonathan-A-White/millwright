@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
+	"github.com/Jonathan-A-White/millwright/infrastructure/ticketq"
 	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
@@ -705,5 +706,72 @@ func TestAGateQueueWhoseLockLiesFreeWhileItsHeadWaitsLongIsStalled(t *testing.T)
 	}
 	if got := gate.Stalled(); got != "" {
 		t.Errorf("expected a queue behind a held lock not stalled, got %q", got)
+	}
+}
+
+// A waiter that is first when it asks the queue, and is paused before it takes the
+// flock while a batch joins first and the holder lets go, does not win the lock
+// ahead of the batch (mw-gq6.2074): it asks the queue again once the flock is won,
+// gives the lock back when another live waiter stands first, and waits on. The pause
+// is placed by the gate's own seam, so there is no load and no sleep.
+func TestAWaiterPausedBetweenItsHeadCheckAndItsFlockDoesNotWinAheadOfABatchThatJoinedFirst(t *testing.T) {
+	dir := t.TempDir()
+	holder, err := hostlock.NewGate(dir).Take(context.Background(), "mw-0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := &ticketq.Queue{Dir: filepath.Join(dir, hostlock.GateQueueDir), Cap: hostlock.GateCap, Now: time.Now}
+	var batch *ticketq.Ticket
+	asked := make(chan bool, 16)
+	between := func(head bool) {
+		if batch == nil && head {
+			// The batch joins first, and the holder lets go, while mw-a is paused.
+			var err error
+			if batch, err = queue.JoinFirst("batch 555 of lampas", time.Now()); err != nil {
+				t.Error(err)
+			}
+			if err := holder.Holding.Release(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}
+		asked <- head
+	}
+	type result struct {
+		turn application.GateTurn
+		err  error
+	}
+	taken := make(chan result, 1)
+	go func() {
+		turn, err := hostlock.NewGate(dir, hostlock.WithGatePoll(2*time.Millisecond),
+			hostlock.WithGateBetweenHeadAndFlock(between)).Take(context.Background(), "mw-a", nil)
+		taken <- result{turn, err}
+	}()
+	if head := <-asked; !head {
+		t.Fatal("expected mw-a to be first when it first asked the queue")
+	}
+	// mw-a must ask the queue again, now behind the batch, and not have the lock.
+	select {
+	case got := <-taken:
+		if got.err == nil {
+			got.turn.Holding.Release(context.Background())
+		}
+		t.Fatalf("mw-a took the gate lock (err %v) ahead of the batch that joined first", got.err)
+	case head := <-asked:
+		if head {
+			t.Fatal("expected mw-a to find the batch first when it asked again")
+		}
+	case <-hangguard.After():
+		t.Fatal("mw-a neither took the lock nor asked the queue again")
+	}
+	// The batch's turn passes: mw-a takes the lock then.
+	batch.Drop()
+	select {
+	case got := <-taken:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		got.turn.Holding.Release(context.Background())
+	case <-hangguard.After():
+		t.Fatal("mw-a never took the gate lock once the batch's ticket was gone")
 	}
 }
