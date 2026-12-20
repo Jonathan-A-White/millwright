@@ -35,11 +35,7 @@ func TestMayorUpCutByTheRunIsSaidAndRetried(t *testing.T) {
 	r.run(0)
 
 	ctx := cutWhenMayorUpStarts(t, r)
-	began := time.Now()
-	err := r.check.Cure(ctx)
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("the cure outlasted the run's ctx: %v", took)
-	}
+	err := endsBeforeTheHangGuard(t, "the cure, cut by the run's ctx,", func() error { return r.check.Cure(ctx) })
 	curesSayCut(t, err)
 }
 
@@ -76,7 +72,7 @@ func TestTmpLeftoversCureWithinBudget(t *testing.T) {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(30 * time.Second):
+			case <-time.After(10 * hangGuard): // longer than the guard
 				return nil
 			}
 		},
@@ -84,11 +80,7 @@ func TestTmpLeftoversCureWithinBudget(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	began := time.Now()
-	err := check.Cure(ctx)
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("the cure outlasted the run's ctx: %v", took)
-	}
+	err := endsBeforeTheHangGuard(t, "the cure, cut by the run's ctx,", func() error { return check.Cure(ctx) })
 	curesSayCut(t, err)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("expected the ctx's own error to be kept, got %v", err)
@@ -127,11 +119,9 @@ func TestTunnelCureEndsWithItsCtx(t *testing.T) {
 	time.AfterFunc(500*time.Millisecond, cancel)
 	defer cancel()
 
-	began := time.Now()
-	err := check.Cure(ctx)
-	if took := time.Since(began); took > time.Second+500*time.Millisecond {
-		t.Fatalf("the cure slept through its ctx: %v", took)
-	}
+	// The settle after the restart is longer than the cut: a cure that slept
+	// through its ctx would come back with no cut to say (curesSayCut).
+	err := endsBeforeTheHangGuard(t, "the cure, cut by its ctx,", func() error { return check.Cure(ctx) })
 	curesSayCut(t, err)
 }
 
@@ -146,11 +136,9 @@ func TestWgCureEndsWithItsCtx(t *testing.T) {
 	time.AfterFunc(500*time.Millisecond, cancel)
 	defer cancel()
 
-	began := time.Now()
-	err := check.Cure(ctx)
-	if took := time.Since(began); took > time.Second+500*time.Millisecond {
-		t.Fatalf("the cure slept through its ctx: %v", took)
-	}
+	// The settle after the restart is longer than the cut: a cure that slept
+	// through its ctx would come back with no cut to say (curesSayCut).
+	err := endsBeforeTheHangGuard(t, "the cure, cut by its ctx,", func() error { return check.Cure(ctx) })
 	curesSayCut(t, err)
 }
 
@@ -164,11 +152,9 @@ func TestWifiCureEndsWithItsCtxButStillRejoinsTheNetwork(t *testing.T) {
 	time.AfterFunc(500*time.Millisecond, cancel)
 	defer cancel()
 
-	began := time.Now()
-	err := check.Cure(ctx)
-	if took := time.Since(began); took > time.Second+500*time.Millisecond {
-		t.Fatalf("the cure slept through its ctx: %v", took)
-	}
+	// The settle after the restart is longer than the cut: a cure that slept
+	// through its ctx would come back with no cut to say (curesSayCut).
+	err := endsBeforeTheHangGuard(t, "the cure, cut by its ctx,", func() error { return check.Cure(ctx) })
 	curesSayCut(t, err)
 	got := callLines(t, calls)
 	if len(got) != 3 || got[2] != "wlan connect name=Whitehouse" {
@@ -195,9 +181,5 @@ func TestTmpLeftoversCureWithinBudgetHasADeadlineOfItsOwn(t *testing.T) {
 			return ctx.Err()
 		},
 	}
-	began := time.Now()
-	curesSayCut(t, check.Cure(context.Background()))
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("the cure outlasted its own deadline: %v", took)
-	}
+	curesSayCut(t, endsBeforeTheHangGuard(t, "the cure with a deadline of its own", func() error { return check.Cure(context.Background()) }))
 }

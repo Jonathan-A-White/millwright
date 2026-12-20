@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
@@ -31,12 +30,19 @@ func TestTryTakesWithoutWaitingAndHeldLooksWithoutTaking(t *testing.T) {
 		t.Fatalf("expected the lock held, got %v %v", held, err)
 	}
 
-	started := time.Now()
-	if again, taken, err := hostlock.NewTry(dir, hostlock.GrindFile(0)).TryTake(ctx); err != nil || taken || again != nil {
-		t.Fatalf("expected a held lock not taken, got %v %v", taken, err)
+	// A try that waited on a held lock would never come back: the holder is this
+	// test, and lets go only below.
+	type tried struct {
+		again bool
+		taken bool
+		err   error
 	}
-	if waited := time.Since(started); waited > 5*time.Second {
-		t.Fatalf("expected no real wait for a held lock, waited %s", waited)
+	got := endsBeforeTheHangGuard(t, "a try of a held lock", func() tried {
+		again, taken, err := hostlock.NewTry(dir, hostlock.GrindFile(0)).TryTake(ctx)
+		return tried{again != nil, taken, err}
+	})
+	if got.err != nil || got.taken || got.again {
+		t.Fatalf("expected a held lock not taken, got %v %v", got.taken, got.err)
 	}
 	if _, taken, _ := hostlock.NewTry(dir, hostlock.PassFile).TryTake(ctx); !taken {
 		t.Fatal("expected the pass lock apart from the grind lock")

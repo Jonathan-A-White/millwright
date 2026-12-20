@@ -445,27 +445,28 @@ func TestACollectionSlowerThanTheStepBudgetCompletesAndRecordsLastGC(t *testing.
 	lastGC := filepath.Join(dir, "last_gc")
 	f := &bsFake{now: time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC), size: 9_000}
 	check := f.check()
-	// The fake GC: 600 ms, over the 100 ms step budget below, then it records.
+	// The fake GC runs until the test lets it go (a file it waits for), so it is
+	// still running when the cure has come back, however long the host takes.
+	let := filepath.Join(dir, "let_go")
 	check.Apart = doctor.ApartProcess{
 		Self:    "/bin/sh",
-		Args:    []string{"-c", "sleep 0.6; date > " + lastGC},
+		Args:    []string{"-c", "while [ ! -e " + let + " ]; do sleep 0.05; done; date > " + lastGC},
 		NoScope: true,
 	}.Start
 
 	step, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	began := time.Now()
-	err := check.Cure(step)
+	err := endsBeforeTheHangGuard(t, "the cure of a collection that is still running", func() error { return check.Cure(step) })
 	cancel() // the run's end: the step is cut here
 	if err == nil || !strings.Contains(err.Error(), "began apart") {
 		t.Fatalf("expected the collection to have begun apart, got %v", err)
 	}
-	if took := time.Since(began); took > 400*time.Millisecond {
-		t.Fatalf("the cure waited %s for a collection that takes 600ms", took)
-	}
 	if _, err := os.Stat(lastGC); err == nil {
 		t.Fatal("the fake collection should still be running")
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	if err := os.WriteFile(let, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(hangGuard)
 	for {
 		if _, err := os.Stat(lastGC); err == nil {
 			return
@@ -489,15 +490,13 @@ func TestApartProcessIsNotHeldByASystemctlThatHangs(t *testing.T) {
 		}
 	}
 	write("systemd-run", "exit 0")
-	write("systemctl", "exec sleep 30")
+	write("systemctl", "exec sleep 600") // longer than the hang guard
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	began := time.Now()
-	err := doctor.ApartProcess{Self: "/bin/true"}.Start(context.Background())
+	err := endsBeforeTheHangGuard(t, "beginning, with a systemctl that sleeps 600s,", func() error {
+		return doctor.ApartProcess{Self: "/bin/true"}.Start(context.Background())
+	})
 	if err != nil {
 		t.Fatalf("expected the process to begin without a scope, got %v", err)
-	}
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("beginning waited %s for a systemctl that sleeps 30s", took)
 	}
 }

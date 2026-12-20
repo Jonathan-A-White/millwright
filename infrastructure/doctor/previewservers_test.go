@@ -120,7 +120,7 @@ func TestPreviewServersStopEndsWithTheRunsCtxNotAfterThePatience(t *testing.T) {
 	proc := t.TempDir()
 	aFakeProcess(t, proc, "10", "/w/mw-a.1", "vite", "preview", "--port", "5205")
 	var signals []syscall.Signal
-	servers := PreviewServers{ProcDir: proc, Patience: 30 * time.Second, Signal: func(pid int, sig syscall.Signal) error {
+	servers := PreviewServers{ProcDir: proc, Patience: 10 * hangGuard, Signal: func(pid int, sig syscall.Signal) error {
 		signals = append(signals, sig)
 		return nil // the process ignores both
 	}}
@@ -128,11 +128,9 @@ func TestPreviewServersStopEndsWithTheRunsCtxNotAfterThePatience(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	start := time.Now()
-	err := servers.Stop(ctx, listed[0])
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("a stop whose ctx ended after 100ms took %v; it must end with the ctx, not wait out the patience", took)
-	}
+	// The patience is longer than the hang guard: a stop that waited it out would
+	// not come back in time.
+	err := endsBeforeTheHangGuard(t, "a stop whose ctx ended after 100ms", func() error { return servers.Stop(ctx, listed[0]) })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("expected an error that keeps the ctx's deadline, got %v", err)
 	}
