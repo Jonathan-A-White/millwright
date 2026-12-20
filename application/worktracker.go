@@ -212,6 +212,10 @@ type StoryDetail struct {
 	// AttemptCauses is the class mw cause named for each attempt, by attempt,
 	// as the AttemptCausesField metadata says; nil when none was named.
 	AttemptCauses map[int]string
+	// RefusalCauses is the class the close-out named for each refused attempt from
+	// the refusal's kind, by attempt, as the RefusalCausesField metadata says; nil
+	// when none was named.
+	RefusalCauses map[int]string
 	// Molecule is the formula poured for this story, empty until it has been
 	// poured. It is filled in by whoever pours it, not by reading the story.
 	Molecule Molecule

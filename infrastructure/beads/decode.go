@@ -367,6 +367,7 @@ func (b bead) detail(defaults domain.Path) application.StoryDetail {
 		CauseWhy:          b.text(application.CauseWhyField),
 		CauseFix:          b.text(application.CauseFixField),
 		AttemptCauses:     application.ParseAttemptCauses(b.text(application.AttemptCausesField)),
+		RefusalCauses:     application.ParseAttemptCauses(b.text(application.RefusalCausesField)),
 		Exhausted:         b.exhausted(),
 		AttemptsRefunded:  b.count(application.AttemptsRefundedField),
 		Needs:             b.needs(),

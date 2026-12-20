@@ -1854,6 +1854,8 @@ func (f *FakeTracker) SetStoryMetadata(_ context.Context, id string, fields map[
 				s.detail.CauseFix = v
 			case application.AttemptCausesField:
 				s.detail.AttemptCauses = application.ParseAttemptCauses(v)
+			case application.RefusalCausesField:
+				s.detail.RefusalCauses = application.ParseAttemptCauses(v)
 			case application.TodoRankField:
 				s.detail.TodoRank = v
 			case application.TodoDueField:

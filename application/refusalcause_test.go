@@ -163,6 +163,9 @@ func TestRefusalCauseInferredForATurnCap(t *testing.T) {
 	if detail.Cause != "process" || detail.CauseWhy != "inferred from the refusal kind: turn-cap" {
 		t.Errorf("expected process, inferred from the refusal kind: turn-cap, got %+v", detail)
 	}
+	if detail.RefusalCauses[1] != "process" || detail.AttemptCauses[1] != "" {
+		t.Errorf("expected refusal_causes 1:process and no attempt cause, got %v and %v", detail.RefusalCauses, detail.AttemptCauses)
+	}
 }
 
 // A cause already named for the attempt is kept.

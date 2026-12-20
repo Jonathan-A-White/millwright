@@ -26,6 +26,15 @@ const (
 // max_attempts (mw-gq6.450).
 const AttemptCausesField = "attempt_causes"
 
+// RefusalCausesField is the metadata that keeps the class the close-out named
+// for each refused attempt from the refusal's kind (mw-gq6.2059), the same
+// attempt:class pairs as AttemptCausesField ("1:process,2:code"). The next
+// attempt does not clear it (attemptFields), so the report still has the class of
+// a refusal whose story's cause was cleared; nothing else reads it: not
+// OwnAttempts, not CAUSES MISSING, not the retry reminder, so a refusal left for
+// a hand cause is still missing one and the attempt still counts.
+const RefusalCausesField = "refusal_causes"
+
 // OwnCause is the class of cause that is the story's own code: an attempt named
 // it, or named nothing, counts toward max_attempts.
 const OwnCause = "code"
@@ -187,6 +196,15 @@ func (c Cause) Run(ctx context.Context, id, class, why, fix string) (CauseReport
 	}
 	causes[max(story.Attempts, 1)] = class
 	fields := map[string]string{CauseField: class, CauseWhyField: why, AttemptCausesField: attemptCausesText(causes)}
+	// A hand cause replaces the class the close-out named for this attempt.
+	if kept, named := story.RefusalCauses[max(story.Attempts, 1)]; named && kept != class {
+		replaced := map[int]string{}
+		for attempt, was := range story.RefusalCauses {
+			replaced[attempt] = was
+		}
+		replaced[max(story.Attempts, 1)] = class
+		fields[RefusalCausesField] = attemptCausesText(replaced)
+	}
 	if report.Fix != "" || story.CauseFix != "" {
 		fields[CauseFixField] = report.Fix
 	}

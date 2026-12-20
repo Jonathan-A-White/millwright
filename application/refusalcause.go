@@ -145,6 +145,46 @@ func (n Next) inferRefusalCause(ctx context.Context, c *closeOut, report *NextRe
 	return fmt.Sprintf("The cause of attempt %d is named %s from the refusal kind (%s), and the attempt still counts toward its story's attempts: a hand mw cause replaces it.", c.attempt(), class, reason)
 }
 
+// RefusalCauseFields is what the close-out writes on a story whose attempt-th
+// session was refused for reason and named class: the cause and its words, which
+// the next attempt clears (attemptFields), and the class beside the attempt's
+// number in RefusalCausesField, which it does not (mw-gq6.2059).
+func RefusalCauseFields(detail StoryDetail, attempt int, reason Reason, class string) map[string]string {
+	named := map[int]string{}
+	for was, kept := range detail.RefusalCauses {
+		named[was] = kept
+	}
+	named[attempt] = class
+	return map[string]string{
+		CauseField:         class,
+		CauseWhyField:      InferredCausePrefix + string(reason),
+		RefusalCausesField: attemptCausesText(named),
+	}
+}
+
+// ReportRefusalClass is the class the report counts a refusal of kind reason
+// under when its story was not given one by hand: the one the close-out recorded
+// in RefusalCausesField, newest attempt first, for a kind that is named by its
+// rerun or that the table does not place; otherwise the class the table gives
+// the kind (RefusalClass, as inferred). It is "" for a kind with no class and no
+// record. A story whose own cause (CauseField) names a class is counted under it
+// by the report before this is asked.
+func ReportRefusalClass(detail StoryDetail, reason string) string {
+	kind := refusalCauses[Reason(reason)]
+	if kind.ByRerun || kind.Class == "" {
+		latest := 0
+		for attempt, class := range detail.RefusalCauses {
+			if _, ok := validCauseClass(class); ok && attempt > latest {
+				latest = attempt
+			}
+		}
+		if latest > 0 {
+			return detail.RefusalCauses[latest]
+		}
+	}
+	return RefusalClass(Reason(reason), false)
+}
+
 // nameCauseFromKind writes class as the story's cause, with the words that say
 // the close-out named it from the kind.
 func (n Next) nameCauseFromKind(ctx context.Context, c *closeOut, report *NextReport, reason Reason, class string) error {
@@ -152,10 +192,7 @@ func (n Next) nameCauseFromKind(ctx context.Context, c *closeOut, report *NextRe
 	// toward max_attempts (OwnAttempts), and a story that keeps leaving its
 	// steps open or running out of turns must still use its attempts up. A
 	// hand mw cause names the attempt, and then it is not the story's own.
-	fields := map[string]string{
-		CauseField:    class,
-		CauseWhyField: InferredCausePrefix + string(reason),
-	}
+	fields := RefusalCauseFields(c.detail, c.attempt(), reason, class)
 	if err := writeRetrying(ctx, n, report, "the cause of "+c.id, func() error { return n.Tracker.SetStoryMetadata(ctx, c.id, fields) }); err != nil {
 		return err
 	}

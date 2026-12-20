@@ -607,6 +607,9 @@ func (r FactoryReport) Run(ctx context.Context) (FactoryReportResult, error) {
 			e.rig, e.host = orElse(path.Rig, e.rig), orElse(path.Host, e.host)
 			e.model = orElse(string(path.Model), e.model)
 			e.cause = d.Cause
+			if _, named := validCauseClass(e.cause); !named && refused {
+				e.cause = ReportRefusalClass(d, reason)
+			}
 			if refused && reason == string(ReasonMergeConflict) {
 				e.conflictFiles = d.ConflictFiles
 			}
