@@ -338,3 +338,115 @@ func TestBoostConfigOnABoostNamesAndCuresAnOldAfterLandingLine(t *testing.T) {
 		t.Errorf("a Boost without the line should be ok, got %s (%s)", verdict, reason)
 	}
 }
+
+// countingOrigin is origin's hosts/boost-config.toml, and how often it was asked for.
+type countingOrigin struct {
+	text   string
+	exists bool
+	err    error
+	reads  int
+}
+
+func (o *countingOrigin) Read(context.Context) ([]byte, bool, error) {
+	o.reads++
+	return []byte(o.text), o.exists, o.err
+}
+
+const (
+	oldGateLine = "[tests]\nspell-forge = \"npm test\"\n"
+	newGateLine = "[tests]\nspell-forge = \"npm test && npm run --if-present test:ocr-changed\"\n"
+)
+
+// mw-gq6.2072: the clone had not pulled the home's new line, and the cure wrote
+// the old one back over the Boost's new one.
+func TestBoostConfigDoesNotCureFromAStaleClone(t *testing.T) {
+	check := boostConfigOnABoost(t, newGateLine, oldGateLine)
+	origin := &countingOrigin{text: newGateLine, exists: true}
+	check.Origin = origin
+	check.Vault = &apptest.FakeVaultFiles{}
+	before, err := os.ReadFile(check.Config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("expected ok when origin holds the Boost's line, got %s (%s)", verdict, reason)
+	}
+	if err := check.Cure(context.Background()); err == nil {
+		t.Errorf("expected nothing to cure")
+	}
+	after, err := os.ReadFile(check.Config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the config changed:\n%s\nwas:\n%s", after, before)
+	}
+	if entries, _ := filepath.Glob(check.Config.Path() + ".bak-*"); len(entries) != 0 {
+		t.Errorf("expected no backup, got %v", entries)
+	}
+}
+
+func TestBoostConfigOnABoostWithAnOldLineIsCuredToOriginsLineAlsoWhenItsCloneIsBehind(t *testing.T) {
+	// The clone holds a line older than the Boost's, origin the newest.
+	clone := "[tests]\nspell-forge = \"make test\"\n"
+	check := boostConfigOnABoost(t, oldGateLine, clone)
+	check.Origin = &countingOrigin{text: newGateLine, exists: true}
+	verdict, reason := check.Probe(context.Background())
+	if verdict != application.DoctorFaulty || !strings.Contains(reason, "npm run --if-present test:ocr-changed") {
+		t.Fatalf("expected faulty naming origin's line, got %s (%s)", verdict, reason)
+	}
+	if err := check.Cure(context.Background()); err != nil {
+		t.Fatalf("expected the cure, got %v", err)
+	}
+	data, err := os.ReadFile(check.Config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "test:ocr-changed") || strings.Contains(string(data), `"make test"`) {
+		t.Fatalf("expected origin's line in the config, got:\n%s", data)
+	}
+}
+
+func TestBoostConfigOriginThatCannotBeReadIsCannotTellAndCuresNothing(t *testing.T) {
+	check := boostConfigOnABoost(t, oldGateLine, newGateLine)
+	check.Origin = &countingOrigin{err: errors.New("fetching origin: timed out after 8s")}
+	before, _ := os.ReadFile(check.Config.Path())
+	verdict, reason := check.Probe(context.Background())
+	if verdict != application.DoctorCannotTell || !strings.Contains(reason, "timed out after 8s") {
+		t.Fatalf("expected cannot-tell saying why, got %s (%s)", verdict, reason)
+	}
+	if err := check.Cure(context.Background()); err == nil {
+		t.Errorf("expected no cure")
+	}
+	after, _ := os.ReadFile(check.Config.Path())
+	if string(after) != string(before) {
+		t.Fatalf("the config changed:\n%s", after)
+	}
+}
+
+func TestBoostConfigAsksOriginOnlyWhenTheCloneShowsADrift(t *testing.T) {
+	level := newGateLine
+	check := boostConfigOnABoost(t, level, level)
+	origin := &countingOrigin{text: oldGateLine, exists: true}
+	check.Origin = origin
+	if verdict, reason := check.Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("expected ok, got %s (%s)", verdict, reason)
+	}
+	if origin.reads != 0 {
+		t.Fatalf("expected no fetch with no drift from the clone's file, got %d", origin.reads)
+	}
+	// A line the Boost lacks is no drift either.
+	check = boostConfigOnABoost(t, "[tests]\n", level)
+	check.Origin = origin
+	check.Probe(context.Background())
+	if origin.reads != 0 {
+		t.Fatalf("expected no fetch for a lacking line, got %d", origin.reads)
+	}
+	// A drift asks once.
+	check = boostConfigOnABoost(t, oldGateLine, newGateLine)
+	check.Origin = origin
+	check.Probe(context.Background())
+	if origin.reads != 1 {
+		t.Fatalf("expected one fetch for a drift, got %d", origin.reads)
+	}
+}

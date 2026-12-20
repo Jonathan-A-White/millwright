@@ -58,6 +58,11 @@ type RigTests struct {
 	// Config is this host's ~/.config/mw/config.toml and Target the vault's
 	// hosts/boost-config.toml. With either nil the check has no cure.
 	Config, Target application.ConfigFile
+	// Origin reads Target as the vault's origin main has it. The cure takes a
+	// rig's line from that text, since the clone's file may be behind; with the
+	// read failing it cures nothing and says why (mw-gq6.2072). Nil reads the
+	// clone's file.
+	Origin BoostOrigin
 	// Out is where the cure's `mw config set` says what it changed; nil is
 	// discarded.
 	Out io.Writer
@@ -113,8 +118,16 @@ func (r *RigTests) Cure(ctx context.Context) error {
 	if r.Config == nil || r.Target == nil || len(r.lacking) == 0 {
 		return errRigTestsNoCure
 	}
-	data, exists, err := r.Target.Read()
-	if err != nil {
+	var data []byte
+	var exists bool
+	var err error
+	where := r.Target.Path()
+	if r.Origin != nil {
+		where = "origin's " + application.BoostConfigFile
+		if data, exists, err = r.Origin.Read(ctx); err != nil {
+			return fmt.Errorf("%w: origin's %s could not be read, so nothing is set: %v", errRigTestsNoCure, application.BoostConfigFile, err)
+		}
+	} else if data, exists, err = r.Target.Read(); err != nil {
 		return fmt.Errorf("%w: reading %s: %v", errRigTestsNoCure, r.Target.Path(), err)
 	}
 	if !exists {
@@ -122,11 +135,11 @@ func (r *RigTests) Cure(ctx context.Context) error {
 	}
 	parsed, err := domain.ParseConfigTOML(string(data))
 	if err != nil {
-		return fmt.Errorf("%w: %s does not parse as TOML: %v", errRigTestsNoCure, r.Target.Path(), err)
+		return fmt.Errorf("%w: %s does not parse as TOML: %v", errRigTestsNoCure, where, err)
 	}
 	vault, err := domain.BoostTablesOf(parsed)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %v", errRigTestsNoCure, r.Target.Path(), err)
+		return fmt.Errorf("%w: %s: %v", errRigTestsNoCure, where, err)
 	}
 	out := r.Out
 	if out == nil {
