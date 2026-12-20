@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hostileChildEnv marks the run of this test binary that the test below makes
@@ -63,12 +64,46 @@ func TestThePackagesSuitePassesUnderAHostileHostGitConfig(t *testing.T) {
 	}
 	env = append(env, "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), hostileChildEnv+"=1")
 
-	cmd := exec.Command(os.Args[0], "-test.timeout=8m")
+	var left time.Duration
+	deadline, bounded := t.Deadline()
+	if bounded {
+		left = time.Until(deadline)
+	}
+	cmd := exec.Command(os.Args[0], hostileChildTimeoutFlag(left, bounded))
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("the suite fails under a hostile host git config: %v\n%s", err, tail(string(out), 6000))
 	}
+}
+
+// hostileChildTimeout is the bound the child run gets: what the parent has
+// left of its own -timeout less a little (a tenth, at most 30 s), so that only
+// the parent's bound cuts the child, however loaded the host. A parent with no
+// deadline gives the child none (mw-gq6.2067).
+func hostileChildTimeout(left time.Duration, bounded bool) (time.Duration, bool) {
+	if !bounded {
+		return 0, false
+	}
+	little := left / 10
+	if little > 30*time.Second {
+		little = 30 * time.Second
+	}
+	return left - little, true
+}
+
+// hostileChildTimeoutFlag is that bound as the child's -test.timeout flag;
+// with no bound it is 0, which switches the binary's own 10 minute default off.
+func hostileChildTimeoutFlag(left time.Duration, bounded bool) string {
+	d, ok := hostileChildTimeout(left, bounded)
+	if !ok {
+		return "-test.timeout=0"
+	}
+	d = d.Truncate(time.Millisecond)
+	if d <= 0 {
+		d = time.Millisecond // 0 would mean no bound at all
+	}
+	return "-test.timeout=" + d.String()
 }
 
 func tail(s string, n int) string {
