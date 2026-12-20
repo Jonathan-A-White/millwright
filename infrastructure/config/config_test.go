@@ -3489,6 +3489,40 @@ func TestCriteriaGuardThatIsNotABooleanIsAnErrorNamingTheKey(t *testing.T) {
 	}
 }
 
+// mw-gq6.2061: digest.max_questions and digest.provisional_after default to 5 and
+// 2, accept 0 (which turns each off), and refuse what is not a whole number.
+func TestDigestSettingsDefaultToFiveAndTwoWhenTheFileTableOrKeyIsMissing(t *testing.T) {
+	for _, body := range []string{"", "host = \"laptop\"\n", "[digest]\n", "[dampers]\nreview_queue = 3\n"} {
+		writeConfig(t, body)
+		got, err := config.Digest()
+		if err != nil || got.MaxQuestions != 5 || got.ProvisionalAfter != 2 {
+			t.Errorf("config %q: expected 5 and 2, got %+v, %v", body, got, err)
+		}
+	}
+	writeConfig(t, "[digest]\nmax_questions = 7\n")
+	if got, err := config.Digest(); err != nil || got.MaxQuestions != 7 || got.ProvisionalAfter != 2 {
+		t.Errorf("expected 7 and the default 2, got %+v, %v", got, err)
+	}
+}
+
+func TestDigestSettingsAcceptZero(t *testing.T) {
+	writeConfig(t, "[digest]\nmax_questions = 0\nprovisional_after = 0 # off\n")
+	if got, err := config.Digest(); err != nil || got.MaxQuestions != 0 || got.ProvisionalAfter != 0 {
+		t.Errorf("expected 0 and 0, got %+v, %v", got, err)
+	}
+}
+
+func TestDigestSettingsThatAreNotWholeNumbersAreAnErrorNamingTheKey(t *testing.T) {
+	for key, bad := range map[string]string{"max_questions": "\"many\"", "provisional_after": "2.5"} {
+		for _, value := range []string{bad, "-1"} {
+			writeConfig(t, "[digest]\n"+key+" = "+value+"\n")
+			if _, err := config.Digest(); err == nil || !strings.Contains(err.Error(), "digest."+key) {
+				t.Errorf("%s = %s: expected an error naming digest.%s, got %v", key, value, key, err)
+			}
+		}
+	}
+}
+
 func TestDoctorSystemDriveMarginIsFifteenGigabytesUntilAHostSaysOtherwise(t *testing.T) {
 	writeConfig(t, "")
 	margin, err := config.DoctorSystemDriveMarginBytes()

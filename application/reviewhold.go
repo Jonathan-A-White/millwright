@@ -65,7 +65,7 @@ func (s DamperSurvey) ReviewQueue(ctx context.Context) (size, limit int, err err
 		}
 	}
 	cards, demos, hands := reviewQueue(facts)
-	return len(cards) + len(demos) + len(hands), s.Limits.orDefaults().ReviewQueue, nil
+	return len(reviewBeads(cards, demos, hands)), s.Limits.orDefaults().ReviewQueue, nil
 }
 
 // ReviewHold keeps a new decision card from a queue already over its limit:
@@ -187,6 +187,12 @@ const DigestHeldQuestionClip = 200
 type HeldQuestion struct {
 	Bead     string
 	Question string
+	// Rig is the rig the bead is in, read only to put the hot rigs' questions
+	// first; empty when not read or not known.
+	Rig string
+	// Cards is how many cards went unanswered on the bead, set only on a
+	// question read as twice unanswered.
+	Cards int
 }
 
 // heldQuestionOf reads a bead's comments (oldest first): the question of its

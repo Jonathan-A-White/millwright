@@ -69,14 +69,14 @@ type needsYouItem struct {
 // CommentBeads are the beads of the queue, whose comments the part holds.
 func (f NeedsYouFacts) CommentBeads() []string {
 	cards, demos, hands := reviewQueue(f.DamperFacts)
-	return uniqueStrings(append(append(cards, demos...), hands...))
+	return reviewBeads(cards, demos, hands)
 }
 
 // QueueSize is how many items the review queue holds, as DamperCounts'
 // ReviewQueue counts them.
 func (f NeedsYouFacts) QueueSize() int {
 	cards, demos, hands := reviewQueue(f.DamperFacts)
-	return len(cards) + len(demos) + len(hands)
+	return len(reviewBeads(cards, demos, hands))
 }
 
 // Text is needs-you.txt, cut to budget bytes.
@@ -116,7 +116,7 @@ func (f NeedsYouFacts) render(items []needsYouItem, compact bool) string {
 	limit := DamperLimits{ReviewQueue: f.Limit}.orDefaults().ReviewQueue
 	var out strings.Builder
 	fmt.Fprintf(&out, "NEEDS YOU: %d items: %d %s, %d %s, %d %s (his review queue, as mw stuck --dampers counts it; limit %d). Today is %s.\n",
-		len(cards)+len(demos)+len(hands), len(cards), plural(len(cards), "card", "cards"), len(demos), plural(len(demos), "demo", "demos"),
+		len(reviewBeads(cards, demos, hands)), len(cards), plural(len(cards), "card", "cards"), len(demos), plural(len(demos), "demo", "demos"),
 		len(hands), plural(len(hands), "hands step", "hands steps"), limit, f.Now.UTC().Format(time.DateOnly))
 	for _, missing := range f.Missing {
 		out.WriteString("(" + missing + ")\n")

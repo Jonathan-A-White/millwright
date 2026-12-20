@@ -59,6 +59,15 @@ type Digest struct {
 	// Graph, when set, lists every open bead, to be read for the questions held
 	// for Monday; nil reads only the stories in hand.
 	Graph BeadGraph
+	// MaxQuestions is how many held questions the card lists, the hot rigs'
+	// first, ending with a '+N more' line; 0 lists them all.
+	MaxQuestions int
+	// ProvisionalAfter is how many cards a question may go unanswered on before
+	// the card lists it under DigestTwiceHeading; 0 prints no such heading.
+	ProvisionalAfter int
+	// Clear, when set, clears the card of each older weekly digest that has no
+	// ANSWER once the new card is sent (mw postern clear); nil clears none.
+	Clear DigestClearer
 	// DryRun prints the card and files and sends nothing.
 	DryRun bool
 	// Notes, when set, is where a send that went out marks the UTC day in
@@ -88,8 +97,12 @@ type DigestReport struct {
 	Listed []DigestEntry
 	// LeftOut are the ids of labelled demos with no VERIFIED comment.
 	LeftOut []string
-	// Held are the questions held for Monday (HeldQuestion) the card carries.
+	// Held are the questions held for Monday (HeldQuestion) the card carries, the
+	// hot rigs' first when the card is cut at MaxQuestions.
 	Held []HeldQuestion
+	// Twice are the questions a card was sent for on ProvisionalAfter digests or
+	// more, with no ANSWER: listed for the Mayor, who decides; mw changes nothing.
+	Twice []HeldQuestion
 	// Bead is the digest bead filed, and Txid the card sent on it; both empty
 	// on a dry run or when there was nothing to digest.
 	Bead string
@@ -132,16 +145,18 @@ func (d Digest) Run(ctx context.Context) (DigestReport, error) {
 		d.say("%s: not verified, left out\n", id)
 	}
 	section := d.loopSection(ctx)
-	if report.Held, err = d.heldQuestions(ctx); err != nil {
+	reading, err := d.heldQuestions(ctx)
+	if err != nil {
 		return report, err
 	}
-	if len(report.Listed) == 0 && !section.hasContent() && len(report.Held) == 0 {
+	report.Held, report.Twice = reading.Held, reading.Twice
+	if len(report.Listed) == 0 && !section.hasContent() && len(report.Held) == 0 && len(report.Twice) == 0 {
 		d.say("nothing to digest\n")
 		return report, nil
 	}
 
 	if d.DryRun {
-		card, _ := d.card(report.Listed, report.Held, section, "")
+		card, _ := d.card(report.Listed, report.Held, report.Twice, section, "")
 		d.say("dry run: would file %q under %s and send:\n%s\noptions: %s (recommended), %s\n",
 			d.title(len(report.Listed)), d.parent(), card.Text, card.Options[0], card.Options[1])
 		return report, nil
@@ -171,7 +186,7 @@ func (d Digest) Run(ctx context.Context) (DigestReport, error) {
 		report.Bead = id
 		d.say("the card of %s was not sent: sending it on that bead, not filing another\n", id)
 	}
-	card, cut := d.card(report.Listed, report.Held, section, id)
+	card, cut := d.card(report.Listed, report.Held, report.Twice, section, id)
 	if cut {
 		// The card holds less of the questions than there are; the bead holds all.
 		if err := d.Tracker.CommentOnStory(ctx, id, digestFullHeld(report.Held)); err != nil {
@@ -186,6 +201,7 @@ func (d Digest) Run(ctx context.Context) (DigestReport, error) {
 	}
 	report.Txid = txid
 	d.say("sent the digest card on %s: %s\n", id, txid)
+	d.clearOlder(ctx, id)
 	if d.Notes != nil {
 		// The hand send marks the day the follower marks, so its Monday pass
 		// does not send the same digest again (mw-gq6.1798).
@@ -319,7 +335,7 @@ func digestFullHeld(held []HeldQuestion) string {
 // would not, only as many as fit are listed, ending with how many are not and
 // the digest bead that lists them. cut says the card holds less of them than
 // the bead should.
-func (d Digest) card(listed []DigestEntry, held []HeldQuestion, section digestLoop, bead string) (req PosternSendRequest, cut bool) {
+func (d Digest) card(listed []DigestEntry, held, twice []HeldQuestion, section digestLoop, bead string) (req PosternSendRequest, cut bool) {
 	var text string
 	loop := section.text()
 	loopCost := 0
@@ -339,20 +355,44 @@ func (d Digest) card(listed []DigestEntry, held []HeldQuestion, section digestLo
 		lines = fitLines(lines, (DigestCardMax-loopCost)/2-jsonBytes(head+tail), bead)
 		text = head + strings.Join(lines, "\n") + tail
 	}
+	// The twice unanswered are laid out first, in at most half of what is left,
+	// so that a long list of held questions cannot push them off the card.
+	twiceText := ""
+	if len(twice) > 0 {
+		head := "\n\n" + DigestTwiceHeading + "\n"
+		room := (DigestCardMax-loopCost-jsonBytes(text))/2 - jsonBytes(head)
+		lines := twiceLines(twice, true)
+		kept := fitLines(lines, room, bead)
+		if len(kept) != len(lines) || kept[len(kept)-1] != lines[len(lines)-1] {
+			cut = true
+		}
+		twiceText = head + strings.Join(kept, "\n")
+	}
 	if len(held) > 0 {
 		head := fmt.Sprintf("\n\nQuestions held for Monday (%d):\n", len(held))
-		room := DigestCardMax - loopCost - jsonBytes(text) - jsonBytes(head)
-		lines := heldLines(held, false)
+		room := DigestCardMax - loopCost - jsonBytes(text) - jsonBytes(twiceText) - jsonBytes(head)
+		shown, more := capQuestions(held, d.MaxQuestions)
+		moreLine := ""
+		if more > 0 {
+			cut = true
+			moreLine = digestMoreQuestionsLine(more)
+			room -= jsonBytes(moreLine) + 2
+		}
+		lines := heldLines(shown, false)
 		if fitLinesSize(lines) > room {
 			cut = true
-			lines = heldLines(held, true)
+			lines = heldLines(shown, true)
 		}
 		kept := fitLines(lines, room, bead)
 		if len(kept) != len(lines) || kept[len(kept)-1] != lines[len(lines)-1] {
 			cut = true
 		}
+		if moreLine != "" {
+			kept = append(kept, moreLine)
+		}
 		text += head + strings.Join(kept, "\n")
 	}
+	text += twiceText
 	if loop != "" {
 		text += "\n\n" + loop
 	}
@@ -409,51 +449,14 @@ func (d Digest) unsentToday(ctx context.Context) (string, bool, error) {
 	return "", false, nil
 }
 
-// heldQuestions are the open beads whose newest QUESTION for Monday comment has
-// no ANSWER and no card sent after it, one for each, in id order. The open beads
-// are the graph's when it is set, with the stories in hand.
-func (d Digest) heldQuestions(ctx context.Context) ([]HeldQuestion, error) {
-	seen := map[string]bool{}
-	var ids []string
-	add := func(id string) {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	work, err := d.Tracker.WorkInHand(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("reading what is in hand for the questions held for Monday: %w", err)
-	}
-	for _, story := range liveStories(work) {
-		add(story.Story.ID)
-	}
-	if d.Graph != nil {
-		graph, err := d.Graph.BeadGraph(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("reading the beads for the questions held for Monday: %w", err)
-		}
-		for _, b := range graph {
-			if !strings.EqualFold(b.Status, StatusClosed) {
-				add(b.ID)
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	sort.Strings(ids)
-	comments, err := d.Tracker.StoriesComments(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("reading the comments for the questions held for Monday: %w", err)
-	}
-	var held []HeldQuestion
-	for _, id := range ids {
-		if question, ok := heldQuestionOf(comments[id]); ok {
-			held = append(held, HeldQuestion{Bead: id, Question: question})
-		}
-	}
-	return held, nil
+// heldQuestions are what the QuestionReader finds in the open beads: the beads
+// whose newest QUESTION for Monday comment has no ANSWER and no card sent after
+// it, one for each, and the twice unanswered. The open beads are the graph's
+// when it is set, with the stories in hand.
+func (d Digest) heldQuestions(ctx context.Context) (QuestionReading, error) {
+	return QuestionReader{
+		Tracker: d.Tracker, Graph: d.Graph, Max: d.MaxQuestions, ProvisionalAfter: d.ProvisionalAfter, Now: d.Now,
+	}.Read(ctx)
 }
 
 // DigestLoopClip is how many characters of a pick's title and of an outcome's
