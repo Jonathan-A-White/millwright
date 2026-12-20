@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,57 @@ func TestTmpSizeCheckProbeWalksTheDirOnce(t *testing.T) {
 	ok := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: under}
 	if v, _ := ok.Probe(context.Background()); v != DoctorOK || under.walks != 1 {
 		t.Errorf("an under-limit probe: %v after %d walks, want ok after 1", v, under.walks)
+	}
+}
+
+// mw-gq6.2086: the line named the three biggest single entries, so thousands of
+// small folders of one name went unnamed. It names the biggest groups by name.
+func TestTmpSizeCheckNamesTheUncoveredByGroupWithCountAndSize(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	var rest []TmpEntry
+	for i := 0; i < 300; i++ {
+		rest = append(rest, TmpEntry{Path: fmt.Sprintf("/tmp/a-build-%06d", i), Size: 100_000_000})
+	}
+	rest = append(rest,
+		TmpEntry{Path: "/tmp/mayor-work", Size: 2_000_000_000},
+		TmpEntry{Path: "/tmp/boxtest", Size: 1_000_000_000},
+		TmpEntry{Path: "/tmp/small", Size: 5},
+	)
+	disk := &fakeTmpDisk{used: 40_000_000_000, uncovered: rest}
+	check := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: disk, Now: func() time.Time { return now }}
+	verdict, why := check.Probe(context.Background())
+	if verdict != DoctorFaulty {
+		t.Fatalf("verdict %v, want faulty: %q", verdict, why)
+	}
+	want := "laptop: /tmp holds 40.0 GB, over 20 GB; the cure (mw host tidy tmp) cannot bring it under, as it frees 0.0 GB; the biggest it does not cover: a-build-* 30.0 GB (300 entries), mayor-work 2.0 GB, boxtest 1.0 GB"
+	if why != want {
+		t.Errorf("line %q, want %q", why, want)
+	}
+	if disk.walks != 1 {
+		t.Errorf("the probe walked /tmp %d times, want 1", disk.walks)
+	}
+}
+
+// mw-gq6.2086: only a random end taken off makes a group; names that differ in
+// their first part, and a last part that is a word nothing else shares, stay whole.
+func TestTmpSizeCheckKeepsNamesWholeThatShareNoRandomEnd(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	disk := &fakeTmpDisk{used: 40_000_000_000, uncovered: []TmpEntry{
+		{Path: "/tmp/sermons-build-aB3xYz", Size: 4_000_000_000},
+		{Path: "/tmp/lampas-build-aB3xYz", Size: 3_000_000_000},
+		{Path: "/tmp/mayor-probing", Size: 2_000_000_000},
+		{Path: "/tmp/lcv8", Size: 1_000_000_000},
+	}}
+	check := &TmpSizeCheck{Host: "laptop", Dir: "/tmp", Disk: disk, Now: func() time.Time { return now }}
+	_, why := check.Probe(context.Background())
+	want := "; the biggest it does not cover: sermons-build-aB3xYz 4.0 GB, lampas-build-aB3xYz 3.0 GB, mayor-probing 2.0 GB"
+	if !strings.HasSuffix(why, want) {
+		t.Errorf("line %q, want it to end %q", why, want)
+	}
+	for _, bad := range []string{"-*", "entries"} {
+		if strings.Contains(why, bad) {
+			t.Errorf("line %q joined names it should not (%q)", why, bad)
+		}
 	}
 }
 
