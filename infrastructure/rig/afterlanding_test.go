@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestAHostNamesTheAfterLandingCommandOfEachRig(t *testing.T) {
@@ -75,23 +76,18 @@ func TestACommandThatOutlivesItsLimitIsStoppedAndReportedAsAFailure(t *testing.T
 	// The shell starts sleep as a child and does not exec it, as a make would
 	// start a compiler: stopping the shell alone would leave the sleep running.
 	//
-	// The limit is two seconds, not a fraction of one: the output must hold what
-	// the command printed before it was stopped, and a loaded host can take more
-	// than 200 ms to start the shell that prints it (mw-gq6.922).
+	//
+	// The sleep outlasts the hang guard: a run that waited for it is ended by the
+	// guard, not by its limit.
 	after := rig.NewAfterLanding(
 		rig.WithAfterLimit(2*time.Second),
-		rig.WithAfterCommands(map[string]string{"millwright": "echo started; sleep 30; touch " + marker}),
+		rig.WithAfterCommands(map[string]string{"millwright": "echo started; sleep 600; touch " + marker}),
 	)
 
-	began := time.Now()
-	ran, err := after.Run(context.Background(), "millwright", t.TempDir())
-	took := time.Since(began)
+	ran, err := runAfterWithinTheHangGuard(t, after, "millwright")
 
 	if err != nil {
 		t.Fatalf("expected a command that took too long to be reported, not to fail the run: %v", err)
-	}
-	if took > 12*time.Second {
-		t.Errorf("expected the command to be stopped at its limit, it ran for %s", took)
 	}
 	if ran.Succeeded() || ran.TimedOut != 4*time.Second || !strings.Contains(ran.Output, "started") {
 		t.Errorf("expected a stopped run that says its limit and keeps what it printed, got %+v", ran)
@@ -268,18 +264,13 @@ func TestACommandThatNeverFinishesIsStillStoppedAtTheStretchedLimit(t *testing.T
 	after := rig.NewAfterLanding(
 		rig.WithAfterLimits(map[string]time.Duration{"lampas": 500 * time.Millisecond}),
 		rig.WithAfterStretch(4),
-		rig.WithAfterCommands(map[string]string{"lampas": "echo started; sleep 30; touch " + marker}),
+		rig.WithAfterCommands(map[string]string{"lampas": "echo started; sleep 600; touch " + marker}),
 	)
 
-	began := time.Now()
-	ran, err := after.Run(context.Background(), "lampas", t.TempDir())
-	took := time.Since(began)
+	ran, err := runAfterWithinTheHangGuard(t, after, "lampas")
 
 	if err != nil {
 		t.Fatalf("expected a hung command to be reported, not to fail the run: %v", err)
-	}
-	if took > 15*time.Second {
-		t.Errorf("expected the command to be stopped, it ran for %s", took)
 	}
 	if ran.Succeeded() || ran.TimedOut != 2*time.Second || ran.Limit != 500*time.Millisecond {
 		t.Errorf("expected a stopped run that says where it was stopped (4 x 500ms) and its limit, got %+v", ran)
@@ -392,4 +383,19 @@ func TestTheTimesOfTheStepsOfAStoppedLineAddUpToItsTime(t *testing.T) {
 	if line := ran.Line(); !strings.Contains(line, "the whole line was stopped after 4s") || !strings.Contains(line, "step 3 ") {
 		t.Errorf("expected the line to say the whole was stopped and give the steps, got %q", line)
 	}
+}
+
+// runAfterWithinTheHangGuard runs the rig's command and fails the test if it has
+// not ended by the hang guard: a command stopped at its limit ends long before.
+func runAfterWithinTheHangGuard(t *testing.T, after *rig.AfterLanding, name string) (application.Ran, error) {
+	t.Helper()
+	type ran struct {
+		ran application.Ran
+		err error
+	}
+	got := hangguard.Call(t, "the command of "+name, func() ran {
+		r, err := after.Run(context.Background(), name, t.TempDir())
+		return ran{r, err}
+	})
+	return got.ran, got.err
 }

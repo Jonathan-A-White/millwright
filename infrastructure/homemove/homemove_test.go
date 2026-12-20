@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/gittest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // TestMain keeps the host's git config out of every git this binary runs
@@ -96,19 +97,22 @@ func TestOldHomeDoesNotAnswerWhenTheConnectionNeverComesUp(t *testing.T) {
 }
 
 func TestOldHomeDoesNotAnswerWhenSSHItselfStalls(t *testing.T) {
-	onPath(t, map[string]string{"ssh": "sleep 30"})
+	onPath(t, map[string]string{"ssh": "sleep 600"}) // outlasts the hang guard
 	saved := answerGrace
 	answerGrace = 0
 	defer func() { answerGrace = saved }()
 
-	started := time.Now()
-	up, err := Host{}.OldHomeAnswers(context.Background(), []string{"ssh", "desktop"}, time.Second)
-
-	if err != nil || up {
-		t.Errorf("expected no answer, got %v, %v", up, err)
+	// A call that waited for the ssh is ended by the hang guard, not by its 1 s.
+	type answered struct {
+		up  bool
+		err error
 	}
-	if took := time.Since(started); took > 10*time.Second {
-		t.Errorf("waited %s for a stalled ssh", took)
+	got := hangguard.Call(t, "the old home's answer", func() answered {
+		up, err := Host{}.OldHomeAnswers(context.Background(), []string{"ssh", "desktop"}, time.Second)
+		return answered{up, err}
+	})
+	if got.err != nil || got.up {
+		t.Errorf("expected no answer, got %v, %v", got.up, got.err)
 	}
 }
 

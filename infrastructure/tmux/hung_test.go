@@ -19,13 +19,14 @@ import (
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain/events"
 	"github.com/Jonathan-A-White/millwright/infrastructure/tmux"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // hangDeadline is the deadline the tests give a call; longWait is the longest
 // a test waits for a call that should have ended at it.
 const (
 	hangDeadline = 200 * time.Millisecond
-	longWait     = 5 * time.Second
+	longWait     = hangguard.Bound
 	// slowHangDeadline is for a test whose calls that answer must not be read as
 	// hung on a loaded host: a fake tmux is a shell script, and a host running
 	// other gates can take more than hangDeadline to start one.
@@ -65,7 +66,7 @@ func within(t *testing.T, what string, f func()) {
 }
 
 func TestEveryTmuxCallEndsAtItsDeadlineWhenTmuxNeverAnswers(t *testing.T) {
-	program := fakeTmux(t, "exec sleep 60")
+	program := fakeTmux(t, "exec sleep 600")
 	windows := tmux.NewWindows(tmux.WithProgram(program), tmux.WithCallDeadline(hangDeadline))
 	runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(hangDeadline))
 	terminal := tmux.NewTerminal(tmux.WithProgram(program), tmux.WithCallDeadline(hangDeadline))
@@ -82,15 +83,11 @@ func TestEveryTmuxCallEndsAtItsDeadlineWhenTmuxNeverAnswers(t *testing.T) {
 	}
 	for name, call := range calls {
 		var err error
-		start := time.Now()
 		within(t, name, func() { err = call() })
 		if err == nil {
 			t.Errorf("%s: a tmux that never answered gave no error", name)
 		} else if !strings.Contains(err.Error(), "did not finish") {
 			t.Errorf("%s: the error does not say the call ran out of time: %v", name, err)
-		}
-		if took := time.Since(start); took > 3*time.Second {
-			t.Errorf("%s: took %s against a %s deadline", name, took, hangDeadline)
 		}
 	}
 }
@@ -98,7 +95,7 @@ func TestEveryTmuxCallEndsAtItsDeadlineWhenTmuxNeverAnswers(t *testing.T) {
 // The follower's loop goes on past a nudge whose tmux hangs: the next pass
 // reads the beads' head again and publishes the view.
 func TestTheFollowerReadsTheBeadsAgainAfterANudgeWhoseTmuxHangs(t *testing.T) {
-	program := fakeTmux(t, "exec sleep 60")
+	program := fakeTmux(t, "exec sleep 600")
 	w := newNudgeWorld(program, hangDeadline)
 	appendEvents(t, w.log, events.Event{Kind: events.KindMail, Bead: "mw-m1", Detail: "deputy"})
 	if err := w.nudge.Nudge(context.Background()); err != nil { // the seat starts at the head
@@ -145,7 +142,7 @@ func TestTheFollowerReadsTheBeadsAgainAfterANudgeWhoseTmuxHangs(t *testing.T) {
 // nudge: the mail is not marked told and no event is lost.
 func TestANudgeThatTimedOutIsSaidAndRetriedAtTheNextNudge(t *testing.T) {
 	// The first send-keys hangs, the ones after it work.
-	program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo "$@" >> "$dir/typed"; else touch "$dir/hung-once"; exec sleep 60; fi`)
+	program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo "$@" >> "$dir/typed"; else touch "$dir/hung-once"; exec sleep 600; fi`)
 	w := newNudgeWorld(program, slowHangDeadline)
 	ctx := context.Background()
 	appendEvents(t, w.log, events.Event{Kind: events.KindMail, Bead: "mw-m1", Detail: "deputy"})

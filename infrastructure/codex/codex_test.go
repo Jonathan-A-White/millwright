@@ -18,6 +18,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func launch(change func(*application.Launch)) application.Launch {
@@ -210,7 +211,7 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input
 func TestAnExpiredTimeLimitLeavesExit124ForTheCloseOut(t *testing.T) {
 	dir := t.TempDir()
 	program := filepath.Join(dir, "codex")
-	writeScript(t, program, `exec sleep 30`)
+	writeScript(t, program, `exec sleep 600`) // outlasts the hang guard: only the time limit ends it
 	after := filepath.Join(dir, "after")
 	status := filepath.Join(dir, "status")
 	writeScript(t, after, `echo ran > `+status)
@@ -224,14 +225,11 @@ func TestAnExpiredTimeLimitLeavesExit124ForTheCloseOut(t *testing.T) {
 	}
 	line := strings.Replace(spec.Command[2], "timeout 90m", "timeout 1", 1)
 	// The 90m default is swapped for one second so the test need not wait.
-	start := time.Now()
 	cmd := exec.Command("/bin/sh", "-c", line)
 	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
-	if said, err := cmd.CombinedOutput(); err != nil {
+	// A line the time limit does not end is ended by the hang guard, with its failure.
+	if said, err := runWithinTheHangGuard(t, "the line, ended by its time limit", cmd); err != nil {
 		t.Fatalf("running the line: %v\n%s", err, said)
-	}
-	if time.Since(start) > 20*time.Second {
-		t.Errorf("the time limit did not end the session")
 	}
 	if _, err := os.Stat(status); err != nil {
 		t.Errorf("After did not run after the limit ended the session: %v", err)
@@ -253,7 +251,7 @@ func TestTheSessionsBdIsMwBdAndTheHeartbeatIsKilledBeforeTheCloseOut(t *testing.
 	after := filepath.Join(dir, "after")
 	writeScript(t, after, `echo "after finds $(command -v bd)" >> `+out)
 	beat := filepath.Join(dir, "beat")
-	writeScript(t, beat, `echo beat >> `+out+"\nexec sleep 30")
+	writeScript(t, beat, `echo beat >> `+out+"\nexec sleep 600")
 
 	spec, err := New(WithProgram(program)).Session(launch(func(l *application.Launch) {
 		l.Dir, l.BootFile, l.ResultFile = dir, "/dev/null", filepath.Join(dir, "result.json")
@@ -266,12 +264,10 @@ func TestTheSessionsBdIsMwBdAndTheHeartbeatIsKilledBeforeTheCloseOut(t *testing.
 	}
 	cmd := exec.Command("/bin/sh", "-c", spec.Command[2])
 	cmd.Env = []string{"PATH=" + realDir + ":/usr/bin:/bin", "TMPDIR=" + dir}
-	start := time.Now()
-	if said, err := cmd.CombinedOutput(); err != nil {
+	// A heartbeat that is not killed when the session ends holds the line's output
+	// open: the hang guard ends the wait for it, with its failure.
+	if said, err := runWithinTheHangGuard(t, "the line, ended with its heartbeat", cmd); err != nil {
 		t.Fatalf("running the line: %v\n%s", err, said)
-	}
-	if time.Since(start) > 20*time.Second {
-		t.Errorf("the heartbeat was not killed when the session ended")
 	}
 	printed, _ := os.ReadFile(out)
 	text := string(printed)
@@ -344,4 +340,19 @@ func TestVersionOfACodexThatFailsOrIsSilentIsAnError(t *testing.T) {
 	if _, err := New(WithProgram(silent)).Version(context.Background()); err == nil {
 		t.Error("expected an error for a silent program")
 	}
+}
+
+// runWithinTheHangGuard runs cmd for its combined output and fails the test,
+// naming what, if the command has not ended by the hang guard.
+func runWithinTheHangGuard(t *testing.T, what string, cmd *exec.Cmd) ([]byte, error) {
+	t.Helper()
+	type ran struct {
+		said []byte
+		err  error
+	}
+	got := hangguard.Call(t, what, func() ran {
+		said, err := cmd.CombinedOutput()
+		return ran{said, err}
+	})
+	return got.said, got.err
 }

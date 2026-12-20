@@ -60,3 +60,22 @@ func Within[V any](t T, bound time.Duration, what string, ch <-chan V) V {
 		return none
 	}
 }
+
+// Call runs call and returns what it returns, and fails the test, naming what
+// the call is, if it has not returned by Bound. It is for a call that must not
+// wait for what it is made to wait on: the test makes that wait endless, so a
+// call that does wait ends in this message and not in a measure of how long a
+// host took (mw-gq6.2079). The call is left running when it is given up on.
+func Call[V any](t T, what string, call func() V) V {
+	t.Helper()
+	return callWithin(t, Bound, what, call)
+}
+
+// callWithin is Call with a bound of the caller's: the test of Call itself makes
+// it short, and no other test should.
+func callWithin[V any](t T, bound time.Duration, what string, call func() V) V {
+	t.Helper()
+	done := make(chan V, 1)
+	go func() { done <- call() }()
+	return Within(t, bound, what, done)
+}

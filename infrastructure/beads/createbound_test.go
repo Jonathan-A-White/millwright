@@ -31,19 +31,15 @@ func standInBd(t *testing.T, body string) string {
 // ended only at the caller's own time bound, with no bead and no word of why
 // (mw-gq6.563). It now ends at its own bound and names the cause.
 func TestABdCreateThatStallsFailsAtItsBoundNamingTheCause(t *testing.T) {
-	program := standInBd(t, "sleep 60\n")
+	program := standInBd(t, "sleep 600\n") // outlasts the hang guard: a create that waits for it is ended by that
 	gateway := beads.New(t.TempDir(), beads.WithProgram(program), beads.WithCreateBound(300*time.Millisecond))
 
 	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
-	started := time.Now()
 	id, err := gateway.CreateStory(ctx, application.NewStory{Title: "[bug] x", EpicID: "mw-x", Description: "the finding\n\nHOW TO CHECK IT"})
 
 	if err == nil {
 		t.Fatalf("expected a refusal, got story %q", id)
-	}
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
-		t.Fatalf("expected the stalled create to stop at its bound, it took %s", elapsed)
 	}
 	for _, want := range []string{"did not finish", "no bead was made", "lock"} {
 		if !strings.Contains(err.Error(), want) {
@@ -51,7 +47,7 @@ func TestABdCreateThatStallsFailsAtItsBoundNamingTheCause(t *testing.T) {
 		}
 	}
 	if ctx.Err() != nil {
-		t.Errorf("the caller's own time was used up: %v", ctx.Err())
+		t.Errorf("the caller's own time was used up, the create did not stop at its own bound: %v", ctx.Err())
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/infrastructure/gittest"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // TestMain keeps the host's git config out of every git this binary runs
@@ -883,11 +884,15 @@ func TestCommitFailsOnceAnIndexLockOutlastsTheBound(t *testing.T) {
 func TestCommitDoesNotWaitOutAnyOtherFailure(t *testing.T) {
 	here, _ := twoHosts(t)
 	write(t, here, "runs/mw-gq6.554/result.json", "{}\n")
-	files := vault.New(here, vault.WithLockWait(time.Minute, time.Minute))
-	start := time.Now()
-	_, err := files.Commit(context.Background(), " ", []string{"runs/mw-gq6.554/result.json"})
-	if err == nil || time.Since(start) > 5*time.Second {
-		t.Fatalf("expected an immediate failure, got %v after %s", err, time.Since(start))
+	// The wait for a lock is an hour, past the hang guard: a commit that waited it
+	// out for this failure is ended by the guard.
+	files := vault.New(here, vault.WithLockWait(time.Hour, time.Hour))
+	err := hangguard.Call(t, "the commit", func() error {
+		_, err := files.Commit(context.Background(), " ", []string{"runs/mw-gq6.554/result.json"})
+		return err
+	})
+	if err == nil {
+		t.Fatal("expected a failure, got none")
 	}
 }
 

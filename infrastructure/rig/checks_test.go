@@ -231,13 +231,14 @@ while :; do sleep 0.1; done`
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(30 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the cancelled check never returned")
 	}
-	// The ceiling is thirty times the grace: it only has to tell a kill that came
-	// from one that never did, and a busy host must not cross it (mw-gq6.423).
-	if took := time.Since(cancelled); took < time.Second || took > 30*time.Second {
-		t.Errorf("expected the check to return after the 1s grace and within 30s of it, took %s", took)
+	// The check returns at the hang guard if it is never killed (it ignores TERM
+	// and loops): no ceiling of the host's clock tells a kill from one that never
+	// came (mw-gq6.423, mw-gq6.2079). The lower bound is the grace itself.
+	if took := time.Since(cancelled); took < time.Second {
+		t.Errorf("expected the check to return after the 1s grace, took %s", took)
 	}
 	if alive(pid) {
 		t.Errorf("expected the group that ignored TERM to be killed, pid %d is still running", pid)

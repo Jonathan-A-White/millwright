@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/postern"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // transcribeStandIn writes a shell script standing in for a transcriber and
@@ -53,15 +54,14 @@ func TestCommandTranscriberReportsAFailureWithWhatTheCommandSaid(t *testing.T) {
 
 // A transcription that runs past its time is stopped, and says so.
 func TestCommandTranscriberGivesUpAfterItsTimeout(t *testing.T) {
-	hear := transcribeStandIn(t, "sleep 30\n")
+	hear := transcribeStandIn(t, "sleep 600\n") // outlasts the hang guard: only the timeout ends it
 
-	started := time.Now()
-	_, err := postern.NewCommandTranscriber(hear, postern.WithTranscribeTimeout(200*time.Millisecond)).Transcribe(context.Background(), "/state/x.ogg")
+	err := hangguard.Call(t, "the transcription", func() error {
+		_, err := postern.NewCommandTranscriber(hear, postern.WithTranscribeTimeout(200*time.Millisecond)).Transcribe(context.Background(), "/state/x.ogg")
+		return err
+	})
 	if err == nil || !strings.Contains(err.Error(), "gave up") {
 		t.Fatalf("expected a timeout, got %v", err)
-	}
-	if waited := time.Since(started); waited > 10*time.Second {
-		t.Fatalf("expected the command stopped at its timeout, waited %s", waited)
 	}
 	if postern.DefaultTranscribeTimeout != 5*time.Minute {
 		t.Fatalf("expected five minutes by default, got %s", postern.DefaultTranscribeTimeout)

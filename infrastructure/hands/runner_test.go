@@ -13,6 +13,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hands"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // standIn writes an executable shell script and returns its path.
@@ -53,16 +54,22 @@ func TestRunnerStopsAStepAtItsLimit(t *testing.T) {
 	// more than a fraction of a second to start the step and print (mw-gq6.922).
 	runner.UserLimit = 2 * time.Second
 
-	started := time.Now()
-	outcome, err := runner.Run(context.Background(), userJob("echo begun; sleep 30"))
+	// The sleep outlasts the hang guard: a run that waited for it is ended by the
+	// guard, not by its limit.
+	type ran struct {
+		outcome application.HandsOutcome
+		err     error
+	}
+	got := hangguard.Call(t, "the step", func() ran {
+		outcome, err := runner.Run(context.Background(), userJob("echo begun; sleep 600"))
+		return ran{outcome, err}
+	})
+	outcome, err := got.outcome, got.err
 	if err != nil {
 		t.Fatalf("running: %v", err)
 	}
 	if outcome.Exit != 124 || !strings.Contains(outcome.Output, "begun") || !strings.Contains(outcome.Output, "gave up") {
 		t.Fatalf("expected the step stopped, exit 124, got %+v", outcome)
-	}
-	if time.Since(started) > 10*time.Second {
-		t.Fatalf("expected it stopped at its limit, took %s", time.Since(started))
 	}
 }
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 const (
@@ -52,11 +54,17 @@ func TestACommandWhoseChildHangsFailsAtItsDeadlineWithItsOutput(t *testing.T) {
 	// The child prints, then leaves a grandchild holding the output pipe and
 	// sleeps: the two ways a CombinedOutput can wait forever.
 	cmd := commandWithin(t, time.Second, "sh", "-c", "echo partial; sleep 300 & sleep 300")
-	start := time.Now()
-	out, err := cmd.CombinedOutput()
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("the hung child was waited for %v, want it cut within seconds", took)
+	// The sleeps outlast the hang guard: a command that waited for them would be
+	// ended by it, not by the 1 s deadline.
+	type ran struct {
+		out []byte
+		err error
 	}
+	got := hangguard.Call(t, "the hung child's run", func() ran {
+		out, err := cmd.CombinedOutput()
+		return ran{out, err}
+	})
+	out, err := got.out, got.err
 	if err == nil {
 		t.Fatal("a child killed at its deadline reported success")
 	}

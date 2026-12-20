@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // A landing that keeps moving is waited for however long it takes: the other
@@ -61,12 +63,10 @@ func TestIdleDoesNotCallAStarvedWatcherAStalledLanding(t *testing.T) {
 // A landing that stops moving is still failed, after the stall limit.
 func TestIdleFailsALandingThatStopsMoving(t *testing.T) {
 	l := &otherLander{stall: 100 * time.Millisecond, busy: true}
-	start := time.Now()
-	err := l.idle()
+	// A landing that never finishes is failed at the stall limit; one that is
+	// not is waited on for ever, and the hang guard ends the wait.
+	err := hangguard.Call(t, "the idle wait on a stuck landing", l.idle)
 	if err == nil || !strings.Contains(err.Error(), "still landing") {
 		t.Fatalf("a landing that never finished passed: %v", err)
-	}
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("a stuck landing took %s to be failed", took)
 	}
 }
