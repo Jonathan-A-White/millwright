@@ -96,10 +96,11 @@ Feature: mw talk wait
     And the inbox dir holds "direct-1.txt" with the text "one two three"
 
   Scenario: a part that does not come is said, and what came is printed and saved
-    Given mw talk wait waits 300 milliseconds for the rest of a turn sent in parts
+    Given mw talk wait waits for the rest of a turn sent in parts until its timer is let go
     And mw talk wait is armed
     When part 1 of 3 of the Governor's turn 4 of talk "talk-9" saying "one " is indexed
     And part 2 of 3 of the Governor's turn 4 of talk "talk-9" saying "two " is indexed
+    And the parts timer of mw talk wait goes off once it holds every part indexed
     Then mw talk wait ends within 2 seconds
     And the wait printed "text: one two "
     And the wait printed "missing part 3 of 3"

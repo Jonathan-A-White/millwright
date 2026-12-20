@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +39,12 @@ func (f *talkPosternFixture) addPart(txid, text string, k, n int) int64 {
 // returns the seq to announce, and announces it; once the steps are done it
 // holds the stream open until the wait ends it. A stream opened again does not
 // run the steps again.
-type partsStream struct{ steps *[]func() int64 }
+// When idle is set it is called once, as the steps are done and the stream goes
+// quiet.
+type partsStream struct {
+	steps *[]func() int64
+	idle  func()
+}
 
 func (s partsStream) Events(ctx context.Context, onEvent func(application.PosternEvent) error) error {
 	if err := onEvent(application.PosternEvent{Kind: application.PosternEventHello}); err != nil {
@@ -50,8 +57,43 @@ func (s partsStream) Events(ctx context.Context, onEvent func(application.Poster
 			return err
 		}
 	}
+	if s.idle != nil {
+		s.idle()
+	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+// partsWaitOver is runParts's partsWait for a wait whose parts timer goes off
+// once every step is done, as the host's clock would never be trusted to say.
+const partsWaitOver = -1 * time.Second
+
+// heldPartsTimer is a TalkWait.PartsTimer that keeps the timer until let go.
+type heldPartsTimer struct {
+	mu      sync.Mutex
+	pending []func()
+}
+
+func (h *heldPartsTimer) start(_ time.Duration, fire func()) func() {
+	var stopped atomic.Bool
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pending = append(h.pending, func() {
+		if !stopped.Load() {
+			fire()
+		}
+	})
+	return func() { stopped.Store(true) }
+}
+
+func (h *heldPartsTimer) letGo() {
+	h.mu.Lock()
+	pending := h.pending
+	h.pending = nil
+	h.mu.Unlock()
+	for _, fire := range pending {
+		fire()
+	}
 }
 
 // runParts waits over steps, with the parts wait at partsWait, and returns the
@@ -60,8 +102,15 @@ func (f *talkPosternFixture) runParts(partsWait time.Duration, steps ...func() i
 	f.t.Helper()
 	var out strings.Builder
 	dir := f.t.TempDir()
+	stream := partsStream{steps: &steps}
+	var timer func(time.Duration, func()) func()
+	if partsWait == partsWaitOver {
+		held := &heldPartsTimer{}
+		timer, stream.idle, partsWait = held.start, held.letGo, 0
+	}
 	report, err := application.TalkWait{
-		Stream:        partsStream{steps: &steps},
+		Stream:        stream,
+		PartsTimer:    timer,
 		Postern:       f.postern,
 		Cipher:        apptest.NewFakeCipher(),
 		Keys:          stubPosternKeys{pubKey: talkWaitMayorKey},
@@ -113,7 +162,7 @@ func TestTalkWaitJoinsThePartsOfATurnSentOutOfOrder(t *testing.T) {
 // and says which part is missing.
 func TestTalkWaitSaysWhichPartIsMissingWhenThePartsWaitIsOver(t *testing.T) {
 	f := newTalkPosternFixture(t)
-	report, printed, dir := f.runParts(50*time.Millisecond,
+	report, printed, dir := f.runParts(partsWaitOver,
 		func() int64 { return f.addPart("direct:p1", "one ", 1, 3) },
 		func() int64 { return f.addPart("direct:p2", "two ", 2, 3) },
 	)
