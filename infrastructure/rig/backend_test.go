@@ -244,6 +244,82 @@ func TestNewestChangeIsTheNewestCommitOfTheRemotesMainThatTouchedTheDirectory(t 
 	}
 }
 
+// mw-gq6.2088: a commit that changes only Go test files under the directory is
+// not a change of the backend: NewestChange, asked with the exclusion after the
+// directory as Changed is, answers the commit before it; a commit that changes a
+// test file and a code file together is answered itself.
+func TestNewestChangeLeavesOutACommitOfOnlyTestFiles(t *testing.T) {
+	here := aRigWithAServer(t)
+	ctx := context.Background()
+	worktrees := rig.New()
+	served := run(t, here, "git", "rev-parse", "HEAD")
+	const butTests = "server\n:(exclude)*_test.go"
+
+	write(t, here, "server/main_test.go", "package main\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "Only a test")
+	run(t, here, "git", "push", "-q", "origin", "main")
+
+	if got, err := worktrees.NewestChange(ctx, here, butTests); err != nil || got.Commit != served {
+		t.Fatalf("expected the commit before the test-only one (%s), got %+v, %v", served, got, err)
+	}
+	if got, err := worktrees.NewestChange(ctx, here, "server"); err != nil || got.Commit == served || got.Commit == "" {
+		t.Fatalf("expected the test-only commit when no exclusion is given, got %+v, %v", got, err)
+	}
+
+	write(t, here, "server/main_test.go", "package main // changed\n")
+	write(t, here, "server/route.go", "package main\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "A test and a route")
+	run(t, here, "git", "push", "-q", "origin", "main")
+	both := run(t, here, "git", "rev-parse", "HEAD")
+
+	if got, err := worktrees.NewestChange(ctx, here, butTests); err != nil || got.Commit != both || got.Subject != "A test and a route" {
+		t.Fatalf("expected the commit that changed a test and a code file (%s), got %+v, %v", both, got, err)
+	}
+}
+
+// NewestChange refuses a directory outside the rig, with or without an exclusion.
+func TestNewestChangeRefusesADirectoryOutsideTheRigWithAnExclusion(t *testing.T) {
+	here := aRigWithAServer(t)
+	ctx := context.Background()
+	worktrees := rig.New()
+	for _, spec := range []string{"../elsewhere", "../elsewhere\n:(exclude)*_test.go"} {
+		if _, err := worktrees.NewestChange(ctx, here, spec); err == nil {
+			t.Errorf("expected %q to be refused", spec)
+		}
+	}
+}
+
+// mw-gq6.2088: Changed, asked with the exclusion after the directory, is false
+// for a branch that changes only Go test files there, true when it also changes
+// a code file.
+func TestChangedLeavesOutGoTestFilesWhenTheExclusionFollows(t *testing.T) {
+	here := aRigWithAServer(t)
+	ctx := context.Background()
+	worktrees := rig.New()
+	const butTests = "server\n:(exclude)*_test.go"
+
+	run(t, here, "git", "checkout", "-q", "-b", "mw/tests-only")
+	write(t, here, "server/main_test.go", "package main\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "Only a test")
+	run(t, here, "git", "checkout", "-q", "-b", "mw/test-and-code", "main")
+	write(t, here, "server/main_test.go", "package main\n")
+	write(t, here, "server/route.go", "package main\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "A test and a route")
+
+	for branch, want := range map[string]bool{"mw/tests-only": false, "mw/test-and-code": true} {
+		if got, err := worktrees.Changed(ctx, here, "main", branch, butTests); err != nil || got != want {
+			t.Errorf("%s: expected %v, got %v, %v", branch, want, got, err)
+		}
+	}
+	if got, err := worktrees.Changed(ctx, here, "main", "mw/tests-only", "server"); err != nil || !got {
+		t.Errorf("expected the directory alone to count a test file, got %v, %v", got, err)
+	}
+}
+
 // A binary staged at a later commit of main covers an earlier one, because the
 // landing on the home stages the version commit that follows the backend change;
 // one built at a commit before it, or off main, does not.

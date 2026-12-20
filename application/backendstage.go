@@ -238,13 +238,19 @@ func (b BackendStage) Wants(rig string) bool {
 	return ok && b.Builds != nil
 }
 
+// ButGoTestFiles is the exclusion that follows a pathspec, on a line of its own,
+// to leave Go's test files out of what it matches: a test is never in a binary,
+// so a change of only tests changes nothing built (mw-gq6.2083, mw-gq6.2088).
+// Changed and NewestChange read it; Build is given the directory alone.
+const ButGoTestFiles = "\n:(exclude)*_test.go"
+
 // Touches reports whether the story branch, measured against base, changed
 // anything the rig's backend is built from. A rig with no backend is not asked.
 func (b BackendStage) Touches(ctx context.Context, rig, base, branch string) (bool, error) {
 	if !b.Wants(rig) {
 		return false, nil
 	}
-	return b.Builds.Changed(ctx, b.Rigs[rig], base, branch, b.Settings[rig].Dir)
+	return b.Builds.Changed(ctx, b.Rigs[rig], base, branch, b.Settings[rig].Dir+ButGoTestFiles)
 }
 
 // Landed stages the backend of a landing that changed it, and says what it did
@@ -330,7 +336,7 @@ func (b BackendStage) findUnstaged(ctx context.Context, home string) []string {
 		if rigDir == "" {
 			continue
 		}
-		newest, err := b.Builds.NewestChange(ctx, rigDir, cfg.Dir)
+		newest, err := b.Builds.NewestChange(ctx, rigDir, cfg.Dir+ButGoTestFiles)
 		if err != nil {
 			notes = append(notes, "backend: the newest change of "+name+"'s backend could not be read: "+firstLine(err.Error()))
 			continue
