@@ -367,7 +367,8 @@ func (b foundBug) acceptance() string {
 // foundAtCloseCap lines, and one that lists the others. The split is made on
 // the whole section, not on what is not yet filed, so a close-out run again
 // makes the same titles. A line whose title an earlier line has files nothing.
-func foundBugs(id string, lines []string) []foundBug {
+// With joinFolds there is no cap and no bug that lists the others.
+func foundBugs(id string, lines []string, joinFolds bool) []foundBug {
 	var bugs []foundBug
 	var rest []string
 	titles := map[string]bool{}
@@ -378,7 +379,9 @@ func foundBugs(id string, lines []string) []foundBug {
 			continue
 		}
 		titles[title] = true
-		if len(bugs) < foundAtCloseCap {
+		// With join_folds on, a finding is its own bug and no placeholder lists
+		// the others (mw-gq6.2060).
+		if joinFolds || len(bugs) < foundAtCloseCap {
 			bugs = append(bugs, foundBug{title: title, lines: []string{line}, item: &item})
 		} else {
 			rest = append(rest, line)
@@ -1382,6 +1385,37 @@ func thisOrThese(n int) string {
 	return "these findings"
 }
 
+// foundPathing is the path a bug for the finding is filed with, and where it is
+// filed (its epic, or none).
+func (n Next) foundPathing(c *closeOut, bug foundBug, beads []StoryDetail) (overrides domain.Path, epicID string, standalone bool) {
+	// The finder's size, bump and callers_ok are about the finder's own files
+	// and change, so none is copied, as mw path set --from copies none
+	// (mw-gq6.672, mw-gq6.1195); the Builder's size for the finding is set below.
+	overrides = FiledPath(c.path, "", TesterKindBug)
+	overrides.Files = foundFiles(bug.said(), c.path.Files)
+	// The finder's model and effort are its own too: the bug runs on the
+	// default route, and the description says what the finder ran on
+	// (mw-gq6.1426, mw-gq6.1640).
+	// The finder's host is about the finder's work, so the bug goes to any host
+	// (mw-gq6.1255).
+	overrides.Host = domain.HostAuto
+	// Unless its epic says why its host stays: the bug is then worked there
+	// too, and the epic's host is its own by inheritance (mw-gq6.1288).
+	if host, _ := EpicKeepsHost(c.detail.Defaults); host != "" {
+		overrides.Host = ""
+	}
+	// A finding about another rig is that rig's bug, not the finder's: it is
+	// pathed to that rig with that rig's own defaults, or to none when the rig
+	// cannot be told, and filed under no epic of the finder's, whose defaults
+	// would otherwise give it the finder's rig back (mw-gq6.1317).
+	epicID, standalone = c.detail.EpicID, c.detail.EpicID == ""
+	if place := n.foundPlace(bug.said(), c.path, beads); place.elsewhere {
+		overrides = place.path
+		epicID, standalone = "", true
+	}
+	return overrides, epicID, standalone
+}
+
 // filedFromFoundNotFixed is what a landing does about the 'Found, not fixed:'
 // section of the story's closing comment: it files each line as a held bug
 // under the story's epic, and gives the block the Landed mail carries, 'Filed:
@@ -1409,7 +1443,7 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 			filable = append(filable, line)
 		}
 	}
-	bugs := foundBugs(c.id, filable)
+	bugs := foundBugs(c.id, filable, n.JoinFolds)
 	block := []string{"Found, not fixed, said in the closing comment:"}
 	for _, line := range byDesign {
 		report.Notes = append(report.Notes, fmt.Sprintf("the finding of %s is by design, so no bug is filed: %s", c.id, line))
@@ -1446,6 +1480,7 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 		beads = stories
 	}
 
+	folds := foldBook{stories: slices.Clone(beads)}
 	for i, bug := range bugs {
 		id, there := filed[bug.title]
 		near, why := "", "the same title"
@@ -1480,30 +1515,12 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 			block = append(block, "already fixed on main: "+said)
 			continue
 		}
-		// The finder's size, bump and callers_ok are about the finder's own files
-		// and change, so none is copied, as mw path set --from copies none
-		// (mw-gq6.672, mw-gq6.1195); the Builder's size for the finding is set below.
-		overrides := FiledPath(c.path, "", TesterKindBug)
-		overrides.Files = foundFiles(bug.said(), c.path.Files)
-		// The finder's model and effort are its own too: the bug runs on the
-		// default route, and the description says what the finder ran on
-		// (mw-gq6.1426, mw-gq6.1640).
-		// The finder's host is about the finder's work, so the bug goes to any host
-		// (mw-gq6.1255).
-		overrides.Host = domain.HostAuto
-		// Unless its epic says why its host stays: the bug is then worked there
-		// too, and the epic's host is its own by inheritance (mw-gq6.1288).
-		if host, _ := EpicKeepsHost(c.detail.Defaults); host != "" {
-			overrides.Host = ""
-		}
-		// A finding about another rig is that rig's bug, not the finder's: it is
-		// pathed to that rig with that rig's own defaults, or to none when the rig
-		// cannot be told, and filed under no epic of the finder's, whose defaults
-		// would otherwise give it the finder's rig back (mw-gq6.1317).
-		epicID, standalone := c.detail.EpicID, c.detail.EpicID == ""
-		if place := n.foundPlace(bug.said(), c.path, beads); place.elsewhere {
-			overrides = place.path
-			epicID, standalone = "", true
+		overrides, epicID, standalone := n.foundPathing(c, bug, beads)
+		if n.JoinFolds && bug.item != nil {
+			if line, joined := n.joinFold(ctx, c, report, &folds, bug, overrides, epicID, standalone); joined {
+				block = append(block, line)
+				continue
+			}
 		}
 		// A parent that is closed drops its open children off the maps: the bug
 		// goes where the epic said its work moved, else to the nearest open

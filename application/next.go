@@ -519,6 +519,11 @@ type Next struct {
 	// (mw-gq6.1245). A nil FindingChecks files every finding.
 	FindingChecks FindingRechecker
 
+	// JoinFolds is `[findings] join_folds`: a finding that matches an open fold
+	// joins its acceptance list, and no placeholder bead is filed (mw-gq6.2060).
+	// False files the findings as they were.
+	JoinFolds bool
+
 	// Benchmarks is where the benchmarks of past close-outs are read from, for a
 	// landed story's par and the calibration printed with the report, and Bench
 	// the thresholds of both (mw-t0z3fu.2). Every close-out that ran the rig's

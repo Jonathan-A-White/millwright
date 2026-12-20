@@ -76,8 +76,9 @@ Feature: A landing whose closing comment lists what the Builder found and did no
     Then the story "mw-gq6.1" is closed
     And exactly 2 bugs were filed under "mw-gq6"
 
-  Scenario: Seven lines file two bugs and one that lists the other five
-    Given the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nFinding one (a.go:1)\nFinding two (a.go:2)\nFinding three (a.go:3)\nFinding four (a.go:4)\nFinding five (a.go:5)\nFinding six (a.go:6)\nFinding seven (a.go:7)\nFor the rig memory: nothing"
+  Scenario: With join_folds off, seven lines file two bugs and one that lists the other five
+    Given the config says findings join_folds is false
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nFinding one (a.go:1)\nFinding two (a.go:2)\nFinding three (a.go:3)\nFinding four (a.go:4)\nFinding five (a.go:5)\nFinding six (a.go:6)\nFinding seven (a.go:7)\nFor the rig memory: nothing"
     When mw closes out "mw-gq6.1"
     Then the story "mw-gq6.1" is closed
     And exactly 3 bugs were filed under "mw-gq6"
@@ -115,3 +116,67 @@ Feature: A landing whose closing comment lists what the Builder found and did no
     Then the bug filed under "mw-gq6" quoting "The parser drops" has the files "application/parse.go"
     And the bug filed under "mw-gq6" quoting "The loader reads" has the files "application/load.go,application/load_test.go"
     And the bug filed under "mw-gq6" quoting "Nobody has named" has the files "cmd/mw/afterlanding.go"
+
+  Scenario: A finding that matches an open fold joins its acceptance list and files no bug
+    Given the open fold "mw-gq6.10" titled "[bug] millwright: Parser fold: application/" with files "application/" and 2 acceptance lines
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nParser: drops a trailing line (application/parse.go:12). AC: go test ./application -run TestParseKeepsTheLastLine passes. Sweep: the other readers. Size: S. By design? no\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then the story "mw-gq6.1" is closed
+    And exactly 0 bugs from findings were filed under "mw-gq6"
+    And the fold "mw-gq6.10" has 3 acceptance lines
+    And the acceptance of "mw-gq6.10" says: 3. Parser: drops a trailing line (application/parse.go:12): go test ./application -run TestParseKeepsTheLastLine passes
+    And the mail "Landed: The story mw-gq6.1" says: joined to mw-gq6.10: Parser: drops a trailing line (application/parse.go:12)
+
+  Scenario: A finding of another folder or class does not join the fold
+    Given the open fold "mw-gq6.10" titled "[bug] millwright: Parser fold: application/" with files "application/" and 2 acceptance lines
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nParser: drops a trailing line (infrastructure/parse.go:12)\nLoader: reads twice (application/load.go:40)\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 2 bugs from findings were filed under "mw-gq6"
+    And the fold "mw-gq6.10" has 2 acceptance lines
+
+  Scenario: A ninth finding opens a second half of a fold that holds eight lines
+    Given the open fold "mw-gq6.10" titled "[bug] millwright: Parser fold: application/" with files "application/" and 8 acceptance lines
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nParser: drops a trailing line (application/parse.go:12). AC: go test ./application -run TestParseKeepsTheLastLine passes\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 0 bugs from findings were filed under "mw-gq6"
+    And the fold "mw-gq6.10" has 8 acceptance lines
+    And a fold titled "[bug] millwright: Parser fold: application/ (part 2)" is open and held
+    And the acceptance of that fold says: 1. Parser: drops a trailing line (application/parse.go:12): go test ./application -run TestParseKeepsTheLastLine passes
+    And the acceptance of "mw-gq6.10" does not say: drops a trailing line
+
+  Scenario: Three open bugs of one class in a folder are opened as a fold, and the finding joins it
+    Given the open bug "mw-gq6.11" titled "[bug] Parser: drops line one" with files "application/a.go" and the acceptance "1. go test ./application -run TestA passes"
+    And the open bug "mw-gq6.12" titled "[bug] Parser: drops line two" with files "application/b.go" and the acceptance "1. go test ./application -run TestB passes"
+    And the open bug "mw-gq6.13" titled "[bug] Parser: drops line three" with files "application/c.go" and the acceptance "1. go test ./application -run TestC passes"
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nParser: drops a trailing line (application/parse.go:12). AC: go test ./application -run TestParseKeepsTheLastLine passes\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 0 bugs from findings were filed under "mw-gq6"
+    And a fold titled "[bug] millwright: Parser fold: application" is open and held
+    And the description of that fold lists the folded bugs: mw-gq6.11, mw-gq6.12, mw-gq6.13
+    And the acceptance of that fold says: mw-gq6.12: go test ./application -run TestB passes
+    And the acceptance of that fold says: 4. Parser: drops a trailing line (application/parse.go:12): go test ./application -run TestParseKeepsTheLastLine passes
+    And the story "mw-gq6.11" waits on that fold
+    And the mail "Landed: The story mw-gq6.1" says: joined to
+
+  Scenario: Two open bugs of one class in a folder open no fold, and the finding is filed as a bug
+    Given the open bug "mw-gq6.11" titled "[bug] Parser: drops line one" with files "application/a.go" and the acceptance "1. go test ./application -run TestA passes"
+    And the open bug "mw-gq6.12" titled "[bug] Parser: drops line two" with files "application/b.go" and the acceptance "1. go test ./application -run TestB passes"
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nParser: drops a trailing line (application/parse.go:12)\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 1 bug from findings was filed under "mw-gq6"
+    And no fold was opened
+
+  Scenario: Five findings that match no fold are filed one each, with no bug that lists them
+    Given the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nFinding one (a.go:1)\nFinding two (a.go:2)\nFinding three (a.go:3)\nFinding four (a.go:4)\nFinding five (a.go:5)\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 5 bugs from findings were filed under "mw-gq6"
+    And no bead is titled like "more findings not fixed, past the first"
+
+  Scenario: With join_folds off, five findings file two bugs and the placeholder as before
+    Given the config says findings join_folds is false
+    And the open fold "mw-gq6.10" titled "[bug] millwright: Parser fold: application/" with files "application/" and 2 acceptance lines
+    And the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nParser: drops a trailing line (application/parse.go:12)\nFinding two (a.go:2)\nFinding three (a.go:3)\nFinding four (a.go:4)\nFinding five (a.go:5)\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then exactly 3 bugs from findings were filed under "mw-gq6"
+    And a bead is titled like "3 more findings not fixed, past the first 2"
+    And the fold "mw-gq6.10" has 2 acceptance lines
