@@ -41,6 +41,14 @@ func stepGuardSession() []string {
 	return append(mwProgram(), "step", "guard")
 }
 
+// stepGuardCriteria says whether mw step guard runs its criteria check
+// (mw-gq6.2058): on unless the host's closeout.criteria_guard is false. A config
+// that cannot be read leaves it on, as stepGuardSession leaves the guard on.
+func stepGuardCriteria() bool {
+	on, err := config.CriteriaGuard()
+	return err != nil || on
+}
+
 func newStepGuardCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "guard <story>",
@@ -54,7 +62,10 @@ func newStepGuardCmd() *cobra.Command {
 			"and then exits 0, and the close-out refuses the open steps as it always did. A step list\n" +
 			"it cannot read is said on standard error and does not hold the session. When every step is\n" +
 			"closed or marked, it also holds the session back, by the same count, if the story has no\n" +
-			"closing comment written after its branch's newest commit.",
+			"closing comment written after its branch's newest commit, or if that comment says an\n" +
+			"acceptance criterion unmet. Once a session, it also holds it back when the comment gives an\n" +
+			"acceptance criterion no line of its own, 'AC 3 met: <proof>' or 'AC 3 not met: <why>', or says\n" +
+			"one not met; closeout.criteria_guard = false in the config turns that check off only.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			gateway, _, err := posternGateway()
@@ -77,7 +88,7 @@ func newStepGuardCmd() *cobra.Command {
 			rigs, _ := config.Rigs()
 			blocked, err := application.OpenStepsGuard{
 				Tracker: gateway, Notes: gateway, Records: mwVault(dir, host), Out: cmd.ErrOrStderr(), Vault: dir,
-				Comments: gateway, Landing: rig.New(), Rigs: rigs,
+				Comments: gateway, Landing: rig.New(), Rigs: rigs, Criteria: stepGuardCriteria(),
 			}.Run(cmd.Context(), args[0], cmd.InOrStdin())
 			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "mw step guard: not run, the session is let end: %v\n", err)

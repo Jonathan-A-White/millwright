@@ -3464,6 +3464,31 @@ func TestOpenStepsGuardThatIsNotABooleanIsAnErrorNamingTheKey(t *testing.T) {
 	}
 }
 
+// mw-gq6.2058: closeout.criteria_guard is on unless the config says false, and
+// turning it off leaves closeout.open_steps_guard as it was.
+func TestCriteriaGuardIsOnUntilTheConfigSaysFalse(t *testing.T) {
+	for _, body := range []string{"", "host = \"laptop\"\n", "[closeout]\n", "[closeout]\nopen_steps_guard = true\n", "[closeout]\ncriteria_guard = true\n"} {
+		writeConfig(t, body)
+		if on, err := config.CriteriaGuard(); err != nil || !on {
+			t.Errorf("config %q: expected the criteria guard on, got %v, %v", body, on, err)
+		}
+	}
+	writeConfig(t, "[closeout]\ncriteria_guard = false # off while I look\n")
+	if on, err := config.CriteriaGuard(); err != nil || on {
+		t.Errorf("expected the criteria guard off, got %v, %v", on, err)
+	}
+	if on, err := config.OpenStepsGuard(); err != nil || !on {
+		t.Errorf("expected the open-steps guard still on with only criteria_guard false, got %v, %v", on, err)
+	}
+}
+
+func TestCriteriaGuardThatIsNotABooleanIsAnErrorNamingTheKey(t *testing.T) {
+	writeConfig(t, "[closeout]\ncriteria_guard = \"maybe\"\n")
+	if _, err := config.CriteriaGuard(); err == nil || !strings.Contains(err.Error(), "closeout.criteria_guard") {
+		t.Errorf("expected an error naming closeout.criteria_guard, got %v", err)
+	}
+}
+
 func TestDoctorSystemDriveMarginIsFifteenGigabytesUntilAHostSaysOtherwise(t *testing.T) {
 	writeConfig(t, "")
 	margin, err := config.DoctorSystemDriveMarginBytes()

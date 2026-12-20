@@ -54,6 +54,19 @@ func (h MayorHanded) Comment() string {
 // that says only optional criteria are unmet ('Optional and preferred if small')
 // is left out too: the comment says which was done (mw-gq6.1602).
 func UnmetCriteriaAfterHandoff(comment, acceptance string) (unmet []string, handed MayorHanded) {
+	said, handed := UnmetCriteriaRead(comment, acceptance)
+	for _, s := range said {
+		unmet = append(unmet, s.Sentence)
+	}
+	return unmet, handed
+}
+
+// UnmetCriteriaRead is the one reader of the sentences of a closing comment that
+// say an acceptance criterion unmet, as the close-out refuses them and the guard
+// of the session's end holds it back for them: UnmetCriteriaAfterHandoff's
+// sentences, each with the acceptance line of every criterion it names
+// (mw-gq6.2058).
+func UnmetCriteriaRead(comment, acceptance string) (unmet []UnmetSaid, handed MayorHanded) {
 	handed.Texts = map[int]string{}
 	seen := map[int]bool{}
 	// The whole comment is masked first, line breaks kept, so a quoted span
@@ -66,7 +79,9 @@ func UnmetCriteriaAfterHandoff(comment, acceptance string) (unmet []string, hand
 		}
 		numbers, ok := handedCriteria(maskedLines[i], acceptance, handed.Texts)
 		if !ok {
-			unmet = append(unmet, sentences...)
+			for _, s := range sentences {
+				unmet = append(unmet, UnmetSaid{Sentence: s.text, Criteria: criteriaLinesOf(criteriaNamed(s.masked), acceptance)})
+			}
 			continue
 		}
 		for _, n := range numbers {

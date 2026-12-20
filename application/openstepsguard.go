@@ -130,6 +130,11 @@ type OpenStepsGuard struct {
 	Landing  GuardCommits
 	Rigs     map[string]string
 	Remote   string
+	// Criteria turns on the criteria check (mw-gq6.2058): a closing comment with
+	// no 'AC n met:' or 'AC n not met:' line for a criterion of the story, or
+	// one that says a criterion unmet, holds the session back once
+	// (CriteriaGuardMaxBlocks). Off when a host's closeout.criteria_guard is false.
+	Criteria bool
 }
 
 // GuardComments is the story's comments, as the guard reads them.
@@ -153,6 +158,16 @@ var notFileSafe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
 // guardCountFile is the file the session's blocks are counted in.
 func guardCountFile(session string) string {
+	return "open-steps-guard." + fileSafeSession(session)
+}
+
+// criteriaCountFile is the file the criteria check's blocks of the session are
+// counted in (mw-gq6.2058).
+func criteriaCountFile(session string) string {
+	return "criteria-guard." + fileSafeSession(session)
+}
+
+func fileSafeSession(session string) string {
 	session = notFileSafe.ReplaceAllString(session, "")
 	if len(session) > 64 {
 		session = session[:64]
@@ -160,7 +175,17 @@ func guardCountFile(session string) string {
 	if session == "" {
 		session = "session"
 	}
-	return "open-steps-guard." + session
+	return session
+}
+
+// blocksCounted is the blocks counted in the run file name of story; none when
+// it cannot be read.
+func (g OpenStepsGuard) blocksCounted(ctx context.Context, story, name string) int {
+	blocks := 0
+	if text, err := g.Records.ReadRunFile(ctx, story, name); err == nil {
+		blocks, _ = strconv.Atoi(strings.TrimSpace(text))
+	}
+	return blocks
 }
 
 // Run says whether the session is held back: true when the story has a formula
@@ -187,24 +212,38 @@ func (g OpenStepsGuard) Run(ctx context.Context, story string, stdin io.Reader) 
 			left = append(left, step)
 		}
 	}
-	missing, unmet := "", []string(nil)
+	var read closingRead
 	if len(left) == 0 {
 		var err error
-		if missing, unmet, err = g.readClosingComment(ctx, story, root); err != nil || (missing == "" && len(unmet) == 0) {
+		if read, err = g.readClosingComment(ctx, story, root); err != nil || read.none() {
 			return false, err
 		}
 	}
+	missing, unmet := read.missing, read.unmet
 
 	name := guardCountFile(input.SessionID)
-	blocks := 0
-	if text, readErr := g.Records.ReadRunFile(ctx, story, name); readErr == nil {
-		blocks, _ = strconv.Atoi(strings.TrimSpace(text))
-	}
+	blocks := g.blocksCounted(ctx, story, name)
 	if blocks >= OpenStepsGuardMaxBlocks {
+		return false, nil
+	}
+	// The criteria check holds a session back CriteriaGuardMaxBlocks times of
+	// the guard's own (mw-gq6.2058); a comment it alone would hold, once spent,
+	// lets the session end.
+	criteriaName := criteriaCountFile(input.SessionID)
+	criteria := len(read.gaps) > 0 || (g.Criteria && len(unmet) > 0)
+	criteria = criteria && g.blocksCounted(ctx, story, criteriaName) < CriteriaGuardMaxBlocks
+	if len(left) == 0 && missing == "" && len(unmet) == 0 && !criteria {
 		return false, nil
 	}
 	if _, err := g.Records.PutRunFile(ctx, story, name, strconv.Itoa(blocks+1)+"\n"); err != nil {
 		return false, fmt.Errorf("counting the guard's blocks of %s: %w", story, err)
+	}
+	if criteria && missing == "" {
+		if _, err := g.Records.PutRunFile(ctx, story, criteriaName, strconv.Itoa(g.blocksCounted(ctx, story, criteriaName)+1)+"\n"); err != nil {
+			return false, fmt.Errorf("counting the criteria check's blocks of %s: %w", story, err)
+		}
+		fmt.Fprint(g.Out, g.criteriaMessage(story, read.gaps, unmet, blocks+1))
+		return true, nil
 	}
 	if missing != "" {
 		fmt.Fprint(g.Out, missing+fmt.Sprintf("(block %d of %d; after the last the session may end and the close-out refuses it).\n", blocks+1, OpenStepsGuardMaxBlocks))
@@ -227,21 +266,24 @@ func (g OpenStepsGuard) Run(ctx context.Context, story string, stdin io.Reader) 
 // the story has a comment that says none, has no formula, or the guard cannot read
 // the commits or the comments: a session is not kept from ending for what mw could
 // not see, and the close-out refuses it as it always did.
-func (g OpenStepsGuard) readClosingComment(ctx context.Context, story, root string) (missing string, unmet []string, err error) {
+//
+// With Criteria on, gaps is the acceptance line of each criterion the closing
+// comment gives no line of its own (criteriaWithNoLine, mw-gq6.2058).
+func (g OpenStepsGuard) readClosingComment(ctx context.Context, story, root string) (closingRead, error) {
 	if root == "" || g.Comments == nil || g.Landing == nil {
-		return "", nil, nil
+		return closingRead{}, nil
 	}
 	detail, err := g.Tracker.ShowStory(ctx, story)
 	if err != nil {
-		return "", nil, fmt.Errorf("reading %s: %w", story, err)
+		return closingRead{}, fmt.Errorf("reading %s: %w", story, err)
 	}
 	path, err := detail.Path()
 	if err != nil {
-		return "", nil, nil
+		return closingRead{}, nil
 	}
 	rigDir, ok := g.Rigs[path.Rig]
 	if !ok {
-		return "", nil, nil
+		return closingRead{}, nil
 	}
 	remote := g.Remote
 	if remote == "" {
@@ -249,41 +291,58 @@ func (g OpenStepsGuard) readClosingComment(ctx context.Context, story, root stri
 	}
 	commits, err := g.Landing.Commits(ctx, rigDir, StoryBranch(story), StartPoint(remote, path.Branch))
 	if err != nil || len(commits) == 0 {
-		return "", nil, nil
+		return closingRead{}, nil
 	}
 	comments, err := g.Comments.StoryComments(ctx, story)
 	if err != nil {
-		return "", nil, nil
+		return closingRead{}, nil
 	}
 	newest := newestMade(commits)
 	if written := closingComments(comments, func(comment Comment) bool { return comment.Created.After(newest) }); len(written) > 0 {
-		return "", unmetWithoutReason(comments[written[0]].Text, detail.Acceptance), nil
+		text := comments[written[0]].Text
+		read := closingRead{unmet: unmetWithoutReason(text, detail.Acceptance)}
+		if g.Criteria {
+			read.gaps = criteriaWithNoLine(text, detail.Acceptance)
+		}
+		return read, nil
 	}
 	bd := "bd"
 	if g.Vault != "" {
 		bd = "bd -C " + g.Vault
 	}
-	return fmt.Sprintf("Do not end yet: every formula step of %s is closed, but %s has no closing comment written after the newest commit of %s. "+
+	return closingRead{missing: fmt.Sprintf("Do not end yet: every formula step of %s is closed, but %s has no closing comment written after the newest commit of %s. "+
 		"Write it on the story, after the last commit: HOW TO CHECK IT, for the Governor (or the line 'Internal: nothing for the Governor to look at') and 'For the rig memory:' "+
-		"(`%s comments add %s -f <file>`) ", root, story, StoryBranch(story), bd, story), nil, nil
+		"(`%s comments add %s -f <file>`) ", root, story, StoryBranch(story), bd, story)}, nil
 }
 
+// closingRead is what the guard read of a story's closing comment: the message
+// to a session that has none, the sentences that say a criterion unmet, and the
+// criteria with no line of their own.
+type closingRead struct {
+	missing string
+	unmet   []UnmetSaid
+	gaps    []AcceptanceLine
+}
+
+func (r closingRead) none() bool { return r.missing == "" && len(r.unmet) == 0 && len(r.gaps) == 0 }
+
 // unmetWithoutReason is the sentences of a closing comment that the close-out
-// would refuse as an acceptance criterion unmet: UnmetCriteriaAfterHandoff, the
-// one reader, which leaves out a sentence that gives a reason of an allowed kind
-// (allowedUnmetReason, mw-gq6.1997).
-func unmetWithoutReason(comment, acceptance string) []string {
-	unmet, _ := UnmetCriteriaAfterHandoff(comment, acceptance)
+// would refuse as an acceptance criterion unmet: UnmetCriteriaRead, the one
+// reader, which leaves out a sentence that gives a reason of an allowed kind
+// (allowedUnmetReason, mw-gq6.1997), each with the acceptance line of the
+// criteria it names (mw-gq6.2058).
+func unmetWithoutReason(comment, acceptance string) []UnmetSaid {
+	unmet, _ := UnmetCriteriaRead(comment, acceptance)
 	return unmet
 }
 
 // unmetMessage is what a session whose closing comment says a criterion unmet is
-// told: each sentence, and the two ways out.
-func (g OpenStepsGuard) unmetMessage(story string, unmet []string, block int) string {
+// told: each sentence with the acceptance line it names, and the two ways out.
+func (g OpenStepsGuard) unmetMessage(story string, unmet []UnmetSaid, block int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Do not end yet: the closing comment of %s says an acceptance criterion is not met or was not run (block %d of %d; after the last the session may end and the close-out refuses it).\n",
 		story, block, OpenStepsGuardMaxBlocks)
-	b.WriteString(bulletList(unmet) + "\n\n")
+	b.WriteString(unmetSaidList(unmet) + "\n\n")
 	b.WriteString("A story lands when every acceptance criterion holds when run. Run the criterion now, and write the closing comment again, after the last commit, saying it holds. ")
 	b.WriteString("If it cannot be run here, say why in the same sentence: it needs his phone, it needs another host, or it is hitl.\n")
 	return b.String()

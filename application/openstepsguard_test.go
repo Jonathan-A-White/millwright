@@ -401,3 +401,92 @@ func TestOpenStepsGuardReadsOnlyTheCommentAfterTheNewestCommit(t *testing.T) {
 		t.Errorf("blocked %v, err %v, said %q; want a pass: the comment after the commit says every criterion holds", blocked, err, said.String())
 	}
 }
+
+// mw-gq6.2058: with the criteria check on, a closing comment that gives a
+// criterion no line of its own holds the session back once, naming the
+// criterion and its words; a comment with a line for each lets it end at once.
+func TestCriteriaGuardHoldsOnceForACriterionWithNoLine(t *testing.T) {
+	ctx := context.Background()
+	g, said := guardWithAClosingComment(t, "AC 1 met: go test ./... passes.\nAC 2 and AC 3 hold: ran them, both pass.")
+	g.Criteria = true
+	blocked, err := g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || !blocked {
+		t.Fatalf("AC 4 has no line: blocked %v, err %v; want blocked", blocked, err)
+	}
+	for _, want := range []string{"AC 4: Four passes.", "block 1 of 3", "'AC 3 met: <what you ran and what it printed>'"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("the message does not say %q:\n%s", want, said.String())
+		}
+	}
+	for _, not := range []string{"AC 1: One", "AC 2: Two", "AC 3: Three"} {
+		if strings.Contains(said.String(), not) {
+			t.Errorf("the message names %q, a criterion with a line:\n%s", not, said.String())
+		}
+	}
+	said.Reset()
+	blocked, err = g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", true)))
+	if err != nil || blocked || said.Len() != 0 {
+		t.Errorf("the second end: blocked %v, err %v, said %q; want it let through, the criteria check holds once", blocked, err, said.String())
+	}
+}
+
+func TestCriteriaGuardLetsACommentWithALineForEachEnd(t *testing.T) {
+	for name, text := range map[string]string{
+		"one line each":     "AC 1 met: a.\nAC 2 met: b.\nAC 3 met: c.\nAC 4 met: d.",
+		"a range":           "AC 1-4 met: make test passes.",
+		"a list in bullets": "- **AC 1, 2 and 3** met: go test passes.\n- AC4 holds: make lint is clean.",
+		"an allowed reason": "AC 1-3 met: go test passes.\nAC 4 not run: it needs his phone.",
+		"a range in words":  "ACs 1 to 4 pass: go test ./... run at the last commit.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, said := guardWithAClosingComment(t, text)
+			g.Criteria = true
+			blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+			if err != nil || blocked || said.Len() != 0 {
+				t.Errorf("blocked %v, err %v, said %q; want a pass saying nothing", blocked, err, said.String())
+			}
+		})
+	}
+}
+
+// A criterion said not met is held once by the criteria check, which says to
+// finish it or ask for a rescope, and then by the unmet check as before, within
+// the guard's three blocks in all.
+func TestCriteriaGuardThenTheUnmetCheckWithinTheGuardsThreeBlocks(t *testing.T) {
+	ctx := context.Background()
+	g, said := guardWithAClosingComment(t, "AC 1, 3 and 4 met: go test passes.\nAC 2 not run: the fixture is missing.")
+	g.Criteria = true
+	for try := 1; try <= application.OpenStepsGuardMaxBlocks; try++ {
+		said.Reset()
+		blocked, err := g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", try > 1)))
+		if err != nil || !blocked {
+			t.Fatalf("end %d: blocked %v, err %v; want blocked", try, blocked, err)
+		}
+		if !strings.Contains(said.String(), "AC 2 not run: the fixture is missing") || !strings.Contains(said.String(), "the story's AC 2: Two passes.") {
+			t.Errorf("end %d: the message does not name the sentence and its acceptance line:\n%s", try, said.String())
+		}
+		if rescope := strings.Contains(said.String(), "ask the Mayor for a rescope in this session"); rescope != (try == 1) {
+			t.Errorf("end %d: the rescope advice is said %v, want it on the first end only:\n%s", try, rescope, said.String())
+		}
+	}
+	said.Reset()
+	if blocked, err := g.Run(ctx, "mw-e.1", strings.NewReader(guardStdin("sess-1", true))); err != nil || blocked {
+		t.Errorf("the fourth end: blocked %v, err %v, said %q; want it let through", blocked, err, said.String())
+	}
+}
+
+// closeout.criteria_guard = false (Criteria off): a criterion with no line does
+// not hold the session, and the open-steps guard still does.
+func TestCriteriaGuardOffLeavesTheOpenStepsGuard(t *testing.T) {
+	g, said := guardWithAClosingComment(t, "AC 1 met: go test ./... passes.")
+	blocked, err := g.Run(context.Background(), "mw-e.1", strings.NewReader(guardStdin("sess-1", false)))
+	if err != nil || blocked || said.Len() != 0 {
+		t.Errorf("criteria check off: blocked %v, err %v, said %q; want a pass", blocked, err, said.String())
+	}
+	w := newGuardWorld(t)
+	var open strings.Builder
+	guard := w.guard(&open)
+	if blocked, err := guard.Run(context.Background(), "mw-gq6.1", strings.NewReader(guardStdin("sess-1", false))); err != nil || !blocked {
+		t.Errorf("criteria check off and two steps open: blocked %v, err %v; want the open-steps guard to hold", blocked, err)
+	}
+}

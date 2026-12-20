@@ -2550,7 +2550,7 @@ func (n Next) openStepsRefusal(ctx context.Context, c *closeOut, report *NextRep
 // asks for the comment and leave '•' on the story, so the step is not trusted:
 // the comment is read. It is a hand-back, as open steps are, for the Builder to
 // mend by writing the comment. The comment it finds is read for criteria it
-// says are unmet (UnmetCriteria, mw-gq6.711): that is the refusal
+// says are unmet (UnmetCriteriaRead, mw-gq6.711): that is the refusal
 // ReasonUnmetCriterion, which keeps the claim for the Mayor. A comment that
 // stands is then read for a live eval line of every grind example the branch
 // changes (gristExampleRefusal, mw-gq6.772).
@@ -2564,13 +2564,11 @@ func (n Next) closingCommentRefusal(ctx context.Context, c *closeOut, report *Ne
 	}
 	// The Mayor ran what the closing comment calls unmet and said so on the bead
 	// after it (--met-by-mayor, mw-gq6.1378): that comment is answered.
-	unmet, _ := UnmetCriteriaAfterHandoff(text, c.detail.Acceptance)
+	// Each sentence is printed with the acceptance line of the criteria it
+	// names (unmetCriterionRefusal, mw-gq6.2058).
+	unmet, _ := UnmetCriteriaRead(text, c.detail.Acceptance)
 	if written && len(unmet) > 0 && !metByMayorAfter(comments, at) {
-		return Refusal{ReasonUnmetCriterion, fmt.Sprintf("the closing comment of %s says an acceptance criterion is not met: %s", c.id, unmet[0]),
-			"The closing comment says, of acceptance criteria:\n" + bulletList(unmet) + "\n" +
-				"A story is landed when every acceptance criterion holds when run. One that holds only in part, is not met or was not run is not a landing: " +
-				"the story is handed back, and the Mayor re-scopes it or closes what is done.\n" +
-				"If the Mayor ran the criterion himself and it passed, " + MetRecipe(c.id) + " answers the comment without changing the acceptance."}, true
+		return unmetCriterionRefusal(c.id, unmet), true
 	}
 	if written {
 		return n.gristExampleRefusal(ctx, c, report, gristProofText(text, comments, at))
