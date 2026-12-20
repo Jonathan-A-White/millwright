@@ -46,7 +46,11 @@ func newStuckCmd() *cobra.Command {
 			"no alarm tripped it prints a single line saying so. After the alarms it always prints two lines: his\n" +
 			"review queue against its limit (the limit of review_queue is judged on that alone) and, beside it,\n" +
 			"the number Postern's Needs you badge shows, split by kind (cards, demos, hands steps, landings\n" +
-			"waiting for his look, other), with his To do items beside it. It reads and writes nothing.",
+			"waiting for his look, other), with his To do items beside it. A bead is counted once in the review\n" +
+			"queue: one that is a demo and has a card is one line, and its hands steps are on that line with their\n" +
+			"ids. After the queue it lists every question held for Monday and, under '" + application.DigestTwiceHeading + "',\n" +
+			"each question a card was sent for on [digest] provisional_after digests (default 2; 0 prints no\n" +
+			"heading) with no ANSWER. It reads and writes nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dampers {
@@ -72,6 +76,21 @@ func newStuckCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprint(cmd.OutOrStdout(), report.FullList(), report.QueueLines())
+				// The questions the digest cut at max_questions are listed here in
+				// full, with the twice unanswered under their heading: a listing for
+				// the Mayor to read, written to no bead.
+				settings, err := config.Digest()
+				if err != nil {
+					return err
+				}
+				listing, err := application.QuestionListing{Reader: application.QuestionReader{
+					Tracker: tracker, Graph: tracker, ProvisionalAfter: settings.ProvisionalAfter,
+				}}.Text(cmd.Context())
+				if err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "mw stuck --dampers: the questions are not listed: %v\n", err)
+					return nil
+				}
+				fmt.Fprint(cmd.OutOrStdout(), listing)
 				return nil
 			}
 			gateway, err := beads.FromConfig()

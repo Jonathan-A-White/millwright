@@ -170,6 +170,7 @@ func initializeScenarios(ctx *godog.ScenarioContext) {
 	steps.InitializeFilePlanScenario(ctx)
 	steps.InitializeFilesExpectedScenario(ctx)
 	steps.InitializeStuckHoldScenario(ctx)
+	steps.InitializeDigestQuestionsScenario(ctx)
 	steps.InitializeGiveWayScenario(ctx)
 	steps.InitializeGiveWayHomeScenario(ctx)
 	steps.InitializeGristEvalScenario(ctx)

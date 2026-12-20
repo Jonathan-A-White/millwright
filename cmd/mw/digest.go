@@ -53,7 +53,11 @@ func newDigestSendCmd() *cobra.Command {
 			"'nothing to digest' and sends nothing. The card also lists, under 'Questions held for Monday', every open\n" +
 			"bead whose newest '" + application.QuestionForMondayPrefix + "' comment (what mw postern send writes instead of a card while his review\n" +
 			"queue is over its limit) has no later ANSWER and no card sent on that bead: the bead id and the question,\n" +
-			"one line each; a week with only those still goes out. --dry-run prints the card and files and sends nothing.",
+			"one line each, at most [digest] max_questions of them (default 5, the hot rigs first, ending '+N more: " + application.DigestMoreCommand + "';\n" +
+			"0 lists them all), then under '" + application.DigestTwiceHeading + "' each question a card was sent for on\n" +
+			"[digest] provisional_after digests (default 2; 0 prints no heading) with no ANSWER: a listing for the Mayor, who decides; mw changes no bead. A week with only\n" +
+			"those still goes out. After the new card is sent, the card of an older weekly digest with no ANSWER is cleared, with\n" +
+			"'replaced by the weekly digest of <date>' written on that digest's bead; an answered one is left alone. --dry-run prints the card and files and sends nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := config.Vault()
@@ -69,16 +73,13 @@ func newDigestSendCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = application.Digest{
-				Tracker: gateway,
-				Sender:  newDigestSender(gateway),
-				Loop:    loop,
-				Graph:   gateway,
-				Notes:   gateway,
-				Parent:  parent,
-				DryRun:  dryRun,
-				Out:     cmd.OutOrStdout(),
-			}.Run(cmd.Context())
+			settings, err := config.Digest()
+			if err != nil {
+				return err
+			}
+			send := digestOf(gateway, loop, settings, cmd.OutOrStdout())
+			send.Notes, send.Parent, send.DryRun = gateway, parent, dryRun
+			_, err = send.Run(cmd.Context())
 			return err
 		},
 	}
@@ -106,7 +107,11 @@ func digestSpringJob(host string, out io.Writer) (application.SpringJob, error) 
 			if err != nil {
 				return fmt.Errorf("mw digest send: %w", err)
 			}
-			_, err = application.Digest{Tracker: gateway, Sender: newDigestSender(gateway), Loop: loop, Graph: gateway, Out: out}.Run(ctx)
+			settings, err := config.Digest()
+			if err != nil {
+				return fmt.Errorf("mw digest send: %w", err)
+			}
+			_, err = digestOf(gateway, loop, settings, out).Run(ctx)
 			if err != nil {
 				return fmt.Errorf("mw digest send: %w", err)
 			}
@@ -115,6 +120,20 @@ func digestSpringJob(host string, out io.Writer) (application.SpringJob, error) 
 		Err: out,
 	}
 	return weekly.Job(), nil
+}
+
+// digestOf is the digest both the hand and the follower send: the card holds at
+// most the [digest] table's max_questions held questions, lists those twice
+// unanswered under provisional_after, and clears the card of an older weekly
+// digest nobody answered.
+func digestOf(gateway *beads.Gateway, loop application.LoopSource, settings config.DigestSettings, out io.Writer) application.Digest {
+	sender := newDigestSender(gateway)
+	return application.Digest{
+		Tracker: gateway, Sender: sender, Loop: loop, Graph: gateway, Out: out,
+		MaxQuestions: settings.MaxQuestions, ProvisionalAfter: settings.ProvisionalAfter,
+		// Quiet: the old card goes, and his Channels gain no unread row for it.
+		Clear: application.PosternClear{Beads: gateway, Notes: gateway, Sender: sender, Quiet: true},
+	}
 }
 
 // newDigestLoop is the digest card's Factory loop section's source: the loop

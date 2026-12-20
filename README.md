@@ -32,6 +32,7 @@ Standing up your own? Start with [Setting up a vault](docs/setting-up-a-vault.md
 - [Changing one key of the config file](#changing-one-key-of-the-config-file)
   - [The `[session]` table: deny rules for story sessions](#the-session-table-deny-rules-for-story-sessions)
   - [The `[closeout]` table: the open-steps guard and the criteria check](#the-closeout-table-the-open-steps-guard-and-the-criteria-check)
+  - [The `[digest]` table: a digest he can answer](#the-digest-table-a-digest-he-can-answer)
 - [Setting a story's path](#setting-a-storys-path)
 - [Booting a session into a seat](#booting-a-session-into-a-seat)
 - [Dispatching a story](#dispatching-a-story)
@@ -1151,6 +1152,35 @@ sentence names (`the story's AC 3: <its words>`). A sentence names a criterion b
 its number (`AC 3`, `AC3`, `acceptance criterion 3`) or by the words "the
 acceptance criteria" as the subject of the phrase ("the acceptance criteria were
 not met"); the words "acceptance criteria" elsewhere in prose name none.
+
+### The `[digest]` table: a digest he can answer
+
+```toml
+[digest]
+max_questions = 5       # the default: the digest lists this many held questions; 0 lists them all
+provisional_after = 2   # the default: digests a question may go unanswered; 0 prints no heading
+```
+
+Monday's `mw digest send` lists at most `max_questions` of the questions held for Monday, one
+line each, the hot rigs' first (the rigs with the most open bugs and refused stories), and ends
+the list with `+N more: mw stuck --dampers`; `mw stuck --dampers` lists every held question
+after the review queue. A question a card was sent for (the `QUESTION <time> asked by postern`
+comment on its bead) on `provisional_after` digests or more, with no `ANSWER` after the cards,
+is listed under the heading `twice unanswered: the Mayor may take it PROVISIONAL or lower it`,
+in the digest and in `mw stuck --dampers`. That is a listing for the Mayor and nothing more: mw
+changes no bead, and the Mayor never takes a question of money, keys, a charter, a demo or one
+of the Governor's priorities PROVISIONAL. The count is read from the beads' own comments; there
+is no store of it. Both keys are whole numbers, 0 or more; anything else is an error naming the
+key (`digest.max_questions`, `digest.provisional_after`). `max_questions = 0` and
+`provisional_after = 0` give the digest as it was.
+
+When a new weekly digest's card is sent, `mw digest send` clears the card of each older weekly
+digest that has a card and no `ANSWER` (as `mw postern clear --quiet` does), writing `replaced
+by the weekly digest of <date>` on the older digest's bead; an answered digest is left alone.
+
+`mw stuck --dampers` counts a bead once in the review queue: a bead that is a queued demo and
+has a card is one bead and one line (`mw-x.1 (card, demo)`), and its unrun hands steps are on
+that line with their ids (`mw-x.2 (hands steps h1 h2)`).
 
 ## Setting a story's path
 
