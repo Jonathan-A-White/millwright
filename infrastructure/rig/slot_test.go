@@ -16,6 +16,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/infrastructure/ticketq"
 	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
@@ -1253,5 +1254,70 @@ func TestAYieldedLandingSaysWhetherACheckSharesTheSlot(t *testing.T) {
 	check.Release(ctx)
 	if sharers.SharedByOthers() {
 		t.Error("expected no sharer once the check ended")
+	}
+}
+
+// A close-out that is first when it asks the slot's queue, and is paused before it
+// takes the flock while a batch joins first and the holder lets go, does not win the
+// slot ahead of the batch (mw-gq6.2074): it asks the queue again once the flock is
+// won, gives the slot back when another live waiter stands first, and waits on. The
+// pause is placed by the slot's own seam, so there is no load and no sleep.
+func TestACloseOutPausedBetweenItsHeadCheckAndItsFlockDoesNotWinTheMergeSlotAheadOfABatchThatJoinedFirst(t *testing.T) {
+	dir := aRigDir(t)
+	holder, err := rig.NewSlots().Take(context.Background(), dir, "closing out mw-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := &ticketq.Queue{Dir: rig.SlotPath(dir) + rig.SlotQueueSuffix, Cap: 3 * time.Hour, Now: time.Now}
+	var batch *ticketq.Ticket
+	asked := make(chan bool, 16)
+	between := func(head bool) {
+		if batch == nil && head {
+			// The batch joins first, and the holder lets go, while mw-a is paused.
+			var err error
+			if batch, err = queue.JoinFirst("batch 555 of lampas", time.Now()); err != nil {
+				t.Error(err)
+			}
+			if err := holder.Release(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}
+		asked <- head
+	}
+	type result struct {
+		held application.Holding
+		err  error
+	}
+	taken := make(chan result, 1)
+	go func() {
+		held, err := rig.NewSlots(rig.WithSlotPoll(2*time.Millisecond), rig.WithSlotBetweenHeadAndFlock(between)).
+			Take(context.Background(), dir, "closing out mw-a")
+		taken <- result{held, err}
+	}()
+	if head := <-asked; !head {
+		t.Fatal("expected mw-a to be first when it first asked the queue")
+	}
+	select {
+	case got := <-taken:
+		if got.err == nil {
+			got.held.Release(context.Background())
+		}
+		t.Fatalf("mw-a took the merge slot (err %v) ahead of the batch that joined first", got.err)
+	case head := <-asked:
+		if head {
+			t.Fatal("expected mw-a to find the batch first when it asked again")
+		}
+	case <-hangguard.After():
+		t.Fatal("mw-a neither took the slot nor asked the queue again")
+	}
+	batch.Drop()
+	select {
+	case got := <-taken:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		got.held.Release(context.Background())
+	case <-hangguard.After():
+		t.Fatal("mw-a never took the merge slot once the batch's ticket was gone")
 	}
 }

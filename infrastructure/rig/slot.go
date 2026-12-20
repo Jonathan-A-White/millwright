@@ -84,6 +84,11 @@ type Slots struct {
 	// the cap, for the give-way stopped the waiter and it waited for nobody then
 	// (mw-gq6.1477). Nil counts every span.
 	gaveWay application.GiveWaySpans
+
+	// between, when set, is called each time a wait has asked its queue whether its
+	// ticket is first and not yet looked at the flock: the moment a waiter that
+	// joins first can arrive between the two steps (mw-gq6.2074).
+	between func(head bool)
 }
 
 // Slots satisfies the port.
@@ -138,6 +143,14 @@ func WithSlotNotice(notice func(said string)) SlotOption {
 // long it has gone on, who it is waiting for (SlotNoticeEvery when not set).
 func WithSlotNoticeEvery(every time.Duration) SlotOption {
 	return func(s *Slots) { s.noticeEvery = every }
+}
+
+// WithSlotBetweenHeadAndFlock sets what a wait calls each time it has asked its
+// queue whether its ticket is first (head says what the queue answered) and not yet
+// looked at the flock, for a test that must place a waiter joining first between
+// the two without load (mw-gq6.2074).
+func WithSlotBetweenHeadAndFlock(between func(head bool)) SlotOption {
+	return func(s *Slots) { s.between = between }
 }
 
 // WithSlotGaveWay sets the host's give-way record a wait reads, so that what the
@@ -287,10 +300,24 @@ func (s *Slots) flock(ctx context.Context, file *os.File, rigDir, holder, path s
 	lastTold := started
 	for {
 		head, headHolder := tickets.Head(ticket.Name())
+		if s.between != nil {
+			s.between(head)
+		}
 		// A check is not held up by the queue while the batch that has the slot
 		// is only waiting for its fixer or the host: it is shared with it.
-		if head || (shared && isYielded(path)) {
+		sharedWithBatch := shared && isYielded(path)
+		if head || sharedWithBatch {
 			err := syscall.Flock(int(file.Fd()), how|syscall.LOCK_NB)
+			if err == nil && !sharedWithBatch {
+				// The queue was asked before the flock was won, and a waiter that
+				// joined first may have come between the two: ask once more, and if
+				// another live waiter stands first, give the slot back and wait on
+				// with the place kept (mw-gq6.2074).
+				if first, by := tickets.Head(ticket.Name()); !first {
+					unlock(file)
+					head, headHolder, err = false, by, syscall.EWOULDBLOCK
+				}
+			}
 			if err == nil {
 				// Won, but the waiter would not use it now: give it back and keep
 				// the place (mw-gq6.944).

@@ -51,6 +51,7 @@ type Gate struct {
 	poll    time.Duration
 	now     func() time.Time
 	gaveWay application.GiveWaySpans
+	between func(head bool)
 }
 
 // Gate satisfies the port.
@@ -75,6 +76,15 @@ func WithGateClock(now func() time.Time) GateOption { return func(g *Gate) { g.n
 // check's own waits). Without it every span counts.
 func WithGateGaveWay(spans application.GiveWaySpans) GateOption {
 	return func(g *Gate) { g.gaveWay = spans }
+}
+
+// WithGateBetweenHeadAndFlock sets what Take calls each time it has asked the
+// queue whether its ticket is first (head says what the queue answered) and not
+// yet looked at the flock: the moment a waiter that joins first can arrive
+// between the two steps, which a test cannot otherwise place without load
+// (mw-gq6.2074).
+func WithGateBetweenHeadAndFlock(between func(head bool)) GateOption {
+	return func(g *Gate) { g.between = between }
 }
 
 // NewGate is this host's gate lock, kept in dir.
@@ -145,10 +155,22 @@ func (g *Gate) Take(ctx context.Context, holder string, held func(by string)) (a
 	for {
 		head, headHolder := tickets.Head(ticket.Name())
 		var err error
+		if g.between != nil {
+			g.between(head)
+		}
 		if head {
 			err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 			if err == nil {
-				break
+				// The queue was asked before the flock was won, and a waiter that
+				// joined first may have come between the two: ask once more, and if
+				// another live waiter stands first, give the lock back and wait on
+				// with the place kept (mw-gq6.2074).
+				first, by := tickets.Head(ticket.Name())
+				if first {
+					break
+				}
+				syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+				head, headHolder, err = false, by, syscall.EWOULDBLOCK
 			}
 			if !errors.Is(err, syscall.EWOULDBLOCK) {
 				file.Close()
