@@ -18,9 +18,16 @@ const bdNoInheritLabelsFlag = "--no-inherit-labels"
 // (mw-gq6.2091). A call that says --inherit-labels is run without it and
 // without --no-inherit-labels; one that already says --no-inherit-labels is run as
 // given. Any other command is returned as it came.
+//
+// bd q (quick capture) takes --parent and hands the labels down as well, and has
+// no --no-inherit-labels (mw-gq6.2092), so a q under a --parent is run as
+// create --silent, which takes the same -l, -p, -t and --parent and prints the
+// same one line, the id. bd create --graph takes the parent in its plan and
+// inherits nothing, and bd create --file refuses --parent, so neither needs this.
 func withoutInheritedLabels(args []string) []string {
 	call := parseBdCall(args)
-	if call.sub != "create" && call.sub != "new" {
+	quick := call.sub == "q"
+	if call.sub != "create" && call.sub != "new" && !quick {
 		return args
 	}
 	parented, inherit, already := false, false, false
@@ -41,6 +48,10 @@ func withoutInheritedLabels(args []string) []string {
 		return args
 	}
 	run := append([]string(nil), args[:len(args)-len(call.rest)]...)
+	if quick && parented && !inherit {
+		run[len(run)-1] = "create"
+		kept = append(kept, "--silent")
+	}
 	run = append(run, kept...)
 	if parented && !inherit && !already {
 		run = append(run, bdNoInheritLabelsFlag)
