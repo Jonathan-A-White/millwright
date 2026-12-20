@@ -194,6 +194,7 @@ func newDoctorCmd() *cobra.Command {
 			if rigTestsConfigPath, pathErr := config.FilePath(); pathErr == nil {
 				rigTests.Config = configfile.New(rigTestsConfigPath)
 				rigTests.Target = configfile.New(filepath.Join(vault, application.BoostConfigFile))
+				rigTests.Origin = doctor.GitBoostOrigin{Dir: vault, Path: application.BoostConfigFile}
 			}
 
 			posternChannel := doctor.NewPosternChannel(mwVault(vault, host), host)
@@ -209,6 +210,7 @@ func newDoctorCmd() *cobra.Command {
 				configfile.New(configPath), configfile.New(filepath.Join(vault, application.BoostConfigFile)))
 			boostConfig.ConfigErr = configPathErr
 			boostConfig.Vault = mwVault(vault, host)
+			boostConfig.Origin = doctor.GitBoostOrigin{Dir: vault, Path: application.BoostConfigFile}
 
 			staleMinutes, err := config.DoctorMayorStaleMinutes()
 			if err != nil {

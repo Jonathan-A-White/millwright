@@ -133,3 +133,37 @@ func TestRigTestsCureNamesARigTheVaultDoesNotName(t *testing.T) {
 		t.Fatalf("expected the config left alone, got:\n%s", data)
 	}
 }
+
+// mw-gq6.2072: the clone's file may be behind origin, so the cure takes a rig's
+// line from origin's text.
+func TestRigTestsCureTakesTheLineFromOriginAndNotFromABehindClone(t *testing.T) {
+	check, configPath := rigTestsCurable(t,
+		"[tests]\nargus = \"npm test\"\n",
+		"[tests]\nargus = \"npm test\"\nlampas = \"npm test\"\n")
+	check.Origin = &countingOrigin{text: "[tests]\nlampas = \"npm test && npm run --if-present test:ocr-changed\"\n", exists: true}
+	ctx := context.Background()
+	check.Probe(ctx)
+	if err := check.Cure(ctx); err != nil {
+		t.Fatalf("expected the cure to set lampas's line, got %v", err)
+	}
+	data, _ := os.ReadFile(configPath)
+	if !strings.Contains(string(data), "test:ocr-changed") {
+		t.Fatalf("expected origin's line, got:\n%s", data)
+	}
+}
+
+func TestRigTestsCureWithOriginUnreadableSetsNothingAndSaysWhy(t *testing.T) {
+	check, configPath := rigTestsCurable(t,
+		"[tests]\nargus = \"npm test\"\n",
+		"[tests]\nlampas = \"npm test\"\n")
+	check.Origin = &countingOrigin{err: errors.New("it took more than 8s")}
+	ctx := context.Background()
+	check.Probe(ctx)
+	err := check.Cure(ctx)
+	if err == nil || !strings.Contains(err.Error(), "more than 8s") {
+		t.Fatalf("expected the cure to say why it set nothing, got %v", err)
+	}
+	if data, _ := os.ReadFile(configPath); strings.Contains(string(data), "lampas") {
+		t.Fatalf("expected the config left alone, got:\n%s", data)
+	}
+}

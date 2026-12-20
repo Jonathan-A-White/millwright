@@ -56,6 +56,11 @@ type BoostConfig struct {
 	// Vault commits the exported file, by path. Nil leaves the home's cure
 	// off, as a check built without a vault to commit in.
 	Vault application.BoostConfigVault
+	// Origin reads the target as the vault's origin main has it. On a Boost, a
+	// line held differently from the clone's file is judged and cured against
+	// that text, and with the read failing the verdict is cannot-tell and
+	// nothing is cured (mw-gq6.2072). Nil judges against the clone's file alone.
+	Origin BoostOrigin
 	// Out is where the cure's export says what it brought level; nil is
 	// discarded.
 	Out io.Writer
@@ -118,7 +123,7 @@ func (b *BoostConfig) probe(ctx context.Context) (application.Verdict, string) {
 		return application.DoctorCannotTell, fmt.Sprintf("there is no %s to compare", b.Config.Path())
 	}
 	if !isHome {
-		return b.probeBoost()
+		return b.probeBoost(ctx)
 	}
 	tables, err := readBoostTables(b.Config)
 	if err != nil {
@@ -149,7 +154,7 @@ func (b *BoostConfig) probe(ctx context.Context) (application.Verdict, string) {
 // from the vault's, naming each with both values and the fix. A line this host
 // lacks is not faulty (mw sync appends it, mw-gq6.593), nor is a vault with no
 // file yet: the home's check says that.
-func (b *BoostConfig) probeBoost() (application.Verdict, string) {
+func (b *BoostConfig) probeBoost(ctx context.Context) (application.Verdict, string) {
 	_, exists, err := b.Target.Read()
 	if err != nil {
 		return application.DoctorCannotTell, fmt.Sprintf("reading %s: %v", b.Target.Path(), err)
@@ -164,6 +169,24 @@ func (b *BoostConfig) probeBoost() (application.Verdict, string) {
 	vault, err := readBoostTables(b.Target)
 	if err != nil {
 		return application.DoctorCannotTell, err.Error()
+	}
+	// The clone's file is only as new as its last pull. A line that differs from
+	// it is judged again against origin's main, so a clone that is behind does
+	// not call a newer line faulty, nor cure it back to an older one
+	// (mw-gq6.2072). With no difference nothing is asked of origin.
+	if b.Origin != nil && len(domain.BoostTablesHeldDifferently(here, vault)) > 0 {
+		text, there, err := b.Origin.Read(ctx)
+		if err != nil {
+			return application.DoctorCannotTell, fmt.Sprintf("this host holds a line differently from the vault clone's %s, and origin's could not be read, so nothing is judged or cured: %v",
+				application.BoostConfigFile, err)
+		}
+		if !there {
+			return application.DoctorCannotTell, fmt.Sprintf("this host holds a line differently from the vault clone's %s, and origin's main has no such file, so nothing is judged or cured",
+				application.BoostConfigFile)
+		}
+		if vault, err = parseBoostTables(string(text), "origin's "+application.BoostConfigFile); err != nil {
+			return application.DoctorCannotTell, err.Error()
+		}
 	}
 	var held []string
 	for _, h := range domain.BoostTablesHeldDifferently(here, vault) {
@@ -204,13 +227,18 @@ func readBoostTables(file application.ConfigFile) (domain.BoostTables, error) {
 	if err != nil {
 		return domain.BoostTables{}, fmt.Errorf("reading %s: %w", file.Path(), err)
 	}
-	parsed, err := domain.ParseConfigTOML(string(data))
+	return parseBoostTables(string(data), file.Path())
+}
+
+// parseBoostTables is the tables of text, named name in an error.
+func parseBoostTables(text, name string) (domain.BoostTables, error) {
+	parsed, err := domain.ParseConfigTOML(text)
 	if err != nil {
-		return domain.BoostTables{}, fmt.Errorf("%s does not parse as TOML: %w", file.Path(), err)
+		return domain.BoostTables{}, fmt.Errorf("%s does not parse as TOML: %w", name, err)
 	}
 	tables, err := domain.BoostTablesOf(parsed)
 	if err != nil {
-		return domain.BoostTables{}, fmt.Errorf("%s: %w", file.Path(), err)
+		return domain.BoostTables{}, fmt.Errorf("%s: %w", name, err)
 	}
 	return tables, nil
 }
