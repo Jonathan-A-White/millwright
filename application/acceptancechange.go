@@ -423,7 +423,13 @@ func (n Next) recordMetByMayor(ctx context.Context, c *closeOut, report *NextRep
 		return fmt.Errorf("recording the Mayor's run on %s: the comments could not be read: %w", c.id, err)
 	}
 	at := closingCommentAt(comments)
-	if at < 0 || len(UnmetCriteria(comments[at].Text)) == 0 {
+	// The one reader of the refusal, with the story's acceptance, so a comment
+	// the refusal passes is not recorded here as unmet (mw-gq6.2065).
+	var unmet []UnmetSaid
+	if at >= 0 {
+		unmet, _ = UnmetCriteriaRead(comments[at].Text, c.detail.Acceptance)
+	}
+	if at < 0 || len(unmet) == 0 {
 		report.Notes = append(report.Notes, "--met-by-mayor: the closing comment of "+c.id+" does not say a criterion is not met, so nothing was recorded")
 		return nil
 	}
