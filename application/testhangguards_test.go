@@ -146,6 +146,223 @@ func namedSecondsBounds(files []aTestSource) []string {
 	return found
 }
 
+// aFuncDeclaration finds a function, a method or a func value (name := func(...)
+// or var name = func(...)) at the start of a line, and where its parameters open.
+var aFuncDeclaration = regexp.MustCompile(`(?m)^[ \t]*(?:func\s+(?:\([^)]*\)\s*)?(\w+)|(?:var\s+)?(\w+)\s*:?=\s*func)\s*\(`)
+
+// aLiteralSecondsArgument is an argument that is whole seconds written out.
+var aLiteralSecondsArgument = regexp.MustCompile(`^(?:(\d+)\s*\*\s*)?time\.Second$`)
+
+// matching gives the index of the bracket that closes the one at s[open], or -1.
+// Strings, raw strings, runes and comments are stepped over.
+func matching(s string, open int) int {
+	closer := map[byte]byte{'(': ')', '{': '}', '[': ']'}[s[open]]
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"' || c == '\'':
+			for i++; i < len(s) && s[i] != c; i++ {
+				if s[i] == '\\' {
+					i++
+				}
+			}
+		case c == '`':
+			for i++; i < len(s) && s[i] != '`'; i++ {
+			}
+		case c == '/' && i+1 < len(s) && s[i+1] == '/':
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			end := strings.Index(s[i+2:], "*/")
+			if end < 0 {
+				return -1
+			}
+			i += end + 3
+		case c == s[open]:
+			depth++
+		case c == closer:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// topLevelCommas splits list at the commas that are not inside a bracket.
+func topLevelCommas(list string) []string {
+	var parts []string
+	start := 0
+	for i := 0; i < len(list); i++ {
+		switch list[i] {
+		case '(', '{', '[':
+			if end := matching(list, i); end > 0 {
+				i = end
+			}
+		case '"', '\'', '`':
+			if end := strings.IndexByte(list[i+1:], list[i]); end >= 0 {
+				i += end + 1
+			}
+		case ',':
+			parts = append(parts, strings.TrimSpace(list[start:i]))
+			start = i + 1
+		}
+	}
+	return append(parts, strings.TrimSpace(list[start:]))
+}
+
+// durationParameters gives, for the parameter list of a function, the position
+// and name of each parameter whose type is time.Duration.
+func durationParameters(list string) map[int]string {
+	pieces := topLevelCommas(list)
+	found := map[int]string{}
+	typ := ""
+	for i := len(pieces) - 1; i >= 0; i-- {
+		fields := strings.Fields(pieces[i])
+		switch {
+		case len(fields) >= 2:
+			typ = strings.Join(fields[1:], " ")
+		case len(fields) == 1 && typ != "":
+		default:
+			continue
+		}
+		if typ == "time.Duration" {
+			found[i] = fields[0]
+		}
+	}
+	return found
+}
+
+// boundsAWait says whether body passes the duration called name to a time.After,
+// time.NewTimer, context.WithTimeout or time.Now().Add.
+func boundsAWait(body, name string) bool {
+	use := regexp.MustCompile(`(?:(?:time\.After|time\.NewTimer|context\.WithTimeout)\((?:[^"\n]*,\s*)?|time\.Now\(\)\.Add\()` + regexp.QuoteMeta(name) + `\s*\)`)
+	return use.MatchString(body)
+}
+
+// helperBounds names, for each package, each function or func value of its test
+// files whose time.Duration parameter is passed to a wait, as the positions of
+// those parameters.
+func helperBounds(files []aTestSource) map[string]map[string]map[int]bool {
+	found := map[string]map[string]map[int]bool{}
+	for _, f := range files {
+		for _, m := range aFuncDeclaration.FindAllStringSubmatchIndex(f.source, -1) {
+			name := ""
+			for _, group := range [][2]int{{m[2], m[3]}, {m[4], m[5]}} {
+				if group[0] >= 0 {
+					name = f.source[group[0]:group[1]]
+				}
+			}
+			open := m[1] - 1
+			closed := matching(f.source, open)
+			if closed < 0 {
+				continue
+			}
+			durations := durationParameters(f.source[open+1 : closed])
+			if len(durations) == 0 {
+				continue
+			}
+			start := strings.IndexByte(f.source[closed:], '{')
+			for start >= 0 {
+				before := strings.TrimSpace(f.source[:closed+start])
+				if !strings.HasSuffix(before, "interface") && !strings.HasSuffix(before, "struct") {
+					break
+				}
+				skip := matching(f.source, closed+start)
+				if skip < 0 {
+					start = -1
+					break
+				}
+				next := strings.IndexByte(f.source[skip:], '{')
+				if next < 0 {
+					start = -1
+					break
+				}
+				start = skip - closed + next
+			}
+			if start < 0 {
+				continue
+			}
+			end := matching(f.source, closed+start)
+			if end < 0 {
+				continue
+			}
+			body := f.source[closed+start : end]
+			for at, param := range durations {
+				if param == "_" || !boundsAWait(body, param) {
+					continue
+				}
+				pkg := packageOf(f)
+				if found[pkg] == nil {
+					found[pkg] = map[string]map[int]bool{}
+				}
+				if found[pkg][name] == nil {
+					found[pkg][name] = map[int]bool{}
+				}
+				found[pkg][name][at] = true
+			}
+		}
+	}
+	return found
+}
+
+// helperSecondsBounds names the lines of files that give a helper of the same
+// package's test files, one that passes a time.Duration parameter to a wait, a
+// bound of whole seconds under 30 (written out or as a name), without a mark on
+// the call's line or the line above, or on the name's declaration (mw-gq6.2089).
+func helperSecondsBounds(files []aTestSource) []string {
+	short := map[string]map[string]bool{}
+	for _, f := range files {
+		pkg := packageOf(f)
+		if short[pkg] == nil {
+			short[pkg] = map[string]bool{}
+		}
+		for name := range shortSecondsNames(f.source) {
+			short[pkg][name] = true
+		}
+	}
+	helpers := helperBounds(files)
+	underThirty := func(pkg, arg string) bool {
+		if m := aLiteralSecondsArgument.FindStringSubmatch(arg); m != nil {
+			seconds := 1
+			if m[1] != "" {
+				seconds, _ = strconv.Atoi(m[1])
+			}
+			return seconds < 30
+		}
+		return short[pkg][arg]
+	}
+	var found []string
+	for _, f := range files {
+		pkg := packageOf(f)
+		found = append(found, unmarkedLines(f.path, f.source, func(code string) bool {
+			for name, positions := range helpers[pkg] {
+				call := regexp.MustCompile(`(?:^|[^\w])` + regexp.QuoteMeta(name) + `\(`)
+				for _, m := range call.FindAllStringIndex(code, -1) {
+					if strings.Contains(code[:m[0]], `"`) {
+						continue
+					}
+					open := m[1] - 1
+					closed := matching(code, open)
+					if closed < 0 {
+						continue
+					}
+					args := topLevelCommas(code[open+1 : closed])
+					for at := range positions {
+						if at < len(args) && underThirty(pkg, args[at]) {
+							return true
+						}
+					}
+				}
+			}
+			return false
+		})...)
+	}
+	return found
+}
+
 // anElapsedUpperBound finds an elapsed time (time.Since(...), took, waited or
 // elapsed) compared with > or >=, and what it is compared with up to the brace
 // or closing parenthesis. A lower bound (took < N) is not found, nor is a field
@@ -231,6 +448,58 @@ func TestNoTestBoundsAWaitByUnder30SecondsOfRealTimeWithoutSayingWhy(t *testing.
 	}
 	for _, line := range namedSecondsBounds(files) {
 		t.Errorf("a wait bounded by a name of whole seconds under 30: use internal/hangguard's bound (hangguard.Bound, hangguard.After(), hangguard.Context), or mark the use or the name's declaration '// a real-time wait: <reason>': %s", line)
+	}
+	for _, line := range helperSecondsBounds(files) {
+		t.Errorf("a bound of whole seconds under 30 given to a helper that waits on it: give the helper the hang guard's bound (hangguard.Bound), or mark the call '// a real-time wait: <reason>': %s", line)
+	}
+}
+
+func TestTheHelperSecondsBoundLintReadsACallOfAHelperThatPassesItsBoundToAWait(t *testing.T) {
+	// Each source line is a string, and the forms are written in parts, so that
+	// this file holds neither a declaration nor a wait of the kinds it tests for.
+	method := "func (r *rig) waitFor(t *testing.T, within time.Duration) {"
+	wait := "case <-time" + ".After(within):"
+	plain := "func settle(n int, pause time.Duration) {"
+	use := "time" + ".Sleep(pause)"
+	source := strings.Join([]string{
+		"package a", "",
+		method, "select {", wait, "}", "}", "",
+		plain, use, "}", "",
+		"func f(t *testing.T) {",
+		"r.waitFor(t, 2*time.Second)", // refused
+		"// a real-time wait: the subject is the time",
+		"r.waitFor(t, 3*time.Second)", // marked on the line above
+		"r.waitFor(t, 4*time.Second) // a real-time wait: a window",
+		"r.waitFor(t, 30*time.Second)", // not under 30
+		"r.waitFor(t, hangguard.Bound)",
+		"settle(1, 2*time.Second)", // bounds no wait
+		"waitForN := func(n int, limit time.Duration) {",
+		"deadline := time" + ".Now().Add(limit)",
+		"_ = deadline",
+		"}",
+		"waitForN(2, 3*time.Second)", // a func value, refused
+		"waitForN(2, 31*time.Second)",
+		"r.waitFor(t, short)", // a name of whole seconds under 30, refused
+		"body := \"r.waitFor(t, 5*time.Second)\"",
+		"}", "",
+		"const short = 6 * time.Second",
+	}, "\n")
+	found := helperSecondsBounds([]aTestSource{
+		{"a/x_test.go", source},
+		// another package has no such helper
+		{"b/y_test.go", "package b\n\nfunc f() {\nr.waitFor(t, 2*time.Second)\n}"},
+	})
+	want := []string{"a/x_test.go:14", "a/x_test.go:25", "a/x_test.go:27"}
+	for i, line := range found {
+		t.Logf("found %d: %s", i, line)
+	}
+	if len(found) != len(want) {
+		t.Fatalf("expected the call of a method, of a func value and of a name of short seconds named, got %d: %v", len(found), found)
+	}
+	for i, prefix := range want {
+		if !strings.HasPrefix(found[i], prefix+":") {
+			t.Errorf("finding %d is %q, want a line starting %s", i, found[i], prefix)
+		}
 	}
 }
 

@@ -188,6 +188,7 @@ func pollUntil(wait time.Duration, cond func() bool) bool {
 
 func TestPollUntilWaitsForAConditionThatBecomesTrueLate(t *testing.T) {
 	became := time.Now().Add(300 * time.Millisecond)
+	// a real-time wait: the test of pollUntil, whose subject is a 300 ms real clock
 	if !pollUntil(5*time.Second, func() bool { return time.Now().After(became) }) {
 		t.Error("pollUntil gave up on a condition that became true after 300ms")
 	}

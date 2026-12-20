@@ -371,12 +371,15 @@ func (r *gristSpringRig) start(t *testing.T) {
 	}
 }
 
-func (r *gristSpringRig) waitForAPass(t *testing.T, within time.Duration) {
+// waitForAPass waits on the hang guard's bound: the rig runs no cycle of the
+// follower, so only the watch can spring the job, and how soon it does is not
+// measured here.
+func (r *gristSpringRig) waitForAPass(t *testing.T) {
 	t.Helper()
 	select {
 	case <-r.ran:
-	case <-time.After(within):
-		t.Fatalf("no pass of the mill began within %v of a grist arriving, with the follower running no cycle", within)
+	case <-hangguard.After():
+		t.Fatalf("no pass of the mill began within %v of a grist arriving, with the follower running no cycle", hangguard.Bound)
 	}
 }
 
@@ -390,7 +393,7 @@ func TestAGristSpringsTheMillWithoutWaitingForTheFollowersNextCycle(t *testing.T
 	r.job.Watch = r.watch.Watch
 	r.start(t)
 	r.postern.AddRecord(application.PosternRecord{Txid: "direct:fast", Class: application.GristClass, To: "02aa"})
-	r.waitForAPass(t, 2*time.Second)
+	r.waitForAPass(t)
 }
 
 func TestGristWatchLoopReadsOnlyWhileItsGateIsOpen(t *testing.T) {
@@ -405,7 +408,7 @@ func TestGristWatchLoopReadsOnlyWhileItsGateIsOpen(t *testing.T) {
 		t.Fatalf("the backend was read %d times with the gate shut", reads)
 	}
 	open.Store(true)
-	r.waitForAPass(t, 2*time.Second)
+	r.waitForAPass(t)
 }
 
 func TestGristWatchLoopReadsAtOnceWhenTheStreamSaysARecordCameWithTheBackstopAMinute(t *testing.T) {
@@ -421,7 +424,7 @@ func TestGristWatchLoopReadsAtOnceWhenTheStreamSaysARecordCameWithTheBackstopAMi
 	}
 	time.Sleep(50 * time.Millisecond) // the read the hello asks for
 	r.postern.AddRecord(application.PosternRecord{Txid: "direct:pushed", Class: application.GristClass, To: "02aa"})
-	r.waitForAPass(t, 2*time.Second)
+	r.waitForAPass(t)
 }
 
 func TestGristWatchLoopWaitsASecondAfterAFailedReadAndSaysItOnce(t *testing.T) {

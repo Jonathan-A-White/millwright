@@ -53,6 +53,7 @@ func commandWithin(t testing.TB, deadline time.Duration, name string, args ...st
 func TestACommandWhoseChildHangsFailsAtItsDeadlineWithItsOutput(t *testing.T) {
 	// The child prints, then leaves a grandchild holding the output pipe and
 	// sleeps: the two ways a CombinedOutput can wait forever.
+	// a real-time wait: the 1 s deadline is the subject; the sleeps outlast the hang guard
 	cmd := commandWithin(t, time.Second, "sh", "-c", "echo partial; sleep 300 & sleep 300")
 	// The sleeps outlast the hang guard: a command that waited for them would be
 	// ended by it, not by the 1 s deadline.
