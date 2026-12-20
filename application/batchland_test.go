@@ -17,6 +17,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/domain/events"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw land (plans/0117, Land Rush 3): which stories a batch takes and in what
@@ -1543,9 +1544,6 @@ func TestABatchTakesNoMoreStoriesThanBatchMaxTheOldestFirst(t *testing.T) {
 // or well) waited for the slowest rig's to end before it was begun again,
 // though due had said when it might be (spell-forge, 68 minutes, behind lampas).
 
-// passGuard bounds a wait for a landing the test expects the follower to begin.
-const passGuard = 10 * time.Second
-
 // aPassOfTwoRigs is twoRigLandings run as one pass: lampas' landing runs on
 // until the test ends it, millwright's is as the test's func says, and the clock
 // is the test's. It counts each rig's landings and the most of one rig's that
@@ -1608,7 +1606,7 @@ func (p *aPassOfTwoRigs) called(rig string) int {
 // waitFor waits until rig has been landed n times.
 func (p *aPassOfTwoRigs) waitFor(rig string, n int) {
 	p.t.Helper()
-	for deadline := time.Now().Add(passGuard); p.called(rig) < n; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); p.called(rig) < n; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			p.t.Fatalf("%s was landed %d times, want %d, while lampas' landing was still running", rig, p.called(rig), n)
 		}
@@ -1634,7 +1632,7 @@ func (p *aPassOfTwoRigs) finish() error {
 	case err := <-p.done:
 		p.done <- err
 		return err
-	case <-time.After(passGuard):
+	case <-hangguard.After():
 		p.t.Error("the pass did not end")
 		return nil
 	}
@@ -1734,7 +1732,7 @@ func TestTwoLandingsOfOneRigNeverRunAtTheSameTime(t *testing.T) {
 	p.advance(3 * domain.DefaultBatchEvery)
 	p.stillAt("millwright", 1, "its own landing was still running")
 	close(release)
-	for deadline := time.Now().Add(passGuard); p.called("millwright") < 2 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); p.called("millwright") < 2 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		p.advance(domain.DefaultBatchEvery) // the failure is stamped at the clock as it is then
 	}
 	p.waitFor("millwright", 2)

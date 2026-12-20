@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-2891blf.26: the Windows unlock task runs `wsl.exe --exec mw giveway on`, which
@@ -166,8 +168,9 @@ func TestMwGiveWayWithABareEnvironmentStopsTheSessionsProcesses(t *testing.T) {
 const pidWait = 30 * time.Second
 
 // processWait is how long a test waits for another process to show what a signal
-// did to it: a loaded host (load 30 on 20 cores) is slow to show it.
-const processWait = 10 * time.Second
+// did to it: a loaded host (load 30 on 20 cores) is slow to show it, so it is the
+// hang guard's bound and a process that never shows it ends the test with a message.
+const processWait = hangguard.Bound
 
 // pollUntil runs cond until it is true or the wait is over, and says which.
 func pollUntil(wait time.Duration, cond func() bool) bool {
