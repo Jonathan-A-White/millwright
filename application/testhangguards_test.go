@@ -9,7 +9,10 @@ package application_test
 // with a number of whole seconds under 30 and names each that is not marked
 // '// a real-time wait: <reason>' on its line or the line above: a window in
 // which nothing must happen, a time stamp compared, or a test whose subject is
-// the time itself (mw-gq6.2078 added the deadline form).
+// the time itself (mw-gq6.2078 added the deadline form). A bound written as a
+// name (a const or var of the same package's test files that is whole seconds
+// under 30) is read the same way, and is marked on the use or on its declaration
+// (mw-gq6.2084).
 
 import (
 	"io/fs"
@@ -66,6 +69,83 @@ func secondsBoundsUnder30(file, source string) []string {
 	})
 }
 
+// aShortSecondsDeclaration finds a const or var, one a line of a block or of its
+// own, whose value is whole seconds: N * time.Second or time.Second.
+var aShortSecondsDeclaration = regexp.MustCompile(`^(?:const\s+|var\s+)?(\w+)\s*(?:time\.Duration\s*)?=\s*(?:(\d+)\s*\*\s*)?time\.Second\s*(?://.*)?$`)
+
+// aNamedBound finds the call whose last argument is a bare name, as the bound.
+var aNamedBound = regexp.MustCompile(`(?:(?:time\.After|time\.NewTimer|context\.WithTimeout)\((?:[^"]*,\s*)?|time\.Now\(\)\.Add\()(\w+)\s*\)`)
+
+var aPackageClause = regexp.MustCompile(`(?m)^package\s+(\w+)`)
+
+// aTestSource is one *_test.go file: its path from the repository's root and its text.
+type aTestSource struct{ path, source string }
+
+// packageOf names the package a file is in, the directory and the package
+// clause: two directories, or a package and its _test package, each have names
+// of their own.
+func packageOf(f aTestSource) string {
+	name := ""
+	if m := aPackageClause.FindStringSubmatch(f.source); m != nil {
+		name = m[1]
+	}
+	return filepath.Dir(f.path) + " " + name
+}
+
+// shortSecondsNames names the consts and vars of source whose value is whole
+// seconds under 30 and whose declaration carries no mark.
+func shortSecondsNames(source string) map[string]bool {
+	names := map[string]bool{}
+	// unmarkedLines reads the mark; what bad finds it records, and it says no line.
+	unmarkedLines("", source, func(code string) bool {
+		m := aShortSecondsDeclaration.FindStringSubmatch(code)
+		if m == nil {
+			return false
+		}
+		seconds := 1
+		if m[2] != "" {
+			seconds, _ = strconv.Atoi(m[2])
+		}
+		if seconds < 30 {
+			names[m[1]] = true
+		}
+		return false
+	})
+	return names
+}
+
+// namedSecondsBounds names the lines of files that bound a wait by a name that
+// is whole seconds under 30 in the same package's test files, without a mark on
+// the use or on the name's declaration.
+func namedSecondsBounds(files []aTestSource) []string {
+	short := map[string]map[string]bool{}
+	for _, f := range files {
+		pkg := packageOf(f)
+		if short[pkg] == nil {
+			short[pkg] = map[string]bool{}
+		}
+		for name := range shortSecondsNames(f.source) {
+			short[pkg][name] = true
+		}
+	}
+	var found []string
+	for _, f := range files {
+		names := short[packageOf(f)]
+		found = append(found, unmarkedLines(f.path, f.source, func(code string) bool {
+			for _, m := range aNamedBound.FindAllStringSubmatchIndex(code, -1) {
+				if strings.Contains(code[:m[0]], `"`) {
+					continue
+				}
+				if names[code[m[2]:m[3]]] {
+					return true
+				}
+			}
+			return false
+		})...)
+	}
+	return found
+}
+
 // anElapsedUpperBound finds an elapsed time (time.Since(...), took, waited or
 // elapsed) compared with > or >=, and what it is compared with up to the brace
 // or closing parenthesis. A lower bound (took < N) is not found, nor is a field
@@ -118,7 +198,7 @@ func TestNoTestBoundsAWaitByUnder30SecondsOfRealTimeWithoutSayingWhy(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := 0
+	var files []aTestSource
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -133,8 +213,8 @@ func TestNoTestBoundsAWaitByUnder30SecondsOfRealTimeWithoutSayingWhy(t *testing.
 		if err != nil {
 			return err
 		}
-		read++
 		rel, _ := filepath.Rel(root, path)
+		files = append(files, aTestSource{rel, string(source)})
 		for _, line := range secondsBoundsUnder30(rel, string(source)) {
 			t.Errorf("a bound of real seconds under 30 on a wait: wait on internal/hangguard's bound (hangguard.After(), hangguard.Context, hangguard.Wait), or mark it '// a real-time wait: <reason>': %s", line)
 		}
@@ -146,8 +226,48 @@ func TestNoTestBoundsAWaitByUnder30SecondsOfRealTimeWithoutSayingWhy(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read == 0 {
+	if len(files) == 0 {
 		t.Fatal("expected the lint to read the repository's test files, it read none")
+	}
+	for _, line := range namedSecondsBounds(files) {
+		t.Errorf("a wait bounded by a name of whole seconds under 30: use internal/hangguard's bound (hangguard.Bound, hangguard.After(), hangguard.Context), or mark the use or the name's declaration '// a real-time wait: <reason>': %s", line)
+	}
+}
+
+func TestTheNamedSecondsBoundLintReadsANameOfThePackageAndHonoursAMark(t *testing.T) {
+	// Written in parts so that this file does not hold the forms it tests for.
+	use := "<-time" + ".After(guard)"
+	timer := "t := time" + ".NewTimer(guard)"
+	ctx := "ctx, stop := context" + ".WithTimeout(context.Background(), guard)"
+	deadline := "for deadline := time" + ".Now().Add(guard); ; {"
+	files := []aTestSource{
+		{"a/x_test.go", "package a\n\nconst guard = 10 * time.Second\nconst long = 30 * time.Second\nconst bare = time.Second\n" +
+			"func f() {\n" + use + "\n" + timer + "\n" + ctx + "\n" + deadline + "\n" +
+			"<-time" + ".After(long)\n" + "<-time" + ".After(bare)\n" +
+			"// a real-time wait: nothing must happen in this window\n" + use + "\n" +
+			use + " // a real-time wait: the subject is the time\n}"},
+		// the same spelling in another package, where it is a long wait
+		{"b/y_test.go", "package b\n\nconst guard = 2 * time.Minute\nfunc f() {\n" + use + "\n}"},
+		// the same spelling in the _test package of the same directory is another package
+		{"a/z_test.go", "package a_test\n\nfunc f() {\n" + use + "\n}"},
+		// a name marked where it is declared is marked where it is used
+		{"c/w_test.go", "package c\n\n// a real-time wait: the subject is the time\nconst window = 5 * time.Second\n" +
+			"const same = 5 * time.Second // a real-time wait: a window\nfunc f() {\n<-time" + ".After(window)\n<-time" + ".After(same)\n}"},
+		// a setting of the code under test that bounds no wait
+		{"d/v_test.go", "package d\n\nconst settle = 5 * time.Second\nfunc f() {\nrun.Settle = settle\n}"},
+		// a second file of the package declares what the first uses
+		{"e/one_test.go", "package e\n\nfunc f() {\n<-time" + ".After(wait)\n}"},
+		{"e/two_test.go", "package e\n\nvar wait = 3 * time.Second"},
+	}
+	found := namedSecondsBounds(files)
+	want := []string{"a/x_test.go:7", "a/x_test.go:8", "a/x_test.go:9", "a/x_test.go:10", "a/x_test.go:12", "e/one_test.go:4"}
+	if len(found) != len(want) {
+		t.Fatalf("expected the four forms and the bare time.Second of a short name and the name of a second file named, got %d: %v", len(found), found)
+	}
+	for i, prefix := range want {
+		if !strings.HasPrefix(found[i], prefix+":") {
+			t.Errorf("finding %d is %q, want a line starting %s", i, found[i], prefix)
+		}
 	}
 }
 
