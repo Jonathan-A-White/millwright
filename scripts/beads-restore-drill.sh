@@ -273,10 +273,13 @@ progress_start() {
 	# Its own trap stops whatever jobs the ticker has (read from jobs -p into a
 	# file, as a command substitution does not see them in dash), not a pid kept
 	# in a variable that a TERM between the fork of the sleep and the assignment
-	# would miss, and so leave the sleep behind.
+	# would miss, and so leave the sleep behind. The jobs get a KILL, not a TERM: a
+	# sleep only just forked is still the ticker's shell, with this handler, and
+	# takes a TERM there and loses it when it becomes sleep; a KILL cannot be
+	# caught, and nothing in a sleep needs a clean end.
 	trap - TERM
 	(
-		trap 'jobs -p >"$SCRATCH/ticker.jobs"; kill $(cat "$SCRATCH/ticker.jobs") 2>/dev/null; exit 0' TERM
+		trap 'jobs -p >"$SCRATCH/ticker.jobs"; kill -KILL $(cat "$SCRATCH/ticker.jobs") 2>/dev/null; exit 0' TERM
 		while :; do
 			sleep "$PROGRESS_SECS" &
 			wait "$!"
