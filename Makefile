@@ -52,7 +52,7 @@ build:
 # lint, so two landings that each passed it (one grew a file past the ceiling,
 # one put the ceiling into make lint) left main's lint red (mw-gq6.1237).
 # The same goes for the other fast parts of make lint (mw-gq6.1260): the checks
-# that read only the tree and take under 2 s each (gofmt, realclock, chain stamps
+# that read only the tree and take under 2 s each (gofmt, realclock, test sleeps, chain stamps
 # doc, shellcheck directives, gate jobs, tracked binaries, private terms,
 # template, respawn launcher) run first, and go vet runs after go test, which has by then built
 # what vet reads (about 2 s, where vet alone on a cold cache took 60 s). They
@@ -63,6 +63,7 @@ test:
 	scripts/check-file-length.sh
 	scripts/check-gofmt.sh
 	scripts/check-realclock.sh
+	scripts/check-test-sleeps.sh
 	scripts/check-chain-stamps-doc.sh
 	scripts/check-shellcheck-directives.sh
 	scripts/check-gate-jobs.sh
@@ -115,6 +116,11 @@ test:
 # beyond the per-file counts in scripts/realclock-baseline.txt: a wait or
 # timeout bound takes the injected clock, and a deliberate real-clock use says
 # why with //mw:realclock <why> (scripts/check-realclock.sh, mw-gq6.1140). Then
+# that no *_test.go file holds more real-time waits (time.Sleep(, or a time.After(,
+# time.NewTimer( or context.WithTimeout( with a literal duration) than the
+# per-file counts in scripts/test-sleeps-baseline.txt, unless the line or the line
+# above says '// a real-time wait: <reason>' (scripts/check-test-sleeps.sh,
+# mw-t5shinh.52; it also runs in make test). Then
 # that no non-test Go file is over 2,500 lines unless it is on the list of long
 # files in scripts/check-file-length.sh, and that no listed file has grown past
 # its ceiling (scripts/check-file-length.sh, with its test
@@ -153,6 +159,7 @@ lint:
 	scripts/check-private-terms.sh
 	@if git rev-parse --verify -q origin/main >/dev/null; then scripts/check-private-terms.sh --commits=origin/main..HEAD; fi
 	scripts/check-realclock.sh
+	scripts/check-test-sleeps.sh
 	scripts/check-respawn-launcher.sh
 	scripts/check-file-length_test.sh
 	scripts/check-file-length.sh
