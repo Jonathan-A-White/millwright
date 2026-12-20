@@ -1110,13 +1110,19 @@ func formulaSteps(b *strings.Builder, detail StoryDetail) {
 // and keeps the session going, at most OpenStepsGuardMaxBlocks times, so that
 // each step is closed or marked the Governor's, with the reason, before the
 // session ends. A host turns it off with closeout.open_steps_guard = false in its
-// config; the Codex harness has none.
+// config; the Codex harness has none. It also says the line each acceptance
+// criterion needs in the closing comment, which the guard's criteria check reads
+// (mw-gq6.2058; closeout.criteria_guard).
 var stepGuardSaid = fmt.Sprintf("You cannot end this session with a formula step open: when you try, `mw step guard` "+
 	"names each open step and keeps you going, up to %d times (a host's `closeout.open_steps_guard = false` turns it off; "+
 	"Codex has no such guard, so there the close-out refuses the open steps). For each, run what it asks and close it "+
 	"(`bd close <step>`); or, if only the Governor's own hands can do it, mark it his with the reason only he can do it: "+
 	"`mw step governor <story> <step> --why \"<reason>\"`. mw next then counts the story as waiting on him, not as steps "+
-	"you left open, and names the step and the reason to the Mayor.", OpenStepsGuardMaxBlocks)
+	"you left open, and names the step and the reason to the Mayor.\n\n"+
+	"Give each acceptance criterion a line of its own in the closing comment, beginning with its number: "+
+	"'AC 3 met: <what you ran and what it printed>' or 'AC 3 not met: <why>'. The guard holds the session back once "+
+	"for a criterion with no line, or one not met: finish it in this session, or ask the Mayor for a rescope in it "+
+	"(a host's `closeout.criteria_guard = false` turns this check off).", OpenStepsGuardMaxBlocks)
 
 // stepGuardFor is the Stop hook's command for a story's session: StepGuard, but
 // not for a Tester's.
