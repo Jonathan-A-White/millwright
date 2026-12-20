@@ -74,6 +74,7 @@ func (b *talkBackend) ideasEvent(key string, on bool, until int64) {
 	defer b.mu.Unlock()
 	for conn := range b.conns {
 		conn.out <- fmt.Sprintf("event: ideas-only\ndata: {\"key\":%q,\"on\":%t,\"until\":%d}\n\n", key, on, until)
+		b.queued.Add(1)
 	}
 }
 
@@ -195,14 +196,7 @@ func (c *talkWaitContext) registerIdeasOnlySteps(ctx *godog.ScenarioContext) {
 		c.backend.ideasEvent(key, false, 0)
 		return nil
 	})
-	ctx.When(`^the wait comes to its time limit$`, func() error {
-		select {
-		case <-c.run.done:
-			return c.run.err
-		case <-time.After(15 * time.Second):
-			return fmt.Errorf("mw talk wait had not come to its time limit; so far it printed:\n%s", c.run.out.String())
-		}
-	})
+	ctx.When(`^the wait comes to its time limit$`, c.comeToItsLimit)
 
 	ctx.When(`^(\d+) milliseconds go by on the host running mw talk wait$`, func(ms int) error {
 		time.Sleep(time.Duration(ms) * time.Millisecond)

@@ -51,6 +51,9 @@ type talkBackend struct {
 	// it was asked for one, served or not.
 	blobs       map[string][]byte
 	blobFetches int
+	// queued is how many message and Ideas only events were queued for a
+	// stream (talk_wait_limitheld.go counts the ones the wait has handled).
+	queued atomic.Int64
 }
 
 func (b *talkBackend) handler(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +157,7 @@ func (b *talkBackend) index(scriptHex string, announce bool) {
 	}
 	for conn := range b.conns {
 		conn.out <- fmt.Sprintf("event: message\ndata: {\"seq\":%d}\n\n", seq)
+		b.queued.Add(1)
 	}
 }
 
@@ -203,6 +207,9 @@ type talkWaitContext struct {
 	// partsTimer is the parts timer of the wait, held by the scenario: it goes
 	// off when a step says so, never by the host's clock (partsheld.go).
 	partsTimer *heldPartsTimer
+	// limitTimer is the time limit of the wait, held by the scenario the same
+	// way: it comes when the step that says so lets it (talk_wait_limitheld.go).
+	limitTimer *heldLimitTimer
 
 	run       *talkWaitRun
 	lastEvent time.Time
@@ -367,6 +374,10 @@ func InitializeTalkWaitScenario(ctx *godog.ScenarioContext) {
 	})
 	ctx.Given(`^mw talk wait has a time limit of (\d+) milliseconds$`, func(ms int) error {
 		c.limit = time.Duration(ms) * time.Millisecond
+		return nil
+	})
+	ctx.Given(`^mw talk wait comes to its time limit only when a step says so$`, func() error {
+		c.limitTimer = &heldLimitTimer{backend: c.backend}
 		return nil
 	})
 	ctx.Given(`^mw talk wait waits for the rest of a turn sent in parts until its timer is let go$`, func() error {
@@ -647,6 +658,10 @@ func (c *talkWaitContext) arm() error {
 	}
 	if c.partsTimer != nil {
 		wait.PartsTimer = c.partsTimer.start
+	}
+	if c.limitTimer != nil {
+		wait.LimitTimer = c.limitTimer.start
+		wait.Stream = c.limitTimer.watching(c.client)
 	}
 	if wait.Limit == 0 {
 		wait.Limit = time.Minute
