@@ -912,6 +912,9 @@ func (f *FakeTracker) EditStory(_ context.Context, id string, edit application.S
 		if edit.Description != nil {
 			s.detail.Description = *edit.Description
 		}
+		if edit.Acceptance != nil {
+			s.detail.Acceptance = *edit.Acceptance
+		}
 		return nil
 	})
 }

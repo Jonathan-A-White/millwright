@@ -761,6 +761,8 @@ type NewStory struct {
 type StoryEdit struct {
 	Title       *string
 	Description *string
+	// Acceptance is the acceptance criteria the story is to have (mw-gq6.2060).
+	Acceptance *string
 }
 
 // BeadPage is one bead as ShowBeadPage reads it.
@@ -1000,7 +1002,7 @@ type WorkTracker interface {
 	// it does not name alone. Path fields are metadata like any other.
 	SetStoryMetadata(ctx context.Context, id string, fields map[string]string) error
 
-	// EditStory changes a bead's title, its description, or both, leaving what
+	// EditStory changes a bead's title, its description, its acceptance, or any, leaving what
 	// the edit names no value for as it is. A blank title is refused before the
 	// tracker is asked. It is the Governor's todo_edit tap (section 13).
 	EditStory(ctx context.Context, id string, edit StoryEdit) error

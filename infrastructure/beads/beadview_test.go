@@ -221,6 +221,22 @@ func TestEditStoryAndMoveStoryAreOneBdUpdateEach(t *testing.T) {
 	}
 }
 
+// mw-gq6.2060: an edit that names an acceptance is one bd update --acceptance.
+func TestEditStoryWithAnAcceptanceIsOneBdUpdateAcceptance(t *testing.T) {
+	gateway, log := recorder(t)
+	acceptance := "1. one\n2. two"
+	if err := gateway.EditStory(context.Background(), "t-1", application.StoryEdit{Acceptance: &acceptance}); err != nil {
+		t.Fatalf("editing: %v", err)
+	}
+	asked, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(asked)); !strings.Contains(got, "update t-1 --acceptance 1. one") || strings.Contains(got, "--title") {
+		t.Errorf("expected bd update t-1 --acceptance only, got %q", got)
+	}
+}
+
 // bd hands a metadata value set as 1.5 back as a number; the rank is read as
 // the text it was written as either way.
 func TestShowBeadsReadsATodoRankWhetherBdHoldsItAsTextOrANumber(t *testing.T) {
