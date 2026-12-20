@@ -78,3 +78,29 @@ func TestTheContextAndTheChannelEndAtTheBound(t *testing.T) {
 		t.Error("expected a channel")
 	}
 }
+
+func TestACallThatNeverReturnsFailsNamingIt(t *testing.T) {
+	recorded := aRecordedTest{said: make(chan string, 1)}
+	stop := make(chan struct{})
+	defer close(stop)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		callWithin(recorded, 20*time.Millisecond, "the refresh", func() int { <-stop; return 1 })
+	}()
+	<-ended
+	select {
+	case said := <-recorded.said:
+		if !strings.Contains(said, "the refresh") || !strings.Contains(said, "20ms") {
+			t.Errorf("expected the failure to name the call and the bound, got %q", said)
+		}
+	default:
+		t.Fatal("expected a call that never returns to fail the test, it did not")
+	}
+}
+
+func TestACallThatReturnsGivesWhatItReturned(t *testing.T) {
+	if got := Call(t, "a sum", func() int { return 2 + 3 }); got != 5 {
+		t.Errorf("expected 5, got %d", got)
+	}
+}
