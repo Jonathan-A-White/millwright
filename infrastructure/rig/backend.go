@@ -22,12 +22,15 @@ const BackendWorktreePrefix = "mw-backend-"
 var _ application.BackendBuilds = (*Worktrees)(nil)
 
 // Changed implements application.BackendBuilds: whether what branch has beyond
-// base — the merge base to branch, three dots — touches anything under subdir.
+// base — the merge base to branch, three dots — touches anything under subdir,
+// which may be followed, each on a line of its own, by git exclusions of what
+// it matches (application.LandingTouches).
 func (w *Worktrees) Changed(ctx context.Context, rigDir, base, branch, subdir string) (bool, error) {
-	if !filepath.IsLocal(subdir) {
+	pathspecs := strings.Split(subdir, "\n")
+	if !filepath.IsLocal(pathspecs[0]) {
 		return false, fmt.Errorf("the backend directory %q is not a directory inside the rig", subdir)
 	}
-	out, err := w.git(ctx, rigDir, "diff", "--name-only", base+"..."+branch, "--", subdir)
+	out, err := w.git(ctx, rigDir, append([]string{"diff", "--name-only", base + "..." + branch, "--"}, pathspecs...)...)
 	if err != nil {
 		return false, err
 	}

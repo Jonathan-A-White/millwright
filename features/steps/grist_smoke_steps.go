@@ -84,11 +84,17 @@ func (s *smokeSender) Run(_ context.Context, req application.GristSendRequest) (
 	return report, nil
 }
 
-// smokeTouches answers a landing's pathspecs from the files it changed.
+// smokeTouches answers a landing's pathspecs from the files it changed, each
+// line after a pathspec's first a git exclusion of what it matches.
 type smokeTouches struct{ changed []string }
 
 func (t *smokeTouches) Changed(_ context.Context, _, _, _, pathspec string) (bool, error) {
+	pathspec, excluded, _ := strings.Cut(pathspec, "\n")
 	for _, file := range t.changed {
+		// The one exclusion a smoke asks for: Go's test files.
+		if excluded == ":(exclude)*_test.go" && strings.HasSuffix(file, "_test.go") {
+			continue
+		}
 		if file == pathspec || strings.HasPrefix(file, pathspec+"/") {
 			return true, nil
 		}
