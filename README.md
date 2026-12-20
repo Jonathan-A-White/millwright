@@ -3688,7 +3688,8 @@ After every landing in a rig, `mw next` runs the smoke without being asked: for
 an app whose rig landed a change to `grinds/` or to the rig's grist client paths,
 and for every app with grinds when the factory's own rig landed a change to
 `application/grist*.go`, `infrastructure/grist`, `infrastructure/claude/grind*.go`
-or `infrastructure/rig/grinds*.go`. Only a host with a `[grist-apps]` table smokes.
+or `infrastructure/rig/grinds*.go`, not counting their `*_test.go` files: a test is
+never in the binary the mill runs. Only a host with a `[grist-apps]` table smokes.
 A story landed from another host moves only that host's checkout, and the mill reads
 the grinds from the home's, so the home's follower does the rest (the `grist-level`
 job, sprung by any bead that lands, with the heartbeat as fallback): it fetches each

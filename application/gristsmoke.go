@@ -1907,13 +1907,18 @@ func (b GristSmokeBook) HeldBy(ctx context.Context, rig string) (string, error) 
 
 // GristSmokeFactoryPaths are the paths of the factory's own rig whose change
 // makes a landing smoke every app that has grinds: the mill, the send and the
-// grind session. They are git pathspecs, where * also crosses a /.
+// grind session. They are git pathspecs, where * also crosses a /, and each
+// leaves Go's test files out: a test is never in the binary the mill runs, so
+// it cannot change an answer (mw-gq6.2083).
 var GristSmokeFactoryPaths = []string{
-	"application/grist*.go",
-	"infrastructure/grist",
-	"infrastructure/claude/grind*.go",
-	"infrastructure/rig/grinds*.go",
+	"application/grist*.go" + gristSmokeButTests,
+	"infrastructure/grist" + gristSmokeButTests,
+	"infrastructure/claude/grind*.go" + gristSmokeButTests,
+	"infrastructure/rig/grinds*.go" + gristSmokeButTests,
 }
+
+// gristSmokeButTests is the exclusion LandingTouches reads after a pathspec.
+const gristSmokeButTests = "\n:(exclude)*_test.go"
 
 // GristSmokeGrindsPath is the directory of an app's rig whose change makes a
 // landing smoke the app: its grinds and their examples.
@@ -1921,8 +1926,9 @@ const GristSmokeGrindsPath = GristSmokeDir
 
 // LandingTouches is the port a landing is asked what it changed through:
 // whether the commits branch has beyond base change anything at the pathspec
-// in the rig at rigDir. infrastructure/rig's Worktrees is the real one, and
-// answers BackendBuilds.Changed in the same words.
+// in the rig at rigDir. The pathspec may be followed, each on a line of its
+// own, by git exclusions of what it matches. infrastructure/rig's Worktrees is
+// the real one, and answers BackendBuilds.Changed in the same words.
 type LandingTouches interface {
 	Changed(ctx context.Context, rigDir, base, branch, pathspec string) (bool, error)
 }
@@ -1973,7 +1979,7 @@ func (a GristSmokeAfter) Wants(ctx context.Context, rig, rigDir, base, branch st
 	touched := func(pathspec string) bool {
 		changed, err := a.Touches.Changed(ctx, rigDir, base, branch, pathspec)
 		if err != nil {
-			notes = append(notes, fmt.Sprintf("grist smoke: whether %s changed %s could not be read, so it counts as changed: %s", branch, pathspec, firstLine(err.Error())))
+			notes = append(notes, fmt.Sprintf("grist smoke: whether %s changed %s could not be read, so it counts as changed: %s", branch, firstLine(pathspec), firstLine(err.Error())))
 			return true
 		}
 		return changed
