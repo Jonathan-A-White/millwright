@@ -41,11 +41,9 @@ func aSelfUpdateUnderAModelRun(t *testing.T) (application.SelfUpdate, *apptest.F
 func TestASelfUpdateRestartThatWaitsForARunDoesNotHoldTheTick(t *testing.T) {
 	update, units, marks, built, clock := aSelfUpdateUnderAModelRun(t)
 
-	began := time.Now() //mw:realclock a test of how long the real call took
+	// The restarter's Wait fails the test and moves the clock on if the tick
+	// waits at all, so the tick is not measured by the host's clock.
 	notes := update.Run(context.Background())
-	if time.Since(began) > 5*time.Second { //mw:realclock as above
-		t.Fatalf("the tick was held for %s", time.Since(began))
-	}
 
 	said := strings.Join(notes, "\n")
 	if !strings.Contains(said, "built") {

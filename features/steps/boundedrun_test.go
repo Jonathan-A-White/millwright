@@ -53,14 +53,19 @@ func waitDead(t *testing.T, pid int) {
 
 func TestRunBoundedReportsAHungChildAndKillsIt(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	started := time.Now()
-	// The shell waits on a child that never ends, as a launch line waits on
-	// a fifo reader that has no writer.
-	out, err := runBounded(`the session ends as its launch line runs it`, 300*time.Millisecond,
-		"sh", "-c", "echo said-this; sleep 30 & echo $! > "+pidFile+"; wait")
-	if took := time.Since(started); took > 10*time.Second {
-		t.Fatalf("a hung child was waited for %s, not reported within its 300ms bound", took)
+	// The shell waits on a child that never ends (it outlasts the hang guard), as
+	// a launch line waits on a fifo reader that has no writer: a run that waits
+	// for it is ended by the hang guard, not by its 300ms bound.
+	type ran struct {
+		out []byte
+		err error
 	}
+	got := hangguard.Call(t, "the hung child's run", func() ran {
+		out, err := runBounded(`the session ends as its launch line runs it`, 300*time.Millisecond,
+			"sh", "-c", "echo said-this; sleep 600 & echo $! > "+pidFile+"; wait")
+		return ran{out, err}
+	})
+	out, err := got.out, got.err
 	if err == nil {
 		t.Fatalf("expected the hung child to be reported, got no error (output %q)", out)
 	}

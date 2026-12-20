@@ -77,10 +77,9 @@ func addGrist(t *testing.T, backend *apptest.FakePostern, txid string) {
 }
 
 // cutOffGrinder is a model that never answers: it ends when its call's timeout
-// does, as the real harness is killed at it, or, so a test cannot hang, after
-// stuck.
+// does, as the real harness is killed at it, or when its context does, so a test
+// cannot hang past the hang guard.
 type cutOffGrinder struct {
-	stuck   time.Duration
 	timeout chan time.Duration
 }
 
@@ -89,8 +88,6 @@ func (c *cutOffGrinder) Grind(ctx context.Context, call application.GrindCall) (
 	select {
 	case <-time.After(call.Timeout):
 		return application.SessionResult{}, application.ErrGrindTimedOut
-	case <-time.After(c.stuck):
-		return application.SessionResult{Subtype: "success", Answer: json.RawMessage(`{"items":[],"placeName":"Top drawer"}`), StopReason: "end_turn"}, nil
 	case <-ctx.Done():
 		return application.SessionResult{}, ctx.Err()
 	}
@@ -105,17 +102,18 @@ func TestGristGrindCutsACallPastTheKindsCutOff(t *testing.T) {
 	grinds.SetFile("/rigs/cairn", "c0ffee", "grinds/sweep.json", []byte(`{"grind":1,"app":"cairn","kind":"sweep","versions":["1.1"],
 		"model":"sonnet","effort":"low","instructions":"grinds/sweep.md","answerSchema":"schema.json","timeoutSeconds":1,
 		"attachments":{"min":1,"max":4,"mime":["image/webp"],"maxBytes":1000}}`))
-	grinder := &cutOffGrinder{stuck: 4 * time.Second, timeout: make(chan time.Duration, 4)}
+	grinder := &cutOffGrinder{timeout: make(chan time.Duration, 4)}
 	mill.Grinder = grinder
 	mill.Ceilings.Timeout = 10 * time.Minute
 
-	started := time.Now()
-	report, err := mill.Run(context.Background())
+	// The model never answers, so a pass whose call is not cut at the kind's 1s
+	// runs on to the ceiling: the hang guard ends the call's context, and the
+	// call's answer below is not a timed-out grist.
+	ctx, cancel := hangguard.Context(context.Background())
+	defer cancel()
+	report, err := mill.Run(ctx)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if took := time.Since(started); took > 3*time.Second {
-		t.Fatalf("expected the call cut at the kind's 1s, the pass took %s", took)
 	}
 	if got := <-grinder.timeout; got != time.Second {
 		t.Fatalf("expected the call given the kind's 1s, got %s", got)
