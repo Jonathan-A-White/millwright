@@ -343,13 +343,14 @@ func TestACancelledContextStopsAWaiterAtOnce(t *testing.T) {
 	cancel()
 
 	slots := rig.NewSlots(rig.WithSlotWait(time.Hour), rig.WithSlotPoll(time.Hour))
-	started := time.Now()
-	_, err := slots.Take(ctx, dir, "closing out mw-me")
+	// The wait and the poll are an hour: a waiter that did not give up at once
+	// would not come back before the hang guard.
+	err := endsBeforeTheHangGuard(t, "a waiter with a cancelled context", func() error {
+		_, err := slots.Take(ctx, dir, "closing out mw-me")
+		return err
+	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected a cancelled context to be why the waiter gave up, got %v", err)
-	}
-	if waited := time.Since(started); waited > time.Second {
-		t.Errorf("expected the waiter to give up at once, waited %s", waited)
 	}
 }
 
