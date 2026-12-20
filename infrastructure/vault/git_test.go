@@ -841,6 +841,7 @@ func TestCommitWaitsOutAnotherGitsIndexLockAndCommitsThePaths(t *testing.T) {
 	if err := os.WriteFile(lock, nil, 0o644); err != nil {
 		t.Fatalf("taking the lock: %v", err)
 	}
+	// a real-time wait: the lock is held for a window the commit must wait out
 	released := time.AfterFunc(2*time.Second, func() { os.Remove(lock) })
 	defer released.Stop()
 

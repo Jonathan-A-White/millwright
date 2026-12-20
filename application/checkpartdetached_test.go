@@ -837,6 +837,7 @@ func TestAForegroundPartThatTakesTheSlotAndOutrunsTheCallIsNotStartedInTheCall(t
 
 func withShortWait() context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	// a real-time wait: a backstop that frees the context, the 60 ms deadline above is what the test waits on
 	time.AfterFunc(time.Second, cancel)
 	return ctx
 }
