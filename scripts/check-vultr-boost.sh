@@ -186,7 +186,7 @@ echo "mw \$*" >>"$CALLS"
 [ "\$1" = secrets ] || exit 2
 case \$2 in
 get) [ -f "$SECRETS/\$3" ] || { echo "no \$3" >&2; exit 1; }; cat "$SECRETS/\$3" ;;
-list) ls "$SECRETS" ;;
+list) ls "$SECRETS"; [ ! -e "$T/long-list" ] || awk 'BEGIN { for (i = 1; i <= 12000; i++) printf "zz_other_name_%06d_padded_to_be_long\n", i }' ;;
 esac
 EOF
 
@@ -460,6 +460,18 @@ out=$(run up --yes 2>&1) || fail "the second up failed: $out"
 [ "$(grep -c '^wg genkey' "$CALLS")" = 1 ] || fail "the second up made a new WireGuard key"
 grep '^terraform .* apply' "$CALLS" | tail -n 1 | grep -q -- '-auto-approve' || fail "up --yes did not pass -auto-approve"
 grep -q 'inst-1234' "$VAULT/hosts/vultr/terraform.tfstate.age" && fail "the state in the vault is readable after the second up"
+
+# a kept list longer than a pipe holds (the kept names first, then over 200 KB of other names):
+# a pipe into grep -q breaks every time, and a token that is kept must still be read as kept
+# (mw-gq6.2068)
+: >"$T/long-list"
+[ "$(PATH=$BIN:$REAL mw secrets list | wc -c)" -gt 200000 ] || fail "the stand-in's long list is not over 200 KB"
+: >"$ENVLOG"
+out=$(run up --yes 2>&1) || fail "up with a long list of kept names failed: $out"
+rm -f "$T/long-list"
+echo "$out" | grep -q 'no boost_.*_token kept' && fail "up with a long list of kept names read a kept token as missing: $out"
+grep -q "TF_VAR_github_token=$GH_TOKEN_VALUE" "$ENVLOG" || fail "up with a long list of kept names: terraform did not get the GitHub token in its environment: $out"
+grep -q "TF_VAR_claude_token=$CLAUDE_TOKEN_VALUE" "$ENVLOG" || fail "up with a long list of kept names: terraform did not get the Claude token in its environment: $out"
 
 # status with the box up: its state and its cost
 out=$(run status 2>&1) || fail "status failed: $out"
