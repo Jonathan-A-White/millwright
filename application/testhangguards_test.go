@@ -773,18 +773,21 @@ func f(t *testing.T) {
 	settleThree(t,
 		"x", // a real-time wait: a window
 		five)
+	settleThree(t, "x",
+		2*time.Second,
+	)
 }
 `
 	found, err := unmarkedWaits([]aTestSource{{"a/x_test.go", source}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"a/x_test.go:26", "a/x_test.go:27", "a/x_test.go:28", "a/x_test.go:29", "a/x_test.go:34"}
+	want := []string{"a/x_test.go:26", "a/x_test.go:27", "a/x_test.go:28", "a/x_test.go:29", "a/x_test.go:34", "a/x_test.go:46"}
 	for i, line := range found {
 		t.Logf("found %d: %s", i, line)
 	}
 	if len(found) != len(want) {
-		t.Fatalf("expected the calls through one, two and three helpers, the call of several lines and the name of five seconds named, got %d: %v", len(found), found)
+		t.Fatalf("expected the calls through one, two and three helpers, the calls of several lines and the name of five seconds named, got %d: %v", len(found), found)
 	}
 	for i, prefix := range want {
 		if !strings.HasPrefix(found[i], prefix+":") {
