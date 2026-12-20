@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/apartproc"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // standIn writes a program that stands for mw: it sleeps, then exits with code.
@@ -139,7 +140,7 @@ func TestALandingThatEndedWhileNoFollowerWaitedIsToldOnceAndNotRunAgain(t *testi
 		t.Fatal(err)
 	}
 	// Nobody waits: the follower stopped. It ends meanwhile.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); ; time.Sleep(10 * time.Millisecond) {
 		if pending, _ := l.Pending(context.Background()); len(pending) == 1 {
 			if _, err := os.Stat(filepath.Join(l.Dir, "lampas", "status")); err == nil {
 				break

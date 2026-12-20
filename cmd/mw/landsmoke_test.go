@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw land hands the smoke of a landed batch to `mw land-smoke` in a process of
@@ -28,7 +29,7 @@ func TestLandSmokeApartBeginsTheSmokeAsAProcessOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected the smoke begun, got %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for {
 		raw, err := os.ReadFile(said)
 		if err == nil && strings.HasSuffix(string(raw), "\n") {

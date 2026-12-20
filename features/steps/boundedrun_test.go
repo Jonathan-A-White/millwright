@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.1697: a command line a scenario starts is waited for within a bound,
@@ -22,7 +24,7 @@ func pidAlive(pid int) bool {
 
 func pidIn(t *testing.T, file string) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if raw, err := os.ReadFile(file); err == nil && strings.HasSuffix(string(raw), "\n") {
 			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
@@ -39,7 +41,7 @@ func pidIn(t *testing.T, file string) int {
 
 func waitDead(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if !pidAlive(pid) {
 			return

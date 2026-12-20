@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 type watchKey struct{}
@@ -40,9 +41,9 @@ func (s *saidBuffer) String() string {
 // fixed time for it (mw-gq6.440).
 func (s *saidBuffer) waitFor(t *testing.T, text string) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(s.String(), text); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); !strings.Contains(s.String(), text); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the watch had not said %q in 10 s; it said %q", text, s.String())
+			t.Fatalf("the watch had not said %q in %s; it said %q", text, hangguard.Bound, s.String())
 		}
 	}
 }
@@ -481,7 +482,7 @@ func TestGristWatchLoopKeepsItsPaceByTheInjectedClock(t *testing.T) {
 		cancel()
 		<-done
 	})
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for postern.Reads() < 3 {
 		if time.Now().After(deadline) {
 			t.Fatalf("the loop read %d times: its pace waited on the host's clock, not the injected one", postern.Reads())

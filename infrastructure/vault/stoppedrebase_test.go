@@ -248,7 +248,7 @@ while [ ! -e %q ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done`, reached, 
 // waitFor waits for a file to appear.
 func waitFor(t *testing.T, path string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(path); err == nil {
 			return

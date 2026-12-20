@@ -14,6 +14,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aWarmCall is aGrindCall as the pool starts it: everything but the prompt.
@@ -184,7 +185,7 @@ func TestAWarmSessionThatDiedCannotAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for !session.Exited() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

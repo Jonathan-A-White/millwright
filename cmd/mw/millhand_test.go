@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // privateTmux is a tmux server of this test's own, holding the factory's seats
@@ -171,7 +173,7 @@ func TestMillhandTickDryRunSaysAnIdleMillhandWithNoHandoffWouldBeRestarted(t *te
 	t.Setenv("PATH", stand+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	// The pane is read once the shell has printed the prompt.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for {
 		screen, _ := exec.Command("tmux", "-L", socket, "capture-pane", "-p", "-t", "mw-seats:millhand-test").Output()
 		if strings.Contains(string(screen), "\u276f") || time.Now().After(deadline) {

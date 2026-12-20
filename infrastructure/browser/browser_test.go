@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func freeTestPort(t *testing.T) int {
@@ -357,7 +359,7 @@ func TestTheExecLauncherStopsTheWholeProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for !l.Running(pid, marker) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
