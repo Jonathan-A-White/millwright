@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -21,7 +20,6 @@ var (
 	handedToMayor = regexp.MustCompile(`(?i)\b(hand(?:ed|s|ing)?|left|leave|leaves|pass(?:ed)?|for|to)\b[^.;]*\bthe mayor\b|\bthe mayor\b[^.;]*\b(?:runs?|will run|to run)\b`)
 	// mayorRunsIt is a criterion that names the Mayor as the one who runs it.
 	mayorRunsIt = regexp.MustCompile(`(?i)\bthe mayor\b[^.;]{0,40}\b(?:runs?|will run|to run)\b|\bmayor runs\b`)
-	acRefNumber = regexp.MustCompile(`(?i)\bAC ?(\d+)\b`)
 )
 
 // MayorHanded are the acceptance criteria a closing comment hands to the Mayor
@@ -103,11 +101,9 @@ func handedCriteria(masked, acceptance string, texts map[int]string) (numbers []
 	if !handedToMayor.MatchString(masked) {
 		return nil, false
 	}
-	for _, m := range acRefNumber.FindAllStringSubmatch(masked, -1) {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return nil, false
-		}
+	// criteriaNamed reads 'ACs 1 and 3' and 'AC 1, 3' as acNotMetLine does, where a
+	// reader of 'AC n' alone would hand over the first and lose the rest.
+	for _, n := range criteriaNamed(masked) {
 		text, found := acceptanceCriterion(acceptance, n)
 		if !found || !mayorRunsIt.MatchString(text) {
 			return nil, false

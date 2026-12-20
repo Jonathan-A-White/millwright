@@ -271,15 +271,13 @@ var optionalCriterion = regexp.MustCompile(`(?i)\boptional(?:ly)?\b|\bif small\b
 // comment, never masked on its own, where half of a quote wrapped across a line
 // would be masked wrongly (mw-gq6.1848).
 func saysOnlyOptionalUnmet(sentence unmetSentence, acceptance string) bool {
-	matches := acRefNumber.FindAllStringSubmatch(sentence.masked, -1)
-	if len(matches) == 0 {
+	// criteriaNamed reads every number of 'ACs 1 and 3', where 'AC n' alone would
+	// check the first and let an unoptional third go (mw-gq6.2064).
+	numbers := criteriaNamed(sentence.masked)
+	if len(numbers) == 0 {
 		return false
 	}
-	for _, m := range matches {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return false
-		}
+	for _, n := range numbers {
 		text, found := acceptanceCriterion(acceptance, n)
 		if !found || !optionalCriterion.MatchString(text) {
 			return false
@@ -297,7 +295,7 @@ func saysOnlyOptionalUnmet(sentence unmetSentence, acceptance string) bool {
 // outside work by: the sentence stands (mw-gq6.1985).
 func saysNotDoneOutsideAcceptance(sentence unmetSentence, acceptance string) bool {
 	return saysOnlyNotDone(sentence.masked) && hasNumberedCriterion(acceptance) &&
-		!acRefNumber.MatchString(sentence.masked)
+		len(criteriaNamed(sentence.masked)) == 0
 }
 
 // hasNumberedCriterion reports whether acceptance is written as a numbered list.

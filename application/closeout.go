@@ -128,11 +128,12 @@ var UnmetCriterionPhrases = []UnmetPhrase{
 }
 
 var (
-	// criterionRef is a criterion named by its number: 'AC3', 'AC 3',
-	// 'acceptance criterion 3'. The bare words 'acceptance criteria' in prose
+	// criterionRef is a criterion named by its number: 'AC3', 'AC 3', 'ACs 1 and
+	// 3' (the number after 'ACs' is the first of a list, as acNotMetLine reads
+	// it, mw-gq6.2064), 'acceptance criterion 3'. The bare words 'acceptance criteria' in prose
 	// name none (mw-gq6.2058): 'Not done: the fold's acceptance criteria must
 	// still name each id' says nothing of the story's own criteria.
-	criterionRef    = regexp.MustCompile(`(?i)\bAC ?\d+\b|\bacceptance criteri(?:on|a) ?#?\d+\b`)
+	criterionRef    = regexp.MustCompile(`(?i)\bACs? ?\d+\b|\bacceptance criteri(?:on|a) ?#?\d+\b`)
 	unmetPhraseExpr = regexp.MustCompile(`(?i)\b(` + unmetPhraseAlternatives() + `)\b`)
 	// criteriaSaidUnmet is the story's criteria, unnumbered, as the subject of an
 	// unmet phrase: 'the acceptance criteria were not met'. That names them, where
@@ -141,9 +142,10 @@ var (
 	sentenceEnd       = regexp.MustCompile(`[.!?;]\s+|\n`)
 	// quotedSpan is text in double or curly quotes, backticks or single quotes;
 	// a single quote opens only after a space or bracket and closes before a
-	// space or mark, so an apostrophe in a word is not one.
+	// space or mark (a semicolon too, mw-gq6.2064), so an apostrophe in a word is
+	// not one.
 	quotedSpan   = regexp.MustCompile("\"[^\"]*\"|\u201c[^\u201d]*\u201d|`[^`]*`")
-	singleQuoted = regexp.MustCompile(`(^|[\s(\[])'[^']*'([\s.,:)\]!?]|$)`)
+	singleQuoted = regexp.MustCompile(`(^|[\s(\[])'[^']*'([\s.,:;)\]!?]|$)`)
 	// paragraphBreak is a blank line: a quoted span does not cross one.
 	paragraphBreak = regexp.MustCompile(`\n[ \t\r]*\n`)
 	negation       = regexp.MustCompile(`(?i)\b(no|none|without)\b`)
