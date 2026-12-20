@@ -14,6 +14,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/infrastructure/postern"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestPosternViewJSONPrintsThePlaintextWithoutWritingAnything(t *testing.T) {
@@ -123,12 +124,12 @@ func TestPosternViewFollowSaysAFailedReadAndStopsCleanlyWhenToldTo(t *testing.T)
 		data, _ := os.ReadFile(callLog)
 		return strings.Contains(string(data), "sql --json")
 	}
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "mw events follow:") || !readTheHead(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); !strings.Contains(out.String(), "mw events follow:") || !readTheHead(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			stop()
 			<-ended
 			data, _ := os.ReadFile(callLog)
-			t.Fatalf("expected the loop to read the head with bd sql and say the failure within 10 s; it said %q, bd was asked:\n%s", out, data)
+			t.Fatalf("expected the loop to read the head with bd sql and say the failure within %s; it said %q, bd was asked:\n%s", hangguard.Bound, out, data)
 		}
 	}
 	stop()

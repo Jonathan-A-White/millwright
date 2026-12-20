@@ -119,6 +119,7 @@ func TestOpenWindowsSeesEveryWindowAndDatesIt(t *testing.T) {
 	var names []string
 	for _, window := range open {
 		names = append(names, window.Name)
+		// a real-time wait: a time stamp compared against the clock, no wait
 		if window.ID == id && (window.Opened.Before(opened.Add(-5*time.Second)) || window.Opened.After(time.Now().Add(time.Second))) {
 			t.Errorf("expected %s to be dated around %s, got %s", window.Name, opened.Format(time.RFC3339), window.Opened.Format(time.RFC3339))
 		}

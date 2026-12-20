@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // codexMemberHome is a member's home as mw member init --harness codex leaves
@@ -80,7 +82,7 @@ func seatUp(t *testing.T, args ...string) (string, error) {
 
 func theFakeCodexSaw(t *testing.T, seen string) []string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(seen); err == nil {
 			return strings.Split(strings.TrimRight(string(data), "\n"), "\n")

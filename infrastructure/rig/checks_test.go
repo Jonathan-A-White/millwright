@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestARigsTestsAreWhateverTheHostWasToldTheyAre(t *testing.T) {
@@ -154,7 +155,7 @@ func TestTheGateRunsWithTheWorkerLimitItIsGiven(t *testing.T) {
 // process group of its own, and reads it.
 func pidFrom(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if raw, err := os.ReadFile(path); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
@@ -246,7 +247,7 @@ while :; do sleep 0.1; done`
 // gone waits, up to a bound, for pid to end: no process, or one that has died
 // and waits only to be reaped.
 func gone(pid int) bool {
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 		if err != nil || !alive(pid) {

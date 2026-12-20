@@ -26,7 +26,7 @@ func alive(pid int) bool {
 // startup.
 func readPidWhenWritten(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
 			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
@@ -93,7 +93,7 @@ func TestACancelledPushKillsGitAndWhateverItStarted(t *testing.T) {
 		t.Fatal("expected the cancelled push to return, not hang")
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for (alive(mainPid) || alive(childPid)) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

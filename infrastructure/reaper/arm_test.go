@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/reaper"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // standIn is a program that stands in for mw: it records the arguments it was
@@ -31,7 +32,7 @@ func standIn(t *testing.T) (program, said string) {
 
 func waitForFile(t *testing.T, path string) string {
 	t.Helper()
-	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+	for until := time.Now().Add(hangguard.Bound); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
 		if raw, err := os.ReadFile(path); err == nil {
 			return string(raw)
 		}

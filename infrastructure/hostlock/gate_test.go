@@ -284,6 +284,7 @@ func TestAGateLockSaysSinceWhenItsHolderTookIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	since := gate.HeldSince()
+	// a real-time wait: a time stamp compared against the clock, no wait
 	if since.Before(before) || since.After(time.Now().Add(time.Second)) {
 		t.Errorf("expected the lock to be held since about now, got %s", since)
 	}
@@ -434,7 +435,7 @@ func TestAGateLockHoldingSaysHowManyAreQueuedBehindIt(t *testing.T) {
 		defer close(ended)
 		hostlock.NewGate(dir, hostlock.WithGatePoll(5*time.Millisecond)).Take(ctx, "mw-b", nil)
 	}()
-	for deadline := time.Now().Add(5 * time.Second); waiters.Waiting() != 1; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); waiters.Waiting() != 1; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("expected one queued behind the lock, got %d", waiters.Waiting())
 		}
@@ -520,7 +521,7 @@ func TestAGateLockSaysWhoIsQueuedForItWithoutTakingAPlace(t *testing.T) {
 		defer close(done)
 		gate.Take(ctx, "mw-b", nil)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for len(gate.Queued()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}

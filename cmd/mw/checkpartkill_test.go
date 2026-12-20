@@ -29,7 +29,7 @@ func TestKillingAPartTakesItsWholeProcessGroup(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 
 	var child int
-	for deadline := time.Now().Add(5 * time.Second); child == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); child == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if text, err := os.ReadFile(childFile); err == nil {
 			child, _ = strconv.Atoi(strings.TrimSpace(string(text)))
 		}
@@ -42,7 +42,7 @@ func TestKillingAPartTakesItsWholeProcessGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-reaped
-	for deadline := time.Now().Add(5 * time.Second); processAliveAny(child) && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); processAliveAny(child) && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 	}
 	if processAliveAny(child) {
 		t.Errorf("expected the child %d of the part to be gone with it", child)

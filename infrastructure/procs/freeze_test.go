@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aProc writes one /proc/<pid> with a stat line of the real shape.
@@ -126,7 +127,7 @@ func newSleeper(t *testing.T) *exec.Cmd {
 func waitState(t *testing.T, pid int, want string) {
 	t.Helper()
 	// A signal's effect on another process is not seen at once on a loaded host.
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for time.Now().Before(deadline) {
 		if st, ok := readStat(fmt.Sprintf("/proc/%d/stat", pid)); ok && st.State == want {
 			return

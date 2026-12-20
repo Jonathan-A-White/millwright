@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/gdrive"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 const (
@@ -156,7 +157,7 @@ type browser struct {
 
 func (b *browser) Read(p []byte) (int, error) {
 	if b.line == nil {
-		deadline := time.Now().Add(10 * time.Second)
+		deadline := time.Now().Add(hangguard.Bound)
 		for !strings.Contains(b.out.String(), "https://accounts.example/auth") && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}

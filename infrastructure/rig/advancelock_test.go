@@ -12,6 +12,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aGitThatWritesSlowly is a git whose merge is slow to write the tree: it
@@ -63,7 +64,7 @@ func TestTwoLevellersOnOneCheckoutMoveItOnceAndLeaveNothingAlone(t *testing.T) {
 	wg.Add(1)
 	go advance(0)
 	// The second starts while the first's merge is in the middle of its write.
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for {
 		if _, err := os.Stat(begun); err == nil {
 			break

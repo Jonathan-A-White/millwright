@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.2054: mw doctor spent its 3 minute run budget on a 90 s sample of the
@@ -221,7 +222,7 @@ func TestACureWaitsForAnEarlyProbeThatReadsWhatItChangesAndForNoOther(t *testing
 	other := &fixerCheck{FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "other", Wait: time.Hour, Cap: 5}, events: events, inCure: &inCure, most: &most}
 
 	go func() {
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(hangguard.Bound)
 		for events.index("other cure ends") < 0 && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
 		}
