@@ -364,3 +364,32 @@ func TestAnAfterLandingCommandStillFindsItsFreePortUnderALimit(t *testing.T) {
 		t.Errorf("expected a port and 2 jobs, got %q", ran.Output)
 	}
 }
+
+// The time each step of a line took is kept: the steps that ended, with the one
+// the run was stopped in, add up to the time the run took (mw-gq6.2076).
+func TestTheTimesOfTheStepsOfAStoppedLineAddUpToItsTime(t *testing.T) {
+	after := rig.NewAfterLanding(
+		rig.WithAfterLimit(2*time.Second),
+		rig.WithAfterCommands(map[string]string{"millwright": "sleep 1 && sleep 1 && sleep 30"}),
+	)
+	ran, err := after.Run(context.Background(), "millwright", t.TempDir())
+	if err != nil {
+		t.Fatalf("expected a stopped line to be reported: %v", err)
+	}
+	if ran.TimedOut != 4*time.Second || ran.Step != 3 || len(ran.StepTook) != 3 {
+		t.Fatalf("expected a line stopped in step 3 with three times, got %+v", ran)
+	}
+	var sum time.Duration
+	for _, took := range ran.StepTook {
+		sum += took
+	}
+	if diff := sum - ran.Took; diff > time.Second || diff < -time.Second {
+		t.Errorf("expected the steps' times %v to add up to %s within a second, got %s", ran.StepTook, ran.Took, sum)
+	}
+	if ran.StepTook[0] < time.Second || ran.StepTook[1] < time.Second {
+		t.Errorf("expected the first two steps to take at least a second each, got %v", ran.StepTook)
+	}
+	if line := ran.Line(); !strings.Contains(line, "the whole line was stopped after 4s") || !strings.Contains(line, "step 3 ") {
+		t.Errorf("expected the line to say the whole was stopped and give the steps, got %q", line)
+	}
+}
