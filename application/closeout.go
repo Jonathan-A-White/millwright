@@ -128,9 +128,17 @@ var UnmetCriterionPhrases = []UnmetPhrase{
 }
 
 var (
-	criterionRef    = regexp.MustCompile(`(?i)\bAC ?\d+\b|\bacceptance criteri`)
+	// criterionRef is a criterion named by its number: 'AC3', 'AC 3',
+	// 'acceptance criterion 3'. The bare words 'acceptance criteria' in prose
+	// name none (mw-gq6.2058): 'Not done: the fold's acceptance criteria must
+	// still name each id' says nothing of the story's own criteria.
+	criterionRef    = regexp.MustCompile(`(?i)\bAC ?\d+\b|\bacceptance criteri(?:on|a) ?#?\d+\b`)
 	unmetPhraseExpr = regexp.MustCompile(`(?i)\b(` + unmetPhraseAlternatives() + `)\b`)
-	sentenceEnd     = regexp.MustCompile(`[.!?;]\s+|\n`)
+	// criteriaSaidUnmet is the story's criteria, unnumbered, as the subject of an
+	// unmet phrase: 'the acceptance criteria were not met'. That names them, where
+	// the same words elsewhere in a sentence do not (mw-gq6.2058).
+	criteriaSaidUnmet = regexp.MustCompile(`(?i)\bacceptance criteri(?:on|a)\s+(?:(?:is|are|was|were)\s+)?(?:` + unmetPhraseAlternatives() + `)\b`)
+	sentenceEnd       = regexp.MustCompile(`[.!?;]\s+|\n`)
 	// quotedSpan is text in double or curly quotes, backticks or single quotes;
 	// a single quote opens only after a space or bracket and closes before a
 	// space or mark, so an apostrophe in a word is not one.
@@ -161,7 +169,8 @@ func unmetPhraseAlternatives() string {
 }
 
 // UnmetCriteria is the sentences of a closing comment that name an acceptance
-// criterion (AC3, 'AC 4', 'acceptance criterion') beside a phrase of
+// criterion (AC3, 'AC 4', 'acceptance criterion 4', or 'the acceptance criteria'
+// as the subject of the phrase, criteriaSaidUnmet) beside a phrase of
 // UnmetCriterionPhrases, trimmed and in the order written. A phrase in a
 // sentence that names no criterion is not one: 'the test was not run red' says
 // nothing of the story's criteria.
@@ -203,7 +212,7 @@ func unmetSentences(comment, masked string) []unmetSentence {
 		sentence := strings.Join(strings.Fields(comment[prev:cut[0]]), " ")
 		maskedSentence := strings.Join(strings.Fields(masked[prev:cut[0]]), " ")
 		prev = cut[1]
-		if criterionRef.MatchString(sentence) && saysUnmetMasked(maskedSentence) {
+		if (criterionRef.MatchString(sentence) || criteriaSaidUnmet.MatchString(maskedSentence)) && saysUnmetMasked(maskedSentence) {
 			found = append(found, unmetSentence{strings.Trim(sentence, " •-:"), maskedSentence})
 		}
 	}
