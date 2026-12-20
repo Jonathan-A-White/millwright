@@ -107,7 +107,8 @@ func (d Dispatch) maxAttempts() int {
 // story's own cause, when the close-out inferred it from the kind of the last
 // refusal (InferredCausePrefix), is the earlier attempt's alone and is cleared
 // as well, or a later refusal of a kind left for a hand mw cause would read as
-// named (mw-gq6.1787); one a hand named stays.
+// named (mw-gq6.1787); one a hand named stays. RefusalCausesField, the class the
+// close-out recorded for each refused attempt, is not cleared (mw-gq6.2059).
 func attemptFields(detail StoryDetail, attempt int, at time.Time) map[string]string {
 	fields := map[string]string{AttemptsField: strconv.Itoa(attempt)}
 	if !at.IsZero() {
@@ -131,6 +132,12 @@ func attemptFields(detail StoryDetail, attempt int, at time.Time) map[string]str
 		fields[AttemptCausesField] = attemptCausesText(kept)
 	}
 	return fields
+}
+
+// NextAttemptFields is what a story is given when its attempt-th session starts
+// (attemptFields), for a caller outside the package that stands in for a dispatch.
+func NextAttemptFields(detail StoryDetail, attempt int) map[string]string {
+	return attemptFields(detail, attempt, time.Time{})
 }
 
 // recordAttempt counts a session started for a story that was not started by a

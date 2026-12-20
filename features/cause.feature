@@ -65,3 +65,41 @@ Feature: mw cause
     And the story "mw-x.1" has the cause metadata "cause_why" as "it was the code after all"
     And the story "mw-x.1" has no cause metadata "cause_fix"
     And the story "mw-x.1" has exactly 2 comments, beginning "CAUSE ("
+
+  # mw-gq6.2059: the class the close-out named from a refusal's kind is kept in
+  # refusal_causes, which the next attempt does not clear, so the report counts a
+  # refusal whose story landed on a later attempt under its class, not unset.
+  Scenario: A turn-cap refusal is counted process after the story's second attempt landed
+    Given the cause story "mw-r.1" is claimed and has been started 1 times
+    And the cause story "mw-r.1" was refused "turn-cap" on attempt 1
+    When the cause story "mw-r.1" is started again as attempt 2
+    And the cause story "mw-r.1" lands
+    Then the story "mw-r.1" has no cause metadata "cause"
+    And the story "mw-r.1" has the cause metadata "refusal_causes" as "1:process"
+    And mw report counts 1 refusal under "process" and none under unset
+
+  Scenario: A tests-fail refusal whose rerun failed is counted code after the next attempt starts
+    Given the cause story "mw-r.2" is claimed and has been started 1 times
+    And the cause story "mw-r.2" was refused "tests-fail" on attempt 1, its rerun failing
+    When the cause story "mw-r.2" is started again as attempt 2
+    Then the story "mw-r.2" has no cause metadata "cause"
+    And mw report counts 1 refusal under "code" and none under unset
+
+  Scenario: An unmet-criterion refusal is counted process after the next attempt starts
+    Given the cause story "mw-r.3" is claimed and has been started 1 times
+    And the cause story "mw-r.3" was refused "unmet-criterion" on attempt 1
+    When the cause story "mw-r.3" is started again as attempt 2
+    Then the story "mw-r.3" has no cause metadata "cause"
+    And mw report counts 1 refusal under "process" and none under unset
+
+  Scenario: A refusal from before the key takes its class from the kind in the ledger
+    Given the cause story "mw-r.4" is claimed and has been started 2 times
+    And the cause story "mw-r.4" was refused "merged-tests-fail" before the close-out named causes
+    Then mw report counts 1 refusal under "code" and none under unset
+
+  Scenario: A hand cause on the attempt replaces the class the close-out named
+    Given the cause story "mw-r.5" is claimed and has been started 1 times
+    And the cause story "mw-r.5" was refused "tests-fail" on attempt 1, its rerun failing
+    When mw records the cause of "mw-r.5" as test, saying "the test was flaky"
+    Then the story "mw-r.5" has the cause metadata "refusal_causes" as "1:test"
+    And mw report counts 1 refusal under "test" and none under unset
