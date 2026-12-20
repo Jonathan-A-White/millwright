@@ -232,6 +232,13 @@ type TalkWait struct {
 	MinBackoff time.Duration
 	MaxBackoff time.Duration
 
+	// LimitTimer, when set, starts the timer Limit is for: it is given the
+	// limit and what to do when it is over, and returns what stops it. Nil is
+	// the real clock's context.WithTimeout. A test of a wait that must come to
+	// its limit sets it, and lets the limit go once the wait has heard what was
+	// sent, so that how fast the host delivers it cannot end the wait first.
+	LimitTimer func(limit time.Duration, fire func()) (stop func())
+
 	// Now is the clock; the zero value reads the real one.
 	Now func() time.Time
 
@@ -273,6 +280,26 @@ var errIdeasEnded = errors.New("Ideas only ended and its ideas were given back")
 // Governor's turn, or a new postern message.
 var errTalkHeard = errors.New("the Governor's turn or a new postern message was heard")
 
+// withLimit is ctx ended by the limit: by the real clock's deadline, or when
+// LimitTimer is set, when it fires. Either way context.Cause says it was the
+// limit (limitCame).
+func (w TalkWait) withLimit(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if w.LimitTimer == nil {
+		return context.WithTimeout(ctx, limit)
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	stop := w.LimitTimer(limit, func() { end(context.DeadlineExceeded) })
+	return ctx, func() {
+		stop()
+		end(context.Canceled)
+	}
+}
+
+// limitCame reports whether ctx ended on the wait's limit.
+func limitCame(ctx context.Context) bool {
+	return ctx.Err() != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded)
+}
+
 // Run waits for the Governor's next talk record, or the limit.
 func (w TalkWait) Run(ctx context.Context) (TalkWaitReport, error) {
 	if err := w.wired(); err != nil {
@@ -290,7 +317,7 @@ func (w TalkWait) Run(ctx context.Context) (TalkWaitReport, error) {
 		maxBackoff = max(minBackoff, DefaultTalkWaitMaxBackoff)
 	}
 	started := w.now()
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := w.withLimit(ctx, limit)
 	defer cancel()
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -369,13 +396,13 @@ func (w TalkWait) Run(ctx context.Context) (TalkWaitReport, error) {
 			if errors.As(context.Cause(ctx), &handed) {
 				return run.handedOver(handed.h), nil
 			}
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && run.parts != nil && run.Ideas == nil {
+			if limitCame(ctx) && run.parts != nil && run.Ideas == nil {
 				// The limit came with a turn half heard: say what came.
 				if run.hearParts(w.now()) {
 					return run.finish(ctx)
 				}
 			}
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && len(run.postParts) > 0 && run.Ideas == nil {
+			if limitCame(ctx) && len(run.postParts) > 0 && run.Ideas == nil {
 				// The limit came with a message half heard: say what came.
 				if run.releasePosts() {
 					return run.finish(ctx)
@@ -384,7 +411,7 @@ func (w TalkWait) Run(ctx context.Context) (TalkWaitReport, error) {
 			if err := run.save(context.WithoutCancel(ctx)); err != nil {
 				return TalkWaitReport{}, err
 			}
-			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if !limitCame(ctx) {
 				return TalkWaitReport{}, ctx.Err()
 			}
 			run.settleRing(context.WithoutCancel(ctx), false)
