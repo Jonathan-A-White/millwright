@@ -5,11 +5,12 @@ package contrib_test
 // both keep it, as union gave (mw-gq6.408); unlike union, a story that trims
 // rows does not get the old rows back when main added one meanwhile
 // (mw-gq6.480 merged at 13,844 bytes twice). A row two branches edited takes
-// ours. scripts/check-codemap.sh, which make test runs, is still the net for
+// ours. scripts/check-codemap.sh, which the gate runs, is still the net for
 // the byte cap and repeated rows. These tests prove all of that in a throwaway
 // repository in a temporary directory.
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -318,10 +319,13 @@ func TestTheDriverKeepsATrimAndTheRowTheOtherSideAdded(t *testing.T) {
 			t.Errorf("merged map brings back a row the trim shortened or took out: %q", line)
 		}
 	}
-	if limit := codemapLimit(t); len(merged) > limit {
-		t.Errorf("merged map is %d bytes, over the %d cap", len(merged), limit)
+	// The merge is judged, not the size of the real page, which the gate leaves
+	// to scripts/check-codemap.sh (mw-gq6.2085): the merge adds the one row and
+	// nothing else, and every check but the size passes it.
+	if len(merged) != len(ours)+len(row)+1 {
+		t.Errorf("merged map is %d bytes, want ours (%d) and theirs' row (%d) and its newline", len(merged), len(ours), len(row))
 	}
-	if code, out := checkCodemapIn(t, merged); code != 0 {
+	if code, out := checkCodemapWithLimit(t, merged, len(merged)); code != 0 {
 		t.Errorf("check-codemap refused the merged map (exit %d):\n%s", code, out)
 	}
 
@@ -362,34 +366,32 @@ func TestTheDriverDropsARowTheOtherSideTookOut(t *testing.T) {
 	}
 }
 
-func TestRealCodemapPassesItsCheck(t *testing.T) {
+func TestRealCodemapPassesItsOtherChecks(t *testing.T) {
 	// make test is what a landing runs; make lint is not. Without this the
-	// byte cap and the duplicate-row rule are only as good as a Builder's habit.
+	// path, coverage, conflict-marker and duplicate-row rules are only as good as
+	// a Builder's habit. The size is left out: it is the script's to judge, and
+	// the gate runs the script itself every time, so a page over the limit fails
+	// there with the script's own line and not also here (mw-gq6.2085). The
+	// script is read from standard input with its LIMIT raised, run in the
+	// repository, which it finds from the working directory.
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := command(t, "sh", "scripts/check-codemap.sh")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("scripts/check-codemap.sh on the real map: %v\n%s", err, out)
-	}
-}
-
-// codemapLimit is the byte limit of docs/codemap.md as scripts/check-codemap.sh
-// writes it: the one place the number is held (mw-gq6.2082).
-func codemapLimit(t testing.TB) int {
-	t.Helper()
-	body, err := os.ReadFile("../scripts/check-codemap.sh")
+	script, err := os.ReadFile("../scripts/check-codemap.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := regexp.MustCompile(`(?m)^LIMIT=(\d+)$`).FindSubmatch(body)
-	if found == nil {
+	limit := regexp.MustCompile(`(?m)^LIMIT=\d+$`)
+	if !limit.Match(script) {
 		t.Fatal("scripts/check-codemap.sh has no LIMIT=<bytes> line")
 	}
-	limit, _ := strconv.Atoi(string(found[1]))
-	return limit
+	cmd := command(t, "sh", "-s")
+	cmd.Dir = root
+	cmd.Stdin = bytes.NewReader(limit.ReplaceAll(script, []byte("LIMIT=100000000")))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("scripts/check-codemap.sh on the real map, size aside: %v\n%s", err, out)
+	}
 }
 
 func TestCheckCodemapWarnsPast7400BytesAndStillPasses(t *testing.T) {
@@ -422,23 +424,11 @@ func TestCheckCodemapWarnsPast7400BytesAndStillPasses(t *testing.T) {
 	}
 }
 
-func TestRealCodemapFitsTheScriptsLimit(t *testing.T) {
-	// mw-gq6.536, mw-gq6.2082: the limit is held once, in scripts/check-codemap.sh,
-	// so the quick check a Builder runs refuses what this test refuses. The
-	// per-file detail lives in docs/codemap-detail.md, read by need. The page
-	// also keeps room under the limit for a new row.
-	body, err := os.ReadFile("../docs/codemap.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	limit := codemapLimit(t)
-	if len(body) > limit {
-		t.Fatalf("docs/codemap.md is %d bytes, over the %d of scripts/check-codemap.sh", len(body), limit)
-	}
-	if room := 700; limit-len(body) < room {
-		t.Errorf("docs/codemap.md is %d bytes, %d left of the %d: move per-file detail to docs/codemap-detail.md to leave %d", len(body), limit-len(body), limit, room)
-	}
-	if !strings.Contains(string(body), "codemap-detail.md") {
+func TestRealCodemapLinksTheDetailPage(t *testing.T) {
+	// The size of docs/codemap.md is scripts/check-codemap.sh's to judge, and the
+	// gate runs it every time (TestRealCodemapPassesItsCheck, make lint): no test
+	// here wants more room than the script does (mw-gq6.2085).
+	if !strings.Contains(realCodemap(t), "codemap-detail.md") {
 		t.Errorf("docs/codemap.md does not link docs/codemap-detail.md")
 	}
 }
@@ -447,6 +437,14 @@ func TestRealCodemapFitsTheScriptsLimit(t *testing.T) {
 // given text in a throwaway repository, and returns its exit status and output.
 func checkCodemapIn(t *testing.T, codemap string) (int, string) {
 	t.Helper()
+	return checkCodemapWithLimit(t, codemap, 0)
+}
+
+// checkCodemapWithLimit is checkCodemapIn with the copy's LIMIT line set to
+// limit when it is above 0, so that a test of something other than the size
+// sees the script's other checks only.
+func checkCodemapWithLimit(t *testing.T, codemap string, limit int) (int, string) {
+	t.Helper()
 	script, err := filepath.Abs("../scripts/check-codemap.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -454,6 +452,9 @@ func checkCodemapIn(t *testing.T, codemap string) (int, string) {
 	body, err := os.ReadFile(script)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if limit > 0 {
+		body = regexp.MustCompile(`(?m)^LIMIT=\d+$`).ReplaceAll(body, []byte("LIMIT="+strconv.Itoa(limit)))
 	}
 	dir := t.TempDir()
 	for path, content := range map[string]string{
