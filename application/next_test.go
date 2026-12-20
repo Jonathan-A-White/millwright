@@ -486,9 +486,13 @@ var passingGate = application.Checked{Passed: true, Output: "ok  \tgithub.com/Jo
 // overTheCap is the run of the rig's tests on a merged result whose map is
 // bytes long and fails only check-codemap's SIZE, as scripts/check-codemap.sh
 // says it.
-func overTheCap(bytes int) application.Checked {
+func overTheCap(bytes int) application.Checked { return overTheLimit(bytes, 7700) }
+
+// overTheLimit is overTheCap for a script whose line names limit: the cap is
+// whatever the line says, written nowhere in application/ (mw-gq6.2085).
+func overTheLimit(bytes, limit int) application.Checked {
 	return application.Checked{Output: fmt.Sprintf("ok  \tgithub.com/Jonathan-A-White/millwright/application\t3.1s\n"+
-		"check-codemap: docs/codemap.md is %d bytes, over the 10240-byte limit; make room by merging rows or shortening them\n", bytes)}
+		"check-codemap: docs/codemap.md is %d bytes, over the %d-byte limit; make room by merging rows or shortening them\n", bytes, limit)}
 }
 
 type aCodemapLanding struct {
@@ -538,7 +542,7 @@ func trimBugs(t *testing.T, tracker *apptest.FakeTracker) []application.StoryDet
 }
 
 func TestALandingWhoseMergedMapIsOverTheCapByUnderTenPercentLandsAndFilesOneTrimBug(t *testing.T) {
-	for _, bytes := range []int{10241, 11264} {
+	for _, bytes := range []int{7701, 8470} {
 		t.Run(fmt.Sprint(bytes), func(t *testing.T) {
 			tracker := aCodemapTracker()
 			report, err := closeOutWithMap(t, tracker, "mw-x.1", 0, &aCodemapGate{runs: []application.Checked{passingGate, overTheCap(bytes)}})
@@ -550,7 +554,7 @@ func TestALandingWhoseMergedMapIsOverTheCapByUnderTenPercentLandsAndFilesOneTrim
 				t.Fatalf("expected one trim bug, got %+v", bugs)
 			}
 			bug := bugs[0]
-			if want := fmt.Sprintf("docs/codemap.md is %d bytes over its 10240-byte cap after mw-x.1: merge or shorten rows", bytes-10240); bug.Story.Title != want {
+			if want := fmt.Sprintf("docs/codemap.md is %d bytes over its 7700-byte cap after mw-x.1: merge or shorten rows", bytes-7700); bug.Story.Title != want {
 				t.Errorf("expected the title %q, got %q", want, bug.Story.Title)
 			}
 			if bug.Status != apptest.StatusOpen || bug.Priority != 2 || !slices.Contains(bug.Labels, application.LabelBug) || bug.EpicID != "mw-x" {
@@ -576,7 +580,7 @@ func TestALandingWhoseMergedMapIsOverTheCapByUnderTenPercentLandsAndFilesOneTrim
 
 func TestASecondLandingInTheBandAddsToTheOpenTrimBugAndFilesNoSecond(t *testing.T) {
 	tracker := aCodemapTracker()
-	for id, bytes := range map[string]int{"mw-x.1": 10300, "mw-x.2": 10900} {
+	for id, bytes := range map[string]int{"mw-x.1": 7800, "mw-x.2": 8300} {
 		report, err := closeOutWithMap(t, tracker, id, 0, &aCodemapGate{runs: []application.Checked{passingGate, overTheCap(bytes)}})
 		if err != nil || !report.Landed {
 			t.Fatalf("expected %s landed, got %v and %+v", id, err, report)
@@ -586,7 +590,7 @@ func TestASecondLandingInTheBandAddsToTheOpenTrimBugAndFilesNoSecond(t *testing.
 	if len(bugs) != 1 {
 		t.Fatalf("expected the one open trim bug, got %d: %+v", len(bugs), bugs)
 	}
-	for _, want := range []string{"mw-x.1", "mw-x.2", "10300", "10900"} {
+	for _, want := range []string{"mw-x.1", "mw-x.2", "7800", "8300"} {
 		if !strings.Contains(bugs[0].Description, want) {
 			t.Errorf("expected the trim bug to name %q, got %q", want, bugs[0].Description)
 		}
@@ -599,13 +603,13 @@ func TestALandingOutsideTheBandIsRefusedAsBeforeNamingTheCheck(t *testing.T) {
 		gate   *aCodemapGate
 		behind int
 	}{
-		"map over the band": {&aCodemapGate{runs: []application.Checked{passingGate, overTheCap(11265)}}, 0},
+		"map over the band": {&aCodemapGate{runs: []application.Checked{passingGate, overTheCap(8471)}}, 0},
 		"branch failing check-codemap against its own base": {&aCodemapGate{runs: []application.Checked{
-			{Output: overTheCap(10500).Output}, overTheCap(10500)}}, 1},
+			{Output: overTheCap(8000).Output}, overTheCap(8000)}}, 1},
 		"a test failing beside the size": {&aCodemapGate{runs: []application.Checked{passingGate,
-			{Output: other + overTheCap(10500).Output}}}, 0},
+			{Output: other + overTheCap(8000).Output}}}, 0},
 		"make failing beside the size": {&aCodemapGate{runs: []application.Checked{passingGate,
-			{Output: overTheCap(10500).Output + "make: *** [Makefile:31: test] Error 1\n"}}}, 0},
+			{Output: overTheCap(8000).Output + "make: *** [Makefile:31: test] Error 1\n"}}}, 0},
 		"a missing path": {&aCodemapGate{runs: []application.Checked{passingGate,
 			{Output: "check-codemap: docs/codemap.md, docs/codemap-detail.md or docs/adding-a-command.md names `x/y.go`, which does not exist\n"}}}, 0},
 		"a conflict marker": {&aCodemapGate{runs: []application.Checked{passingGate,
@@ -629,6 +633,29 @@ func TestALandingOutsideTheBandIsRefusedAsBeforeNamingTheCheck(t *testing.T) {
 				t.Errorf("expected no trim bug, got %+v", bugs)
 			}
 		})
+	}
+}
+
+// The cap follows the limit the script's line names: at 4000 the band is up to
+// 4400 bytes, so 4400 lands and 4401 is refused, and a map of 7701 bytes that
+// is over no limit of that script's is no business of the band.
+func TestTheBandFollowsTheLimitTheScriptsLineNames(t *testing.T) {
+	tracker := aCodemapTracker()
+	report, err := closeOutWithMap(t, tracker, "mw-x.1", 0, &aCodemapGate{runs: []application.Checked{passingGate, overTheLimit(4400, 4000)}})
+	if err != nil || !report.Landed {
+		t.Fatalf("expected the story landed, got %v and %+v", err, report)
+	}
+	bugs := trimBugs(t, tracker)
+	if len(bugs) != 1 || bugs[0].Story.Title != "docs/codemap.md is 400 bytes over its 4000-byte cap after mw-x.1: merge or shorten rows" {
+		t.Fatalf("expected one trim bug naming the 4000, got %+v", bugs)
+	}
+	if !strings.Contains(bugs[0].Acceptance, "is at most 4000.") {
+		t.Errorf("expected the acceptance to name 4000, got %q", bugs[0].Acceptance)
+	}
+	refused := aCodemapTracker()
+	report, _ = closeOutWithMap(t, refused, "mw-x.1", 0, &aCodemapGate{runs: []application.Checked{passingGate, overTheLimit(4401, 4000)}})
+	if report.Landed || report.Reason != application.ReasonMergedTestsFail || len(trimBugs(t, refused)) != 0 {
+		t.Fatalf("expected 4401 bytes over a 4000 limit refused, got %+v", report)
 	}
 }
 

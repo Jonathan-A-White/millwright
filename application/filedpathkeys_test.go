@@ -169,7 +169,7 @@ func TestACodemapTrimBugCarriesNoHostWhy(t *testing.T) {
 	tracker := apptest.NewFakeTracker()
 	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
 	tracker.AddStory("mw-x", theSourceStory())
-	report, err := closeOutWithMap(t, tracker, "mw-x.1", 0, &aCodemapGate{runs: []application.Checked{passingGate, overTheCap(10300)}})
+	report, err := closeOutWithMap(t, tracker, "mw-x.1", 0, &aCodemapGate{runs: []application.Checked{passingGate, overTheCap(7800)}})
 	if err != nil || !report.Landed {
 		t.Fatalf("expected the story landed, got %v and %+v", err, report)
 	}
