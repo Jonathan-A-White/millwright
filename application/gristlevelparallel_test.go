@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // perDirCheckout is a checkout that moves every directory once, safe to call
@@ -74,7 +76,7 @@ func (s *slowSmoker) finished() []string {
 // levelling of the apps after it by name: they are levelled and smoked while it
 // still runs.
 func TestASlowAppsLevelDoesNotHoldBackAnotherApps(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 	apps := map[string]string{"alpha": "/home/alpha", "zeta": "/home/zeta"}
 	smoker := &slowSmoker{slow: "alpha", release: make(chan struct{})}

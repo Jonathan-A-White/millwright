@@ -17,6 +17,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // features/dispatch.feature covers dispatching against a real git rig; these
@@ -1433,7 +1434,7 @@ func TestDispatchPrintsTheClaimBeforeAFetchThatNeverReturns(t *testing.T) {
 
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the fetch to be reached before the test gives up")
 	}
 	if !strings.Contains(out.String(), "mw-gq6.1") {
@@ -1443,7 +1444,7 @@ func TestDispatchPrintsTheClaimBeforeAFetchThatNeverReturns(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the cancelled dispatch to return")
 	}
 }
@@ -1466,13 +1467,13 @@ func TestDispatchGivesBackAClaimCancelledBetweenTheClaimAndTheLaunch(t *testing.
 
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the fetch to be reached before the test gives up")
 	}
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the cancelled dispatch to return")
 	}
 

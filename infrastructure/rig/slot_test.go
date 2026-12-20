@@ -16,6 +16,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aRigDir is a directory standing in for a rig's checkout. The merge slot never
@@ -571,7 +572,7 @@ func takeSlotInTheBackgroundUnder(t *testing.T, ctx context.Context, dir, holder
 	}()
 	select {
 	case <-waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatalf("%s never found the merge slot held", holder)
 	}
 }
@@ -601,7 +602,7 @@ func TestWaitersTakeARigsMergeSlotInTheOrderTheyBeganWaiting(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(20 * time.Second):
+			case <-hangguard.After():
 				t.Fatal("a waiter never took the merge slot")
 			}
 		}
@@ -637,7 +638,7 @@ func TestABatchsWaitForTheMergeSlotGoesAheadOfCloseOutsThatQueuedBeforeIt(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(20 * time.Second):
+		case <-hangguard.After():
 			t.Fatal("a waiter never took the merge slot")
 		}
 	}
@@ -678,7 +679,7 @@ func TestAP1StorysWaitForTheMergeSlotGoesAheadOfP3s(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(20 * time.Second):
+			case <-hangguard.After():
 				t.Fatal("a waiter never took the merge slot")
 			}
 		}
@@ -987,7 +988,7 @@ func TestACheckQueuedBehindALandingStillStartsWhileTheBatchYields(t *testing.T) 
 	}()
 	waitForQueued(t, dir, 1)
 
-	brief, cancel := context.WithTimeout(ctx, 2*time.Second)
+	brief, cancel := hangguard.Context(ctx)
 	defer cancel()
 	check, err := rig.NewSlots(rig.WithSlotPoll(10*time.Millisecond)).TakeShared(brief, dir, "builder@laptop checking mw-a.1")
 	if err != nil {
@@ -1027,7 +1028,7 @@ func TestALandingThatResumesWaitsForTheRunningCheckAndKeepsNewOnesOut(t *testing
 		if err != nil {
 			t.Fatalf("resuming once the check ended: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the batch to resume once the check ended")
 	}
 	if _, err := impatient().TakeShared(ctx, dir, "builder@laptop checking mw-b.2"); err == nil {
@@ -1218,7 +1219,7 @@ func TestACheckWaitingForTheSlotKeepsItsPlaceWhenItsDeadlinePassesAndTakesItUpAg
 		if got.Before(took) {
 			t.Error("expected the landing to take the slot after the check")
 		}
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Error("expected the landing to take the slot once the check was done")
 	}
 }

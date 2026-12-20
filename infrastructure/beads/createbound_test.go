@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // standInBd writes a shell script as a stand-in for bd.
@@ -33,7 +34,7 @@ func TestABdCreateThatStallsFailsAtItsBoundNamingTheCause(t *testing.T) {
 	program := standInBd(t, "sleep 60\n")
 	gateway := beads.New(t.TempDir(), beads.WithProgram(program), beads.WithCreateBound(300*time.Millisecond))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 	started := time.Now()
 	id, err := gateway.CreateStory(ctx, application.NewStory{Title: "[bug] x", EpicID: "mw-x", Description: "the finding\n\nHOW TO CHECK IT"})
@@ -70,7 +71,7 @@ func TestBdIsGivenNoStandardInputToWaitOn(t *testing.T) {
 	os.Stdin = reader
 	defer func() { os.Stdin = was }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 	id, err := gateway.CreateStory(ctx, application.NewStory{Title: "[bug] x", EpicID: "mw-x", Description: "d"})
 	if err != nil || id != "t-1" {

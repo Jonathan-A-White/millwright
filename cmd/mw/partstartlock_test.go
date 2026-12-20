@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // Of two calls for one part, in two processes or one, the second waits for the
@@ -39,7 +41,7 @@ func TestAPartStartLockHoldsOffAnotherCallUntilItIsGivenUp(t *testing.T) {
 		if err != nil {
 			t.Errorf("expected the second call to take the lock once it was given up, got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the second call to take the lock once it was given up")
 	}
 }

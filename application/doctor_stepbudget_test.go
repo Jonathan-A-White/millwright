@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.1330: RunBudget held the probes and the dampers read, but a check's
@@ -97,7 +98,7 @@ func runEnds(t *testing.T, d application.Doctor) (application.DoctorReport, erro
 	select {
 	case e := <-done:
 		return e.report, e.err
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the run did not end: a step past the run's budget was left to systemd's timeout")
 		return application.DoctorReport{}, nil
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain/events"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // followerRun is a follower of the home, springing the sleep job on the Sunday
@@ -61,7 +62,7 @@ func newFollowerRun(t *testing.T) *followerRun {
 	}
 	select {
 	case <-r.f.grinder.Entered:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the sleep pass never started its agent")
 	}
 	return r

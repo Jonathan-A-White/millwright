@@ -12,6 +12,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.1424: a close-out took its rig's merge slot alone before the merge and
@@ -194,7 +195,7 @@ func TestACheckOfTheRigTakesTheSlotSharedWhileACloseOutWaitsForCalmOnTheMergedRe
 	shared, waits := 0, 0
 	wait := func(ctx context.Context, _ time.Duration) error {
 		waits++
-		try, cancel := context.WithTimeout(ctx, 2*time.Second)
+		try, cancel := hangguard.Context(ctx)
 		defer cancel()
 		if holding, err := w.slots.TakeShared(try, w.rigDir, "builder on laptop, checking mw-x.2"); err == nil {
 			shared++
@@ -229,7 +230,7 @@ func TestACheckOfTheRigTakesTheSlotSharedWhileACloseOutWaitsForCalmOnTheMergedRe
 	if checks.runs != 2 {
 		t.Errorf("expected the rig's tests to run in the worktree and on the merged result, got %d runs", checks.runs)
 	}
-	try, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	try, cancel := hangguard.Context(context.Background())
 	defer cancel()
 	holding, err := w.slots.Take(try, w.rigDir, "the test")
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/domain/events"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // A springRig is an EventSpring with the dispatch and the Millhand's tick as
@@ -82,7 +83,7 @@ func (r *springRig) started(t *testing.T, name string) {
 		if got != name {
 			t.Fatalf("%s began, want %s", got, name)
 		}
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatalf("%s did not begin", name)
 	}
 }

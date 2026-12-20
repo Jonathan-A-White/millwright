@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // matchLog is a stand-in for a run of mw verify match: it records the txids of
@@ -74,7 +75,7 @@ func TestFollowerPassMatchesThePicturesItSavedInOneRunApartFromThePass(t *testin
 	// The pass has returned while the match is still held.
 	select {
 	case <-log.entered:
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the match never began")
 	}
 	if got := log.seen(); len(got) != 1 || !slices.Equal(got[0], []string{"pic-one", "pic-two"}) {
@@ -173,7 +174,7 @@ func TestApplyPassWaitsForTheMatchItBegan(t *testing.T) {
 	}()
 	select {
 	case <-log.entered:
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the match never began")
 	}
 	select {
@@ -187,7 +188,7 @@ func TestApplyPassWaitsForTheMatchItBegan(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the pass: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the pass never returned after the match ended")
 	}
 	if got := log.seen(); len(got) != 1 || !slices.Equal(got[0], []string{"pic-apply"}) {

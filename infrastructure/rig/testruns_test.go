@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aHostWithTestRuns is a host whose test-runner slots are kept in a directory of
@@ -229,7 +230,7 @@ func (w *aWaiterAtTheSlots) lookedAndWaited(t *testing.T, what string) {
 	case <-w.waiting:
 	case err := <-w.done:
 		t.Fatalf("%s: the start took a slot (%v) when it should have waited", what, err)
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatalf("%s: the start never looked at the slots", what)
 	}
 }
@@ -254,7 +255,7 @@ func TestATestRunnerSlotIsGivenToTheOldestWaiter(t *testing.T) {
 	case err := <-second.done:
 		t.Fatalf("the second to wait took the slot ahead of the first (%v)", err)
 	case <-second.waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the second start neither took a slot nor waited again")
 	}
 
@@ -265,7 +266,7 @@ func TestATestRunnerSlotIsGivenToTheOldestWaiter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the first to wait: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the first to wait did not take the free slot when it looked")
 	}
 
@@ -278,7 +279,7 @@ func TestATestRunnerSlotIsGivenToTheOldestWaiter(t *testing.T) {
 			t.Fatalf("the second to wait: %v", err)
 		}
 		second.release()
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the second to wait did not take the slot once the first's run ended")
 	}
 }
@@ -307,7 +308,7 @@ func TestABatchsPartTakesTheNextFreeSlotAheadOfABuildersRunThatWaitedLonger(t *t
 	case err := <-builder.done:
 		t.Fatalf("the Builder's run took the slot ahead of the batch's part (%v)", err)
 	case <-builder.waiting:
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the Builder's run neither took a slot nor waited again")
 	}
 
@@ -318,7 +319,7 @@ func TestABatchsPartTakesTheNextFreeSlotAheadOfABuildersRunThatWaitedLonger(t *t
 		if err != nil {
 			t.Fatalf("the batch's part: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the batch's part did not take the free slot when it looked")
 	}
 
@@ -331,7 +332,7 @@ func TestABatchsPartTakesTheNextFreeSlotAheadOfABuildersRunThatWaitedLonger(t *t
 			t.Fatalf("the Builder's run: %v", err)
 		}
 		builder.release()
-	case <-time.After(10 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("the Builder's run did not take the slot once the batch's part ended")
 	}
 }

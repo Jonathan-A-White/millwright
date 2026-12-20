@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // Killing a part's process takes its whole group: a shell that started a child of
@@ -64,7 +66,7 @@ func TestKillingAPartThatIgnoresTheStopKillsItAnyway(t *testing.T) {
 	}
 	select {
 	case <-reaped:
-	case <-time.After(5 * time.Second):
+	case <-hangguard.After():
 		t.Fatal("expected the process to be killed")
 	}
 }

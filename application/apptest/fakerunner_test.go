@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func helloSpec() application.SessionSpec {
@@ -100,7 +101,7 @@ func TestFakeRunnerKeepsWhatWasSentToASession(t *testing.T) {
 
 func TestFakeRunnerWaitsForACommandToExitAndKeepsItsStatus(t *testing.T) {
 	runner, spec := startedRunner(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 
 	go func() {

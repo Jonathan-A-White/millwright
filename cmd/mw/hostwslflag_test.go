@@ -14,6 +14,8 @@ import (
 	"time"
 
 	millwright "github.com/Jonathan-A-White/millwright"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // wslFlagHere makes a temp HOME the "WSL" the flag is written into, names this
@@ -37,7 +39,7 @@ func wslFlagHere(t *testing.T, reach map[string]string) string {
 func fakeWatcher(t *testing.T, dir, result string) <-chan string {
 	t.Helper()
 	got := make(chan string, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	t.Cleanup(cancel)
 	go func() {
 		for ctx.Err() == nil {

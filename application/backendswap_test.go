@@ -13,6 +13,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // swapRig is the home a swap step runs on, in a temp directory: a live binary
@@ -218,7 +219,7 @@ func TestUnreadCountReturnsWhileAnotherPassHoldsTheInboxLock(t *testing.T) {
 	lock := &heldLock{}
 	inbox := f.inbox()
 	inbox.Lock = lock
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := hangguard.Context(context.Background())
 	defer cancel()
 
 	if _, err := inbox.UnreadCount(ctx); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // meetingTracker holds each of two reads until the other has begun, so that a
@@ -25,7 +26,7 @@ func (m *meetingTracker) meet(name string, begun, other chan struct{}) {
 	close(begun)
 	select {
 	case <-other:
-	case <-time.After(2 * time.Second):
+	case <-hangguard.After():
 		m.mu.Lock()
 		m.alone = append(m.alone, name)
 		m.mu.Unlock()
