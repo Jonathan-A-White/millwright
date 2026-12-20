@@ -431,9 +431,12 @@ expect_gone "a slow import"
 
 # --- 3d2. the progress ticker is stopped every time ----------------------------
 # A stop sent as the ticker starts reaches it before it has set its own trap, and
-# must still end it: 240 starts and stops back to back under /bin/sh, 8 at a time,
-# each with a bound of its own so a lost stop fails the case and names the try
-# instead of hanging. The harness is the drill's own progress functions, cut out
+# must still end it: 240 starts and stops back to back under /bin/sh, 8 at a time
+# (or, with MW_CHECK_TICKER_STRESS_SECS=N, for N seconds, as many as that holds),
+# each with a bound of its own (30 s: a lost stop never ends, so a long bound still
+# finds it) so a lost stop fails the case and names the try instead of hanging. How
+# long the tries take is said, never failed on: a loaded host outruns any bound in
+# real seconds. The harness is the drill's own progress functions, cut out
 # of the script, run under the drill's own TERM trap.
 TK=$T/ticker
 mkdir -p "$TK"
@@ -445,24 +448,31 @@ TK_SECS=$((7000 + $$ % 1000)) # an interval of its own, so its sleep can be foun
 	echo 'progress_start'
 	echo 'progress_stop'
 } >"$TK/harness.sh"
-tick_try() { # <worker> <tries>: one bounded start and stop after another
+tick_try() { # <worker> <tries> <stop at>: one bounded start and stop after another
 	w=$1
 	i=0
 	mkdir -p "$TK/w$w" # a scratch directory of its own: the ticker keeps a file in it
-	while [ "$i" -lt "$2" ]; do
+	while [ "$i" -lt "$2" ] || [ "$(date +%s)" -lt "$3" ]; do
 		i=$((i + 1))
-		if ! timeout 5 sh "$TK/harness.sh" "$TK_SECS" "$TK/w$w" >/dev/null 2>&1; then
+		if ! timeout 30 sh "$TK/harness.sh" "$TK_SECS" "$TK/w$w" >/dev/null 2>&1; then
 			echo "worker $w, try $i" >>"$TK/lost"
 			return 0
 		fi
 	done
+	echo "$i" >"$TK/w$w/tries"
 }
 : >"$TK/lost"
 tk_start=$(date +%s)
+tk_until=$tk_start
+tk_tries=30
+if [ -n "${MW_CHECK_TICKER_STRESS_SECS:-}" ]; then
+	tk_until=$((tk_start + MW_CHECK_TICKER_STRESS_SECS))
+	tk_tries=0
+fi
 w=0
 while [ "$w" -lt 8 ]; do
 	w=$((w + 1))
-	tick_try "$w" 30 &
+	tick_try "$w" "$tk_tries" "$tk_until" &
 done
 wait
 tk_secs=$(($(date +%s) - tk_start))
@@ -471,9 +481,10 @@ left=$(pgrep -f "$TK/harness.sh|sleep $TK_SECS" 2>/dev/null | tr '\n' ' ' || tru
 [ -z "$left" ] || left="$left$(ps -o pid=,ppid=,stat=,args= -p "$(echo "$left" | tr ' ' ',' | sed 's/,$//')" 2>/dev/null | tr '\n' ';')"
 pkill -f "$TK/harness.sh" 2>/dev/null || true
 pkill -f "sleep $TK_SECS" 2>/dev/null || true
-[ -z "$left" ] || fail "after 240 starts and stops of the ticker, processes of it are left running: $left"
-[ ! -s "$TK/lost" ] || fail "the progress ticker's stop was lost, or the start-stop did not end in 5 s: $(tr '\n' ';' <"$TK/lost")"
-[ "$tk_secs" -lt 20 ] || fail "240 starts and stops of the ticker took $tk_secs s, over the 20 s this case is held to"
+tk_done=$(cat "$TK"/w*/tries 2>/dev/null | awk '{ n += $1 } END { print n + 0 }')
+echo "info case 3d2: $tk_done starts and stops of the ticker in $tk_secs s, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+[ -z "$left" ] || fail "after $tk_done starts and stops of the ticker, processes of it are left running: $left"
+[ ! -s "$TK/lost" ] || fail "the progress ticker's stop was lost, or the start-stop did not end in 30 s: $(tr '\n' ';' <"$TK/lost")"
 
 # --- 3e. keep a cut store, resume it ------------------------------------------
 # no flag: nothing left (see the cut import above). --keep on a pass: nothing left.

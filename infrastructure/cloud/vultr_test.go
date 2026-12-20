@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/cloud"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // standIn writes a wrapper that appends its arguments to calls and then runs
@@ -138,7 +139,7 @@ func TestABegunMakeOutlivesTheCancelledCaller(t *testing.T) {
 	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for {
 		if _, err := os.Stat(done); err == nil {
 			break

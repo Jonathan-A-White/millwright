@@ -5,10 +5,11 @@ package application_test
 // only by a wait that never ends: a bound of 2 s to 20 s read off the host's
 // clock failed a sound landing on a loaded host (mw-gq6.2073, from mw-gq6.2064's
 // own run). This reads every *_test.go of the repository for a time.After,
-// context.WithTimeout or time.NewTimer written with a number of whole seconds
-// under 30 and names each that is not marked '// a real-time wait: <reason>' on
-// its line or the line above: a window in which nothing must happen, or a test
-// whose subject is the time itself.
+// context.WithTimeout, time.NewTimer or a deadline written time.Now().Add(...)
+// with a number of whole seconds under 30 and names each that is not marked
+// '// a real-time wait: <reason>' on its line or the line above: a window in
+// which nothing must happen, a time stamp compared, or a test whose subject is
+// the time itself (mw-gq6.2078 added the deadline form).
 
 import (
 	"io/fs"
@@ -23,7 +24,7 @@ import (
 // aWholeSecondsBound finds the call whose last argument is the bound, in whole
 // seconds. A line with a quote before it is source written out in a string (a
 // test of a lint), and a sum such as longWait + time.Second is not a bound of 1 s.
-var aWholeSecondsBound = regexp.MustCompile(`(?:time\.After|time\.NewTimer|context\.WithTimeout)\((?:[^"]*,\s*)?(?:(\d+)\s*\*\s*)?time\.Second\s*\)`)
+var aWholeSecondsBound = regexp.MustCompile(`(?:(?:time\.After|time\.NewTimer|context\.WithTimeout)\((?:[^"]*,\s*)?|time\.Now\(\)\.Add\()(?:(\d+)\s*\*\s*)?time\.Second\s*\)`)
 
 var aWaitMark = regexp.MustCompile(`// a real-time (?:wait|hold):\s*\S`)
 
@@ -94,6 +95,9 @@ func TestTheSecondsBoundLintReadsTheFormsAndHonoursAMark(t *testing.T) {
 	timer := "time" + ".NewTimer(time.Second)"
 	long := "time" + ".After(30 * time.Second)"
 	short := "time" + ".After(100 * time.Millisecond)"
+	deadline := "deadline := time" + ".Now().Add(10 * time.Second)"
+	bare := "time" + ".Now().Add(time.Second)"
+	guarded := "deadline := time" + ".Now().Add(hangguard.Bound)"
 	source := strings.Join([]string{
 		"case " + after + ":",
 		"ctx, cancel := " + ctx,
@@ -106,9 +110,15 @@ func TestTheSecondsBoundLintReadsTheFormsAndHonoursAMark(t *testing.T) {
 		"// a real-time wait:",
 		"case " + after + ":",
 		"// " + after,
+		deadline,
+		"if stamp.After(" + bare + ") {",
+		guarded,
+		"// a real-time wait: a time stamp compared",
+		deadline,
+		deadline + " // a real-time wait: a window",
 	}, "\n")
 	found := secondsBoundsUnder30("x_test.go", source)
-	if len(found) != 4 {
-		t.Fatalf("expected the three forms and the mark with no reason, got %v", found)
+	if len(found) != 6 {
+		t.Fatalf("expected the three forms, the mark with no reason, and the deadline and bare forms, got %v", found)
 	}
 }

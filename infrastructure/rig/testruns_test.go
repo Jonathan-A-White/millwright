@@ -11,6 +11,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/infrastructure/ticketq"
 	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
@@ -334,5 +335,76 @@ func TestABatchsPartTakesTheNextFreeSlotAheadOfABuildersRunThatWaitedLonger(t *t
 		builder.release()
 	case <-hangguard.After():
 		t.Fatal("the Builder's run did not take the slot once the batch's part ended")
+	}
+}
+
+// A start that is first when it asks the queue, and is paused before it looks at the
+// slots while a batch's part joins first and the holder lets go, does not take the
+// slot ahead of the batch's part (mw-gq6.2074): it asks the queue again once a slot
+// is won, gives the slot back when another live start stands first, and waits on.
+// The pause is placed by the wait's own seam, so there is no load and no sleep.
+func TestABuildersRunPausedBetweenItsHeadCheckAndItsSlotDoesNotTakeItAheadOfABatchThatJoinedFirst(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return start }
+	release, err := rig.NewTestRuns(dir, 1, rig.WithTestRunsClock(clock, nil)).Take(context.Background(), "tests of lampas")
+	if err != nil {
+		t.Fatalf("taking the one slot: %v", err)
+	}
+	queue := &ticketq.Queue{Dir: filepath.Join(dir, rig.TestRunsQueueDir), Cap: rig.TestRunsCap, Now: clock}
+	var batch *ticketq.Ticket
+	between := func(head bool) {
+		if batch == nil && head {
+			// The batch's part joins first, and the holder lets go, while the run is paused.
+			var err error
+			if batch, err = queue.JoinFirst("batch 555 of lampas", start); err != nil {
+				t.Error(err)
+			}
+			release()
+		}
+	}
+	slept := make(chan struct{}, 16)
+	wake := make(chan struct{})
+	sleep := func(ctx context.Context, _ time.Duration) error {
+		slept <- struct{}{}
+		select {
+		case <-wake:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	type result struct {
+		release func()
+		err     error
+	}
+	taken := make(chan result, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		got, err := rig.NewTestRuns(dir, 1, rig.WithTestRunsClock(clock, sleep),
+			rig.WithTestRunsBetweenHeadAndFlock(between)).Take(ctx, "a Builder's tests of lampas")
+		taken <- result{got, err}
+	}()
+	select {
+	case got := <-taken:
+		if got.err == nil {
+			got.release()
+		}
+		t.Fatalf("the Builder's run took the slot (err %v) ahead of the batch's part that joined first", got.err)
+	case <-slept:
+	case <-hangguard.After():
+		t.Fatal("the Builder's run neither took the slot nor waited")
+	}
+	batch.Drop()
+	wake <- struct{}{}
+	select {
+	case got := <-taken:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		got.release()
+	case <-hangguard.After():
+		t.Fatal("the Builder's run never took the slot once the batch's ticket was gone")
 	}
 }

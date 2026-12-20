@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestRunKeepsWhatTheCommandPrintedOutAndErrTogether(t *testing.T) {
@@ -47,7 +49,7 @@ func TestRunStopsWhatTheCommandStartedWhenItGivesUp(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "gave up after 1s") {
 		t.Fatalf("error %v, want one saying it gave up", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for {
 		if exec.Command("pgrep", "-f", marker).Run() != nil {
 			return

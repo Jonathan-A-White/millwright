@@ -94,7 +94,7 @@ func TestASlowAppsLevelDoesNotHoldBackAnotherApps(t *testing.T) {
 	go func() { ran <- level.Run(ctx) }()
 
 	// zeta sorts after alpha, so a serial pass would still be inside alpha's smoke.
-	for deadline := time.Now().Add(10 * time.Second); len(smoker.finished()) == 0; {
+	for deadline := time.Now().Add(hangguard.Bound); len(smoker.finished()) == 0; {
 		if time.Now().After(deadline) {
 			t.Fatalf("zeta was not smoked while alpha's smoke ran; log:\n%s", out.String())
 		}

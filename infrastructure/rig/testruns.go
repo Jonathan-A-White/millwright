@@ -57,6 +57,9 @@ type TestRuns struct {
 	// notice, when set, is told each line a wait says, besides the progress writer
 	// of the context the start was asked with.
 	notice func(said string)
+	// between, when set, is called each time a wait has asked its queue whether its
+	// ticket is first and not yet looked at the slots (mw-gq6.2074).
+	between func(head bool)
 }
 
 // TestRunsOption is a setting of a TestRuns, given to NewTestRuns.
@@ -73,6 +76,14 @@ func WithTestRunsClock(now func() time.Time, sleep func(ctx context.Context, d t
 // start nobody gave a progress writer is not a silent one.
 func WithTestRunsNotice(say func(string)) TestRunsOption {
 	return func(t *TestRuns) { t.notice = say }
+}
+
+// WithTestRunsBetweenHeadAndFlock sets what a wait calls each time it has asked its
+// queue whether its ticket is first (head says what the queue answered) and not yet
+// looked at the slots, for a test that must place a start joining first between the
+// two without load (mw-gq6.2074).
+func WithTestRunsBetweenHeadAndFlock(between func(head bool)) TestRunsOption {
+	return func(t *TestRuns) { t.between = between }
 }
 
 // NewTestRuns is the limit of limit test runners at once, its slots kept in dir.
@@ -127,13 +138,24 @@ func (t *TestRuns) Take(ctx context.Context, holder string) (func(), error) {
 			return nil, fmt.Errorf("waiting for one of this host's %d test-runner slots: %w", t.limit, err)
 		}
 		// Only the oldest live ticket looks at the slots.
-		if head, _ := tickets.Head(ticket.Name()); head {
+		head, _ := tickets.Head(ticket.Name())
+		if t.between != nil {
+			t.between(head)
+		}
+		if head {
 			release, err := t.tryEach(holder)
 			if err != nil {
 				return nil, err
 			}
 			if release != nil {
-				return release, nil
+				// The queue was asked before a slot was won, and a start that joined
+				// first may have come between the two: ask once more, and if another
+				// live start stands first, give the slot back and wait on
+				// (mw-gq6.2074).
+				if first, _ := tickets.Head(ticket.Name()); first {
+					return release, nil
+				}
+				release()
 			}
 		}
 		now := t.now()

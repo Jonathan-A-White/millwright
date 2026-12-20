@@ -11,6 +11,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/apartproc"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // an ssh that answers for the hosts of a book: cloud14 has room, cloud2's gate is
@@ -156,7 +157,7 @@ func TestMwLandRoomSaysWhenGatesAreQueuedForTheGateLock(t *testing.T) {
 		gate.Take(ctx, "mw-b", nil)
 	}()
 	defer func() { cancel(); <-done }()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(hangguard.Bound)
 	for len(gate.Queued()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
