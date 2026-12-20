@@ -1917,8 +1917,9 @@ var GristSmokeFactoryPaths = []string{
 	"infrastructure/rig/grinds*.go" + gristSmokeButTests,
 }
 
-// gristSmokeButTests is the exclusion LandingTouches reads after a pathspec.
-const gristSmokeButTests = "\n:(exclude)*_test.go"
+// gristSmokeButTests is the exclusion LandingTouches reads after a pathspec,
+// the one the backend's staging reads too.
+const gristSmokeButTests = ButGoTestFiles
 
 // GristSmokeGrindsPath is the directory of an app's rig whose change makes a
 // landing smoke the app: its grinds and their examples.

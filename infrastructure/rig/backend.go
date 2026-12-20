@@ -26,15 +26,25 @@ var _ application.BackendBuilds = (*Worktrees)(nil)
 // which may be followed, each on a line of its own, by git exclusions of what
 // it matches (application.LandingTouches).
 func (w *Worktrees) Changed(ctx context.Context, rigDir, base, branch, subdir string) (bool, error) {
-	pathspecs := strings.Split(subdir, "\n")
-	if !filepath.IsLocal(pathspecs[0]) {
-		return false, fmt.Errorf("the backend directory %q is not a directory inside the rig", subdir)
+	pathspecs, err := backendPathspecs(subdir)
+	if err != nil {
+		return false, err
 	}
 	out, err := w.git(ctx, rigDir, append([]string{"diff", "--name-only", base + "..." + branch, "--"}, pathspecs...)...)
 	if err != nil {
 		return false, err
 	}
 	return strings.TrimSpace(out) != "", nil
+}
+
+// backendPathspecs splits subdir into the directory and the git exclusions that
+// follow it, each on a line of its own, and refuses a directory outside the rig.
+func backendPathspecs(subdir string) ([]string, error) {
+	pathspecs := strings.Split(subdir, "\n")
+	if !filepath.IsLocal(pathspecs[0]) {
+		return nil, fmt.Errorf("the backend directory %q is not a directory inside the rig", subdir)
+	}
+	return pathspecs, nil
 }
 
 // Build implements application.BackendBuilds. The commit is fetched when this
@@ -160,17 +170,19 @@ func (s BackendShip) Ship(ctx context.Context, host, src, dest string) error {
 
 // NewestChange implements application.BackendBuilds: after a fetch (a fetch that
 // fails leaves the last one's view), the newest first-parent commit of the
-// remote's default branch that touched subdir.
+// remote's default branch that touched subdir, which may be followed by git
+// exclusions as Changed reads them.
 func (w *Worktrees) NewestChange(ctx context.Context, rigDir, subdir string) (application.BackendCommit, error) {
-	if !filepath.IsLocal(subdir) {
-		return application.BackendCommit{}, fmt.Errorf("the backend directory %q is not a directory inside the rig", subdir)
+	pathspecs, err := backendPathspecs(subdir)
+	if err != nil {
+		return application.BackendCommit{}, err
 	}
 	_ = w.Fetch(ctx, rigDir)
 	branch, err := w.defaultBranch(ctx, rigDir)
 	if err != nil {
 		return application.BackendCommit{}, err
 	}
-	out, err := w.git(ctx, rigDir, "log", "-1", "--first-parent", "--format=%H%x00%s", application.StartPoint(w.remote, branch), "--", subdir)
+	out, err := w.git(ctx, rigDir, append([]string{"log", "-1", "--first-parent", "--format=%H%x00%s", application.StartPoint(w.remote, branch), "--"}, pathspecs...)...)
 	if err != nil {
 		return application.BackendCommit{}, err
 	}

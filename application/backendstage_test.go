@@ -230,6 +230,40 @@ func TestALandingThatDidNotChangeTheServerDoesNothingNew(t *testing.T) {
 	}
 }
 
+// mw-gq6.2088: a landing that changed only Go test files under server/ is no
+// change of the backend. Touches and the home's tick both ask with the test files
+// left out; the build is still given the directory alone.
+func TestATestOnlyLandingStagesNoBackend(t *testing.T) {
+	const butTests = "server\n:(exclude)*_test.go"
+	r := aBackendRig(t, "laptop", "laptop")
+	r.builds.Changes = false
+	r.builds.Newest = application.BackendCommit{Commit: landedCommit, Subject: "Raise the device limit"}
+
+	if touched, err := r.stage.Touches(context.Background(), "postern", "origin/main", "mw/mw-j0f2d.28"); err != nil || touched {
+		t.Fatalf("expected no backend change, got %v, %v", touched, err)
+	}
+	r.stage.Pending(context.Background())
+	want := []string{
+		"/rigs/postern origin/main...mw/mw-j0f2d.28 " + butTests,
+		"newest /rigs/postern " + butTests,
+	}
+	if got := r.builds.Asked; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("expected Touches and the tick to ask with the test files left out:\n want %q\n got  %q", want, got)
+	}
+
+	// A change of code stages as before, and the build is given server alone.
+	r.builds.Changes = true
+	r.stage.Landed(context.Background(), presenceLanding())
+	if len(r.builds.Built) == 0 || r.builds.Built[0].Subdir != "server" {
+		t.Fatalf("expected Build given the directory alone, got %+v", r.builds.Built)
+	}
+	for _, b := range r.builds.Built {
+		if strings.Contains(b.Subdir, "_test.go") {
+			t.Errorf("Build was given an exclusion: %q", b.Subdir)
+		}
+	}
+}
+
 // A rig the host names no backend for is not looked at, and a landing on it
 // changes nothing.
 func TestARigWithoutABackendIsNotLookedAt(t *testing.T) {
