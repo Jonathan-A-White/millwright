@@ -5,10 +5,12 @@
 # Five checks, each with a deliberately simple rule so the next Builder can
 # predict what will trip it:
 #
-# 1. SIZE. docs/codemap.md must be at most 10240 bytes. It is one page read at
-#    boot: if it no longer fits, merge rows or shorten them to make room. Past
-#    9500 bytes it still passes but warns on stderr, naming the bytes left, so
-#    the squeeze shows before a merge fails (mw-gq6.496).
+# 1. SIZE. docs/codemap.md must be at most LIMIT bytes (below): the one place
+#    the number is written, which the tests in contrib read. It is one page
+#    read at boot: if it no longer fits, move per-file detail to
+#    docs/codemap-detail.md, or merge rows or shorten them. Past WARN bytes it
+#    still passes but warns on stderr, naming the bytes left, so the squeeze
+#    shows before a merge fails (mw-gq6.496, mw-gq6.2082).
 #
 # 2. PATHS. "A path named in the map" (in the map, in docs/codemap-detail.md,
 #    its read-by-need page of per-use-case files, or in docs/adding-a-command.md,
@@ -51,8 +53,8 @@ REPO_ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null) || R
 MAP=docs/codemap.md
 DETAIL=docs/codemap-detail.md
 ADDING=docs/adding-a-command.md
-LIMIT=10240
-WARN=9500
+LIMIT=7700
+WARN=7400
 
 cd "$REPO_ROOT"
 

@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -316,8 +318,8 @@ func TestTheDriverKeepsATrimAndTheRowTheOtherSideAdded(t *testing.T) {
 			t.Errorf("merged map brings back a row the trim shortened or took out: %q", line)
 		}
 	}
-	if len(merged) > 10240 {
-		t.Errorf("merged map is %d bytes, over the 10240 cap", len(merged))
+	if limit := codemapLimit(t); len(merged) > limit {
+		t.Errorf("merged map is %d bytes, over the %d cap", len(merged), limit)
 	}
 	if code, out := checkCodemapIn(t, merged); code != 0 {
 		t.Errorf("check-codemap refused the merged map (exit %d):\n%s", code, out)
@@ -374,52 +376,67 @@ func TestRealCodemapPassesItsCheck(t *testing.T) {
 	}
 }
 
-func TestCheckCodemapWarnsPast9500BytesAndStillPasses(t *testing.T) {
-	// The squeeze shows before a merge fails (mw-gq6.496): past 9500 bytes the
-	// check passes but names the bytes left under the cap; past 10240 it fails.
+// codemapLimit is the byte limit of docs/codemap.md as scripts/check-codemap.sh
+// writes it: the one place the number is held (mw-gq6.2082).
+func codemapLimit(t testing.TB) int {
+	t.Helper()
+	body, err := os.ReadFile("../scripts/check-codemap.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`(?m)^LIMIT=(\d+)$`).FindSubmatch(body)
+	if found == nil {
+		t.Fatal("scripts/check-codemap.sh has no LIMIT=<bytes> line")
+	}
+	limit, _ := strconv.Atoi(string(found[1]))
+	return limit
+}
+
+func TestCheckCodemapWarnsPast7400BytesAndStillPasses(t *testing.T) {
+	// The squeeze shows before a merge fails (mw-gq6.496, mw-gq6.2082): past
+	// 7400 bytes the check passes but names the bytes left under the limit; past
+	// 7700 it fails.
 	sized := func(n int) string {
 		head := "# Map\n"
 		return head + strings.Repeat("a", n-len(head)-1) + "\n"
 	}
-	code, out := checkCodemapIn(t, sized(9501))
+	code, out := checkCodemapIn(t, sized(7500))
 	if code != 0 {
-		t.Fatalf("check-codemap refused a 9501-byte map (exit %d):\n%s", code, out)
+		t.Fatalf("check-codemap refused a 7500-byte map (exit %d):\n%s", code, out)
 	}
-	for _, want := range []string{"warning", "9501", "739 bytes left"} {
+	for _, want := range []string{"warning", "7500", "200 bytes left"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not mention %q:\n%s", want, out)
 		}
 	}
-	if code, out = checkCodemapIn(t, sized(10240)); code != 0 || !strings.Contains(out, "warning") {
-		t.Fatalf("a 10240-byte map should pass with a warning (exit %d):\n%s", code, out)
+	if code, out = checkCodemapIn(t, sized(7700)); code != 0 || !strings.Contains(out, "warning") {
+		t.Fatalf("a 7700-byte map should pass with a warning (exit %d):\n%s", code, out)
 	}
-	if code, out = checkCodemapIn(t, sized(9500)); code != 0 || strings.Contains(out, "warning") {
-		t.Fatalf("a 9500-byte map should pass without a warning (exit %d):\n%s", code, out)
+	if code, out = checkCodemapIn(t, sized(7400)); code != 0 || strings.Contains(out, "warning") {
+		t.Fatalf("a 7400-byte map should pass without a warning (exit %d):\n%s", code, out)
 	}
-	if code, _ = checkCodemapIn(t, sized(10241)); code == 0 {
-		t.Fatalf("a 10241-byte map should fail")
+	if code, out = checkCodemapIn(t, sized(7701)); code == 0 {
+		t.Fatalf("a 7701-byte map should fail")
+	} else if !strings.Contains(out, "7701") || !strings.Contains(out, "7700") {
+		t.Errorf("output does not name the size and the limit:\n%s", out)
 	}
 }
 
-func TestRealCodemapKeepsHeadroomUnder8700Bytes(t *testing.T) {
+func TestRealCodemapFitsTheScriptsLimit(t *testing.T) {
+	// mw-gq6.536, mw-gq6.2082: the limit is held once, in scripts/check-codemap.sh,
+	// so the quick check a Builder runs refuses what this test refuses. The
+	// per-file detail lives in docs/codemap-detail.md, read by need. The page
+	// also keeps room under the limit for a new row.
 	body, err := os.ReadFile("../docs/codemap.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(body) > 8700 {
-		t.Fatalf("docs/codemap.md is %d bytes, over the 8700 the trim of mw-gq6.496 left room for", len(body))
+	limit := codemapLimit(t)
+	if len(body) > limit {
+		t.Fatalf("docs/codemap.md is %d bytes, over the %d of scripts/check-codemap.sh", len(body), limit)
 	}
-}
-
-func TestRealCodemapLeavesRoomForNewRowsUnder7700Bytes(t *testing.T) {
-	// mw-gq6.536: the 8700 limit sat so close that Builders bent code to fit
-	// it. The per-file detail lives in docs/codemap-detail.md, read by need.
-	body, err := os.ReadFile("../docs/codemap.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(body) > 7700 {
-		t.Fatalf("docs/codemap.md is %d bytes, over the 7700 that leaves room for new rows", len(body))
+	if room := 700; limit-len(body) < room {
+		t.Errorf("docs/codemap.md is %d bytes, %d left of the %d: move per-file detail to docs/codemap-detail.md to leave %d", len(body), limit-len(body), limit, room)
 	}
 	if !strings.Contains(string(body), "codemap-detail.md") {
 		t.Errorf("docs/codemap.md does not link docs/codemap-detail.md")
@@ -509,20 +526,20 @@ func TestCheckCodemapAcceptsDistinctRowsUnderRepeatedSeparators(t *testing.T) {
 	}
 }
 
-func TestCheckCodemapCapIs10240Bytes(t *testing.T) {
+func TestCheckCodemapLimitIs7700Bytes(t *testing.T) {
 	// One filler line brings the map to an exact size; it repeats nothing.
 	sized := func(n int) string {
 		head := "# Map\n"
 		return head + strings.Repeat("a", n-len(head)-1) + "\n"
 	}
-	if code, out := checkCodemapIn(t, sized(10240)); code != 0 {
-		t.Fatalf("check-codemap refused a 10240-byte map (exit %d):\n%s", code, out)
+	if code, out := checkCodemapIn(t, sized(7700)); code != 0 {
+		t.Fatalf("check-codemap refused a 7700-byte map (exit %d):\n%s", code, out)
 	}
-	code, out := checkCodemapIn(t, sized(10241))
+	code, out := checkCodemapIn(t, sized(7701))
 	if code == 0 {
-		t.Fatalf("check-codemap passed a 10241-byte map, output:\n%s", out)
+		t.Fatalf("check-codemap passed a 7701-byte map, output:\n%s", out)
 	}
-	for _, want := range []string{"10240", "merging rows"} {
+	for _, want := range []string{"7700", "merging rows"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not mention %q:\n%s", want, out)
 		}
