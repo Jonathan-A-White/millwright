@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
@@ -242,9 +244,17 @@ func (a *AfterLanding) Run(ctx context.Context, rig, dir string) (application.Ra
 	limited, cancel := context.WithTimeout(ctx, stopAt)
 	defer cancel()
 	began := a.now()
+	timer := &stepTimer{steps: steps, now: a.now, began: began, next: application.RunProgressOf(limited)}
+	if len(steps) > 1 {
+		limited = application.WithRunProgress(limited, timer)
+	}
 	output, err := runLine(limited, a.shell, line, dir, a.nice, append(freePortEnv(), workerEnv(a.jobs)...))
+	ended := a.now()
 	ran := application.Ran{Command: command, Output: output, Steps: steps, Step: stepEndedIn(output, steps), ReadAt: readAt, Changed: changed, ReadFailed: readFailed,
-		Limit: limit, Took: a.now().Sub(began)}
+		Limit: limit, Took: ended.Sub(began)}
+	if len(steps) > 1 {
+		ran.StepTook = timer.took(ended)
+	}
 	if err == nil {
 		return ran, nil
 	}
@@ -291,6 +301,66 @@ func freePortEnv() []string {
 	}
 	defer listener.Close()
 	return []string{fmt.Sprintf("%s=%d", PreviewPortEnv, listener.Addr().(*net.TCPAddr).Port)}
+}
+
+// stepTimer is the writer a command's output is copied to as it prints it, which
+// notes when the mark of each step is read: that is when the step began. It passes
+// what it is given on to the progress writer the caller had, if any. The first step
+// began when the command did.
+type stepTimer struct {
+	steps []string
+	now   func() time.Time
+	began time.Time
+	next  io.Writer
+
+	mu      sync.Mutex
+	partial string
+	starts  []time.Time
+}
+
+func (s *stepTimer) Write(p []byte) (int, error) {
+	if s.next != nil {
+		_, _ = s.next.Write(p)
+	}
+	at := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.partial += string(p)
+	for {
+		end := strings.IndexByte(s.partial, '\n')
+		if end < 0 {
+			break
+		}
+		line := s.partial[:end]
+		s.partial = s.partial[end+1:]
+		// The marks come in order, one for each step, and a line of a step's own
+		// output that looks like one is not the next mark.
+		n := len(s.starts) + 1
+		if n <= len(s.steps) && line == application.AfterLandingStepMark(n, len(s.steps), s.steps[n-1]) {
+			s.starts = append(s.starts, at)
+		}
+	}
+	return len(p), nil
+}
+
+// took is how long each step that began took: from its mark to the next one's, and
+// the last to ended. The first step is counted from when the command began, so that
+// the times add up to the whole.
+func (s *stepTimer) took(ended time.Time) []time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var took []time.Duration
+	for i := range s.starts {
+		from, to := s.starts[i], ended
+		if i == 0 {
+			from = s.began
+		}
+		if i+1 < len(s.starts) {
+			to = s.starts[i+1]
+		}
+		took = append(took, to.Sub(from))
+	}
+	return took
 }
 
 // markSteps is the command line that runs steps as the &&s between them do,

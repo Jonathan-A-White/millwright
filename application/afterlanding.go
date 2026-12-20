@@ -189,6 +189,13 @@ type Ran struct {
 	Step     int
 	Earlier  string
 
+	// StepTook is how long each step of Steps took, in order, for the steps that
+	// began: the last is the step the run ended in, up to where it ended. The limit
+	// is for the whole line, and a line stopped at it is said with these, not as if
+	// the step it was in then had used the time (mw-gq6.2076). Empty for a run whose
+	// port did not time its steps.
+	StepTook []time.Duration
+
 	// Limit is the limit the rig's command was given, and Took how long it ran: a
 	// Took past Limit is a command that outlived its limit and was waited for, to
 	// its own end (Late), or stopped at TimedOut, which is Limit stretched
@@ -355,6 +362,9 @@ func (r Ran) Line() string {
 		}
 		return afterLandingLine(r.Command, "ok")
 	}
+	if line, ok := r.stoppedLine(); ok {
+		return line
+	}
 	var how string
 	switch {
 	case r.TimedOut > 0:
@@ -388,6 +398,35 @@ func (r Ran) Line() string {
 		return afterLandingLine(r.Command, said)
 	}
 	return afterLandingLine(r.Command, withTail)
+}
+
+// stoppedLine is Line for a line of several steps stopped at its limit whose
+// steps were timed: the limit is for the whole line, so it says the whole was
+// stopped, then what each step took, and the last of them still running, and does
+// not name the step it was in then as the one that used the time (mw-gq6.2076).
+// ok is false for any other run, which Line says as it always did.
+func (r Ran) stoppedLine() (line string, ok bool) {
+	if r.TimedOut <= 0 || len(r.Steps) < 2 || len(r.StepTook) == 0 || len(r.StepTook) > len(r.Steps) {
+		return "", false
+	}
+	whole := fmt.Sprintf("the whole line was stopped after %s", r.TimedOut)
+	if r.Limit > 0 {
+		whole += fmt.Sprintf(" (limit %s, twice)", r.Limit)
+	}
+	times := make([]string, len(r.StepTook))
+	for i, took := range r.StepTook {
+		times[i] = fmt.Sprintf("step %d %s", i+1, took.Round(time.Second))
+	}
+	said := whole + ": " + strings.Join(times, ", ") + ", still running"
+	if r.Step > 0 && r.Step <= len(r.Steps) {
+		if tail := tailLine(r.stepOutput()); tail != "" {
+			said += fmt.Sprintf("; the last it printed, in step %d (%s): %s", r.Step, r.Steps[r.Step-1], tail)
+		}
+	}
+	if r.Deployed() {
+		said = "deployed; then " + said
+	}
+	return afterLandingLine(r.Command, said), true
 }
 
 // portUsed is what Playwright says when its webServer's port is taken.

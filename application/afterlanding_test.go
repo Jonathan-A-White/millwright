@@ -58,3 +58,58 @@ func TestAStoppedCommandNamesItsLimitAndTheTableThatGivesTheRigLonger(t *testing
 		t.Errorf("expected an untimed stop to name the table and no limit, got %q", got)
 	}
 }
+
+// A line of five steps stopped at its limit in the fifth says the whole line was
+// stopped and what each step took, and does not say the fifth used the ten
+// minutes: the install, the build and the upload had (mw-gq6.2076).
+func TestAStoppedLineSaysTheWholeWasStoppedAndWhatEachStepTook(t *testing.T) {
+	steps := []string{"npm ci", "npm run build", "rsync dist host:", "make shots", "hosts/lampas-morpheus-sync.sh"}
+	took := []time.Duration{130 * time.Second, 331 * time.Second, 4 * time.Second, 133 * time.Second, 2 * time.Second}
+	hung := application.Ran{Command: strings.Join(steps, " && "), Steps: steps, Step: 5, StepTook: took, Status: -1,
+		TimedOut: 10 * time.Minute, Limit: 5 * time.Minute, Took: 10 * time.Minute, Output: "syncing\n"}
+	line := hung.Line()
+	for _, want := range []string{
+		"the whole line was stopped after 10m0s (limit 5m0s, twice)",
+		"step 1 2m10s", "step 2 5m31s", "step 3 4s", "step 4 2m13s", "step 5 2s, still running",
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("expected %q to hold %q", line, want)
+		}
+	}
+	for _, not := range []string{"step 5 of 5", "stopped after 10m0s, still running"} {
+		if strings.Contains(line, not) {
+			t.Errorf("expected %q not to blame the fifth step for the whole's time with %q", line, not)
+		}
+	}
+	if !strings.Contains(line, "syncing") {
+		t.Errorf("expected the last output to be kept, got %q", line)
+	}
+}
+
+// A line of one step, a failure by exit status and a run with no step times read
+// as they did.
+func TestAStoppedRunWithoutStepTimesOrOfOneStepReadsAsItDid(t *testing.T) {
+	one := application.Ran{Command: "make build", Steps: []string{"make build"}, Step: 1, StepTook: []time.Duration{10 * time.Minute}, Status: -1, TimedOut: 10 * time.Minute, Limit: 5 * time.Minute}
+	if got, want := one.Line(), "after landing: make build: stopped after 10m0s, still running"; got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+	steps := []string{"a", "b"}
+	failed := application.Ran{Command: "a && b", Steps: steps, Step: 2, StepTook: []time.Duration{time.Second, time.Second}, Status: 3, Output: "boom\n"}
+	if got, want := failed.Line(), "after landing: a && b: step 2 of 2, b: exit status 3: boom"; got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+}
+
+// The mail of a rig with no limit of its own names the key to set; one with a
+// limit set says its value.
+func TestAStoppedLineNamesTheKeyToSetAndTheLimitInForce(t *testing.T) {
+	steps := []string{"a", "b"}
+	own := application.Ran{Command: "a && b", Steps: steps, Step: 2, StepTook: []time.Duration{time.Minute, time.Minute}, Status: -1, TimedOut: 30 * time.Minute, Limit: 15 * time.Minute}
+	if got := own.StoppedWords("lampas"); !strings.Contains(got, "of 15m0s") || !strings.Contains(got, "[after_landing_limit] lampas") {
+		t.Errorf("expected the limit in force and the key, got %q", got)
+	}
+	none := application.Ran{Command: "a && b", Steps: steps, Step: 2, StepTook: []time.Duration{time.Minute, time.Minute}, Status: -1, TimedOut: 10 * time.Minute}
+	if got := none.StoppedWords("lampas"); !strings.Contains(got, "[after_landing_limit] lampas") {
+		t.Errorf("expected the key to set, got %q", got)
+	}
+}
