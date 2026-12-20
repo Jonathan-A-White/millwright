@@ -188,3 +188,128 @@ func TestANeedsYouPartThatCannotBeReadIsSaidSoAndThePassGoesOn(t *testing.T) {
 		t.Errorf("needs-you.txt = %q", got)
 	}
 }
+
+// theHeaderCount is the number the NEEDS YOU header gives for the queue.
+func theHeaderCount(t *testing.T, text string) int {
+	t.Helper()
+	var n int
+	if _, err := fmt.Sscanf(text, "NEEDS YOU: %d items", &n); err != nil {
+		t.Fatalf("no count in the NEEDS YOU header: %v\n%s", err, text)
+	}
+	return n
+}
+
+// theQueueItemsListed counts the items under the two sections that are queue
+// items: the lines that open an item and are not an ideas-card item or an open,
+// refused story, which the header does not count.
+func theQueueItemsListed(text string) int {
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "- ") && !strings.Contains(line, "[ideas-card item]") && !strings.Contains(line, "[open, refused]") {
+			n++
+		}
+	}
+	return n
+}
+
+// aBeadThatIsACardAndADemo is a bead mw-cd.1 with a question asked 9 days ago
+// that is parked, and a demo of 2 days that names a version that has moved.
+func aBeadThatIsACardAndADemo() application.NeedsYouFacts {
+	demo := damperStory("mw-cd.1", 2, 2*24*time.Hour, application.LabelDemo, application.LabelHitl)
+	demo.Description = "Works as before in v0.1.5: look at the screen."
+	return application.NeedsYouFacts{
+		DamperFacts: application.DamperFacts{
+			Now:  statusNow,
+			Work: application.WorkInHand{Ready: []application.StoryDetail{demo}},
+			Graph: []domain.GraphBead{
+				{ID: "mw-cd.1", Title: "a bug that is also a demo", Status: "deferred", Type: "bug"},
+			},
+			Notes: map[string]string{
+				application.PosternQuestionKey("mw-cd.1"): `{"txid":"direct:q9","q":"Keep the old screen?","rec":"yes","asked":"2026-09-09T10:00:00Z"}`,
+			},
+		},
+		Versions: map[string]string{"millwright": "0.1.305"},
+	}
+}
+
+func TestANeedsYouBeadThatIsACardAndADemoIsOneItemKeepingBothKindsEvidence(t *testing.T) {
+	text := aBeadThatIsACardAndADemo().Text(application.SleepBudgetOf(application.SleepNeedsYouFile))
+	if got := strings.Count(text, "- mw-cd.1 "); got != 1 {
+		t.Errorf("the bead is listed %d times, not once:\n%s", got, text)
+	}
+	if n, listed := theHeaderCount(t, text), theQueueItemsListed(text); n != listed {
+		t.Errorf("the header counts %d, the body lists %d:\n%s", n, listed, text)
+	}
+	for _, want := range []string{"[card, demo] 9 days", "Keep the old screen?", "names v0.1.5, millwright is at 0.1.305", "is parked: a bug that is held", "the demo names v0.1.5"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("needs-you.txt lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestANeedsYouBeadThatIsACardAndADemoIsOneLineInTheCompactForm(t *testing.T) {
+	facts := aBeadThatIsACardAndADemo()
+	facts.Graph[0].Status = "open" // not parked, and the demo's version is current
+	facts.Versions = map[string]string{"millwright": "0.1.5"}
+	full := facts.Text(application.SleepBudgetOf(application.SleepNeedsYouFile))
+	text, note := facts.TextCut(len(full) - 1)
+	if note == "" {
+		t.Fatalf("the text was not made compact:\n%s", text)
+	}
+	if got := strings.Count(text, "- mw-cd.1 "); got != 1 {
+		t.Errorf("the bead is listed %d times, not once:\n%s", got, text)
+	}
+	if !strings.Contains(text, "[card, demo] 9 days") || !strings.Contains(text, "Keep the old screen?") {
+		t.Errorf("the compact item lacks its kinds or the card's question:\n%s", text)
+	}
+	if n, listed := theHeaderCount(t, text), theQueueItemsListed(text); n != listed {
+		t.Errorf("the header counts %d, the body lists %d:\n%s", n, listed, text)
+	}
+}
+
+func TestANeedsYouBeadWithTwoUnrunHandsStepsIsOneItemNamingBoth(t *testing.T) {
+	facts := needsYouFixture()
+	facts.Graph[3].Status = "open" // its replacement is not closed, so it is not a stale candidate and the compact form applies
+	facts.Notes[application.HandsStepsKey("mw-5g.6")] = `[` +
+		`{"id":"s1","host":"vps","as":"root","run":"install-unit","way_back":"remove-unit","added_at":"2026-09-06T10:00:00Z"},` +
+		`{"id":"s2","host":"vps","as":"root","run":"enable-unit","way_back":"disable-unit","added_at":"2026-09-07T10:00:00Z"}]`
+	for _, compact := range []bool{false, true} {
+		text := facts.Text(application.SleepBudgetOf(application.SleepNeedsYouFile))
+		if compact {
+			var note string
+			if text, note = facts.TextCut(len(text) - 1); note == "" {
+				t.Fatalf("the text was not made compact:\n%s", text)
+			}
+		}
+		if got := strings.Count(text, "- mw-5g.6 "); got != 1 {
+			t.Errorf("compact=%v: the bead is listed %d times, not once:\n%s", compact, got, text)
+		}
+		for _, want := range []string{"[hands steps]", "install-unit", "remove-unit", "enable-unit", "disable-unit"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("compact=%v: needs-you.txt lacks %q:\n%s", compact, want, text)
+			}
+		}
+		if n, listed := theHeaderCount(t, text), theQueueItemsListed(text); n != listed {
+			t.Errorf("compact=%v: the header counts %d, the body lists %d:\n%s", compact, n, listed, text)
+		}
+	}
+}
+
+func TestANeedsYouBeadThatIsOnlyOneKindReadsAsItDid(t *testing.T) {
+	text := needsYouFixture().Text(application.SleepBudgetOf(application.SleepNeedsYouFile))
+	for _, want := range []string{"- mw-fn.13 [card] ", "- mw-5g.6 [hands step] ", "- mw-lv.1 [demo] "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("needs-you.txt lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestTheNeedsYouHeaderCountsTheQueueItemsAndNotTheStaleIdeasOrTheRefused(t *testing.T) {
+	text := ideasOnlyFixture().Text(application.SleepBudgetOf(application.SleepNeedsYouFile))
+	if !strings.Contains(text, "[ideas-card item]") {
+		t.Fatalf("the stale idea is not listed:\n%s", text)
+	}
+	if n, listed := theHeaderCount(t, text), theQueueItemsListed(text); n != listed {
+		t.Errorf("the header counts %d, the body lists %d:\n%s", n, listed, text)
+	}
+}

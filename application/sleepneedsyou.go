@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,6 +65,10 @@ type needsYouItem struct {
 	Evidence []string
 	Action   string
 	Comments []Comment
+	// kinds are the kinds of one bead's queue item, in the order they were met
+	// (card, demo, hands step); steps are its unrun hands steps' words.
+	kinds []string
+	steps []string
 }
 
 // CommentBeads are the beads of the queue, whose comments the part holds.
@@ -136,6 +141,12 @@ func (f NeedsYouFacts) render(items []needsYouItem, compact bool) string {
 	return out.String()
 }
 
+// askParts is how many unrun hands steps the ask holds, so that none is clipped
+// off for the one before it; one for any other item.
+func (i needsYouItem) askParts() int {
+	return max(1, len(i.steps))
+}
+
 // block is the item as the agent reads it. Compact is one line, without the
 // comments.
 func (i needsYouItem) block(now time.Time, compact bool) string {
@@ -145,12 +156,12 @@ func (i needsYouItem) block(now time.Time, compact bool) string {
 	}
 	head := fmt.Sprintf("- %s [%s]%s: %s\n", i.Bead, i.Kind, age, i.Title)
 	if compact {
-		return fmt.Sprintf("- %s [%s]%s: %s | %s\n", i.Bead, i.Kind, age, i.Title, clipRunes(oneLine(i.Ask), 140))
+		return fmt.Sprintf("- %s [%s]%s: %s | %s\n", i.Bead, i.Kind, age, i.Title, clipRunes(oneLine(i.Ask), 140*i.askParts()))
 	}
 	var b strings.Builder
 	b.WriteString(head)
 	if i.Ask != "" {
-		b.WriteString("    asks: " + clipRunes(oneLine(i.Ask), 400) + "\n")
+		b.WriteString("    asks: " + clipRunes(oneLine(i.Ask), 400*i.askParts()) + "\n")
 	}
 	if i.Parent != "" || len(i.Needs) > 0 {
 		needs := "none"
@@ -194,7 +205,18 @@ func (f NeedsYouFacts) items() []needsYouItem {
 		byID[b.ID] = b
 	}
 	cards, demos, hands := reviewQueue(f.DamperFacts)
+	// A bead that is a card, a demo and has hands steps is one item of the
+	// queue, as the header counts it: the parts are met in that order and merged.
 	var items []needsYouItem
+	at := map[string]int{}
+	add := func(part needsYouItem) {
+		if n, ok := at[part.Bead]; ok {
+			items[n] = mergeNeedsYou(items[n], part)
+			return
+		}
+		at[part.Bead] = len(items)
+		items = append(items, part)
+	}
 	for _, bead := range cards {
 		var note posternQuestionNote
 		_ = json.Unmarshal([]byte(f.Notes[PosternQuestionKey(bead)]), &note)
@@ -205,7 +227,7 @@ func (f NeedsYouFacts) items() []needsYouItem {
 		filed, _ := time.Parse(time.RFC3339, note.Asked)
 		item := f.base(byID, bead, "card", filed, ask)
 		item.Evidence = append(item.Evidence, f.parkedCard(byID, bead)...)
-		items = append(items, f.finish(byID, item))
+		add(f.finish(byID, item))
 	}
 	for _, id := range demos {
 		for _, d := range liveStories(f.Work) {
@@ -226,7 +248,7 @@ func (f NeedsYouFacts) items() []needsYouItem {
 					}
 				}
 			}
-			items = append(items, f.finish(byID, item))
+			add(f.finish(byID, item))
 			break
 		}
 	}
@@ -242,8 +264,12 @@ func (f NeedsYouFacts) items() []needsYouItem {
 			}
 			ask := fmt.Sprintf("step %s on %s as %s: %s (way back: %s)", step.ID, step.Host, step.As, step.Run, step.WayBack)
 			item := f.base(byID, bead, "hands step", firstKnown(addedAt(f.Notes[HandsStepsKey(bead)], step.ID), byID[bead].Created), ask)
-			items = append(items, f.finish(byID, item))
+			item.steps = []string{item.Ask}
+			add(f.finish(byID, item))
 		}
+	}
+	for n := range items {
+		items[n] = items[n].named()
 	}
 	items = append(items, f.staleIdeas()...)
 	items = append(items, f.openRefused()...)
@@ -295,6 +321,68 @@ func (f NeedsYouFacts) finish(byID map[string]domain.GraphBead, item needsYouIte
 		}
 	}
 	return item
+}
+
+// mergeNeedsYou folds a bead's next part (its demo, its hands step) into the
+// item the earlier parts made: the older date, the first question or description
+// asked, the evidence and the version of every part, once each.
+func mergeNeedsYou(item, part needsYouItem) needsYouItem {
+	if item.kinds == nil {
+		item.kinds = []string{item.Kind}
+	}
+	for _, kind := range part.Kinds() {
+		if !slices.Contains(item.kinds, kind) {
+			item.kinds = append(item.kinds, kind)
+		}
+	}
+	if item.Filed.IsZero() || (!part.Filed.IsZero() && part.Filed.Before(item.Filed)) {
+		item.Filed = part.Filed
+	}
+	if item.Ask == "" {
+		item.Ask = part.Ask
+	}
+	if item.Version == "" {
+		item.Version = part.Version
+	}
+	for _, line := range part.Evidence {
+		if !slices.Contains(item.Evidence, line) {
+			item.Evidence = append(item.Evidence, line)
+		}
+	}
+	item.steps = append(item.steps, part.steps...)
+	return item
+}
+
+// Kinds are the kinds the item is of, one for a plain item.
+func (i needsYouItem) Kinds() []string {
+	if len(i.kinds) > 0 {
+		return i.kinds
+	}
+	return []string{i.Kind}
+}
+
+// named sets the item's kind from its parts, and its ask from its steps: a
+// bead with two unrun hands steps is 'hands steps' and names both, each with its
+// command and its way back. A step comes after the card's question or the demo's
+// description, when the bead has one.
+func (i needsYouItem) named() needsYouItem {
+	kinds := slices.Clone(i.Kinds())
+	if len(i.steps) > 1 {
+		for n, kind := range kinds {
+			if kind == "hands step" {
+				kinds[n] = "hands steps"
+			}
+		}
+	}
+	i.Kind = strings.Join(kinds, ", ")
+	if len(i.steps) > 0 {
+		var asks []string
+		if i.Ask != "" && !slices.Contains(i.steps, i.Ask) {
+			asks = append(asks, i.Ask)
+		}
+		i.Ask = strings.Join(append(asks, i.steps...), "; ")
+	}
+	return i
 }
 
 // parkedCard is the evidence that the Mayor or he parked the bead a card was
