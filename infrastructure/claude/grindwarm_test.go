@@ -159,18 +159,16 @@ func TestAWarmSessionWaitsForItsMessageAndAnswersIt(t *testing.T) {
 // A retired session is ended, with everything it started, and was given
 // nothing.
 func TestARetiredWarmSessionEndsUnused(t *testing.T) {
-	program, seen := warmStandIn(t, "sleep 30 &\nwait\n")
+	// The sleep outlasts the hang guard: a retire that waited for it is ended by
+	// the guard.
+	program, seen := warmStandIn(t, "sleep 600 &\nwait\n")
 	session, err := claude.NewGrinder(claude.WithGrindProgram(program)).Warm(aWarmCall(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	session.Retire()
+	hangguard.Call(t, "the retire", func() struct{} { session.Retire(); return struct{}{} })
 	if !session.Exited() {
 		t.Fatal("expected a retired session ended")
-	}
-	if waited := time.Since(started); waited > 5*time.Second {
-		t.Fatalf("expected the session ended at once, waited %s", waited)
 	}
 	if _, err := os.Stat(filepath.Join(seen, "message")); err == nil {
 		t.Fatal("expected a retired session to have been given nothing")
@@ -201,17 +199,18 @@ func TestAWarmSessionThatDiedCannotAnswer(t *testing.T) {
 // A warm session that runs past its time once given its message is killed and
 // says it ran out of time.
 func TestAWarmSessionIsKilledAtItsTimeout(t *testing.T) {
-	program, _ := warmStandIn(t, "sleep 30 &\nwait\n")
+	// The sleep outlasts the hang guard: an answer that waited for it is ended by
+	// the guard, not by its 200 ms timeout.
+	program, _ := warmStandIn(t, "sleep 600 &\nwait\n")
 	session, err := claude.NewGrinder(claude.WithGrindProgram(program)).Warm(aWarmCall(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	_, err = session.Answer(context.Background(), "Grind this grist.", 200*time.Millisecond)
+	err = hangguard.Call(t, "the answer", func() error {
+		_, err := session.Answer(context.Background(), "Grind this grist.", 200*time.Millisecond)
+		return err
+	})
 	if !errors.Is(err, application.ErrGrindTimedOut) {
 		t.Fatalf("expected ErrGrindTimedOut, got %v", err)
-	}
-	if waited := time.Since(started); waited > 10*time.Second {
-		t.Fatalf("expected the session stopped at its timeout, waited %s", waited)
 	}
 }

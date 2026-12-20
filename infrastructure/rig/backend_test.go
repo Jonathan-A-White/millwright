@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // aRigWithAServer is a rig whose main holds a server/ and a site, and a story
@@ -314,15 +315,14 @@ func TestABackendBuildPastItsLimitAndTheStretchIsStoppedAndSaysSo(t *testing.T) 
 	)
 	out := filepath.Join(t.TempDir(), "postern-hung")
 
-	began := time.Now()
-	err := worktrees.Build(context.Background(), here, commit, "server", "sleep 30; cat main.txt > {out}", out)
-	took := time.Since(began)
+	// The sleep outlasts the hang guard: a build that waited for it is ended by the
+	// guard, not by its limit.
+	err := hangguard.Call(t, "the build", func() error {
+		return worktrees.Build(context.Background(), here, commit, "server", "sleep 600; cat main.txt > {out}", out)
+	})
 
 	if err == nil || !strings.Contains(err.Error(), "stopped after 2s") || !strings.Contains(err.Error(), "limit of 500ms") {
 		t.Fatalf("expected the build to be stopped at 4 x 500ms and the error to say so, got %v", err)
-	}
-	if took > 15*time.Second {
-		t.Errorf("expected the build to be stopped, it ran for %s", took)
 	}
 	if left, _ := filepath.Glob(out + "*"); len(left) != 0 {
 		t.Errorf("expected nothing staged, got %v", left)

@@ -205,16 +205,16 @@ func TestWaitStillReadsTheStatusOfAPaneReapedAfterAGap(t *testing.T) {
 
 func TestStatusStopsLookingWhenTheCallerDoes(t *testing.T) {
 	runner := standInTmux(t, "1||")
-	runner.grace = time.Minute
+	runner.grace = time.Hour // far past the hang guard: only the context ends the look
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
-	started := time.Now()
-	if _, err := runner.Status(ctx, "mw-gq6_4"); err == nil {
+	err := hangguard.Call(t, "Status", func() error {
+		_, err := runner.Status(ctx, "mw-gq6_4")
+		return err
+	})
+	if err == nil {
 		t.Error("expected a Status cut short by its context to say so")
-	}
-	if took := time.Since(started); took > 5*time.Second {
-		t.Errorf("expected Status to return when its context ran out, took %s", took)
 	}
 }
 

@@ -28,16 +28,22 @@ func TestRunKeepsWhatTheCommandPrintedOutAndErrTogether(t *testing.T) {
 }
 
 func TestRunGivesUpAfterTheTimeoutAndSaysSo(t *testing.T) {
-	start := time.Now()
-	out, err := New(200*time.Millisecond).Run(context.Background(), t.TempDir(), "echo before; sleep 30; echo after")
+	// The sleep outlasts the hang guard: a run that waited for it is ended by the
+	// guard, not by its 200 ms.
+	type ran struct {
+		out string
+		err error
+	}
+	got := hangguard.Call(t, "the command", func() ran {
+		out, err := New(200*time.Millisecond).Run(context.Background(), t.TempDir(), "echo before; sleep 600; echo after")
+		return ran{out, err}
+	})
+	out, err := got.out, got.err
 	if err == nil || !strings.Contains(err.Error(), "gave up after 200ms") {
 		t.Errorf("error %v, want one saying it gave up", err)
 	}
 	if out != "before\n" {
 		t.Errorf("printed %q before giving up", out)
-	}
-	if took := time.Since(start); took > 10*time.Second {
-		t.Errorf("giving up took %s", took)
 	}
 }
 

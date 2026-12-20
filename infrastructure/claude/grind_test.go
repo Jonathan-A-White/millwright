@@ -15,6 +15,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // sweepSchema is Cairn's Sweep Result 1.1 schema as its rig writes it: a
@@ -182,17 +183,18 @@ func TestGrindThatPrintsNothingReadableIsAnError(t *testing.T) {
 // A grind that runs past its time is killed, with everything it started,
 // and says it ran out of time.
 func TestGrindIsKilledAtItsTimeout(t *testing.T) {
-	program, _ := grindStandIn(t, "sleep 30 &\nwait\n")
+	// The sleep outlasts the hang guard: a grind that waited for it is ended by the
+	// guard, not by its 200 ms timeout.
+	program, _ := grindStandIn(t, "sleep 600 &\nwait\n")
 	call := aGrindCall(t, t.TempDir())
 	call.Timeout = 200 * time.Millisecond
 
-	started := time.Now()
-	_, err := claude.NewGrinder(claude.WithGrindProgram(program)).Grind(context.Background(), call)
+	err := hangguard.Call(t, "the grind", func() error {
+		_, err := claude.NewGrinder(claude.WithGrindProgram(program)).Grind(context.Background(), call)
+		return err
+	})
 	if !errors.Is(err, application.ErrGrindTimedOut) {
 		t.Fatalf("expected ErrGrindTimedOut, got %v", err)
-	}
-	if waited := time.Since(started); waited > 10*time.Second {
-		t.Fatalf("expected the grind stopped at its timeout, waited %s", waited)
 	}
 	if claude.DefaultGrindTimeout != 10*time.Minute {
 		t.Fatalf("expected ten minutes by default, got %s", claude.DefaultGrindTimeout)
