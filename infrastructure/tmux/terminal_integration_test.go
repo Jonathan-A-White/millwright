@@ -131,6 +131,7 @@ func TestAShellThatNeverPrintsLeavesTheOutputOffTheScreen(t *testing.T) {
 	withShell(t, "exec sleep 600")
 	term, name := openTerminal(t)
 	typeTheProbe(t, term, name)
+	// a real-time wait: a window of 1 s in which a shell that never prints must show nothing
 	screen, ok := screenHolding(t.Context(), t, term, name, "usage-probe-42", time.Second)
 	if ok {
 		t.Fatalf("expected a shell that never prints to show no output, the screen was:\n%s", screen)

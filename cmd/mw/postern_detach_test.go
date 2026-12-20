@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // detachRig is a stand-in for the host a postern backend's on-message hook
@@ -67,15 +69,15 @@ exit $code
 	return r
 }
 
-// ranWithin waits for the ran record and returns it.
-func (r *detachRig) ranWithin(t *testing.T, limit time.Duration) string {
+// ranWithin waits for the ran record, to the hang guard's bound, and returns it.
+func (r *detachRig) ranWithin(t *testing.T) string {
 	t.Helper()
-	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(hangguard.Bound); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if raw, err := os.ReadFile(r.ran); err == nil {
 			return string(raw)
 		}
 	}
-	t.Fatalf("no ran record within %s", limit)
+	t.Fatalf("no ran record within %s", hangguard.Bound)
 	return ""
 }
 
@@ -106,7 +108,7 @@ func TestApplyPassSurvivesItsStepKillingTheProcessThatStartedIt(t *testing.T) {
 	if code != -1 {
 		t.Fatalf("expected the step to have killed the mw that started the pass, which left with %d and printed %q", code, out)
 	}
-	if got := r.ranWithin(t, 10*time.Second); !strings.Contains(got, "exit=0") || !strings.Contains(got, "restarted") {
+	if got := r.ranWithin(t); !strings.Contains(got, "exit=0") || !strings.Contains(got, "restarted") {
 		t.Fatalf("expected a ran record with the step's exit and output, got %q", got)
 	}
 }
@@ -132,7 +134,7 @@ func TestHandOffLeavesNoMarkerFileInTheTempDirectory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newDetachRig(t, step)
 			r.runHandOff(t)
-			r.ranWithin(t, 10*time.Second)
+			r.ranWithin(t)
 			time.Sleep(200 * time.Millisecond) // the pass's last writes
 			if left := r.strays(t); len(left) != 0 {
 				t.Fatalf("expected no mw-apply-started file left in %s, found %v", r.tmp, left)
@@ -152,7 +154,7 @@ func TestApplyPassOfANormalStepIsUnchangedByTheHandOff(t *testing.T) {
 	if !strings.Contains(out, "applied") {
 		t.Errorf("expected the step's output on the caller's standard output, got %q", out)
 	}
-	if got := r.ranWithin(t, 10*time.Second); !strings.Contains(got, "exit=3") {
+	if got := r.ranWithin(t); !strings.Contains(got, "exit=3") {
 		t.Errorf("expected the ran record to say exit 3, got %q", got)
 	}
 }

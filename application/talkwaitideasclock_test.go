@@ -49,5 +49,5 @@ func TestAWaitThatCouldNotGiveTheIdeasBackTriesAgainWhenItsInjectedClockPassesTh
 	}
 	at.Add(int64(time.Minute / time.Second))
 	// Well inside the real five seconds of the pause, so only the clock can be what passed it.
-	waitForAttempts(2, 3*time.Second)
+	waitForAttempts(2, 3*time.Second) // a real-time wait: the bound must stay inside the real five seconds of the pause, so the time is the subject
 }
