@@ -218,6 +218,13 @@ type TalkWait struct {
 	// DefaultTalkWaitPartsWait.
 	PartsWait time.Duration
 
+	// PartsTimer, when set, starts the timer PartsWait is for: it is given the
+	// wait and what to do when it is over, and returns what stops it. Nil is
+	// the real clock's time.AfterFunc. A test of a part that never comes sets
+	// it, and lets the timer go once the parts it sent are held, so that how
+	// fast the host delivers them cannot end the wait early.
+	PartsTimer func(wait time.Duration, fire func()) (stop func())
+
 	// Limit is how long to wait; zero is DefaultTalkWaitLimit. MinBackoff and
 	// MaxBackoff bound the pause before the stream is opened again; zero is
 	// each one's default.
@@ -309,10 +316,10 @@ func (w TalkWait) Run(ctx context.Context) (TalkWaitReport, error) {
 	}
 	defer func() {
 		if run.partsTimer != nil {
-			run.partsTimer.Stop()
+			run.partsTimer()
 		}
 		if run.postTimer != nil {
-			run.postTimer.Stop()
+			run.postTimer()
 		}
 	}()
 	run.ideasStart(ctx)
@@ -481,7 +488,7 @@ type talkWaitRun struct {
 	// when it is hearing none; partsTimer is the PartsWait that ends it, and
 	// partsDue and endStream, under partsMu, are what the timer sets and ends.
 	parts      *talkParts
-	partsTimer *time.Timer
+	partsTimer func()
 	partsMu    sync.Mutex
 	partsDue   bool
 	endStream  context.CancelCauseFunc
@@ -492,7 +499,7 @@ type talkWaitRun struct {
 	// what it sets.
 	postParts map[string][]PosternInboxMessage
 	postOrder []string
-	postTimer *time.Timer
+	postTimer func()
 	postDue   bool
 }
 
@@ -553,7 +560,7 @@ func (r *talkWaitRun) holdPost(message PosternInboxMessage) {
 	if wait <= 0 {
 		wait = DefaultTalkWaitPartsWait
 	}
-	r.postTimer = time.AfterFunc(wait, func() {
+	r.postTimer = r.startPartsTimer(wait, func() {
 		r.partsMu.Lock()
 		defer r.partsMu.Unlock()
 		r.postDue = true
@@ -570,7 +577,7 @@ func (r *talkWaitRun) noteJoinedPost(key string, message PosternInboxMessage) {
 	delete(r.postParts, key)
 	r.postOrder = slices.DeleteFunc(r.postOrder, func(k string) bool { return k == key })
 	if len(r.postParts) == 0 && r.postTimer != nil {
-		r.postTimer.Stop()
+		r.postTimer()
 		r.partsMu.Lock()
 		r.postTimer, r.postDue = nil, false
 		r.partsMu.Unlock()
@@ -596,13 +603,23 @@ func (r *talkWaitRun) releasePosts() bool {
 	return len(r.posts) > 0
 }
 
+// startPartsTimer starts a timer of wait that does fire, by PartsTimer when
+// there is one, and returns what stops it.
+func (r *talkWaitRun) startPartsTimer(wait time.Duration, fire func()) func() {
+	if r.PartsTimer != nil {
+		return r.PartsTimer(wait, fire)
+	}
+	timer := time.AfterFunc(wait, fire)
+	return func() { timer.Stop() }
+}
+
 // armParts starts the wait for the rest of a turn whose first part has come.
 func (r *talkWaitRun) armParts() {
 	wait := r.PartsWait
 	if wait <= 0 {
 		wait = DefaultTalkWaitPartsWait
 	}
-	r.partsTimer = time.AfterFunc(wait, func() {
+	r.partsTimer = r.startPartsTimer(wait, func() {
 		r.partsMu.Lock()
 		defer r.partsMu.Unlock()
 		r.partsDue = true
@@ -618,7 +635,7 @@ func (r *talkWaitRun) armParts() {
 func (r *talkWaitRun) hearParts(arrived time.Time) bool {
 	heard := r.parts
 	r.parts = nil
-	r.partsTimer.Stop()
+	r.partsTimer()
 	r.partsMu.Lock()
 	r.partsDue = false
 	r.partsMu.Unlock()

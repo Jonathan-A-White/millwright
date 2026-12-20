@@ -314,7 +314,7 @@ func TestTalkWaitReportsAMessageInPartsAsOne(t *testing.T) {
 // AC3: a part that does not come within the parts wait is named.
 func TestTalkWaitSaysWhichPartOfAMessageIsMissing(t *testing.T) {
 	f := newTalkPosternFixture(t)
-	report, printed, _ := f.runParts(50*time.Millisecond,
+	report, printed, _ := f.runParts(partsWaitOver,
 		func() int64 { return f.addMessagePart("direct:m1", "row-8", 1, 3, "one ") },
 		func() int64 { return f.addMessagePart("direct:m3", "row-8", 3, 3, "three") },
 	)

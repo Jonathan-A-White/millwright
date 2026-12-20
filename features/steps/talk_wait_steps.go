@@ -200,7 +200,9 @@ type talkWaitContext struct {
 	memory      *apptest.FakeTracker
 	mailbox     *apptest.FakeMailbox
 	limit       time.Duration
-	partsWait   time.Duration
+	// partsTimer is the parts timer of the wait, held by the scenario: it goes
+	// off when a step says so, never by the host's clock (partsheld.go).
+	partsTimer *heldPartsTimer
 
 	run       *talkWaitRun
 	lastEvent time.Time
@@ -367,14 +369,18 @@ func InitializeTalkWaitScenario(ctx *godog.ScenarioContext) {
 		c.limit = time.Duration(ms) * time.Millisecond
 		return nil
 	})
-	ctx.Given(`^mw talk wait waits (\d+) milliseconds for the rest of a turn sent in parts$`, func(ms int) error {
-		c.partsWait = time.Duration(ms) * time.Millisecond
+	ctx.Given(`^mw talk wait waits for the rest of a turn sent in parts until its timer is let go$`, func() error {
+		c.partsTimer = &heldPartsTimer{}
 		return nil
 	})
+	ctx.When(`^the parts timer of mw talk wait goes off once it holds every part indexed$`, c.letTheTimerGo)
 	ctx.When(`^part (\d+) of (\d+) of the Governor's turn (\d+) of talk "([^"]*)" saying "([^"]*)" is indexed$`,
 		func(part, parts, turn int, id, text string) error {
 			plain := map[string]any{"talk": map[string]any{"id": id, "turn": turn}, "text": text, "role": "turn", "part": part, "parts": parts}
 			raw, _ := json.Marshal(plain)
+			if c.partsTimer != nil {
+				c.partsTimer.indexed.Add(1)
+			}
 			return c.record("talk", c.mayor, c.governorKey, string(raw), true)
 		})
 	ctx.Given(`^mw talk wait's cursor is at the start of the index$`, func() error {
@@ -620,7 +626,10 @@ func (c *talkWaitContext) arm() error {
 	before := c.backend.connections()
 	run := &talkWaitRun{done: make(chan struct{}), armedAt: time.Now()}
 	c.run = run
-	cipher := apptest.NewFakeCipher()
+	var cipher application.Cipher = apptest.NewFakeCipher()
+	if c.partsTimer != nil {
+		cipher = c.partsTimer.watching(cipher)
+	}
 	wait := application.TalkWait{
 		Stream:        c.client,
 		Postern:       c.client,
@@ -631,11 +640,13 @@ func (c *talkWaitContext) arm() error {
 		GovernorKey:   c.governorKey,
 		AttachmentDir: c.inboxDir(),
 		Limit:         c.limit,
-		PartsWait:     c.partsWait,
 		MinBackoff:    5 * time.Millisecond,
 		MaxBackoff:    20 * time.Millisecond,
 		Out:           &run.out,
 		Err:           &run.errOut,
+	}
+	if c.partsTimer != nil {
+		wait.PartsTimer = c.partsTimer.start
 	}
 	if wait.Limit == 0 {
 		wait.Limit = time.Minute
