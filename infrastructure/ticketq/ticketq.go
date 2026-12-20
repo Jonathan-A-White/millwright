@@ -302,6 +302,10 @@ func (q *Queue) JoinAs(key, holder string, started time.Time) (*Ticket, error) {
 	return q.join(holder, key, priorityTail(DefaultPriority), started)
 }
 
+// takeUpWait is how long takeUp waits for the flock of a ticket kept under its
+// key before it says it did not take the ticket.
+const takeUpWait = 30 * time.Second
+
 // takeUp finds the ticket kept under key and holds it again, or returns nil.
 func (q *Queue) takeUp(key string) *Ticket {
 	entries, err := os.ReadDir(q.Dir)
@@ -327,10 +331,22 @@ func (q *Queue) takeUp(key string) *Ticket {
 			file.Close()
 			continue
 		}
+		// Waits for the flock for as long as the ticket still reads as kept under our
+		// key: a waiter polling the queue, or a loaded host, holds it for longer than
+		// a few tries, and giving up then loses the place (mw-gq6.2017). A ticket
+		// taken up by another, or one dropped, reads otherwise and ends the wait; so
+		// does takeUpWait, for a flock that is held and never let go.
 		locked := false
-		for try := 0; try < 40 && !locked; try++ {
-			if locked = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil; !locked {
-				time.Sleep(5 * time.Millisecond)
+		for waitEnds := time.Now().Add(takeUpWait); !locked; {
+			if locked = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil; locked {
+				break
+			}
+			if time.Now().After(waitEnds) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+			if again := readTicket(file); again.key != key || again.keepUntil.IsZero() || !q.Now().Before(again.keepUntil) {
+				break
 			}
 		}
 		if !locked {

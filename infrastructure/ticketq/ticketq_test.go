@@ -166,6 +166,50 @@ func TestTheSameKeyTakesAKeptTicketUpAgainAndAnotherKeyDoesNot(t *testing.T) {
 	}
 }
 
+// A waiter polling the queue, or a loaded host, can hold the flock of a kept
+// ticket for longer than a few tries: the take-up waits for it, and the ticket
+// keeps its place, in place of the asker joining behind later ones with the old
+// ticket left in the queue (mw-gq6.2017).
+func TestJoinAsTakesUpAKeptTicketThatIsLockedForALongMoment(t *testing.T) {
+	now := time.Now()
+	q := aQueue(t)
+	q.Now = func() time.Time { return now }
+	kept, err := q.JoinAs("check mw-a", "laptop checking mw-a", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := kept.Name()
+	kept.Keep(now.Add(10 * time.Minute))
+
+	file, err := os.OpenFile(filepath.Join(q.Dir, name), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("expected the kept ticket unlocked: %v", err)
+	}
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(600 * time.Millisecond)
+		syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	}()
+
+	again, err := q.JoinAs("check mw-a", "laptop checking mw-a", now.Add(time.Second))
+	<-released
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Drop()
+	if again.Name() != name {
+		t.Errorf("expected the kept ticket %s taken up again after the lock was let go, got %s", name, again.Name())
+	}
+	if entries, _ := os.ReadDir(q.Dir); len(entries) != 1 {
+		t.Errorf("expected the one ticket in the queue, found %d", len(entries))
+	}
+}
+
 // A kept ticket past its keep time is not taken up: the place was given up.
 func TestAKeptTicketPastItsKeepTimeIsNotTakenUpAgain(t *testing.T) {
 	now := time.Now()

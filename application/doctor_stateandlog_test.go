@@ -3,8 +3,8 @@ package application_test
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -50,9 +50,11 @@ type hungLog struct {
 	*apptest.FakeDoctorLog
 	release            chan struct{}
 	hangAppend, hangRd bool
+	appends            atomic.Int32
 }
 
 func (h *hungLog) Append(ctx context.Context, line string) error {
+	h.appends.Add(1)
 	if h.hangAppend {
 		<-h.release
 	}
@@ -147,12 +149,12 @@ func TestDoctorStateAndLogPastTheRunEnd(t *testing.T) {
 		log.hangAppend = true
 		d.Notes = newHungNotes()
 
-		start := time.Now()
 		if _, err := runEnds(t, d); err == nil {
 			t.Errorf("the append cut ends the run with an error")
 		}
-		if took := time.Since(start); took > 2*time.Second {
-			t.Errorf("the run took %v: the hung log was waited on again and again", took)
+		// Counted in place of timed: a bound of real seconds is outrun by a loaded host.
+		if appended := log.appends.Load(); appended != 1 {
+			t.Errorf("the log was asked to append %d times: the hung log was waited on again and again", appended)
 		}
 	})
 }
