@@ -1,12 +1,18 @@
 package application
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // The icebox is work the Governor has decided not to do yet, and has not
@@ -124,22 +130,22 @@ func (i Ice) ice(ctx context.Context, id, reason string) (already bool, err erro
 	}
 	switch {
 	case detail.IsEpic:
-		return false, fmt.Errorf("icing %s: it is an epic; ice its stories one by one", id)
+		return false, iceRefused{fmt.Sprintf("icing %s: it is an epic; ice its stories one by one", id)}
 	case detail.Closed():
-		return false, fmt.Errorf("icing %s: it is closed", id)
+		return false, iceRefused{fmt.Sprintf("icing %s: it is closed", id)}
 	case detail.Iced():
 		return true, nil
 	case strings.EqualFold(strings.TrimSpace(detail.Status), StatusInProgress) || strings.TrimSpace(detail.Assignee) != "":
-		return false, fmt.Errorf("icing %s: it is claimed by %s; end the session first", id, detail.Assignee)
+		return false, iceRefused{fmt.Sprintf("icing %s: it is claimed by %s; end the session first", id, detail.Assignee)}
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return false, fmt.Errorf("icing %s: say why with --reason", id)
+		return false, iceRefused{fmt.Sprintf("icing %s: say why with --reason", id)}
 	}
 	// A story a running batch holds is landed whatever is written on it: icing
 	// it would only give the batch a state it does not expect (mw-gq6.2037).
 	if mark, taken := batchHolding(detail, i.now()); taken {
-		return false, fmt.Errorf("icing %s: %s", id, mark.refusedForBatch(detail.Merged().Rig, id))
+		return false, iceRefused{fmt.Sprintf("icing %s: %s", id, mark.refusedForBatch(detail.Merged().Rig, id))}
 	}
 	if err := i.Tracker.AddLabel(ctx, id, LabelIcebox); err != nil {
 		return false, fmt.Errorf("labelling %s %s: %w", id, LabelIcebox, err)
@@ -305,4 +311,179 @@ func (i Ice) sayRetry(format string, args ...any) {
 	if i.Err != nil {
 		fmt.Fprintf(i.Err, format, args...)
 	}
+}
+
+// iceRefused is a bead that mw ice will not ice (an epic, a finished or claimed
+// one, one a batch holds, one given no reason): the tracker is well, so a call
+// over many beads goes on past it and does not count it a failure.
+type iceRefused struct{ msg string }
+
+func (r iceRefused) Error() string { return r.msg }
+
+// IceFailuresInARow is how many beads in a row the tracker may fail before a call
+// over many stops and names the ones it did not reach.
+const IceFailuresInARow = 3
+
+// IceResult is what one bead of a call over many came to.
+type IceResult struct {
+	ID     string
+	Report IceRewire
+	// Err is why the bead was refused or failed; nil when it was iced (its
+	// rewiring too).
+	Err error
+}
+
+// Failed is true when the tracker failed the bead, not when it was refused.
+func (r IceResult) Failed() bool {
+	var refused iceRefused
+	return r.Err != nil && !errors.As(r.Err, &refused)
+}
+
+// IceBatch is what a call over many beads did: one result a bead tried, and the
+// ids it never reached because the tracker failed IceFailuresInARow in a row.
+type IceBatch struct {
+	Results    []IceResult
+	NotReached []string
+}
+
+// DoMany ices each bead in turn as Do does, with the same writes and refusals,
+// and reads the bead graph once for the whole call: it is read again only after a
+// bead whose icing moved a wait, since the graph read before is then stale. A
+// bead that is refused is recorded and the rest go on; a tracker that fails
+// IceFailuresInARow beads in a row stops the call. Nothing is written in
+// parallel.
+func (i Ice) DoMany(ctx context.Context, ids []string, reason string) IceBatch {
+	var batch IceBatch
+	var graph []domain.GraphBead // the graph as read, nil when it must be read
+	failures := 0
+	for n, id := range ids {
+		if failures >= IceFailuresInARow || ctx.Err() != nil {
+			batch.NotReached = append(batch.NotReached, ids[n:]...)
+			break
+		}
+		result := IceResult{ID: id}
+		already, err := i.ice(ctx, id, reason)
+		switch {
+		case err != nil:
+			result.Err = err
+		case i.Graph == nil || i.Wires == nil:
+			result.Report = IceRewire{Iced: id, Already: already}
+		default:
+			if graph == nil {
+				if graph, err = i.Graph.BeadGraph(ctx); err != nil {
+					graph = nil
+					err = fmt.Errorf("reading the beads to move %s behind its dependents: %w", id, err)
+				}
+			}
+			if err == nil {
+				result.Report, err = iceRewireFrom(ctx, graph, i.Wires, id, i.Pause, i.sayRetry)
+				if err != nil || len(result.Report.Moves) > 0 {
+					graph = nil // a wait moved, or may have: what was read is stale
+				} else {
+					graph = markedIced(graph, id)
+				}
+			}
+			result.Report.Iced = id // the bead is iced whether or not its dependents were moved
+			result.Report.Already = already
+			result.Err = err
+		}
+		if result.Failed() {
+			failures++
+		} else {
+			failures = 0
+		}
+		batch.Results = append(batch.Results, result)
+	}
+	return batch
+}
+
+// markedIced is the graph as read with the bead id labelled as iced, as it now is
+// in the tracker, so that a later bead is not moved behind it as a live one.
+func markedIced(graph []domain.GraphBead, id string) []domain.GraphBead {
+	for n := range graph {
+		if graph[n].ID == id && !slices.Contains(graph[n].Labels, LabelIcebox) {
+			graph[n].Labels = append(slices.Clone(graph[n].Labels), LabelIcebox)
+		}
+	}
+	return graph
+}
+
+// Err is nil when every bead was iced; otherwise it says how many were not and,
+// when the call stopped, which ids it did not reach.
+func (b IceBatch) Err() error {
+	var notIced int
+	for _, r := range b.Results {
+		if r.Err != nil {
+			notIced++
+		}
+	}
+	switch {
+	case len(b.NotReached) > 0:
+		return fmt.Errorf("the tracker failed %d beads in a row, so the call stopped: %d of %d beads were not iced, and these were not reached: %s",
+			IceFailuresInARow, notIced, len(b.Results)+len(b.NotReached), strings.Join(b.NotReached, " "))
+	case notIced > 0:
+		return fmt.Errorf("%d of %d beads were not iced", notIced, len(b.Results))
+	}
+	return nil
+}
+
+// Say writes what each bead came to: its lines on out as a single bead's would
+// be, and why a bead was refused or failed on errs.
+func (b IceBatch) Say(out, errs io.Writer) {
+	for _, r := range b.Results {
+		if r.Report.Iced != "" {
+			if !r.Report.Already {
+				fmt.Fprintf(out, "Iced %s.\n", r.ID)
+			}
+			fmt.Fprint(out, r.Report.String())
+		}
+		switch {
+		case r.Err != nil && r.Report.Iced == "":
+			fmt.Fprintf(errs, "not iced: %v\n", r.Err) // the error names the bead
+		case r.Err != nil:
+			fmt.Fprintf(errs, "%s is iced, but moving its dependents failed: %v\n", r.ID, r.Err)
+		}
+	}
+}
+
+// IceIDs gathers the ids of a call: the ones named on the line, then the ones
+// read from the file one a line (from "-" is the standard input in), blank lines
+// skipped, each id once. A call with no id at all is refused.
+func IceIDs(args []string, from string, in io.Reader) ([]string, error) {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range args {
+		add(id)
+	}
+	if from != "" {
+		var r io.Reader = in
+		if from != "-" {
+			f, err := os.Open(from)
+			if err != nil {
+				return nil, fmt.Errorf("reading the ids to ice: %w", err)
+			}
+			defer f.Close()
+			r = f
+		}
+		if r == nil {
+			return nil, errors.New("reading the ids to ice: no standard input")
+		}
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			add(scanner.Text())
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("reading the ids to ice from %s: %w", from, err)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("icing: name a bead, or give --ids-from <file> (- for standard input) with one id a line")
+	}
+	return ids, nil
 }

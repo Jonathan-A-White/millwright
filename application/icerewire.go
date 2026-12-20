@@ -97,6 +97,17 @@ func blockedOn(b domain.GraphBead) []string {
 // clears does not leave the rewiring half done (mw-gq6.1862). A nil pause waits
 // for real, and say tells each try again; either may be nil.
 func IceRewireOf(ctx context.Context, graph BeadGraph, wires BlockerWires, id string, pause func(context.Context, time.Duration) error, say func(string, ...any)) (IceRewire, error) {
+	beads, err := graph.BeadGraph(ctx)
+	if err != nil {
+		return IceRewire{}, fmt.Errorf("reading the beads to move %s behind its dependents: %w", id, err)
+	}
+	return iceRewireFrom(ctx, beads, wires, id, pause, say)
+}
+
+// iceRewireFrom is IceRewireOf over a graph already read: it reads nothing and
+// changes nothing in beads, so a call that ices many beads reads the graph once
+// and hands it to each (IceBatch, mw-gq6.2062).
+func iceRewireFrom(ctx context.Context, beads []domain.GraphBead, wires BlockerWires, id string, pause func(context.Context, time.Duration) error, say func(string, ...any)) (IceRewire, error) {
 	if say == nil {
 		say = func(string, ...any) {}
 	}
@@ -105,10 +116,6 @@ func IceRewireOf(ctx context.Context, graph BeadGraph, wires BlockerWires, id st
 			return errors.New(strings.TrimPrefix(unwritten[0], blocker+": "))
 		}
 		return nil
-	}
-	beads, err := graph.BeadGraph(ctx)
-	if err != nil {
-		return IceRewire{}, fmt.Errorf("reading the beads to move %s behind its dependents: %w", id, err)
 	}
 	byID := make(map[string]domain.GraphBead, len(beads))
 	waits := make(map[string][]string, len(beads))
