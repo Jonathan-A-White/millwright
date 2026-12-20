@@ -1072,6 +1072,13 @@ type Sync struct {
 	// nil SyncHalts writes and clears nothing.
 	SyncHalts SyncHaltMarker
 
+	// BlockedMark is this host's own mark of how long the vault half has been
+	// refused, so that the full check of the object store waits for a refusal
+	// that stands (mw-gq6.2081). Nil asks the whole damage read on every
+	// refusal, as a sync once did; one that cannot be read or written never
+	// fails the sync.
+	BlockedMark VaultBlockedMarker
+
 	// CloudBook and CloudPlan are the cloud's book, where a box made under a
 	// name an older box had is told from it: the notes of when this host last
 	// backed up and collected are read as none when they are dated before the
@@ -1201,6 +1208,9 @@ func (s Sync) Run(ctx context.Context) (SyncReport, error) {
 	//
 	// On the host that holds the one database the beads half is its backup,
 	// run if it is due; on a host whose database is another's, there is none.
+	if len(report.Blocked) == 0 {
+		s.clearBlockedMark(ctx)
+	}
 	if len(report.Blocked) > 0 || damaged {
 		if !damaged {
 			s.readDamage(ctx, &report)
@@ -1287,20 +1297,6 @@ func (s Sync) commitCloudFilesOffHome(ctx context.Context, dirty []string, repor
 		return dirty
 	}
 	return still
-}
-
-// readDamage asks the vault, once a sync is blocked on its files, whether the
-// repository is damaged: a corrupt pack or a rebase that stopped makes files read
-// as changed that nobody touched, and the refusal must not say they are work to
-// commit (mw-gq6.1167). A vault that cannot say leaves the refusal as it was.
-func (s Sync) readDamage(ctx context.Context, report *SyncReport) {
-	reader, ok := s.Vault.(VaultDamageReader)
-	if !ok {
-		return
-	}
-	if damage, err := reader.Damage(ctx); err == nil {
-		report.Damage = damage
-	}
 }
 
 // readStoppedRebase is readDamage for a vault whose status is clean, run on

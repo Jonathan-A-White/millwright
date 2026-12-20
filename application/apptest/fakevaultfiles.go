@@ -21,6 +21,12 @@ type FakeVaultFiles struct {
 	// sound one; DamageErr, when set, is what it reports instead.
 	Damaged   application.VaultDamage
 	DamageErr error
+	// QuickCorrupt is what QuickDamage reports as corrupt, the one thing of
+	// Damaged it does not take: the cheap read sees the stopped rebase of
+	// Damaged and HEAD's tree unreadable (this), and never the rest of the
+	// object store. QuickErr, when set, is what it reports instead.
+	QuickCorrupt string
+	QuickErr     error
 	// Marked is whether the vault still had to be told that ledgers merge by
 	// union; MarkLedgers reports it and then leaves it false, as a second call
 	// on a marked vault would.
@@ -48,16 +54,44 @@ type FakeVaultFiles struct {
 	// BranchName is what Branch reports and HeadTitle what HeadSubject does.
 	BranchName, HeadTitle string
 
-	marks, pulls, pushes int
-	pullTries            int
-	commits              []VaultCommit
+	marks, pulls, pushes  int
+	quickReads, fullReads int
+	pullTries             int
+	commits               []VaultCommit
 }
 
 // Damage implements application.VaultDamageReader.
 func (f *FakeVaultFiles) Damage(context.Context) (application.VaultDamage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.fullReads++
 	return f.Damaged, f.DamageErr
+}
+
+// QuickDamage implements application.VaultQuickDamageReader.
+func (f *FakeVaultFiles) QuickDamage(context.Context) (application.VaultDamage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quickReads++
+	if f.QuickErr != nil {
+		return application.VaultDamage{}, f.QuickErr
+	}
+	return application.VaultDamage{Rebasing: f.Damaged.Rebasing, Corrupt: f.QuickCorrupt}, nil
+}
+
+// DamageReads is how many times the whole damage read (the full check of the
+// object store) was asked, and QuickDamageReads how many times the cheap one.
+func (f *FakeVaultFiles) DamageReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fullReads
+}
+
+// QuickDamageReads is how many times the cheap damage read was asked.
+func (f *FakeVaultFiles) QuickDamageReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.quickReads
 }
 
 // VaultCommit is one commit the fake was asked to make: what it was asked to

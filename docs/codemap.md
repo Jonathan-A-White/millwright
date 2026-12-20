@@ -6,7 +6,7 @@
 |-|-|-|
 | `WorkTracker` | application/worktracker.go | beads |
 | TrackerNotes, SweepNotes, BeadGraph, IceNotes, IcedBeads | application/{status,sweep,ice}.go | same, beads/runcache.go |
-| VaultFiles, Tracker{Sync,History,Flush}, SyncHaltMarker | application/sync.go | {vault/git,beads/sync}.go, synchalt, flushlog |
+| VaultFiles, Tracker{Sync,History,Flush}, SyncHaltMarker, VaultBlockedMarker, VaultQuickDamageReader | application/sync.go, application/syncdamage.go | {vault/git,beads/sync}.go, synchalt, blockedmark, flushlog |
 | Mailbox, TidyMailbox | application/{mail,tidy}.go | beads/mail.go |
 | EpicRules | application/epicrules.go | vault/epicrules.go |
 | Pause{Fleet,Book,Timer,Git} | application/pause.go | pause, rig |

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/infrastructure/blockedmark"
 	"github.com/Jonathan-A-White/millwright/infrastructure/claude"
 	"github.com/Jonathan-A-White/millwright/infrastructure/codex"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
@@ -319,6 +320,16 @@ func hostSync(sync application.Sync) (application.Sync, error) {
 		// chain stamp.
 		if queue, err := stampQueue(); err == nil {
 			sync.Stamps = queue
+		}
+	}
+	if sync.BlockedMark == nil {
+		// The full check of the vault's objects waits for a refusal that
+		// stands, kept beside the sync lock (mw-gq6.2081); a host with no home
+		// or vault to place it keeps none and asks the whole read each time.
+		if home, err := os.UserHomeDir(); err == nil {
+			if dir, err := config.Vault(); err == nil {
+				sync.BlockedMark = blockedmark.New(filepath.Join(home, SyncLockStateDir), blockedmark.FileFor(dir))
+			}
 		}
 	}
 	if sync.CloudBook == nil {

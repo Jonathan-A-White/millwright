@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -168,15 +169,21 @@ func (v *Vault) Uncommitted(ctx context.Context) ([]string, error) {
 }
 
 var _ application.VaultDamageReader = (*Vault)(nil)
+var _ application.VaultQuickDamageReader = (*Vault)(nil)
 
 // Damage implements application.VaultDamageReader: it tells a repository that is
 // broken from one that merely holds edits (mw-gq6.1167). It asks three things,
-// since it is asked of a vault that is already refusing every tick: whether
+// since it is asked of a vault that is already refusing: whether
 // HEAD's tree can be read (a corrupt pack leaves it unreadable, and then every
 // tracked file reads as a staged addition), whether the rest of the object
 // store is whole (git fsck, for a pack corrupt elsewhere than HEAD's tree,
 // mw-gq6.1182), and whether a rebase stopped and was never ended (rebase-merge
 // or rebase-apply in the git dir).
+//
+// The fsck takes minutes on a big vault, and a commit made while it runs leaves
+// it naming an object written after it looked: a fault it names is believed
+// only when it stands (fsckFault), and a sync asks it only of a refusal that
+// stands (mw-gq6.2081).
 func (v *Vault) Damage(ctx context.Context) (application.VaultDamage, error) {
 	var damage application.VaultDamage
 	if _, err := v.git(ctx, "cat-file", "-p", "HEAD^{tree}"); err != nil {
@@ -188,8 +195,32 @@ func (v *Vault) Damage(ctx context.Context) (application.VaultDamage, error) {
 		if ctx.Err() != nil {
 			return damage, err
 		}
+		fault, err := v.fsckFault(ctx, err)
+		if err != nil {
+			return damage, err
+		}
+		damage.Corrupt = fault
+	}
+	return v.withTheRebase(ctx, damage)
+}
+
+// QuickDamage implements application.VaultQuickDamageReader: whether HEAD's
+// tree can be read and whether a rebase stopped, which is all a refusal asks on
+// its first sight. It never runs git fsck.
+func (v *Vault) QuickDamage(ctx context.Context) (application.VaultDamage, error) {
+	var damage application.VaultDamage
+	if _, err := v.git(ctx, "cat-file", "-p", "HEAD^{tree}"); err != nil {
+		if ctx.Err() != nil {
+			return damage, err
+		}
 		damage.Corrupt = oneLineOf(err.Error())
 	}
+	return v.withTheRebase(ctx, damage)
+}
+
+// withTheRebase adds to damage whether a rebase stopped. A git dir that cannot
+// be read is a fault of its own when nothing else was found.
+func (v *Vault) withTheRebase(ctx context.Context, damage application.VaultDamage) (application.VaultDamage, error) {
 	rebasing, err := v.StoppedRebase(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -202,6 +233,51 @@ func (v *Vault) Damage(ctx context.Context) (application.VaultDamage, error) {
 	}
 	damage.Rebasing = rebasing
 	return damage, nil
+}
+
+var (
+	fsckMissing    = regexp.MustCompile(`missing (?:blob|tree|commit|tag) ([0-9a-f]{40,64})`)
+	fsckBrokenLink = regexp.MustCompile(`broken link from|^\s+to\s+(?:blob|tree|commit|tag) ([0-9a-f]{40,64})`)
+)
+
+// fsckFault is the fault a failed git fsck stands for: the last line of what it
+// said, as before, unless every line it said names an object it could not find,
+// and each of those is there when asked again. A commit made while the check
+// ran writes its trees and blobs after the check looked, so the check names
+// them missing in a vault that is sound; one that is still missing is a fault
+// (mw-gq6.2081). Anything else the check said stands as it is.
+func (v *Vault) fsckFault(ctx context.Context, failed error) (string, error) {
+	said := failed.Error()
+	var named []string
+	for _, line := range strings.Split(said, "\n") {
+		line = strings.TrimRight(line, " \t")
+		if line == "" {
+			continue
+		}
+		if m := fsckMissing.FindStringSubmatch(line); m != nil {
+			named = append(named, m[1])
+			continue
+		}
+		if m := fsckBrokenLink.FindStringSubmatch(line); m != nil {
+			if m[1] != "" {
+				named = append(named, m[1])
+			}
+			continue
+		}
+		return oneLineOf(said), nil
+	}
+	if len(named) == 0 {
+		return oneLineOf(said), nil
+	}
+	for _, sha := range named {
+		if _, err := v.git(ctx, "cat-file", "-e", sha); err != nil {
+			if ctx.Err() != nil {
+				return "", err
+			}
+			return oneLineOf(said), nil
+		}
+	}
+	return "", nil
 }
 
 var _ application.VaultRebaseReader = (*Vault)(nil)
