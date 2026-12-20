@@ -3,6 +3,9 @@ package application_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -320,5 +323,204 @@ func TestIceRefusesAStoryARunningBatchHoldsButNotOneWhoseMarkHasLapsed(t *testin
 	mustDo(t, err)
 	if !after.Iced() || after.Status != apptest.StatusDeferred || after.Priority != 4 {
 		t.Errorf("expected the story iced, held, at priority 4, got %+v", after)
+	}
+}
+
+// countingGraph is a tracker whose BeadGraph says how often it was read.
+type countingGraph struct {
+	*apptest.FakeTracker
+	reads int
+}
+
+func (c *countingGraph) BeadGraph(ctx context.Context) ([]domain.GraphBead, error) {
+	c.reads++
+	return c.FakeTracker.BeadGraph(ctx)
+}
+
+// manyFixture is an epic with six open stories mw-m.1 to mw-m.6.
+func manyFixture(t *testing.T) *apptest.FakeTracker {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-m", domain.Path{})
+	for _, id := range []string{"mw-m.1", "mw-m.2", "mw-m.3", "mw-m.4", "mw-m.5", "mw-m.6"} {
+		tracker.AddStory("mw-m", domain.Story{ID: id, Title: "Story " + id})
+	}
+	return tracker
+}
+
+func iceMany(tracker application.BeadGraph, fake *apptest.FakeTracker) application.Ice {
+	return application.Ice{Tracker: fake, Notes: fake, Graph: tracker, Wires: fake, Now: func() time.Time { return iceNow },
+		Pause: func(context.Context, time.Duration) error { return nil }}
+}
+
+func TestIceManyReadsTheGraphOnceForFiveBeads(t *testing.T) {
+	fake := manyFixture(t)
+	graph := &countingGraph{FakeTracker: fake}
+	ids := []string{"mw-m.1", "mw-m.2", "mw-m.3", "mw-m.4", "mw-m.5"}
+
+	batch := iceMany(graph, fake).DoMany(context.Background(), ids, "quiet")
+	if err := batch.Err(); err != nil {
+		t.Fatalf("icing five beads: %v", err)
+	}
+	if graph.reads != 1 {
+		t.Errorf("the graph was read %d times, want 1", graph.reads)
+	}
+	for _, id := range ids {
+		detail, err := fake.ShowStory(context.Background(), id)
+		mustDo(t, err)
+		if !detail.Iced() || detail.Priority != application.IcedPriority || !strings.EqualFold(detail.Status, apptest.StatusDeferred) {
+			t.Errorf("%s: iced %v, priority %d, status %q; want iced, priority %d, held", id, detail.Iced(), detail.Priority, detail.Status, application.IcedPriority)
+		}
+		if got := fake.Comments(id); len(got) != 1 || !strings.Contains(got[0], "Iced: quiet") {
+			t.Errorf("%s comments = %v, want the one Iced comment", id, got)
+		}
+		if _, ok := noteOf(t, fake, application.IcedNoteKey(id)); !ok {
+			t.Errorf("%s has no note of when it was iced", id)
+		}
+	}
+	if len(batch.Results) != 5 || len(batch.NotReached) != 0 {
+		t.Errorf("results %d, not reached %v; want 5 and none", len(batch.Results), batch.NotReached)
+	}
+}
+
+func noteOf(t *testing.T, notes application.IceNotes, key string) (string, bool) {
+	t.Helper()
+	all, err := notes.NotesWithPrefix(context.Background(), key)
+	mustDo(t, err)
+	value, ok := all[key]
+	return value, ok
+}
+
+func TestIceManyReadsTheGraphAgainAfterABeadThatMovedAWait(t *testing.T) {
+	fake := manyFixture(t)
+	fake.AddStory("mw-m", domain.Story{ID: "mw-m.7", Title: "Waiter"})
+	fake.Needs("mw-m.7", "mw-m.2")
+	graph := &countingGraph{FakeTracker: fake}
+
+	batch := iceMany(graph, fake).DoMany(context.Background(), []string{"mw-m.1", "mw-m.2", "mw-m.3"}, "quiet")
+	if err := batch.Err(); err != nil {
+		t.Fatalf("icing: %v", err)
+	}
+	if graph.reads != 2 {
+		t.Errorf("the graph was read %d times, want 2 (before the first bead, and again after the wait moved)", graph.reads)
+	}
+	if got := blockersNow(t, fake, "mw-m.7"); len(got) != 0 {
+		t.Errorf("mw-m.7 waits on %v, want it freed of the iced mw-m.2", got)
+	}
+	if got := blockersNow(t, fake, "mw-m.2"); !slices.Equal(got, []string{"mw-m.7"}) {
+		t.Errorf("mw-m.2 waits on %v, want it behind mw-m.7", got)
+	}
+	if len(batch.Results[1].Report.Moves) != 1 {
+		t.Errorf("the second bead's report = %+v, want one move", batch.Results[1].Report)
+	}
+}
+
+func TestIceManyDoesNotMoveABeadBehindAnIcedOneThatWaitsOnIt(t *testing.T) {
+	// mw-m.1 waits on mw-m.2. Iced in that order, with one read of the graph,
+	// mw-m.1 must be seen as iced when mw-m.2 is: it is not a live waiter to move.
+	fake := manyFixture(t)
+	fake.Needs("mw-m.1", "mw-m.2")
+	graph := &countingGraph{FakeTracker: fake}
+
+	batch := iceMany(graph, fake).DoMany(context.Background(), []string{"mw-m.1", "mw-m.2"}, "quiet")
+	if err := batch.Err(); err != nil {
+		t.Fatalf("icing: %v", err)
+	}
+	if graph.reads != 1 {
+		t.Errorf("the graph was read %d times, want 1", graph.reads)
+	}
+	if got := blockersNow(t, fake, "mw-m.1"); !slices.Equal(got, []string{"mw-m.2"}) {
+		t.Errorf("mw-m.1 waits on %v, want it left waiting on the iced mw-m.2", got)
+	}
+}
+
+func TestIceManyNamesARefusedBeadAndGoesOn(t *testing.T) {
+	fake := manyFixture(t)
+	graph := &countingGraph{FakeTracker: fake}
+
+	fake.AddChildEpic("mw-m", "mw-m.e", "An epic")
+	batch := iceMany(graph, fake).DoMany(context.Background(), []string{"mw-m.1", "mw-m.e", "mw-m.2", "mw-m.3"}, "quiet")
+	err := batch.Err()
+	if err == nil {
+		t.Fatal("the call's error is nil, want one for the epic")
+	}
+	for _, id := range []string{"mw-m.1", "mw-m.2", "mw-m.3"} {
+		detail, _ := fake.ShowStory(context.Background(), id)
+		if !detail.Iced() {
+			t.Errorf("%s was not iced", id)
+		}
+	}
+	var out, errs strings.Builder
+	batch.Say(&out, &errs)
+	if !strings.Contains(errs.String(), "mw-m.e") || !strings.Contains(errs.String(), "it is an epic") {
+		t.Errorf("the epic is not named with its reason: %q", errs.String())
+	}
+	if !strings.Contains(out.String(), "Iced mw-m.3.") {
+		t.Errorf("the lines of the iced beads are missing: %q", out.String())
+	}
+	if len(batch.NotReached) != 0 {
+		t.Errorf("not reached %v, want none: a refusal does not stop the call", batch.NotReached)
+	}
+}
+
+func TestIceManyStopsAfterThreeFailuresInARowAndNamesTheRest(t *testing.T) {
+	fake := manyFixture(t)
+	fake.Err = errors.New("dolt is down")
+	graph := &countingGraph{FakeTracker: fake}
+
+	batch := iceMany(graph, fake).DoMany(context.Background(), []string{"mw-m.1", "mw-m.2", "mw-m.3", "mw-m.4", "mw-m.5"}, "quiet")
+	if len(batch.Results) != 3 {
+		t.Errorf("%d beads were tried, want 3", len(batch.Results))
+	}
+	if !slices.Equal(batch.NotReached, []string{"mw-m.4", "mw-m.5"}) {
+		t.Errorf("not reached = %v, want mw-m.4 and mw-m.5", batch.NotReached)
+	}
+	err := batch.Err()
+	if err == nil || !strings.Contains(err.Error(), "mw-m.4") || !strings.Contains(err.Error(), "mw-m.5") {
+		t.Errorf("the error = %v, want it to name the ids not reached", err)
+	}
+}
+
+func TestIceManyCountsOnlyFailuresInARowNotRefusals(t *testing.T) {
+	fake := manyFixture(t)
+	// Three epics in a row are refused, not failed: the call goes on to the end.
+	for _, id := range []string{"mw-e1", "mw-e2", "mw-e3"} {
+		fake.AddChildEpic("mw-m", id, "Epic "+id)
+	}
+	batch := iceMany(&countingGraph{FakeTracker: fake}, fake).DoMany(context.Background(), []string{"mw-e1", "mw-e2", "mw-e3", "mw-m.1"}, "quiet")
+	if len(batch.NotReached) != 0 || len(batch.Results) != 4 {
+		t.Errorf("results %d, not reached %v; want 4 and none", len(batch.Results), batch.NotReached)
+	}
+}
+
+func TestIceIDsReadsAFileSkippingBlankLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ids")
+	mustDo(t, os.WriteFile(path, []byte("mw-a.1\n\n  mw-a.2  \n\r\nmw-a.1\n"), 0o644))
+
+	ids, err := application.IceIDs([]string{"mw-x.1"}, path, nil)
+	if err != nil {
+		t.Fatalf("reading ids: %v", err)
+	}
+	if want := []string{"mw-x.1", "mw-a.1", "mw-a.2"}; !slices.Equal(ids, want) {
+		t.Errorf("ids = %v, want %v (blank lines skipped, a repeat once)", ids, want)
+	}
+}
+
+func TestIceIDsReadsStandardInputForADash(t *testing.T) {
+	ids, err := application.IceIDs(nil, "-", strings.NewReader("mw-a.1\n\nmw-a.2"))
+	if err != nil || !slices.Equal(ids, []string{"mw-a.1", "mw-a.2"}) {
+		t.Errorf("ids = %v, err = %v", ids, err)
+	}
+}
+
+func TestIceIDsRefusesACallWithNoIdAtAll(t *testing.T) {
+	if _, err := application.IceIDs(nil, "", nil); err == nil {
+		t.Error("no id and no --ids-from was accepted")
+	}
+	if _, err := application.IceIDs(nil, "-", strings.NewReader("\n\n")); err == nil {
+		t.Error("a file of blank lines was accepted")
+	}
+	if _, err := application.IceIDs(nil, filepath.Join(t.TempDir(), "missing"), nil); err == nil {
+		t.Error("a missing file was accepted")
 	}
 }
