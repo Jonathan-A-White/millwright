@@ -266,17 +266,25 @@ progress_line() {
 	fi
 }
 progress_start() {
+	# The drill's own TERM trap is dropped for the fork: a TERM that reaches the
+	# ticker before it has set its own trap would be taken with the parent's
+	# handler and lost, and progress_stop would wait on it for ever. With the
+	# default action an early TERM ends it, and the parent's trap is set again.
+	# Its own trap stops whatever jobs the ticker has (read from jobs -p into a
+	# file, as a command substitution does not see them in dash), not a pid kept
+	# in a variable that a TERM between the fork of the sleep and the assignment
+	# would miss, and so leave the sleep behind.
+	trap - TERM
 	(
-		sp=""
-		trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+		trap 'jobs -p >"$SCRATCH/ticker.jobs"; kill $(cat "$SCRATCH/ticker.jobs") 2>/dev/null; exit 0' TERM
 		while :; do
 			sleep "$PROGRESS_SECS" &
-			sp=$!
-			wait "$sp"
+			wait "$!"
 			progress_line
 		done
 	) &
 	TICKER=$!
+	trap 'exit 143' TERM
 }
 progress_stop() {
 	if [ -n "$TICKER" ]; then

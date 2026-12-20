@@ -429,6 +429,52 @@ rm -f "$CTL"
 grep -q '^SLEEP 600$' "$SLEEPS" || fail "the default progress interval is not 600 s: $(cat "$SLEEPS")"
 expect_gone "a slow import"
 
+# --- 3d2. the progress ticker is stopped every time ----------------------------
+# A stop sent as the ticker starts reaches it before it has set its own trap, and
+# must still end it: 240 starts and stops back to back under /bin/sh, 8 at a time,
+# each with a bound of its own so a lost stop fails the case and names the try
+# instead of hanging. The harness is the drill's own progress functions, cut out
+# of the script, run under the drill's own TERM trap.
+TK=$T/ticker
+mkdir -p "$TK"
+TK_SECS=$((7000 + $$ % 1000)) # an interval of its own, so its sleep can be found
+{
+	echo 'PROGRESS_SECS=$1; SCRATCH=$2; PASS=1; P_START=0; TICKER=""'
+	echo "trap 'exit 143' TERM"
+	sed -n '/^progress_line() {/,/^NMISS=0/p' "$SCRIPT" | sed '$d'
+	echo 'progress_start'
+	echo 'progress_stop'
+} >"$TK/harness.sh"
+tick_try() { # <worker> <tries>: one bounded start and stop after another
+	w=$1
+	i=0
+	mkdir -p "$TK/w$w" # a scratch directory of its own: the ticker keeps a file in it
+	while [ "$i" -lt "$2" ]; do
+		i=$((i + 1))
+		if ! timeout 5 sh "$TK/harness.sh" "$TK_SECS" "$TK/w$w" >/dev/null 2>&1; then
+			echo "worker $w, try $i" >>"$TK/lost"
+			return 0
+		fi
+	done
+}
+: >"$TK/lost"
+tk_start=$(date +%s)
+w=0
+while [ "$w" -lt 8 ]; do
+	w=$((w + 1))
+	tick_try "$w" 30 &
+done
+wait
+tk_secs=$(($(date +%s) - tk_start))
+# no ticker and no sleep of it is left running (looked at before anything is cleared)
+left=$(pgrep -f "$TK/harness.sh|sleep $TK_SECS" 2>/dev/null | tr '\n' ' ' || true)
+[ -z "$left" ] || left="$left$(ps -o pid=,ppid=,stat=,args= -p "$(echo "$left" | tr ' ' ',' | sed 's/,$//')" 2>/dev/null | tr '\n' ';')"
+pkill -f "$TK/harness.sh" 2>/dev/null || true
+pkill -f "sleep $TK_SECS" 2>/dev/null || true
+[ -z "$left" ] || fail "after 240 starts and stops of the ticker, processes of it are left running: $left"
+[ ! -s "$TK/lost" ] || fail "the progress ticker's stop was lost, or the start-stop did not end in 5 s: $(tr '\n' ';' <"$TK/lost")"
+[ "$tk_secs" -lt 20 ] || fail "240 starts and stops of the ticker took $tk_secs s, over the 20 s this case is held to"
+
 # --- 3e. keep a cut store, resume it ------------------------------------------
 # no flag: nothing left (see the cut import above). --keep on a pass: nothing left.
 run "$T/clean" "$T/dump.jsonl.gz" --keep
