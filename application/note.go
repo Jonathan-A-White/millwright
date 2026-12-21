@@ -172,7 +172,11 @@ func (n Note) deliver(ctx context.Context, report *NoteReport, story StoryDetail
 		report.Host = story.Merged().Host
 	}
 	working := strings.EqualFold(strings.TrimSpace(story.Status), StatusInProgress) || LiveClaim(n.now(), story)
-	line := BuilderLine(id, report.Text[len(NoteToBuilderMark)+1:])
+	said := report.Text[len(NoteToBuilderMark)+1:]
+	if story.Held() {
+		said += " " + WontLandSaid(id)
+	}
+	line := BuilderLine(id, said)
 
 	switch {
 	case !working || report.Host == "" || report.Host == domain.HostAuto:

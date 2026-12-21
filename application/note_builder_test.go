@@ -211,3 +211,25 @@ func TestTheBootPromptOfANextAttemptLeadsWithTheNotesToTheBuilder(t *testing.T) 
 		t.Fatalf("expected no notes section when there are none, got:\n%s", plain)
 	}
 }
+
+// mw-gq6.2104: a note to the Builder of a story that is held says that a finished
+// run will not land it; a note to one that is not held says nothing of the kind.
+func TestANoteToTheBuilderOfAHeldStorySaysAFinishedRunWillNotLand(t *testing.T) {
+	for held, want := range map[bool]bool{true: true, false: false} {
+		tracker, runner := aRunningStory(t, "vps")
+		if held {
+			mustDo(t, tracker.SetStatus("mw-gq6.30", application.StatusHeld))
+		}
+		if _, err := aBuilderNote(tracker, runner, nil, nil).Run(context.Background(), "mw-gq6.30", "Stop and do not close."); err != nil {
+			t.Fatalf("noting to the builder: %v", err)
+		}
+		typed := runner.Input(application.SessionName("mw-gq6.30"))
+		if len(typed) != 1 {
+			t.Fatalf("expected one line typed, got %q", typed)
+		}
+		says := strings.Contains(typed[0], "a finished run will not land") && strings.Contains(typed[0], "mw release mw-gq6.30")
+		if says != want {
+			t.Errorf("held %v: expected the line to say a finished run will not land: %v, got %q", held, want, typed[0])
+		}
+	}
+}

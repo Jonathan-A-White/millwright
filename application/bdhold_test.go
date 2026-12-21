@@ -78,6 +78,19 @@ func TestAHoldWithOverClaimHoldsAndWritesTheWhyOnTheBead(t *testing.T) {
 	}
 }
 
+// mw-gq6.2104: the comment of a hold over a claim tells the Builder that a
+// finished run will not land the held story.
+func TestAHoldOverAClaimSaysAFinishedRunWillNotLand(t *testing.T) {
+	bd := claimedBd("mw-x.1")
+	if run := runBdRetry(t, bd, "update", "mw-x.1", "--status", "deferred", "--over-claim", "amending the criteria"); run.exit != 0 {
+		t.Fatalf("exit %d: %q", run.exit, run.errs.String())
+	}
+	comments := bd.Comments("mw-x.1")
+	if len(comments) != 1 || !strings.Contains(comments[0], "a finished run will not land") || !strings.Contains(comments[0], "mw release mw-x.1") {
+		t.Errorf("expected the comment to say a finished run will not land and how to let it, got %q", comments)
+	}
+}
+
 func TestOverClaimWithEqualsFormAndWithNoReason(t *testing.T) {
 	bd := claimedBd("mw-x.1")
 	if run := runBdRetry(t, bd, "update", "mw-x.1", "--over-claim=why not", "--status=deferred"); run.exit != 0 || bd.Status("mw-x.1") != "deferred" {

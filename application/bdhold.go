@@ -153,7 +153,7 @@ func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, co
 				"To hold it anyway, add %s \"<why>\" to the command.\n", id, claimer, BdOverClaimFlag)
 			return nil, nil, true
 		}
-		comments[id] = fmt.Sprintf("%s held over the claim of %s: %s", OverClaimPrefix, claimer, strings.Join(strings.Fields(hold.why), " "))
+		comments[id] = fmt.Sprintf("%s held over the claim of %s: %s\n\n%s", OverClaimPrefix, claimer, strings.Join(strings.Fields(hold.why), " "), WontLandSaid(id))
 	}
 	return hold.args, comments, false
 }
