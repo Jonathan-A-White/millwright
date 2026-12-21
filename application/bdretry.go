@@ -75,6 +75,9 @@ type BdRetry struct {
 	// and of a close that went through, for the close-out to tell the steps such
 	// a close left open from steps the Builder left open (mw-gq6.1505).
 	LockNotes BdLockNotes
+	// ReadFile reads the file of a comment written with -f, to see the word it
+	// opens with; nil reads none, and such a comment is not checked.
+	ReadFile func(string) ([]byte, error)
 	// args is the command line Run was given, for the line that says what to run
 	// again.
 	args []string
@@ -214,7 +217,7 @@ func (r BdRetry) Run(ctx context.Context, args []string) (int, error) {
 	}
 	defer release()
 	run, comments, refused := r.guardHold(ctx, args)
-	if refused || r.guardBigParentList(ctx, args) {
+	if refused || r.guardBigParentList(ctx, args) || r.guardVerifiedComment(ctx, args) {
 		return 1, nil
 	}
 	run = withoutInheritedLabels(run)
