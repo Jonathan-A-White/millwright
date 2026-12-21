@@ -59,6 +59,7 @@ var refusalCauses = map[Reason]RefusalCause{
 	ReasonNoFindings:           {CauseProcess, true, false},
 	ReasonAttemptsExhausted:    {CauseProcess, true, false},
 	ReasonAttemptMoved:         {CauseProcess, true, false},
+	ReasonHeldOverClaim:        {CauseProcess, true, false},
 
 	// Code or test, by the rerun of the tests at the same commit.
 	ReasonTestsFail:       {"", true, true},

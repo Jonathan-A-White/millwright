@@ -1382,7 +1382,7 @@ func (n Next) closeOut(ctx context.Context, storyID string, began time.Time) (Ne
 		}
 		return report, fmt.Errorf("closing out %s: %s", storyID, why)
 	}
-	if err := n.recordRescope(ctx, c, &report); err != nil {
+	if err := n.leaveHeldOrRecordRescope(ctx, c, &report); err != nil {
 		return report, err
 	}
 	if err := n.recordMetByMayor(ctx, c, &report); err != nil {
