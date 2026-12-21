@@ -883,7 +883,13 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 				if n := testFilesRun(alone.Output); n > 1 {
 					file.Alone, file.Void = fmt.Sprintf("recheck void: the runner ran %d test files, not %s alone", n, failed.File), true
 				} else if alone.Passed {
-					file.Alone, file.Flaky = "passed", true
+					// A pass that skipped tests may have skipped the failing ones: it is
+					// no proof the file is flaky, so it stays a failing file (mw-gq6.2099).
+					if skipped := skippedIn(alone.Output); skipped > 0 {
+						file.Alone = fmt.Sprintf("passed alone but skipped %d tests: no proof it is flaky", skipped)
+					} else {
+						file.Alone, file.Flaky = "passed", true
+					}
 				} else if why := voidRecheck(dir, failed.File, alone); why != "" {
 					file.Alone, file.Void = "recheck void: "+why, true
 				}
@@ -955,6 +961,16 @@ func testFilesRun(output string) int {
 	}
 	last := found[len(found)-1]
 	n, _ := strconv.Atoi(last[1] + last[2])
+	return n
+}
+
+// skippedIn is the number of tests output says it skipped, or 0 when it does not say.
+func skippedIn(output string) int {
+	all := skippedCount.FindAllStringSubmatch(domain.StripANSI(output), -1)
+	if len(all) == 0 {
+		return 0
+	}
+	n, _ := strconv.Atoi(all[len(all)-1][1])
 	return n
 }
 

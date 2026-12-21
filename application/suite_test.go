@@ -683,3 +683,28 @@ func TestTheSuiteRunsTheRigsLinkLineBeforeItsTestsLine(t *testing.T) {
 		t.Errorf("the suite ran %q, want %q", got, want)
 	}
 }
+
+// TestSuiteRunAloneThatSkippedTests: a file that failed in the whole run and
+// whose run alone passed having skipped tests (3 passed | 46 skipped) may have
+// skipped the failing ones, so the pass is no proof the file is flaky: it is
+// not marked Flaky and stays a failing file to be filed (mw-gq6.2099).
+func TestSuiteRunAloneThatSkippedTests(t *testing.T) {
+	suite, _, tracker, _ := loadedSuite(t, nil, calmHost, calmHost, calmHost)
+	skippedAlone := application.Checked{Passed: true, Output: " Test Files  1 passed (1)\n      Tests  3 passed | 46 skipped (49)\n"}
+	suiteAnswers(suite, map[string][]application.Checked{"npm test": {failedAFile}, aloneCommand: {skippedAlone}})
+
+	report, err := suite.Run(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	if len(report.Result.Failing) != 1 {
+		t.Fatalf("expected one failing file, got %+v", report.Result.Failing)
+	}
+	got := report.Result.Failing[0]
+	if got.Flaky || got.Void || !strings.Contains(got.Alone, "skipped 46 tests") {
+		t.Errorf("expected the file failing, not flaky nor void, its Alone saying it skipped 46 tests, got %+v", got)
+	}
+	if len(tracker.Stories()) != 1 {
+		t.Errorf("expected the failure filed as a bug, got %v", tracker.Stories())
+	}
+}
