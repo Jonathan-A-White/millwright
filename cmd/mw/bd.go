@@ -116,6 +116,10 @@ func newBdCmd() *cobra.Command {
 			"A bd create (or new) with --parent is run with --no-inherit-labels added, because bd hands a parent's\n" +
 			"labels (his-priority, hitl) down to the child, and a child filed by a Clerk or the Mayor would then say the\n" +
 			"Governor set what he never saw (mw-gq6.2091). " + application.BdInheritLabelsFlag + " keeps the parent's labels; bd never sees it.\n\n" +
+			"A comment (bd comment, bd comments add) that opens " + application.VerifiedWord + " on a bead with a HOW TO CHECK IT for the\n" +
+			"Governor and no " + application.VerifiedWord + " yet is refused, unless it says it is his use or the Governor's, and\n" +
+			"nothing is written: that word records the landing as verified by his use, so open a factory's own\n" +
+			"check with " + application.VerifiedNoteSuggestion + " instead (mw-gq6.2097).\n\n" +
 			"A Builder's session runs it as `bd`, through a script ahead of the real bd on its PATH. The real bd\n" +
 			"is named in " + bdRealEnv + ", or is the first bd on PATH.\n\n" +
 			"Before it runs bd it waits for this host's turn (one mw bd at a time) and for quiet: no other bd\n" +
@@ -149,6 +153,7 @@ func newBdCmd() *cobra.Command {
 				QuietWait: wait,
 				Dir:       bdOwnDir(args),
 				LockNotes: hostBdLockNotes(),
+				ReadFile:  os.ReadFile,
 				Out:       cmd.OutOrStdout(),
 				Err:       cmd.ErrOrStderr(),
 			}.Run(cmd.Context(), args)

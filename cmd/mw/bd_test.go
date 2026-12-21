@@ -333,3 +333,83 @@ func TestMwBdCreateUnderAParentSaysNoInheritLabelsUnlessAskedToInherit(t *testin
 		}
 	}
 }
+
+// mw-gq6.2097: a comment written through mw bd that opens VERIFIED on a bead
+// with a HOW TO CHECK IT and no VERIFIED records it as verified by his use, as a
+// mw note did (mw-gq6.2094), so mw bd refuses it too.
+
+// bdCommentsWorld puts a fake bd behind mw bd that logs its arguments and lists
+// the comments of "waits" (a HOW TO CHECK IT, no VERIFIED) and "checked" (a HOW
+// TO CHECK IT and a VERIFIED); any other bead has none.
+func bdCommentsWorld(t *testing.T) (log string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	log = filepath.Join(dir, "log")
+	script := filepath.Join(dir, "realbd")
+	body := "#!/bin/sh\n" +
+		"echo \"$*\" >> " + log + "\n" +
+		"case \"$*\" in\n" +
+		"*\"comments waits --json\"*) printf '%s\\n' '[{\"author\":\"b\",\"text\":\"Done.\\n\\nHOW TO CHECK IT, for the Governor:\\n1. Open it.\",\"created_at\":\"2026-12-21T05:00:00Z\"}]';;\n" +
+		"*\"comments checked --json\"*) printf '%s\\n' '[{\"text\":\"HOW TO CHECK IT, for the Governor:\\n1. Open it.\",\"created_at\":\"2026-12-21T05:00:00Z\"},{\"text\":\"VERIFIED by his use\",\"created_at\":\"2026-12-21T06:00:00Z\"}]';;\n" +
+		"*\"comments \"*\" --json\"*) echo '[]';;\n" +
+		"esac\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(bdRealEnv, script)
+	procs := apptest.NewFakeUserProcesses()
+	real := newBdQuiet
+	newBdQuiet = func() application.UserProcesses { return procs }
+	t.Cleanup(func() { newBdQuiet = real })
+	return log
+}
+
+func TestMwBdCommentsAddRefusesVerifiedOnABeadWaitingForHisUse(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "text")
+	if err := os.WriteFile(file, []byte("VERIFIED by full run, all green"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		refused bool
+	}{
+		{"comments add", []string{"comments", "add", "waits", "VERIFIED by full run"}, true},
+		{"comment", []string{"comment", "waits", "VERIFIED by full run"}, true},
+		{"with a global flag", []string{"-C", "/vault", "comments", "add", "waits", "VERIFIED by full run"}, true},
+		{"a text file", []string{"comments", "add", "waits", "-f", file}, true},
+		{"a message flag", []string{"comments", "add", "waits", "-m", "VERIFIED: full run"}, true},
+		{"his use said", []string{"comments", "add", "waits", "VERIFIED by his use"}, false},
+		{"another first word", []string{"comments", "add", "waits", "CHECKED by full run"}, false},
+		{"already verified", []string{"comments", "add", "checked", "VERIFIED by full run"}, false},
+		{"no HOW TO CHECK IT", []string{"comments", "add", "plain", "VERIFIED by full run"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := bdCommentsWorld(t)
+			out, err := runMw(t, append([]string{"bd"}, tc.args...)...)
+			ran, _ := os.ReadFile(log)
+			wrote := strings.Contains(string(ran), "add") || strings.HasPrefix(string(ran), "comment ") || strings.Contains(string(ran), "\ncomment ")
+			if tc.refused {
+				if exit, ok := err.(*handedOffExit); !ok || exit.code != 1 {
+					t.Fatalf("want exit 1, got %v\n%s", err, out)
+				}
+				for _, said := range []string{"waits", application.VerifiedNoteSuggestion} {
+					if !strings.Contains(out, said) {
+						t.Errorf("the refusal should say %q, it said %q", said, out)
+					}
+				}
+				if wrote {
+					t.Errorf("bd wrote the comment: %q", ran)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("want the comment written, got %v\n%s", err, out)
+			}
+			if !wrote {
+				t.Errorf("bd was not asked to write the comment: %q", ran)
+			}
+		})
+	}
+}
