@@ -116,6 +116,31 @@ func TestNextLeavesANoCommitsBugAloneWhenTheSpecFailsOrTheBuilderDidNotSayFixed(
 	}
 }
 
+// mw-gq6.2095: a run that passed but skipped tests may have skipped the bug's own,
+// so its pass is no proof the bug is fixed on main (as dispatch's recheck reads it,
+// mw-gq6.2093): the story is left open as no-commits, with its claim and worktree.
+func TestNextHandbackLeavesABugOpenWhenTheRerunSkippedTests(t *testing.T) {
+	next, tracker, lands, recheck := aBuilderThatFoundTheBugFixed(t, alreadyFixedComment)
+	recheck.answer = application.SpecRecheck{Spec: greekSpec, Sha: "9f3c2ab41d0e", Passed: true, Tests: 3, Skipped: 46, Tail: "  3 passed, 46 skipped (4.1s)\n"}
+
+	report, err := next.Run(context.Background(), "mw-x.2")
+	if err == nil || report.Reason != application.ReasonNoCommits {
+		t.Fatalf("expected the refusal for no-commits, got %v and reason %q", err, report.Reason)
+	}
+	if len(recheck.asked) != 1 {
+		t.Errorf("expected the spec run once on main, asked %v", recheck.asked)
+	}
+	if tracker.CloseReason("mw-x.2") != "" || report.Closed || report.FixedOnMain != nil {
+		t.Errorf("expected the story left open, closed with %q", tracker.CloseReason("mw-x.2"))
+	}
+	if len(lands.removed) != 0 {
+		t.Errorf("expected the worktree and branch kept, removed %q", lands.removed)
+	}
+	if said := strings.Join(report.Notes, "\n"); !strings.Contains(said, "skipped 46 of 49 tests") {
+		t.Errorf("expected a note saying the run skipped 46 of 49 tests, got:\n%s", said)
+	}
+}
+
 // mw-gq6.973: the close-out of a bug fixed on main takes the steps of the landed
 // tail that a story landed with nothing to land takes, by their names in the
 // table (landedtail.go), not a copy of them: the worktree, the ledger line, the
