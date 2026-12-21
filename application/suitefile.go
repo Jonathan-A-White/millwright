@@ -222,7 +222,10 @@ func (f SuiteFiler) movedOn(ctx context.Context, report SuiteReport, file SuiteF
 	if again.Sha == "" {
 		again.Sha = head
 	}
-	return atMain{sha: again.Sha, passed: again.Passed}, nil
+	// A pass that skipped tests may have skipped the failing ones (a real-data test
+	// that waits on an environment variable): it is no proof the file mended, so
+	// the bug is filed as it stands (mw-gq6.2096).
+	return atMain{sha: again.Sha, passed: again.Passed && again.Skipped == 0}, nil
 }
 
 // openSuiteBug is the open bead under the suite epic that holds file's failure:
