@@ -92,6 +92,12 @@ func (n Next) closeAsFixedOnMain(ctx context.Context, c *closeOut, report *NextR
 	case !found.Passed:
 		report.Notes = append(report.Notes, fmt.Sprintf("%s says the bug is fixed on %s, but %s still fails there at %s", c.id, c.target, check, short(found.Sha)))
 		return NextReport{}, false, nil
+	case found.Skipped > 0:
+		// A run that skipped tests may have skipped the bug's own: its pass is no
+		// proof, so the story stays refused as it was (mw-gq6.2095, as mw-gq6.2093).
+		report.Notes = append(report.Notes, fmt.Sprintf("%s says the bug is fixed on %s, but %s passes there at %s having skipped %d of %d %s: not proof",
+			c.id, c.target, check, short(found.Sha), found.Skipped, found.Total(), plural(found.Total(), "test", "tests")))
+		return NextReport{}, false, nil
 	}
 
 	one := FixedOnMain{StoryID: c.id, Spec: check.String(), Sha: found.Sha, Tests: found.Tests}
