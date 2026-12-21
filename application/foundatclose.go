@@ -1020,6 +1020,17 @@ type FindingAnswer struct {
 	Lines  map[string]int
 }
 
+// Skipped is how many tests the run's tail says it skipped (zero when it does not
+// say): a run that passed having skipped tests may have skipped the finding's own,
+// so its pass is no proof either way (mw-gq6.2098).
+func (a FindingAnswer) Skipped() int {
+	if all := skippedCount.FindAllStringSubmatch(domain.StripANSI(a.Tail), -1); len(all) > 0 {
+		n, _ := strconv.Atoi(all[len(all)-1][1])
+		return n
+	}
+	return 0
+}
+
 // FindingRechecker reads a finding against the head of a rig's origin as it is
 // merged now (Suite.RecheckFinding): it runs command there when it is not empty
 // and counts the lines of each named file. An error is a read that could not be
@@ -1229,7 +1240,7 @@ func foundFixedOnMain(command string, lines []FindingLine, a FindingAnswer) (fix
 			return false, ""
 		}
 		ran := !foundNoTestsToRun.MatchString(a.Tail) || !strings.HasPrefix(command, "go test")
-		return a.Passed && ran, fmt.Sprintf("%s passes at %s", command, short(a.Sha))
+		return a.Passed && ran && a.Skipped() == 0, fmt.Sprintf("%s passes at %s", command, short(a.Sha))
 	}
 	if len(lines) == 0 {
 		return false, ""
@@ -1331,6 +1342,10 @@ func (n Next) reproducedAtFinder(ctx context.Context, c *closeOut, report *NextR
 		return false
 	}
 	ran := !foundNoTestsToRun.MatchString(answer.Tail) || !strings.HasPrefix(command, "go test")
+	if answer.Passed && ran && answer.Skipped() > 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf("the command `%s` passes at the finder's commit %s having skipped %d tests, so it is not known to reproduce the finding of %s; its bug is filed", command, short(answer.Sha), answer.Skipped(), c.id))
+		return false
+	}
 	if answer.Passed && ran {
 		report.Notes = append(report.Notes, fmt.Sprintf("the command `%s` passes at the finder's commit %s too, so it does not reproduce the finding of %s; its bug is filed", command, short(answer.Sha), c.id))
 		return false
