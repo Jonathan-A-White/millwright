@@ -499,3 +499,104 @@ func TestPathSetHoldLeavesAStoryARunningBatchHoldsButNotOneWhoseMarkHasLapsed(t 
 		t.Errorf("expected the one HELD: comment, got %q", comments)
 	}
 }
+
+// overFiles sets the path of mw-gq6.2 from mw-gq6.1 with the given keys, on a
+// rig whose checkout holds no files (a plain name counts as one file), and says
+// what it printed on stdout and stderr.
+func overFiles(t *testing.T, tracker *apptest.FakeTracker, rules *apptest.FakeEpicRules, pairs ...string) (string, string) {
+	t.Helper()
+	var out, errs strings.Builder
+	_, err := application.PathSet{Tracker: tracker, Rules: rules, Out: &out, Err: &errs, After: []string{},
+		Rigs: map[string]string{"millwright": "/rigs/millwright"}, RigFiles: apptest.NewFakeRigFiles()}.
+		Run(context.Background(), "mw-gq6.2", "mw-gq6.1", pairs)
+	if err != nil {
+		t.Fatalf("setting the path: %v", err)
+	}
+	return out.String(), errs.String()
+}
+
+func TestPathSetKeepsAStoryOverItsSizesFilesHeldOnAReleasingRig(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	out, _ := overFiles(t, tracker, rules, "size=XS", "files=a.go,b.go,c.go,d.go,e.go")
+
+	if got := statusOf(t, tracker, "mw-gq6.2"); got != application.StatusHeld {
+		t.Errorf("expected the story held at 5 files for size XS, got %s", got)
+	}
+	comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2")
+	if len(comments) != 1 || !application.IsHoldComment(comments[0].Text) ||
+		!strings.Contains(comments[0].Text, "files named 5 for size XS (allows 4)") ||
+		!strings.Contains(comments[0].Text, "files_ok=") {
+		t.Errorf("expected one HELD: comment naming the count, the allowance and files_ok, got %+v", comments)
+	}
+	if !strings.Contains(out, "NOT released") || !strings.Contains(out, "files named 5 for size XS (allows 4)") {
+		t.Errorf("expected stdout to say the story was NOT released and why, got:\n%s", out)
+	}
+}
+
+func TestPathSetReleasesAStoryAtItsSizesFiles(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	out, _ := overFiles(t, tracker, rules, "size=XS", "files=a.go,b.go,c.go,d.go")
+
+	if got := statusOf(t, tracker, "mw-gq6.2"); got == application.StatusHeld {
+		t.Errorf("expected the story released at 4 files for size XS, got %s with:\n%s", got, out)
+	}
+	if !strings.Contains(out, application.ReleasedOnPathSet) || strings.Contains(out, "NOT released") {
+		t.Errorf("expected the story released on path set, got:\n%s", out)
+	}
+}
+
+func TestPathSetReleasesAStoryOverItsFilesWhenSizedUpOrWaived(t *testing.T) {
+	for name, pairs := range map[string][]string{
+		"sized up": {"size=S", "files=a.go,b.go,c.go,d.go,e.go"},
+		"waived":   {"size=XS", "files=a.go,b.go,c.go,d.go,e.go", "files_ok=one rename across the specs"},
+	} {
+		tracker, rules := aReleasingRig(t)
+		out, _ := overFiles(t, tracker, rules, pairs...)
+		if got := statusOf(t, tracker, "mw-gq6.2"); got == application.StatusHeld {
+			t.Errorf("%s: expected the story released, got %s", name, got)
+		}
+		if !strings.Contains(out, application.ReleasedOnPathSet) || strings.Contains(out, "NOT released") {
+			t.Errorf("%s: expected the story released on path set, got:\n%s", name, out)
+		}
+	}
+}
+
+func TestPathSetReleasesAStoryHeldForItsFilesOnceItIsSizedUpOrWaived(t *testing.T) {
+	for name, then := range map[string]string{"sized up": "size=S", "waived": "files_ok=a rename"} {
+		tracker, rules := aReleasingRig(t)
+		overFiles(t, tracker, rules, "size=XS", "files=a.go,b.go,c.go,d.go,e.go")
+		out, _ := overFiles(t, tracker, rules, then)
+		if got := statusOf(t, tracker, "mw-gq6.2"); got == application.StatusHeld {
+			t.Errorf("%s: expected the story released by the second path set, got %s with:\n%s", name, got, out)
+		}
+	}
+}
+
+func TestPathSetKeepsAStillOverFilesStoryHeldWithoutAnotherComment(t *testing.T) {
+	tracker, rules := aReleasingRig(t)
+	overFiles(t, tracker, rules, "size=XS", "files=a.go,b.go,c.go,d.go,e.go")
+	overFiles(t, tracker, rules, "size=XS")
+
+	if got := statusOf(t, tracker, "mw-gq6.2"); got != application.StatusHeld {
+		t.Errorf("expected the story still held, got %s", got)
+	}
+	if comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2"); len(comments) != 1 {
+		t.Errorf("expected the one HELD: comment, got %+v", comments)
+	}
+}
+
+func TestPathSetOnlyWarnsOfFilesOnARigThatDoesNotReleaseOnPath(t *testing.T) {
+	tracker, _ := aReleasingRig(t)
+	rules := apptest.NewFakeEpicRules()
+	out, errs := overFiles(t, tracker, rules, "size=XS", "files=a.go,b.go,c.go,d.go,e.go")
+
+	if !strings.Contains(errs, "WARN: files named: 5 for size XS (allows 4)") {
+		t.Errorf("expected the WARN on stderr, got %q", errs)
+	}
+	if strings.Contains(out, "NOT released") {
+		t.Errorf("expected no NOT released line on a rig without release_on_path, got:\n%s", out)
+	}
+	if comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2"); len(comments) != 0 {
+		t.Errorf("expected no comment, got %+v", comments)
+	}
+}

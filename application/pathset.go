@@ -185,6 +185,8 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 		path.Bump = ""
 		// And its callers_ok: the reason is for the sibling's files (mw-gq6.672).
 		path.CallersOK = ""
+		// And its files_ok, for the same reason (mw-gq6.2100).
+		path.FilesOK = ""
 		if path.Rig == "" {
 			return domain.Path{}, fmt.Errorf("the story %s has no rig, so there is no path to copy from it: nothing was written", from)
 		}
@@ -327,7 +329,7 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 	// The test files that call the story's files are changed with them, so the
 	// size is judged by them too (mw-gq6.661). Only a files, size or callers_ok key
 	// being written is judged; a warning, never a refusal.
-	if named.Files != "" || named.Size != "" || named.CallersOK != "" {
+	if named.Files != "" || named.Size != "" || named.CallersOK != "" || named.FilesOK != "" {
 		if callers, ok := testCallersOf(s.Rigs, s.RigFiles, id, story.Merged().Overlay(path)); ok {
 			callerNotes(s.Out, s.Err, callers)
 		}
@@ -561,7 +563,7 @@ func orRig(rig string) string {
 // eleven path keys, callers_ok (mw-gq6.672) and host_why with the line on what
 // it does (mw-gq6.1702).
 var settableKeys = strings.Join(append(append([]string{}, domain.Fields...), domain.CallersOKField), ", ") +
-	", " + domain.HostWhyField + " (" + HostWhyHelp + ")"
+	", " + domain.FilesOKField + ", " + domain.HostWhyField + " (" + HostWhyHelp + ")"
 
 // parsePathPairs reads key=value settings into a path, refusing a key that is
 // not one of the eleven or callers_ok and a value left empty.
@@ -600,6 +602,9 @@ func pathLines(path domain.Path) string {
 	// callers_ok is no path key, so it is shown only for a story that carries one.
 	if path.CallersOK != "" {
 		fmt.Fprintf(&b, "%s=%s\n", domain.CallersOKField, path.CallersOK)
+	}
+	if path.FilesOK != "" {
+		fmt.Fprintf(&b, "%s=%s\n", domain.FilesOKField, path.FilesOK)
 	}
 	return b.String()
 }

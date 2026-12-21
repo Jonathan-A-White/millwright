@@ -813,7 +813,7 @@ func TestPathSetFromRuleOfEveryKey(t *testing.T) {
 	tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.4", Title: "sibling", Overrides: domain.Path{
 		Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: domain.ModelSonnet,
 		Effort: domain.EffortHigh, Formula: "tdd-feature", Host: "laptop", HostWhy: "the cache is there",
-		Size: domain.Size("S"), Bump: domain.BumpMinor, CallersOK: "the callers are mine", MaxTurns: "60", Files: "a.go",
+		Size: domain.Size("S"), Bump: domain.BumpMinor, CallersOK: "the callers are mine", FilesOK: "the files are mine", MaxTurns: "60", Files: "a.go",
 	}})
 	if _, err := (application.PathSet{Tracker: tracker}).Run(context.Background(), "mw-gq6.2", "mw-gq6.4", nil); err != nil {
 		t.Fatalf("setting the path: %v", err)
@@ -832,6 +832,7 @@ func TestPathSetFromRuleOfEveryKey(t *testing.T) {
 		"size: dropped, the story's own":      {string(got.Size), ""},
 		"bump: dropped, the story's own":      {got.Bump, ""},
 		"callers_ok: dropped, for the files":  {got.CallersOK, ""},
+		"files_ok: dropped, for the files":    {got.FilesOK, ""},
 		"max_turns: copied, as it always was": {got.MaxTurns, "60"},
 		"files: dropped, the story's own":     {got.Files, ""},
 	} {

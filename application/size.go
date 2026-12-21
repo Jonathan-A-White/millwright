@@ -70,6 +70,9 @@ type FilesNamed struct {
 	// directory the files it matches in the rig's checkout on this host.
 	Count int
 	Size  domain.Size
+	// Waived is the story's files_ok: why it may name more than its size allows
+	// (mw-gq6.2100). Empty waives nothing.
+	Waived string
 }
 
 // Allows is the most files the size allows.
@@ -78,9 +81,13 @@ func (n FilesNamed) Allows() int { return n.Size.FilesAllowed() }
 // Over says the count is more than the size allows.
 func (n FilesNamed) Over() bool { return n.Count > n.Allows() }
 
+// Unwaived says the count is more than the size allows and the story does not
+// say why that is fine (files_ok).
+func (n FilesNamed) Unwaived() bool { return n.Over() && strings.TrimSpace(n.Waived) == "" }
+
 // Warning is what is said of a story over its size's allowance.
 func (n FilesNamed) Warning() string {
-	return fmt.Sprintf("WARN: files named: %d for size %s (allows %d); split the story or size it up, for %s",
+	return fmt.Sprintf("WARN: files named: %d for size %s (allows %d); split the story or size it up, or give files_ok=\"<why>\", for %s",
 		n.Count, n.Size, n.Allows(), n.Label)
 }
 
@@ -111,13 +118,13 @@ func filesNamedOf(rigs map[string]string, files RigFiles, label string, path dom
 			}
 		}
 	}
-	return FilesNamed{Label: label, Count: count, Size: path.Size}, true
+	return FilesNamed{Label: label, Count: count, Size: path.Size, Waived: path.FilesOK}, true
 }
 
 // filesNamedNote warns to warn of a story over its size's allowance of files,
-// and says nothing of one within it. It reports whether it warned.
+// and says nothing of one within it or one that carries files_ok. It reports whether it warned.
 func filesNamedNote(warn io.Writer, named FilesNamed) bool {
-	if !named.Over() || warn == nil {
+	if !named.Unwaived() || warn == nil {
 		return false
 	}
 	fmt.Fprintln(warn, named.Warning())

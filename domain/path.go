@@ -174,6 +174,11 @@ type Path struct {
 	// key outside Fields, so a path's eleven keys are as they were, and a story's
 	// own like Files; a plan writes it as the story's "callers_ok" instead.
 	CallersOK string `json:"-"`
+	// FilesOK is why the story may name more files than its size allows
+	// (mw-gq6.2100): a reason, not a flag, as CallersOK is. A story metadata key
+	// outside Fields, and a story's own like Files; a plan writes it as the
+	// story's "files_ok" instead.
+	FilesOK string `json:"-"`
 	// HostWhy is why the story's host key must stay as it is (mw-gq6.1165): a
 	// reason, not a flag. A story carrying one is never re-pathed to host=auto
 	// when its host is retired, gone or full. It is a story metadata key outside
@@ -183,18 +188,21 @@ type Path struct {
 
 // WithoutSourceKeys is the path a story filed from another story's path starts
 // from: the keys that are about the source's own files, change and host, its
-// size, bump, callers_ok, host_why and max_turns, are left empty, as mw path
+// size, bump, callers_ok, files_ok, host_why and max_turns, are left empty, as mw path
 // set --from copies none of them (mw-gq6.672, mw-gq6.1195, mw-gq6.1227,
 // mw-gq6.1240). The rig, branch, host, model, effort and formula stay, and the
 // filing sets whatever else is its own. A filing that keeps the host keeps it
 // with its host_why, or as host=auto: see application.FiledPath (mw-gq6.1716).
 func (p Path) WithoutSourceKeys() Path {
-	p.Size, p.Bump, p.CallersOK, p.HostWhy, p.MaxTurns = "", "", "", "", ""
+	p.Size, p.Bump, p.CallersOK, p.FilesOK, p.HostWhy, p.MaxTurns = "", "", "", "", "", ""
 	return p
 }
 
 // CallersOKField is the metadata key a story's CallersOK is stored under.
 const CallersOKField = "callers_ok"
+
+// FilesOKField is the metadata key a story's FilesOK is stored under.
+const FilesOKField = "files_ok"
 
 // HostWhyField is the metadata key a story's HostWhy is stored under.
 const HostWhyField = "host_why"
@@ -284,6 +292,8 @@ func (p *Path) Set(field, value string) error {
 		p.Bump = value
 	case CallersOKField:
 		p.CallersOK = value
+	case FilesOKField:
+		p.FilesOK = value
 	case HostWhyField:
 		p.HostWhy = value
 	default:
@@ -319,6 +329,8 @@ func (p Path) Field(field string) (string, error) {
 		return p.Bump, nil
 	case CallersOKField:
 		return p.CallersOK, nil
+	case FilesOKField:
+		return p.FilesOK, nil
 	case HostWhyField:
 		return p.HostWhy, nil
 	default:
@@ -339,6 +351,9 @@ func (p Path) Metadata() map[string]string {
 	}
 	if p.CallersOK != "" {
 		m[CallersOKField] = p.CallersOK
+	}
+	if p.FilesOK != "" {
+		m[FilesOKField] = p.FilesOK
 	}
 	if p.HostWhy != "" {
 		m[HostWhyField] = p.HostWhy
@@ -428,6 +443,9 @@ func (p Path) Overlay(override Path) Path {
 	}
 	if override.CallersOK != "" {
 		p.CallersOK = override.CallersOK
+	}
+	if override.FilesOK != "" {
+		p.FilesOK = override.FilesOK
 	}
 	if override.HostWhy != "" {
 		p.HostWhy = override.HostWhy

@@ -484,3 +484,35 @@ func TestCallersOKIsAMetadataKeyOutsideTheFields(t *testing.T) {
 		t.Errorf("an unset callers_ok was written")
 	}
 }
+
+func TestFilesOKIsAMetadataKeyOutsideTheFields(t *testing.T) {
+	path := domain.Path{Rig: "lampas", FilesOK: "one rename across seven specs"}
+	meta := path.Metadata()
+	if meta["files_ok"] != "one rename across seven specs" {
+		t.Fatalf("Metadata() = %v; want files_ok written", meta)
+	}
+	if back := domain.PathFromMetadata(meta); back.FilesOK != path.FilesOK {
+		t.Errorf("PathFromMetadata lost files_ok: %q", back.FilesOK)
+	}
+	for _, field := range domain.Fields {
+		if field == "files_ok" {
+			t.Errorf("files_ok is in Fields, which are the eleven path keys")
+		}
+	}
+	if got := (domain.Path{Rig: "a"}).Overlay(domain.Path{FilesOK: "why"}); got.FilesOK != "why" {
+		t.Errorf("Overlay dropped files_ok: %q", got.FilesOK)
+	}
+	if _, empty := (domain.Path{Rig: "a"}).Metadata()["files_ok"]; empty {
+		t.Errorf("an unset files_ok was written")
+	}
+	if got := (domain.Path{FilesOK: "why", Size: domain.SizeS}).WithoutSourceKeys(); got.FilesOK != "" {
+		t.Errorf("WithoutSourceKeys kept files_ok: %q", got.FilesOK)
+	}
+}
+
+func TestAPlansFilesOKIsStoredOnTheFiledStory(t *testing.T) {
+	story := domain.PlanStory{Title: "t", FilesOK: "a rename across the specs"}
+	if got := story.PathOverrides().FilesOK; got != "a rename across the specs" {
+		t.Errorf("PathOverrides().FilesOK = %q; want the plan's files_ok", got)
+	}
+}

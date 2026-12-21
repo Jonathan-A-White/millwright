@@ -62,6 +62,11 @@ type PlanStory struct {
 	// --check's failure for it and is written to the filed story's metadata
 	// (mw-gq6.672). Empty waives nothing.
 	CallersOK string `json:"callers_ok,omitempty"`
+	// FilesOK is why the story may name more files than its size allows
+	// (mw-gq6.2100): the Mayor's reason, which mw path set's release on a
+	// release_on_path rig takes in place of a size-up. It is written to the filed
+	// story's metadata as callers_ok is. Empty waives nothing.
+	FilesOK string `json:"files_ok,omitempty"`
 	// HostWhy is why the story's host key must stay as it is (mw-gq6.1165): the
 	// Mayor's reason, which a plan writes as the story's own key because a Path's
 	// host_why is no key of its path. Empty says none.
@@ -135,6 +140,10 @@ func (s PlanStory) PathOverrides() Path {
 	// later mw path set on it stays quiet too (mw-gq6.672).
 	if why := strings.TrimSpace(s.CallersOK); why != "" {
 		overrides.CallersOK = why
+	}
+	// And the plan's files_ok (mw-gq6.2100).
+	if why := strings.TrimSpace(s.FilesOK); why != "" {
+		overrides.FilesOK = why
 	}
 	// Likewise the plan's host_why, which wins over the path's own, as files does
 	// (mw-ziz1ngu).

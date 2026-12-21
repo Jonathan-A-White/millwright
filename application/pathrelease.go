@@ -88,6 +88,11 @@ func (s PathSet) releaseOnPathSet(ctx context.Context, id string, story StoryDet
 	if held, err := s.holdForCallers(ctx, id, written); err != nil || held {
 		return err
 	}
+	// Likewise a story naming more files than its size allows, with no files_ok
+	// (mw-gq6.2100).
+	if held, err := s.holdForFiles(ctx, id, written); err != nil || held {
+		return err
+	}
 	// The release of `mw release <id>`, which reads the story as the write left
 	// it and looks once more for a hold on the Governor's word.
 	if _, err := (s.release()).story(ctx, id); err != nil {
@@ -135,6 +140,43 @@ func (s PathSet) holdForCallers(ctx context.Context, id string, written StoryDet
 	}
 	if s.Out != nil {
 		fmt.Fprintf(s.Out, "held: %s: NOT released: %s; size it up or give callers_ok=\"<why>\", then run mw path set again\n", id, why)
+	}
+	return true, nil
+}
+
+// filesHeldWord opens the reason (after HELD:) a story is kept held for the
+// files its key names; whyStayHeld does not count such a comment as a hold of its
+// own, as it does not the callers one.
+const filesHeldWord = "files named"
+
+// isFilesHold is whether a comment is the one holdForFiles writes.
+func isFilesHold(text string) bool {
+	rest := strings.TrimSpace(text)
+	return IsHoldComment(rest) && strings.HasPrefix(strings.TrimSpace(rest[len(HeldCommentPrefix):]), filesHeldWord+" ")
+}
+
+// holdForFiles keeps the story just pathed held, with a HELD: comment naming the
+// count and the allowance and one line on stdout, when its files key names more
+// files than its size allows and it carries no files_ok. It reports whether it
+// did. A story with no size or no files key is not held for it.
+func (s PathSet) holdForFiles(ctx context.Context, id string, written StoryDetail) (bool, error) {
+	named, ok := filesNamedOf(s.Rigs, s.RigFiles, id, written.Merged())
+	if !ok || !named.Unwaived() {
+		return false, nil
+	}
+	why := fmt.Sprintf("%s %d for size %s (allows %d)", filesHeldWord, named.Count, named.Size, named.Allows())
+	text := fmt.Sprintf("%s %s: size it up or give files_ok=\"<why>\", then run mw path set again", HeldCommentPrefix, why)
+	comments, err := s.Tracker.StoryComments(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("reading the comments of %s to write why it stays held: %w", id, err)
+	}
+	if !slices.ContainsFunc(comments, func(c Comment) bool { return strings.TrimSpace(c.Text) == text }) {
+		if err := s.Tracker.CommentOnStory(ctx, id, text); err != nil {
+			return false, fmt.Errorf("writing the reason %s is held: %w", id, err)
+		}
+	}
+	if s.Out != nil {
+		fmt.Fprintf(s.Out, "held: %s: NOT released: %s; size it up or give files_ok=\"<why>\", then run mw path set again\n", id, why)
 	}
 	return true, nil
 }
@@ -187,7 +229,7 @@ func (s PathSet) whyStayHeld(ctx context.Context, id string, story, written Stor
 		return fmt.Sprintf("it is held %s, by this comment on %s: %s; release it with: mw release %s --over-hold \"<why>\"", heldOnWhat(hold.Text), on, heldLine(hold.Text), id), nil
 	}
 	for _, c := range comments[id] {
-		if holdsAReason([]Comment{c}) && !isCallersHold(c.Text) {
+		if holdsAReason([]Comment{c}) && !isCallersHold(c.Text) && !isFilesHold(c.Text) {
 			return fmt.Sprintf("it has a HELD: comment: %s; release it with: mw release %s", heldLine(c.Text), id), nil
 		}
 	}

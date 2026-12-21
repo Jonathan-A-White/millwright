@@ -57,6 +57,10 @@ func newPathSetCmd() *cobra.Command {
 			"line still prints for it, the WARN does not, and --from does not copy it. On a rig whose file says\n" +
 			"release_on_path = true, a story over its size's callers with no callers_ok is not released by --after: it stays held with a\n" +
 			"HELD: comment naming the count and the limit, and 'NOT released' is printed; size it up or give callers_ok, and run it again.\n" +
+			"The files key is counted against the size too: XS 4, S 8, M 12, L 16, XL 24 files ('WARN: files named: N for size S (allows M)' on stderr).\n" +
+			"Likewise files_ok=\"<why>\" is the story's own reason it may name more: on a release_on_path rig a story over its size's files with\n" +
+			"no files_ok is not released by --after, and stays held with a HELD: comment naming the count and the allowance; size it up or give\n" +
+			"files_ok, and run it again. --from does not copy it (mw-gq6.2100).\n" +
 			"Likewise a fix that would take its rig's ready fixes past the [dampers] ready_fixes_per_rig limit is not released by\n" +
 			"--after: one 'held: <id>: fix queue · <rig>: N of limit L: release refused' line says so; release it with\n" +
 			"mw release <id> --over-damper \"<why>\" (mw-gq6.1871).\n\n" +
