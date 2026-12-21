@@ -35,7 +35,10 @@ func newNoteCmd() *cobra.Command {
 			"With --file the text is read from the file instead of the command line, with the same\n" +
 			"replacement. The time used is printed.\n\n" +
 			"A bead the tracker does not know, a file that cannot be read and a note with no text\n" +
-			"are refused, and nothing is written.",
+			"are refused, and nothing is written. So is a text that opens " + application.VerifiedWord + " on a bead with a\n" +
+			"HOW TO CHECK IT for the Governor and no " + application.VerifiedWord + " yet, unless it says it is his use or the\n" +
+			"Governor's: that word records the landing as verified by his use, so open the note of a\n" +
+			"factory's own check with " + application.VerifiedNoteSuggestion + " instead.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			want := 2
 			if file != "" || typeHere != "" {

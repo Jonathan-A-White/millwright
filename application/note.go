@@ -136,6 +136,15 @@ func (n Note) Run(ctx context.Context, id, text string) (NoteReport, error) {
 	}
 	report.Time = now().UTC().Format(NoteTimeLayout)
 	report.Text = strings.ReplaceAll(text, NoteStampToken, report.Time)
+	if !n.ToBuilder && beginsWithVerifiedWord(report.Text) {
+		comments, err := n.Tracker.StoryComments(ctx, report.BeadID)
+		if err != nil {
+			return report, fmt.Errorf("noting on %s: %w", report.BeadID, err)
+		}
+		if why := verifiedNoteRefusal(report.BeadID, report.Text, comments); why != "" {
+			return report, fmt.Errorf("noting on %s: %s", report.BeadID, why)
+		}
+	}
 	if n.ToBuilder {
 		report.Text = NoteToBuilderMark + " " + report.Text
 	}
