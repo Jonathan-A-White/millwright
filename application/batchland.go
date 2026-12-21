@@ -253,6 +253,8 @@ type BatchReport struct {
 	Queue    []BatchStory
 	Merged   []BatchStory
 	SetAside []BatchStory
+	// LeftHeld are the stories left out because they were held over their claims.
+	LeftHeld []BatchStory
 
 	Version string
 	Tested  bool
@@ -593,8 +595,7 @@ func (b BatchLand) queued(ctx context.Context, rig string, report *BatchReport, 
 	for _, detail := range work.QueuedHeld() {
 		if path, err := detail.Path(); err == nil && path.Rig == rig {
 			if mark, taken := batchHolding(detail, n.now()); taken {
-				report.Notes = append(report.Notes, fmt.Sprintf("%s is in %s, landing on %s since %s: it was held after that batch took it, and the batch lands it, so it is not in this one",
-					detail.Story.ID, mark.inBatchWords(rig), mark.By, mark.Since.UTC().Format(QueuedClock)))
+				report.Notes = append(report.Notes, heldTakenNote(detail, mark, rig))
 				continue
 			}
 			report.Notes = append(report.Notes, fmt.Sprintf("%s is queued, but it is held, so it is left out: release it and the next batch takes it", detail.Story.ID))
@@ -754,7 +755,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		}
 	}
 	if len(report.Merged) == 0 {
-		report.Held = "no branch of the batch merged onto " + report.Target
+		report.Held = "no branch of the batch merged onto " + report.Target + report.heldOverClaimLine()
 		if report.Fixer != nil && report.Fixer.Started {
 			report.Held += ", even after its fixer " + report.Fixer.Name + " had ended"
 		}
@@ -941,6 +942,7 @@ func (b BatchLand) mergeAll(ctx context.Context, dir, rigDir string, rules domai
 	n := b.Next
 	union := rules.MergeRules()
 	report.mergeRules = union
+	b.leaveHeldOut(ctx, report)
 	for _, s := range report.Queue {
 		if _, err := n.Landing.RefHead(ctx, rigDir, s.Branch); err != nil {
 			s.Why = fmt.Sprintf("its branch %s is not at the rig's origin", s.Branch)
