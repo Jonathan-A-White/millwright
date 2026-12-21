@@ -156,6 +156,35 @@ func verifiedIn(comments []Comment) bool {
 	return verified
 }
 
+// VerifiedNoteSuggestion is the word a note on a factory's own check opens with
+// in place of VerifiedWord.
+const VerifiedNoteSuggestion = "CHECKED"
+
+// verifiedNoteRefusal is why a note with this text cannot be written on a bead
+// with these comments, or "" when it can: the text opens VERIFIED, the bead
+// waits for the Governor's use (a comment holds HOW TO CHECK IT and none
+// records it verified), and the text does not say it is his use. VERIFIED as
+// the first word records the landing as verified by his use, so a factory's
+// full run must not open with it (mw-gq6.2094).
+func verifiedNoteRefusal(id, text string, comments []Comment) string {
+	if !beginsWithVerifiedWord(text) || verifiedIn(comments) {
+		return ""
+	}
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "his use") || strings.Contains(lower, "the governor") {
+		return ""
+	}
+	for _, c := range comments {
+		if strings.Contains(c.Text, "HOW TO CHECK IT") {
+			return fmt.Sprintf("%s has a HOW TO CHECK IT for the Governor and no %s yet, and a comment opening %s records it as verified by his use, "+
+				"so it would leave his review queue. Open the note with %q instead (\"%s by full run, ...\"), "+
+				"or say in the text that it is his use or the Governor's.",
+				id, VerifiedWord, VerifiedWord, VerifiedNoteSuggestion, VerifiedNoteSuggestion)
+		}
+	}
+	return ""
+}
+
 // proposedFor reports whether a comment already proposes the bead verified from
 // txid: one whose first word is PROPOSED and that names the txid.
 func proposedFor(comments []Comment, txid string) bool {
