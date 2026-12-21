@@ -471,3 +471,22 @@ func TestTheTimingRunFilesAndCommentsUnderAnEpicTooBigToList(t *testing.T) {
 		t.Errorf("expected a comment on %s, got %q", open, got)
 	}
 }
+
+// A file that passes alone at the new head but skipped tests may have skipped
+// the failing ones: its pass is no proof, so the bug is filed as it stands
+// (mw-gq6.2096).
+func TestSuiteFileFilesAFileWhosePassAloneAtTheNewHeadSkippedTests(t *testing.T) {
+	suite, tracker, mailbox, again := movedSuite(t, true, application.Checked{Passed: true, Output: "Tests  3 passed | 46 skipped (49)\n"})
+	if _, err := suite.Run(context.Background(), "lampas"); err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	if *again != 1 {
+		t.Errorf("expected the file run alone once at the new head, got %d runs", *again)
+	}
+	if stories := tracker.Stories(); len(stories) != 1 {
+		t.Fatalf("expected the bug filed, as a pass that skipped 46 of 49 tests proves nothing, got %v", stories)
+	}
+	if body := mailBody(t, mailbox); strings.Contains(body, "not filed") {
+		t.Errorf("expected nothing said of a file not filed, got:\n%s", body)
+	}
+}
