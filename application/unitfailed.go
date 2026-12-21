@@ -41,6 +41,12 @@ type UnitSystem interface {
 	// JournalTail is the last lines of the unit's journal.
 	JournalTail(ctx context.Context, unit string) (string, error)
 
+	// FailedRun is the unit's latest run, the one that has just failed: its
+	// invocation id (systemctl show -p InvocationID) and what the run printed
+	// (the journal's _SYSTEMD_INVOCATION_ID lines, not systemd's own). An error
+	// when either cannot be read.
+	FailedRun(ctx context.Context, unit string) (UnitRun, error)
+
 	// RanCleanSince says whether the unit had a run that ended clean after
 	// since.
 	RanCleanSince(ctx context.Context, unit string, since time.Time) (bool, error)
@@ -112,13 +118,13 @@ func (u UnitFailed) Run(ctx context.Context, unit string) (UnitFailedOutcome, er
 	if err != nil || !timer {
 		// Nothing says a later run is coming: tell now. Nothing is kept.
 		u.forget(ctx, unit)
-		return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed: %s on %s", unit, u.Host), journal)
+		return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed: %s on %s", unit, u.Host), u.oneFailureBody(ctx, unit, journal))
 	}
 
 	first, kept, err := u.Failures.Load(ctx, unit)
 	if err != nil {
 		u.say("%s: cannot read the failure kept for it (%v); telling the Mayor\n", unit, err)
-		return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed: %s on %s", unit, u.Host), journal)
+		return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed: %s on %s", unit, u.Host), u.oneFailureBody(ctx, unit, journal))
 	}
 	if kept {
 		clean, err := u.Units.RanCleanSince(ctx, unit, first.At)
@@ -134,7 +140,7 @@ func (u UnitFailed) Run(ctx context.Context, unit string) (UnitFailedOutcome, er
 
 	if err := u.Failures.Save(ctx, unit, UnitFailure{At: at, Journal: journal}); err != nil {
 		u.say("%s: cannot keep this failure (%v); telling the Mayor\n", unit, err)
-		return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed: %s on %s", unit, u.Host), journal)
+		return UnitFailureMailed, u.mail(ctx, unit, fmt.Sprintf("unit failed: %s on %s", unit, u.Host), u.oneFailureBody(ctx, unit, journal))
 	}
 	u.say("%s failed once; recorded, no mail until it fails again without a clean run between\n", unit)
 	return UnitFailureKept, nil
@@ -151,15 +157,19 @@ func (u UnitFailed) stillFailing(ctx context.Context, unit string, first UnitFai
 			unit, first.MailedAt.UTC().Format(time.RFC3339), first.MailedAt.Add(UnitFailedReminder).UTC().Format(time.RFC3339))
 		return UnitFailureKept, nil
 	}
-	// The mail names the unit, the count and the command that prints the log,
-	// and does not carry the log: it was most of the mail's size.
+	// The mail names the unit, the count, the lines of the failed run that say
+	// why and the command that prints that run, and does not carry the log: it
+	// was most of the mail's size.
+	run, runErr := u.Units.FailedRun(ctx, unit)
+	why := saidWhyPart(run, unit, runErr) + "\n"
+	command := FailedRunCommand(run, unit, runErr)
 	subject := fmt.Sprintf("unit failed twice in a row: %s on %s", unit, u.Host)
-	body := fmt.Sprintf("%s failed 2 times in a row on %s: at %s and at %s.\nThe log: %s",
-		unit, u.Host, first.At.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), JournalCommand(unit))
+	body := fmt.Sprintf("%s failed 2 times in a row on %s: at %s and at %s.\n%s\nThe log: %s",
+		unit, u.Host, first.At.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), why, command)
 	if !first.MailedAt.IsZero() {
 		subject = fmt.Sprintf("unit still failing: %s on %s", unit, u.Host)
-		body = fmt.Sprintf("%s has failed with no clean run since %s on %s; the last mail of it was at %s, this one at %s.\nThe log: %s",
-			unit, first.At.UTC().Format(time.RFC3339), u.Host, first.MailedAt.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), JournalCommand(unit))
+		body = fmt.Sprintf("%s has failed with no clean run since %s on %s; the last mail of it was at %s, this one at %s.\n%s\nThe log: %s",
+			unit, first.At.UTC().Format(time.RFC3339), u.Host, first.MailedAt.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), why, command)
 	}
 	// A fault that lasts is mailed once, then once a day: the failure is kept,
 	// marked as mailed, in place of forgotten.
@@ -175,7 +185,8 @@ func (u UnitFailed) stillFailing(ctx context.Context, unit string, first UnitFai
 const UnitFailedLogLines = 40
 
 // JournalCommand is the command that prints the end of a unit's journal, run on
-// the host that mailed it.
+// the host that mailed it: what a mail holds when the failed run's invocation
+// id could not be read.
 func JournalCommand(unit string) string {
 	return fmt.Sprintf("journalctl --user -u %s -n %d --no-pager", unit, UnitFailedLogLines)
 }
@@ -186,6 +197,14 @@ func (u UnitFailed) journal(ctx context.Context, unit string) string {
 		return fmt.Sprintf("(the journal could not be read: %v)\n%s", err, text)
 	}
 	return text
+}
+
+// oneFailureBody is the mail of a failure told at once: the end of the unit's
+// journal, the lines of the failed run that say why, and the command that
+// prints that run.
+func (u UnitFailed) oneFailureBody(ctx context.Context, unit, journal string) string {
+	run, runErr := u.Units.FailedRun(ctx, unit)
+	return fmt.Sprintf("%s\n\n%s\n\nThe log: %s", journal, saidWhyPart(run, unit, runErr), FailedRunCommand(run, unit, runErr))
 }
 
 func (u UnitFailed) forget(ctx context.Context, unit string) {

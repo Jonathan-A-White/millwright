@@ -60,3 +60,54 @@ Feature: mw doctor unit-failed
     Then no mail was sent to the Mayor
     And one failure of "mw-doctor.service" is recorded
     And one failure of "mw-dispatch.service" is recorded
+
+  Scenario: A timer unit's mail says why its second failed run failed, and prints that whole run
+    Given the unit "mw-dispatch.service" is run by a timer
+    And the unit "mw-dispatch.service" failed in the run "run-1" that printed:
+      """
+      starting
+      sync cannot reach the host
+      done with errors (see above)
+      """
+    When the unit "mw-dispatch.service" fails in the run "run-2" that printed a refusal as its 3rd line, then 100 more lines, then "done with errors (see above)"
+    Then one mail was sent to the Mayor
+    And the mail body says "Said why:"
+    And the mail body says "REFUSED: the list shrank"
+    And the mail body does not say "filler line 50"
+    And the mail body does not say "sync cannot reach the host"
+    And the mail body says "journalctl --user _SYSTEMD_INVOCATION_ID=run-2 --no-pager"
+    And the mail body does not say "-n 40"
+
+  Scenario: A unit no timer runs is mailed at its first failure with the line that says why
+    Given the unit "mw-view-follow.service" is run by no timer
+    When the unit "mw-view-follow.service" fails in the run "run-7" that printed a refusal as its 3rd line, then 100 more lines, then "done with errors (see above)"
+    Then one mail was sent to the Mayor
+    And the mail body says "Said why:"
+    And the mail body says "REFUSED: the list shrank"
+    And the mail body does not say "filler line 50"
+    And the mail body says "journalctl --user _SYSTEMD_INVOCATION_ID=run-7 --no-pager"
+
+  Scenario: A run that names no failure says so
+    Given the unit "mw-view-follow.service" is run by no timer
+    When the unit "mw-view-follow.service" fails in the run "run-8" that printed:
+      """
+      starting
+      all quiet
+      """
+    Then one mail was sent to the Mayor
+    And the mail body says "no line of that run names a failure"
+
+  Scenario: Said why holds at most 5 lines of at most 200 characters
+    Given the unit "mw-view-follow.service" is run by no timer
+    When the unit "mw-view-follow.service" fails in a run that printed 8 error lines, the first 300 characters long
+    Then one mail was sent to the Mayor
+    And the mail's Said why part has 5 lines, none over 200 characters
+
+  Scenario: A run whose journal cannot be read still mails, and says so
+    Given the unit "mw-view-follow.service" is run by no timer
+    And the failed run of the unit "mw-view-follow.service" cannot be read
+    When the unit "mw-view-follow.service" fails with the journal "mw events follow: no ledger"
+    Then one mail was sent to the Mayor
+    And the mail body says "mw events follow: no ledger"
+    And the mail body says "could not be read"
+    And the mail body says "journalctl --user -u mw-view-follow.service -n 40 --no-pager"

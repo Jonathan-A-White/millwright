@@ -2,6 +2,8 @@ package apptest
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,11 +22,18 @@ type FakeUnitSystem struct {
 	timers   map[string]bool
 	journals map[string]string
 	clean    map[string][]time.Time
+
+	// runs is the invocation id of each unit's latest run, texts what each
+	// invocation printed, and unreadable the units whose failed run cannot be read.
+	runs       map[string]string
+	texts      map[string]string
+	unreadable map[string]bool
 }
 
 // NewFakeUnitSystem is a system with no unit run by a timer.
 func NewFakeUnitSystem() *FakeUnitSystem {
-	return &FakeUnitSystem{timers: map[string]bool{}, journals: map[string]string{}, clean: map[string][]time.Time{}}
+	return &FakeUnitSystem{timers: map[string]bool{}, journals: map[string]string{}, clean: map[string][]time.Time{},
+		runs: map[string]string{}, texts: map[string]string{}, unreadable: map[string]bool{}}
 }
 
 // SetTimer says whether a timer runs the unit.
@@ -40,6 +49,30 @@ func (f *FakeUnitSystem) SetJournal(unit, text string) {
 	defer f.mu.Unlock()
 	f.journals[unit] = text
 }
+
+// SetRun makes the unit's latest run the invocation id, which printed text: the
+// journal's last lines become its last UnitFailedTailLines, as a real one's do.
+func (f *FakeUnitSystem) SetRun(unit, id, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[unit] = id
+	f.texts[id] = text
+	lines := strings.Split(text, "\n")
+	if len(lines) > UnitFailedTailLines {
+		lines = lines[len(lines)-UnitFailedTailLines:]
+	}
+	f.journals[unit] = strings.Join(lines, "\n")
+}
+
+// SetRunUnreadable makes the unit's failed run unreadable: FailedRun fails.
+func (f *FakeUnitSystem) SetRunUnreadable(unit string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unreadable[unit] = true
+}
+
+// UnitFailedTailLines is how many lines of a run the fake's journal tail holds.
+const UnitFailedTailLines = 20
 
 // RanClean notes that the unit had a run that ended clean at the given time.
 func (f *FakeUnitSystem) RanClean(unit string, at time.Time) {
@@ -60,6 +93,18 @@ func (f *FakeUnitSystem) JournalTail(_ context.Context, unit string) (string, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.journals[unit], nil
+}
+
+// FailedRun implements application.UnitSystem: the unit's latest run, set with
+// SetRun; a unit with none, or one made unreadable, is an error.
+func (f *FakeUnitSystem) FailedRun(_ context.Context, unit string) (application.UnitRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id, ok := f.runs[unit]
+	if f.unreadable[unit] || !ok {
+		return application.UnitRun{}, fmt.Errorf("no invocation of %s can be read", unit)
+	}
+	return application.UnitRun{InvocationID: id, Journal: f.texts[id]}, nil
 }
 
 // RanCleanSince implements application.UnitSystem.

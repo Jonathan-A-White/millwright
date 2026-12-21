@@ -57,6 +57,37 @@ func (s UserUnits) JournalTail(ctx context.Context, unit string) (string, error)
 	return strings.TrimRight(out.String(), "\n"), err
 }
 
+// FailedRun implements application.UnitSystem: the invocation id systemd holds
+// for the unit (its latest run, which is the one that has just failed when the
+// unit's OnFailure= unit runs), and the journal lines of that invocation. Those
+// lines are the unit's own (_SYSTEMD_INVOCATION_ID); systemd's lines about the
+// unit carry INVOCATION_ID and are not among them. The text is cut at
+// failedRunBytes.
+func (s UserUnits) FailedRun(ctx context.Context, unit string) (application.UnitRun, error) {
+	out, err := exec.CommandContext(ctx, orDefault(s.Systemctl, "systemctl"),
+		"--user", "show", unit, "-p", "InvocationID", "--value").Output()
+	if err != nil {
+		return application.UnitRun{}, fmt.Errorf("asking systemctl for the invocation of %s: %w", unit, err)
+	}
+	id := strings.TrimSpace(string(out))
+	if id == "" {
+		return application.UnitRun{}, fmt.Errorf("systemctl holds no invocation id for %s", unit)
+	}
+	journal, err := exec.CommandContext(ctx, orDefault(s.Journalctl, "journalctl"),
+		"--user", "_SYSTEMD_INVOCATION_ID="+id, "--no-pager", "-o", "cat").Output()
+	if err != nil {
+		return application.UnitRun{}, fmt.Errorf("reading the journal of invocation %s: %w", id, err)
+	}
+	if len(journal) > failedRunBytes {
+		journal = journal[:failedRunBytes]
+	}
+	return application.UnitRun{InvocationID: id, Journal: string(journal)}, nil
+}
+
+// failedRunBytes is how much of a failed run's journal is read for the lines
+// that say why: a run's cause is early, and a mail never carries the run.
+const failedRunBytes = 4 << 20
+
 // RanCleanSince implements application.UnitSystem: the journal since then holds
 // the line systemd logs when a oneshot service finishes without failing.
 func (s UserUnits) RanCleanSince(ctx context.Context, unit string, since time.Time) (bool, error) {

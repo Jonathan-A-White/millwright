@@ -156,3 +156,65 @@ func TestUnitFailureFilesMailedMarkRoundTrips(t *testing.T) {
 		t.Errorf("an unmailed failure loads as mailed at %v", got.MailedAt)
 	}
 }
+
+// invocationStandIns writes a systemctl that answers with id for InvocationID
+// and a journalctl that holds two invocations of the unit: the earlier one's
+// lines name a failure, the later one's name another.
+func invocationStandIns(t *testing.T, id string, systemctlStatus int) (systemctl, journalctl, args string) {
+	t.Helper()
+	dir := t.TempDir()
+	args = filepath.Join(dir, "args")
+	systemctl = filepath.Join(dir, "systemctl")
+	journalctl = filepath.Join(dir, "journalctl")
+	sc := "#!/bin/sh\necho \"$*\" >> " + args + "\necho '" + id + "'\nexit " + strconv.Itoa(systemctlStatus) + "\n"
+	jc := "#!/bin/sh\necho \"$*\" >> " + args + "\n" +
+		"case \"$*\" in\n" +
+		"*_SYSTEMD_INVOCATION_ID=old-run*) echo 'old run: error: the first run broke';;\n" +
+		"*_SYSTEMD_INVOCATION_ID=new-run*) echo 'starting'; echo 'REFUSED: the list shrank'; echo 'done with errors (see above)';;\n" +
+		"*) echo 'a journal asked for with no invocation id' >&2; exit 2;;\n" +
+		"esac\n"
+	for path, text := range map[string]string{systemctl: sc, journalctl: jc} {
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return systemctl, journalctl, args
+}
+
+func TestUserUnitsFailedRunReadsTheJournalOfTheFailedInvocationOnly(t *testing.T) {
+	systemctl, journalctl, args := invocationStandIns(t, "new-run", 0)
+	run, err := doctor.UserUnits{Systemctl: systemctl, Journalctl: journalctl}.FailedRun(context.Background(), "mw-dispatch.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.InvocationID != "new-run" {
+		t.Errorf("the invocation id is %q", run.InvocationID)
+	}
+	if strings.Contains(run.Journal, "first run broke") || !strings.Contains(run.Journal, "REFUSED: the list shrank") {
+		t.Errorf("the journal is %q: want the later run's lines and not the earlier run's", run.Journal)
+	}
+	data, _ := os.ReadFile(args)
+	for _, want := range []string{"--user show mw-dispatch.service -p InvocationID --value", "--user _SYSTEMD_INVOCATION_ID=new-run"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the programs were run with %q, want %q among them", data, want)
+		}
+	}
+	if said := application.SaidWhy(run.Journal, "mw-dispatch.service"); len(said) != 2 || said[0] != "REFUSED: the list shrank" {
+		t.Errorf("said why: %q", said)
+	}
+}
+
+func TestUserUnitsFailedRunSaysWhatItCouldNotRead(t *testing.T) {
+	systemctl, journalctl, _ := invocationStandIns(t, "", 0)
+	if _, err := (doctor.UserUnits{Systemctl: systemctl, Journalctl: journalctl}).FailedRun(context.Background(), "mw-dispatch.service"); err == nil || !strings.Contains(err.Error(), "no invocation id") {
+		t.Errorf("an empty invocation id: %v", err)
+	}
+	systemctl, journalctl, _ = invocationStandIns(t, "new-run", 1)
+	if _, err := (doctor.UserUnits{Systemctl: systemctl, Journalctl: journalctl}).FailedRun(context.Background(), "mw-dispatch.service"); err == nil {
+		t.Error("a systemctl that fails: no error")
+	}
+	systemctl, journalctl, _ = invocationStandIns(t, "unknown-run", 0)
+	if _, err := (doctor.UserUnits{Systemctl: systemctl, Journalctl: journalctl}).FailedRun(context.Background(), "mw-dispatch.service"); err != nil {
+		t.Logf("a journalctl that has nothing for the id: %v", err)
+	}
+}

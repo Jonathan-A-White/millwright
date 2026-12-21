@@ -42,6 +42,13 @@ func InitializeUnitFailedScenario(ctx *godog.ScenarioContext) {
 	ctx.Given(`^the unit "([^"]*)" failed with the journal "([^"]*)"$`, c.fails)
 	ctx.Given(`^the unit "([^"]*)" then ran clean$`, c.ranClean)
 
+	ctx.Given(`^the unit "([^"]*)" failed in the run "([^"]*)" that printed:$`, c.failedRunDoc)
+	ctx.Given(`^the failed run of the unit "([^"]*)" cannot be read$`, func(unit string) error { c.units.SetRunUnreadable(unit); return nil })
+
+	ctx.When(`^the unit "([^"]*)" fails in the run "([^"]*)" that printed:$`, c.failsRunDoc)
+	ctx.When(`^the unit "([^"]*)" fails in the run "([^"]*)" that printed a refusal as its 3rd line, then 100 more lines, then "([^"]*)"$`, c.failsRefusal)
+	ctx.When(`^the unit "([^"]*)" fails in a run that printed 8 error lines, the first 300 characters long$`, c.failsLongErrors)
+	ctx.Then(`^the mail's Said why part has 5 lines, none over 200 characters$`, c.saidWhyIsBounded)
 	ctx.When(`^the unit "([^"]*)" fails$`, func(unit string) error { return c.fails(unit, "the journal's last lines") })
 	ctx.When(`^the unit "([^"]*)" fails with the journal "([^"]*)"$`, c.fails)
 
@@ -67,6 +74,64 @@ func (c *unitFailedContext) fails(unit, journal string) error {
 	_, c.err = application.UnitFailed{
 		Units: c.units, Failures: c.failures, Mailbox: c.mailbox, Host: "laptop", Now: c.tick,
 	}.Run(context.Background(), unit)
+	return nil
+}
+
+func (c *unitFailedContext) failsRun(unit, id, text string) error {
+	c.units.SetRun(unit, id, text)
+	_, c.err = application.UnitFailed{
+		Units: c.units, Failures: c.failures, Mailbox: c.mailbox, Host: "laptop", Now: c.tick,
+	}.Run(context.Background(), unit)
+	return nil
+}
+
+func (c *unitFailedContext) failedRunDoc(unit, id string, doc *godog.DocString) error {
+	return c.failsRun(unit, id, doc.Content)
+}
+
+func (c *unitFailedContext) failsRunDoc(unit, id string, doc *godog.DocString) error {
+	return c.failsRun(unit, id, doc.Content)
+}
+
+func (c *unitFailedContext) failsRefusal(unit, id, last string) error {
+	lines := []string{"starting", "reading the list", "REFUSED: the list shrank"}
+	for i := 1; i <= 100; i++ {
+		lines = append(lines, fmt.Sprintf("filler line %d", i))
+	}
+	lines = append(lines, last)
+	return c.failsRun(unit, id, strings.Join(lines, "\n"))
+}
+
+func (c *unitFailedContext) failsLongErrors(unit string) error {
+	lines := []string{"error: " + strings.Repeat("x", 293)}
+	for i := 2; i <= 8; i++ {
+		lines = append(lines, fmt.Sprintf("error %d: broke", i))
+	}
+	return c.failsRun(unit, "run-long", strings.Join(lines, "\n"))
+}
+
+func (c *unitFailedContext) saidWhyIsBounded() error {
+	m, err := c.onlyMail()
+	if err != nil {
+		return err
+	}
+	_, after, ok := strings.Cut(m.Body, "Said why:\n")
+	if !ok {
+		return fmt.Errorf("the body has no Said why part:\n%s", m.Body)
+	}
+	part, _, _ := strings.Cut(after, "\n\n")
+	var lines []string
+	for _, l := range strings.Split(strings.TrimRight(part, "\n"), "\n") {
+		lines = append(lines, strings.TrimPrefix(l, "  "))
+	}
+	if len(lines) != 5 {
+		return fmt.Errorf("Said why has %d lines, want 5:\n%s", len(lines), part)
+	}
+	for _, l := range lines {
+		if n := len([]rune(l)); n > 200 {
+			return fmt.Errorf("a Said why line is %d characters: %q", n, l)
+		}
+	}
 	return nil
 }
 
