@@ -984,8 +984,13 @@ type SpecRecheck struct {
 	Sha    string
 	Passed bool
 	Tests  int
-	Tail   string
+	// Skipped is how many tests the run said it skipped (zero when it did not say).
+	Skipped int
+	Tail    string
 }
+
+// Total is how many tests the run counted: those that passed and those it skipped.
+func (r SpecRecheck) Total() int { return r.Tests + r.Skipped }
 
 // SpecRecheckTail is how many lines of the run a closing comment keeps.
 const SpecRecheckTail = 8
@@ -1108,6 +1113,9 @@ func (g *suiteRecheckGate) Retake(ctx context.Context) error {
 
 var passedCount = regexp.MustCompile(`(\d+) passed`)
 
+// skippedCount reads the 'N skipped' of a vitest or Playwright summary.
+var skippedCount = regexp.MustCompile(`(\d+) skipped`)
+
 // Recheck runs one spec alone on the head of rig's origin, in a worktree of its
 // own, with the command the suite runs a file alone with: a *.spec.* file with
 // the rig's [changed_specs] command when it has one, any other file with the
@@ -1209,8 +1217,12 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 		}
 	}
 	found := SpecRecheck{Spec: spec, Sha: head.Commit, Passed: checked.Passed, Tail: checked.Tail(SpecRecheckTail)}
-	if all := passedCount.FindAllStringSubmatch(domain.StripANSI(checked.Output), -1); len(all) > 0 {
+	output := domain.StripANSI(checked.Output)
+	if all := passedCount.FindAllStringSubmatch(output, -1); len(all) > 0 {
 		found.Tests, _ = strconv.Atoi(all[len(all)-1][1])
+	}
+	if all := skippedCount.FindAllStringSubmatch(output, -1); len(all) > 0 {
+		found.Skipped, _ = strconv.Atoi(all[len(all)-1][1])
 	}
 	return found, nil
 }

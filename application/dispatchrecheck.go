@@ -202,6 +202,13 @@ func (d Dispatch) recheckBug(ctx context.Context, detail StoryDetail, path domai
 	case !found.Passed:
 		return fmt.Sprintf("re-run on main first: %s (%s) still fails at %s", check, check.Source, short(found.Sha)), false
 	}
+	if found.Skipped > 0 {
+		// A run that skipped tests may have skipped the bug's own (a real-data test
+		// that waits on an environment variable): its pass is no proof, so the bug
+		// is neither closed nor held and is dispatched as usual (mw-gq6.2093).
+		said := fmt.Sprintf("re-run on main passes but skipped %d of %d %s: not proof", found.Skipped, found.Total(), plural(found.Total(), "test", "tests"))
+		return said, false
+	}
 	if who := d.heldElsewhere(ctx, id); who != "" {
 		d.commentFoundPassing(ctx, id, who, path.Rig, check, found, report)
 		return "", true

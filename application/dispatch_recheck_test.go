@@ -793,3 +793,89 @@ func TestSpecRecheckRunsGoTestFile(t *testing.T) {
 		})
 	}
 }
+
+// TestASuiteRecheckReadsTheSkippedCountOfAUnitRunnerAndOfPlaywright: a run that
+// skipped tests says how many, so that a pass of the rest is not read as proof
+// (mw-gq6.2093).
+func TestASuiteRecheckReadsTheSkippedCountOfAUnitRunnerAndOfPlaywright(t *testing.T) {
+	for name, c := range map[string]struct {
+		spec, output      string
+		tests, skipped    int
+		skippedOfTheTotal int
+	}{
+		"vitest":     {"src/lxx.test.ts", " Test Files  1 passed (1)\n      Tests  3 passed | 46 skipped (49)\n", 3, 46, 49},
+		"vitest all": {"src/lxx.test.ts", " Test Files  1 passed (1)\n      Tests  49 passed (49)\n", 49, 0, 49},
+		"playwright": {greekSpec, "Running 4 tests using 1 worker\n  1 skipped\n  3 passed (4.1s)\n", 3, 1, 4},
+		"ansi":       {"src/lxx.test.ts", "      Tests  \x1b[32m3 passed\x1b[39m | \x1b[33m46 skipped\x1b[39m (49)\n", 3, 46, 49},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs := &apptest.FakeSuiteRunner{Respond: func(_, _ string) (application.Checked, error) {
+				return application.Checked{Passed: true, Output: c.output}, nil
+			}}
+			suite, _ := recheckSuite(runs)
+			got, err := suite.Recheck(context.Background(), "lampas", c.spec)
+			if err != nil {
+				t.Fatalf("re-running: %v", err)
+			}
+			if !got.Passed || got.Tests != c.tests || got.Skipped != c.skipped || got.Total() != c.skippedOfTheTotal {
+				t.Errorf("got %+v (total %d), want %d passed and %d skipped of %d", got, got.Total(), c.tests, c.skipped, c.skippedOfTheTotal)
+			}
+		})
+	}
+}
+
+// TestADispatchTakesNoRecheckThatSkippedTestsAsProofAndStartsTheBug: a re-run on
+// main that passes but skipped tests may have skipped the bug's own, so the bug
+// is neither closed as fixed nor held as flaky; it is dispatched as usual and
+// its line says why (mw-gq6.2093).
+func TestADispatchTakesNoRecheckThatSkippedTestsAsProofAndStartsTheBug(t *testing.T) {
+	const tail = "      Tests  3 passed | 46 skipped (49)\n"
+	for name, named := range map[string]string{
+		"main moved from the sha the bug names": "bf12d63a1c0e9d47b2a5f6083c1d9e7a4b5c6d70",
+		"main still at the sha the bug names":   "9f3c2ab41d0e",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dispatch, tracker, _, _, _ := aFactory(t)
+			aSuiteBugAt(t, tracker, "mw-gq6.1", named)
+			dispatch.Rechecks = &stubRechecks{answer: application.SpecRecheck{
+				Spec: greekSpec, Sha: "9f3c2ab41d0e", Passed: true, Tests: 3, Skipped: 46, Tail: tail,
+			}}
+
+			report, err := dispatch.Run(context.Background())
+			if err != nil {
+				t.Fatalf("dispatching: %v", err)
+			}
+			if ids := startedIDs(report); len(ids) != 1 || ids[0] != "mw-gq6.1" {
+				t.Fatalf("started %v, want the bug dispatched as usual", ids)
+			}
+			if got := tracker.CloseReason("mw-gq6.1"); got != "" || len(report.FixedOnMain) != 0 {
+				t.Errorf("the bug was closed as %q: a pass that skipped tests is not proof", got)
+			}
+			if d, _ := tracker.ShowStory(context.Background(), "mw-gq6.1"); d.Status == apptest.StatusDeferred {
+				t.Errorf("the bug was held: a pass that skipped tests is not proof of a flake either")
+			}
+			if said := report.Started[0].Recheck; !strings.Contains(said, "re-run on main passes but skipped 46 of 49 tests: not proof") {
+				t.Errorf("the line should say the pass is not proof, got %q", said)
+			}
+		})
+	}
+}
+
+func TestADispatchStillClosesABugWhoseRecheckPassedWithNoTestSkipped(t *testing.T) {
+	dispatch, tracker, _, _, _ := aFactory(t)
+	aSuiteBugAt(t, tracker, "mw-gq6.1", "bf12d63a1c0e9d47b2a5f6083c1d9e7a4b5c6d70")
+	dispatch.Rechecks = &stubRechecks{answer: application.SpecRecheck{
+		Spec: greekSpec, Sha: "9f3c2ab41d0e", Passed: true, Tests: 49, Tail: "      Tests  49 passed (49)\n",
+	}}
+
+	report, err := dispatch.Run(context.Background())
+	if err != nil {
+		t.Fatalf("dispatching: %v", err)
+	}
+	if got := tracker.CloseReason("mw-gq6.1"); !strings.HasPrefix(got, "already fixed on main at 9f3c2ab41") {
+		t.Errorf("close reason %q, want already fixed on main", got)
+	}
+	if len(report.FixedOnMain) != 1 || len(report.Started) != 0 {
+		t.Errorf("the bug should be closed and none started, got %+v", report)
+	}
+}
