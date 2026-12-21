@@ -468,6 +468,10 @@ func (f TesterFiler) reproducedWhereSeen(ctx context.Context, testerID, rig, see
 		return false
 	}
 	ran := !foundNoTestsToRun.MatchString(answer.Tail) || !strings.HasPrefix(command, "go test")
+	if answer.Passed && ran && answer.Skipped() > 0 {
+		f.say("  note: the command `%s` passes at %s, where the Tester saw the fault, having skipped %d tests, so it is not known to reproduce the finding; it is filed\n", command, short(seenAt), answer.Skipped())
+		return false
+	}
 	if answer.Passed && ran {
 		f.say("  note: the command `%s` passes at %s, where the Tester saw the fault, so it does not reproduce the finding; it is filed\n", command, short(seenAt))
 		return false
