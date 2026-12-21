@@ -369,6 +369,9 @@ type RetryReport struct {
 	unclaimed     bool
 	wasHeld       bool
 	wasInProgress bool
+	// keptHeldOver says the story was held over its claim, so the retry gave the
+	// claim back held as --hold does, though --hold was not asked.
+	keptHeldOver bool
 
 	// Held says the claim was given back and the story left held, not open,
 	// because Hold was asked.
@@ -614,6 +617,11 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 	report.wasInProgress = detail.Assignee == "" && strings.EqualFold(strings.TrimSpace(detail.Status), StatusInProgress)
 	report.unclaimed = idle || report.wasInProgress
 	report.wasHeld = detail.Held()
+	// A story held over its claim stays held: a retry that opened it would have
+	// the next dispatch tick start the attempt the hold stopped (mw-gq6.2104).
+	if HeldOverClaim(detail) && !r.Hold {
+		r.Hold, report.keptHeldOver = true, true
+	}
 	report.molecule = detail.Molecule.RootID
 
 	// Only the story's own attempts count (mw-gq6.450): one mw cause named
@@ -946,7 +954,7 @@ func (r Retry) giveBack(ctx context.Context, report RetryReport, nothing string)
 	if report.Held {
 		comment = r.heldComment(report, nothing)
 	}
-	comment += report.unclaimedSaid() + report.stopSaid() + report.formulaSaid()
+	comment += report.unclaimedSaid() + report.stopSaid() + report.formulaSaid() + report.keptHeldOverSaid()
 	if report.Held {
 		comment = HeldCommentPrefix + " " + comment
 	}
@@ -1290,7 +1298,7 @@ func (r Retry) handBack(ctx context.Context, report RetryReport, elsewhere strin
 				"so its worktree and branch are left there. %s",
 			r.Host, report.Attempt, storyID, elsewhere, heldSaid)
 	}
-	comment += report.unsavedSaid() + report.unclaimedSaid() + report.stopSaid() + report.formulaSaid()
+	comment += report.unsavedSaid() + report.unclaimedSaid() + report.stopSaid() + report.formulaSaid() + report.keptHeldOverSaid()
 	if report.Held {
 		comment = HeldCommentPrefix + " " + comment
 	}
