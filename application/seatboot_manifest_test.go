@@ -549,3 +549,42 @@ func TestABootSetOverByMoreThanTheHandoffPrintedNamesTheLargestPart(t *testing.T
 		t.Errorf("got %v", err)
 	}
 }
+
+// A handover's check and the boot are one count, byte for byte, for every seat
+// with a manifest: the refusal of the handover is the error `mw seat boot` ends
+// in, and the boot prints the same bytes and ceiling before it exits non-zero
+// (mw-gq6.2101).
+func TestSeatBootCeilingRefusesWhatEverySeatsBootFailsOnByteForByte(t *testing.T) {
+	for seat, parts := range map[string]string{
+		"mayor":    "[[boot]]\nfile = \"seats/mayor/vision.md\"\n\n[[boot]]\nnewest = \"seats/mayor/handoffs\"\n\n[[boot]]\nfile = \"seats/mayor/procedures.md\"\nsection = \"Boot\"\n",
+		"deputy":   "[[boot]]\nnewest = \"seats/deputy/handoffs\"\n\n[[boot]]\ncommand = \"mw mail inbox --as deputy\"\n",
+		"millhand": "[[boot]]\nfile = \"seats/{seat}/hosts/{host}/boot.md\"\n\n[[boot]]\nnewest = \"seats/millhand/hosts/{host}/handoffs\"\n",
+	} {
+		files := fixtureSeatFiles()
+		files.files["seats/millhand/hosts/laptop/handoffs/2026-10-16-1.md"] = "# Millhand handoff\n\n" + strings.Repeat("Done this sitting.\n", 30)
+		files.manifests[seat] = "ceiling = 100000\n\n" + parts
+		printed, err := bootSet(files, seat, "laptop")
+		if err != nil {
+			t.Fatalf("%s: %v", seat, err)
+		}
+		ceiling := len(printed) - 7
+		files.manifests[seat] = fmt.Sprintf("ceiling = %d\n\n", ceiling) + parts
+
+		var out bytes.Buffer
+		bootErr := SeatBootSet{Files: files, Rigs: files, Commands: files, Seat: seat, Host: "laptop", Out: &out}.Run(context.Background())
+		checkErr := SeatBootCeiling{Files: files, Rigs: files, Commands: files, Host: "laptop"}.CheckCeiling(context.Background(), seat)
+		var over *BootSetOver
+		if !errors.As(bootErr, &over) || checkErr == nil {
+			t.Fatalf("%s: the boot said %v, the handover's check %v", seat, bootErr, checkErr)
+		}
+		if bootErr.Error() != checkErr.Error() {
+			t.Errorf("%s: the boot says %q, the check %q", seat, bootErr, checkErr)
+		}
+		if over.Bytes != len(printed) || over.Ceiling != ceiling {
+			t.Errorf("%s: counted %d of %d, the set printed %d of %d", seat, over.Bytes, over.Ceiling, len(printed), ceiling)
+		}
+		if want := fmt.Sprintf("[over the manifest's ceiling: %d of %d bytes]", len(printed), ceiling); !strings.Contains(out.String(), want) {
+			t.Errorf("%s: the boot does not say %q", seat, want)
+		}
+	}
+}

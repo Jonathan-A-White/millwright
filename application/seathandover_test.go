@@ -571,3 +571,47 @@ func TestAHandoverWhenWaitingFailsWhenTheProcessTableCannotBeRead(t *testing.T) 
 		t.Errorf("got %v", err)
 	}
 }
+
+// growingCeiling is a boot set that was within its ceiling when first measured
+// and is over it from the second measure on: a handoff that grew while the
+// handover waited for the successor.
+type growingCeiling struct {
+	over  error
+	calls int
+}
+
+func (c *growingCeiling) CheckCeiling(context.Context, string) error {
+	c.calls++
+	if c.calls > 1 {
+		return c.over
+	}
+	return nil
+}
+
+// The case that let the Mayor 1271 through (mw-gq6.2101): the ceiling was
+// measured before the wait for the successor, the handoff grew while it waited,
+// and the handover went through with the boot set over. The set is measured
+// again once the wait ends, and the handover is refused with nothing written.
+func TestAHandoverWhenWaitingIsRefusedOverTheCeilingOfAHandoffThatGrewDuringTheWait(t *testing.T) {
+	f := aHandover(t)
+	table := &lookingTable{from: 3, shows: []application.Process{aWaitOf(41, "mayor", "mail,handover")}, log: f.log}
+	h, _ := f.waiting(table)
+	ceiling := &growingCeiling{over: &application.BootSetOver{Seat: "mayor", Bytes: 15230, Ceiling: 15000, File: "seats/mayor/handoffs/2026-12-21-1271.md", FileSize: 5862, Handoff: true}}
+	h.Ceiling = ceiling
+
+	_, err := h.Run(context.Background(), application.SeatHandoverRequest{WhenWaiting: true, Limit: time.Minute})
+	if err == nil {
+		t.Fatal("a boot set that grew past its ceiling during the wait was handed over")
+	}
+	for _, want := range []string{"15230 bytes", "15000 bytes", "seats/mayor/handoffs/2026-12-21-1271.md", "nothing is written"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q does not say %q", err, want)
+		}
+	}
+	if table.looks != 3 {
+		t.Errorf("looked %d times, want 3: the wait was not made", table.looks)
+	}
+	if len(f.log.All()) != 3 || f.acting.Text("mayor") != "" || f.out.Len() != 0 {
+		t.Error("something was written")
+	}
+}

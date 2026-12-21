@@ -105,10 +105,8 @@ func (h SeatHandover) Run(ctx context.Context, req SeatHandoverRequest) (events.
 	if err != nil {
 		return events.Event{}, err
 	}
-	if h.Ceiling != nil {
-		if err := h.Ceiling.CheckCeiling(ctx, h.Seat); err != nil {
-			return events.Event{}, fmt.Errorf("the %s seat is not handed over, nothing is written: %w", h.Seat, err)
-		}
+	if err := h.checkCeiling(ctx); err != nil {
+		return events.Event{}, err
 	}
 	despite, err := h.checkOwed(ctx, req.DespiteOwed)
 	if err != nil {
@@ -116,6 +114,13 @@ func (h SeatHandover) Run(ctx context.Context, req SeatHandoverRequest) (events.
 	}
 	if req.WhenWaiting {
 		if successor, err = h.waitForSuccessor(ctx, req, successor); err != nil {
+			return events.Event{}, err
+		}
+		// The handoff may have grown while the wait went on, and the successor
+		// boots from what is there when it reads, not when the wait began: the
+		// set is measured again, as late as it can be, before anything is written
+		// (mw-gq6.2101).
+		if err := h.checkCeiling(ctx); err != nil {
 			return events.Event{}, err
 		}
 	}
@@ -138,6 +143,19 @@ func (h SeatHandover) Run(ctx context.Context, req SeatHandoverRequest) (events.
 			successor, at, ev.Seq, at)
 	}
 	return ev, nil
+}
+
+// checkCeiling refuses the handover, writing nothing, while the seat's boot set
+// is over its manifest's ceiling, naming the bytes, the ceiling and the file to
+// shorten. It measures the set as it is now, so it is asked again after a wait.
+func (h SeatHandover) checkCeiling(ctx context.Context) error {
+	if h.Ceiling == nil {
+		return nil
+	}
+	if err := h.Ceiling.CheckCeiling(ctx, h.Seat); err != nil {
+		return fmt.Errorf("the %s seat is not handed over, nothing is written: %w", h.Seat, err)
+	}
+	return nil
 }
 
 // checkOwed refuses the handover while mw postern owed lists a post of his, or

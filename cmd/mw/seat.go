@@ -277,11 +277,13 @@ func newSeatHandoverCmd() *cobra.Command {
 			"when the postern cannot be read to say): it prints the owed lines, with the mw postern send line that\n" +
 			"answers each. --despite-owed \"<why>\" hands over anyway and says why in what it prints.\n\n" +
 			"It is refused, writing nothing, while the Mayor's boot set (mw seat boot mayor) is over the ceiling\n" +
-			"of seats/mayor/boot.toml: it names the bytes, the ceiling and the handoff to shorten.\n\n" +
+			"of seats/mayor/boot.toml: it names the bytes, the ceiling and the handoff to shorten.\n" +
+			"The set is measured as mw seat boot prints it, and again after --when-waiting's wait, so a handoff\n" +
+			"that grew while it waited is refused too.\n\n" +
 			"With --when-waiting it first waits, printing nothing, until a process of this user is mw events wait\n" +
 			"--for mayor with handover among its --kinds (the successor's wait, which seats/mayor/kickoff.md has it\n" +
 			"arm at boot), looking every few seconds, and then hands over as above. The ceiling and the successor's\n" +
-			"window are checked before the wait, so a refusal comes at once. If --limit (default 10m) passes first\n" +
+			"window are checked before the wait, so a refusal comes at once, and the ceiling again once the wait ends. If --limit (default 10m) passes first\n" +
 			"it hands nothing over, exits non-zero, and says in one line which window it would have used and the\n" +
 			"plain command to run by hand.",
 		Args: cobra.NoArgs,

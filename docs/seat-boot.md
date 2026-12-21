@@ -430,6 +430,11 @@ handover event or writes the acting file it measures the seat's boot set the way
 `mw seat boot` does (`SeatBootCeiling`, one count) and, when the set is over,
 refuses with the bytes, the ceiling and the file to shorten (the handoff when
 shortening it can bring the set under, else the largest part), writing nothing.
-A seat with no manifest, no ceiling, or a part this host cannot read is not
-refused. Only the Mayor is handed over (`MayorSeat`); the check is `SeatHandover.Ceiling`
+With `--when-waiting` it measures again once the wait for the successor ends, as
+the last thing before it writes (mw-gq6.2101): a handoff edited during the wait (the vault's history shows 1271's edited after it first fitted)
+was measured at its old size and let the Mayor 1271 through, the successor's boot
+then coming to 15,230 of 15,000 bytes. The refusal of the handover and the error
+of `mw seat boot` are the same text, for every seat with a ceiling. A seat with no
+manifest, no ceiling, or a part this host cannot read is not refused. Only the Mayor is handed over (`MayorSeat`);
+the check is `SeatHandover.Ceiling`
 and applies to any seat whose boot.toml sets a ceiling.
