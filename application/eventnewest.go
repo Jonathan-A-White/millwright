@@ -11,6 +11,12 @@ import (
 // running events, and the newest end of a pass (done or failed). An event with
 // seq 0 is one the job has not written.
 //
+// Began is the first running event of the work the newest running event belongs
+// to: a done event whose detail is SpringLeftRunningDetail (the follower
+// stopped, the work runs on apart from it) does not end the work, so the running
+// event the restarted follower writes next leaves Began where it was; any other
+// end clears it, and the next running event begins the next work (mw-gq6.2113).
+//
 // Reasoned is the newest scheduled event whose detail says what the pass is for:
 // not the one a restarted follower writes (SpringRestartedReason), which names
 // no work and so loses what the pass it runs again was scheduled for
@@ -20,6 +26,7 @@ type JobNewest struct {
 	Scheduled events.Event `json:"scheduled"`
 	Reasoned  events.Event `json:"reasoned"`
 	Running   events.Event `json:"running"`
+	Began     events.Event `json:"began"`
 	Ended     events.Event `json:"ended"`
 }
 
@@ -43,8 +50,8 @@ type EventNewest struct {
 }
 
 // EventNewestVersion is the version of the record Add builds: 2 added Pauses and
-// Cancels, 3 added a job's Reasoned.
-const EventNewestVersion = 3
+// Cancels, 3 added a job's Reasoned, 4 added a job's Began.
+const EventNewestVersion = 4
 
 // Add folds the next event of the log in. Events are added in seq order.
 func (n *EventNewest) Add(e events.Event) {
@@ -75,8 +82,14 @@ func (n *EventNewest) Add(e events.Event) {
 		}
 	case events.JobRunning:
 		j.Running = e
+		if j.Began.Seq == 0 {
+			j.Began = e
+		}
 	case events.JobDone, events.JobFailed:
 		j.Ended = e
+		if e.To != events.JobDone || e.Detail != SpringLeftRunningDetail {
+			j.Began = events.Event{}
+		}
 	}
 	n.Jobs[e.Actor] = j
 }

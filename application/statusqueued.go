@@ -183,7 +183,10 @@ var batchRigNamed = regexp.MustCompile(`([^\s,]+) \(\d+ queued`)
 // them and no window is read: a batch runs for as long as its gate takes, and
 // the factory writes events faster than that, so its running event falls out of
 // any fixed window (mw-gq6.652, mw-gq6.655). A log that is absent or cannot be
-// read names none. The rigs are read from the newest scheduled event that says
+// read names none. A batch runs since the first running event of its unbroken
+// work: a follower that stopped while the work ran on apart from it
+// (SpringLeftRunningDetail) writes running again when it is back, which is not
+// a new batch (mw-gq6.2113). The rigs are read from the newest scheduled event that says
 // what the pass is for: a pass the restarted follower runs again is scheduled
 // with a reason that names no rig (mw-gq6.727).
 func (s Status) batchJobsRunning(ctx context.Context) map[string]time.Time {
@@ -205,9 +208,13 @@ func batchJobsRunning(ctx context.Context, log EventLog) map[string]time.Time {
 		if !strings.HasPrefix(actor, BatchLandJobName+"@") || j.Last.To != events.JobRunning {
 			continue
 		}
+		began := j.Began.Ts
+		if j.Began.Seq == 0 {
+			began = j.Running.Ts
+		}
 		for _, m := range batchRigNamed.FindAllStringSubmatch(j.Reasoned.Detail, -1) {
-			if at, had := out[m[1]]; !had || j.Running.Ts.Before(at) {
-				out[m[1]] = j.Running.Ts
+			if at, had := out[m[1]]; !had || began.Before(at) {
+				out[m[1]] = began
 			}
 		}
 	}
