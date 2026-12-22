@@ -157,7 +157,7 @@ func (c *backendSwapContext) theSwapIsFiledWithNoEpic() error {
 }
 
 func (c *backendSwapContext) theHealthCheckWillFail() error {
-	c.runner.Outcome = application.HandsOutcome{Exit: 1, Output: "curl: (22) the health url said 502\nFAILED after 4 tries: putting the old backend back\n"}
+	c.runner.Outcome = application.HandsOutcome{Exit: 1, Output: "curl: (22) the health url said 502\nFAILED after 12 tries: putting the old backend back\n"}
 	return nil
 }
 

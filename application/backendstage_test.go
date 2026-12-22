@@ -192,7 +192,7 @@ func TestALandingThatChangedTheServerStagesTheBinaryAndWritesTheSwapAsAHandsStep
 		"the install":            "install -m 755",
 		"the restart":            "systemctl --user restart 'postern-backend'",
 		"the health check":       "curl -fsS -m 20 'https://postern.example.org/api/healthz'; then ok=1",
-		"the four tries":         "for i in 1 2 3 4",
+		"the twelve tries":       "if [ $i -ge 12 ]",
 		"the roll back":          "putting the old backend back",
 	} {
 		if !strings.Contains(step.Run, want) {

@@ -162,7 +162,7 @@ func (c *nextContext) aHandsStepSwapsIt(epic string) error {
 	if err := json.Unmarshal([]byte(raw), &steps); err != nil || len(steps) != 1 {
 		return fmt.Errorf("expected one hands step on %s, got %q (%v)", bead.Story.ID, raw, err)
 	}
-	for _, want := range []string{"cmp -s", "cp -p", "install -m 755", "systemctl --user restart", "for i in 1 2 3 4", "putting the old backend back"} {
+	for _, want := range []string{"cmp -s", "cp -p", "install -m 755", "systemctl --user restart", "curl -fsS -m 20", "FAILED after $i tries", "putting the old backend back"} {
 		if !strings.Contains(steps[0].Run, want) {
 			return fmt.Errorf("expected the step to hold %q, got %s", want, steps[0].Run)
 		}

@@ -164,7 +164,7 @@ func TestATalkLeftQuietIsOverAndDoesNotHoldTheSwap(t *testing.T) {
 // the failure is said, the bead stays open and hitl with the output, and no
 // later tick runs it again.
 func TestAFailedSwapIsSaidLeftOpenWithTheOutputAndNeverRetried(t *testing.T) {
-	out := "curl: (22) the health url said 502\nFAILED after 4 tries: putting the old backend back\n"
+	out := "curl: (22) the health url said 502\nFAILED after 12 tries: putting the old backend back\n"
 	a := anAutoRig(t, application.HandsOutcome{Exit: 1, Output: out})
 	a.stage.Landed(context.Background(), presenceLanding())
 	bead := a.stagedBead(t)

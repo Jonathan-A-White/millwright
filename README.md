@@ -1581,7 +1581,7 @@ the backend at the landed commit in a throwaway worktree (`build`, run in `dir`,
 `{out}` where the binary goes), leaves it at `stage/<name of live>-<short commit>`,
 files a new open `hitl` bead under the landed story's epic, writes the swap on it as
 a hands step (nothing if the staged binary is already live; one backup of the old
-one; install; restart; the health URL and `check` up to four times; the old binary
+one; install; restart; the health URL and `check` up to 12 times over about three minutes; the old binary
 put back if they never answer) and sends the Governor one message on that bead's
 channel. A build or filing that fails is tried again by each tick, three tries in all,
 and then said on the landed story. A landing that left `dir` alone does nothing new.
@@ -1607,7 +1607,7 @@ that names `vps_host` (its name in `[hands_hosts]`) with `vps_stage`, `vps_live`
 `vps_stage/<name of vps_live>-<short commit>` on that host over the `[hands_hosts]` ssh
 prefix, and file a second `hitl` bead under the epic whose one hands step swaps it in,
 as a *root* step (the standby's unit is a system unit): the same already-live check, one
-backup, install, restart, four tries at `vps_health` and the way back. A root step needs
+backup, install, restart, up to 12 tries at `vps_health` and the way back. A root step needs
 the Governor's approval, so the standby's swap is always a tap, never the home's tick.
 A copy that fails is a failed try like a failed build. `mw status` then says `standby
 behind: <standby commit|none> vs <home commit>` when the two `/healthz` lines differ,

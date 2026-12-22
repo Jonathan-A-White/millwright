@@ -177,7 +177,7 @@ type BackendLanding struct {
 // step. This does that clerical half: it builds the backend at the landed commit
 // on the home, and files a new hitl bead under the landed story's epic (none, for a standalone story) whose one
 // hands step swaps the live binary — the already-live check, one backup, the
-// install, the restart, four tries at the health URL, and the way
+// install, the restart, up to twelve tries at the health URL, and the way
 // back — and sends the Governor one message on that bead's channel.
 //
 // It never restarts a service, installs a binary or touches the live one itself:
@@ -605,7 +605,7 @@ func standbyBeadText(l BackendLanding, cfg BackendRig, short, dest string) strin
 	return fmt.Sprintf("%s landed (%s) with a change under %s/ of %s, and the VPS standby behind the front door runs the backend built before it: "+
 		"a phone served by the standby then lacks what the story added there.\n\n"+
 		"mw copied the backend built at %s to %s on %s. One root hands step on this bead swaps it in: it does nothing if the staged binary is already live, "+
-		"keeps one backup of the old one, installs, restarts %s, and reads %s up to four times; "+
+		"keeps one backup of the old one, installs, restarts %s, and reads %s up to 12 times over about three minutes; "+
 		"if it never answers, it puts the old binary back by itself. The step runs when the Governor approves it; nothing runs it before.",
 		l.Story, l.Title, cfg.Dir, l.Rig, short, dest, cfg.VPSHost, cfg.VPSService, cfg.VPSHealth)
 }
@@ -711,7 +711,7 @@ func backendBeadText(l BackendLanding, cfg BackendRig, short, out string, automa
 	return fmt.Sprintf("%s landed (%s) with a change under %s/ of %s, but the landing ships the app only: the live backend, %s, "+
 		"is still the one built before it, so what the story added there is not live.\n\n"+
 		"mw built %s at %s and staged it at %s. One hands step on this bead swaps it in: it does nothing if the staged binary is already live, "+
-		"keeps one backup of the old one, installs, restarts %s, and reads %s up to four times; "+
+		"keeps one backup of the old one, installs, restarts %s, and reads %s up to 12 times over about three minutes; "+
 		"if it never answers, it puts the old binary back by itself. The step runs when the Governor approves it%s.",
 		l.Story, l.Title, cfg.Dir, l.Rig, cfg.Live, l.Rig, short, out, cfg.Service, cfg.Health, itself)
 }
@@ -749,13 +749,25 @@ func backendSwapAs(cfg BackendRig, host, short, out, who string) domain.HandsSte
 		`for f in %s/"$(basename "$l")"-*; do if [ -f "$f" ] && [ "$f" -nt "$n" ] && cmp -s "$f" "$l"; then echo live backend "${f##*-}" is newer than %s: nothing was changed by this tap; exit 0; fi; done; `+
 		`if cmp -s "$l" "$n"; then echo backend %s is already live: nothing was changed by this tap; exit 0; fi; `+
 		`[ -e "$b" ] || cp -p "$l" "$b"; install -m 755 "$n" "$l"; %s restart %s; sleep 8; ok=0; `+
-		`for i in 1 2 3 4; do if curl -fsS -m 20 %s; then ok=1; break; fi; echo try $i failed, waiting 15 s; sleep 15; done; `+
+		`i=1; while :; do if curl -fsS -m 20 %s; then ok=1; break; fi; if [ $i -ge %d ]; then break; fi; echo try $i failed, waiting %d s; sleep %d; i=$((i+1)); done; `+
 		`if [ $ok = 1 ]; then %secho backend %s is live and answering; `+
-		`else echo FAILED after 4 tries: putting the old backend back; install -m 755 "$b" "$l"; %s restart %s; exit 1; fi`,
-		live, shQuote(out), shQuote(cfg.Live+".prev-before-"+short), shQuote(cfg.Stage), short, short, systemctl, service, shQuote(cfg.Health), check, short, systemctl, service)
+		`else echo FAILED after $i tries: putting the old backend back; install -m 755 "$b" "$l"; %s restart %s; exit 1; fi`,
+		live, shQuote(out), shQuote(cfg.Live+".prev-before-"+short), shQuote(cfg.Stage), short, short, systemctl, service,
+		shQuote(cfg.Health), BackendSwapTries, BackendSwapTryWait, BackendSwapTryWait, check, short, systemctl, service)
 	wayBack := fmt.Sprintf("install -m 755 %s %s; %s restart %s", shQuote(cfg.Live+".prev-before-"+short), live, systemctl, service)
 	return domain.HandsStep{ID: "backend-" + short, Host: host, As: who, Run: run, WayBack: wayBack}
 }
+
+// BackendSwapTries is how many times the swap step asks the health URL, and
+// BackendSwapTryWait the seconds it sleeps between two tries: a first sleep of 8 s,
+// then up to 12 tries 15 s apart, the last after the last sleep, so a backend
+// that takes a minute or more to load its store is not put back (mw-gq6.2107).
+// With each curl cut off at 20 s, a restart and a put-back that each take a minute
+// and the rig's check, the whole step stays under the 10 minutes of a user step.
+const (
+	BackendSwapTries   = 12
+	BackendSwapTryWait = 15
+)
 
 // BackendCheckSeconds is how long a rig's own check may run before the swap step
 // cuts it off and counts it failed.

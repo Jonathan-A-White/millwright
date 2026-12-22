@@ -229,3 +229,101 @@ func TestUnreadCountReturnsWhileAnotherPassHoldsTheInboxLock(t *testing.T) {
 		t.Fatalf("expected the lock not to be taken, it was %d times", lock.taken)
 	}
 }
+
+// clockedSwap is a swap rig whose sleep, curl, systemctl and timeout move one
+// stubbed clock (seconds, in the file clock) instead of the real one, so a test
+// reads how long the step would have taken and when its health URL was asked.
+// The health URL answers from answerAt on; a try that fails costs curlCost
+// seconds (20 is curl's own -m), a restart restartCost, a cut-off check
+// checkCost.
+type clockedSwap struct {
+	*swapRig
+	clock string
+}
+
+func aClockedSwapRig(t *testing.T, check string, answerAt, curlCost, restartCost, checkCost int) *clockedSwap {
+	t.Helper()
+	r := aSwapRig(t, check)
+	c := &clockedSwap{swapRig: r, clock: filepath.Join(r.dir, "clock")}
+	mustDo(t, os.WriteFile(c.clock, []byte("0"), 0o644))
+	advance := fmt.Sprintf(`echo $(( $(cat %q) + $1 )) > %q`, c.clock, c.clock)
+	for name, body := range map[string]string{
+		"sleep": "#!/bin/sh\n" + advance + "\n",
+		"curl": fmt.Sprintf("#!/bin/sh\nnow=$(cat %q)\necho \"curl at $now s\" >&2\n[ \"$now\" -ge %d ] && exit 0\nset -- %d\n%s\nexit 22\n",
+			c.clock, answerAt, curlCost, advance),
+		"systemctl": fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %q\nset -- %d\n%s\n", r.systemctl, restartCost, advance),
+		"timeout":   fmt.Sprintf("#!/bin/sh\nset -- %d\n%s\nexit 124\n", checkCost, advance),
+	} {
+		mustDo(t, os.WriteFile(filepath.Join(r.dir, "bin", name), []byte(body), 0o755))
+	}
+	return c
+}
+
+func (c *clockedSwap) seconds(t *testing.T) int {
+	t.Helper()
+	raw, err := os.ReadFile(c.clock)
+	mustDo(t, err)
+	var n int
+	if _, err := fmt.Sscan(string(raw), &n); err != nil {
+		t.Fatalf("reading the clock %q: %v", raw, err)
+	}
+	return n
+}
+
+// A backend that takes 75 s to answer (the Laptop's, 2026-12-22: 59 s to load
+// its store under a load of 38) is not put back: the step asks for about three
+// minutes.
+func TestASwapWaitsForABackendThatAnswersAfterSeventyFiveSeconds(t *testing.T) {
+	c := aClockedSwapRig(t, "", 75, 0, 0, 0)
+
+	out, err := c.run(t)
+
+	if err != nil || c.liveIs(t) != "new" || c.restarts(t) != 1 || !strings.Contains(out, "backend 4c9db71 is live and answering") {
+		t.Fatalf("expected the new backend live after one restart, exit 0, got %v, live %q, %d restarts:\n%s", err, c.liveIs(t), c.restarts(t), out)
+	}
+}
+
+// A backend that never answers is put back, and the FAILED line names the
+// number of tries really made, the last of them after the last sleep.
+func TestAFailedSwapNamesTheTriesItMade(t *testing.T) {
+	c := aClockedSwapRig(t, "", 1<<30, 0, 0, 0)
+
+	out, err := c.run(t)
+
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 1 || c.liveIs(t) != "old" || c.restarts(t) != 2 {
+		t.Fatalf("expected exit 1, the old backend back after 2 restarts, got %v, live %q, %d restarts:\n%s", err, c.liveIs(t), c.restarts(t), out)
+	}
+	tries := strings.Count(out, "curl at ")
+	if tries < 12 || !strings.Contains(out, fmt.Sprintf("FAILED after %d tries: putting the old backend back", tries)) {
+		t.Fatalf("expected the FAILED line to name the %d tries made (at least 12), got:\n%s", tries, out)
+	}
+	if c.seconds(t) < 150 {
+		t.Fatalf("expected the step to ask for about three minutes, it ran %d s of stubbed time:\n%s", c.seconds(t), out)
+	}
+}
+
+// The step runs as a user step, which is cut off at 10 minutes: the worst case,
+// with every sleep, every curl at its -m timeout, a restart that takes a minute
+// (the old backend, put back, itself needed 27 s on 2026-12-22) and the rig's own
+// check cut off at its limit, stays under it.
+func TestTheSwapStepsWorstCaseIsUnderTheTenMinutesOfAUserStep(t *testing.T) {
+	const limit = 10 * 60
+	for name, test := range map[string]struct {
+		check    string
+		answerAt int
+	}{
+		"never answers, put back":                {"", 1 << 30},
+		"answers at the last try, check cut off": {"some-check", 8 + 11*(20+15)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := aClockedSwapRig(t, test.check, test.answerAt, 20, 60, application.BackendCheckSeconds)
+
+			out, _ := c.run(t)
+
+			if got := c.seconds(t); got >= limit || got < 200 {
+				t.Fatalf("expected a worst case of 200 to %d s of stubbed time, got %d s:\n%s", limit, got, out)
+			}
+		})
+	}
+}
