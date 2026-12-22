@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,4 +125,79 @@ func TestBatchJobsRunningSaysSinceTheNewerRunningAfterAnotherEnd(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mw-gq6.2114: mw status said of every queued story of a rig whose batch runs
+// that it was "in the batch", though the batch had begun without it. The batch a
+// story is in is the one its closing_out mark names (holdQueue writes one on
+// every story a batch takes).
+
+// aBatchRunningOverAQueuedStory is the status of a host whose rig millwright has
+// a batch-land job running since 20 minutes before statusNow, and a story queued
+// a day ago that carries mark as its closing_out ("" for none).
+func aBatchRunningOverAQueuedStory(t *testing.T, mark string) string {
+	t.Helper()
+	q := newAQueuedStoryOnMillwright(t)
+	if mark != "" {
+		mustDo(t, q.tracker.SetStoryMetadata(context.Background(), "mw-gq6.60", map[string]string{application.ClosingOutField: mark}))
+	}
+	report, err := application.Status{
+		Tracker:     q.tracker,
+		Notes:       q.tracker,
+		Batches:     q.history,
+		Log:         aBatchLandJobRunning(t, "millwright", statusNow.Add(-20*time.Minute)),
+		MainHead:    func(context.Context, string, string) (string, error) { return q.head, nil },
+		Host:        "vps",
+		Seat:        "builder",
+		HostSilence: 2 * time.Hour,
+		Now:         func() time.Time { return statusNow },
+	}.Run(context.Background())
+	if err != nil {
+		t.Fatalf("reading status: %v", err)
+	}
+	return strings.Join(strings.Fields(report.String()), " ")
+}
+
+// aBatchMark is a closing_out mark of batch 1067 taken at since and held until.
+func aBatchMark(since, until time.Time) string {
+	return application.ClosingOut{By: "vps", Since: since, Until: until, Batch: 1067}.String()
+}
+
+func TestStatusSaysAStoryIsInTheBatchOnlyWhenItsMarkNamesOne(t *testing.T) {
+	began := statusNow.Add(-20 * time.Minute).UTC().Format(application.QueuedClock)
+	t.Run("taken by the batch", func(t *testing.T) {
+		printed := aBatchRunningOverAQueuedStory(t, aBatchMark(statusNow.Add(-15*time.Minute), statusNow.Add(3*time.Minute)))
+		if want := "in batch 1067, running since " + began; !strings.Contains(printed, want) {
+			t.Fatalf("expected %q, got:\n%s", want, printed)
+		}
+		if strings.Contains(printed, "waits for the next batch") {
+			t.Fatalf("expected a story the batch took not to wait for the next, got:\n%s", printed)
+		}
+	})
+	t.Run("not taken by it", func(t *testing.T) {
+		printed := aBatchRunningOverAQueuedStory(t, "")
+		want := "queued for batch landing since " + statusNow.Add(-24*time.Hour).UTC().Format(application.QueuedClock) +
+			", waits for the next batch (one is running since " + began + ")"
+		if !strings.Contains(printed, want) {
+			t.Fatalf("expected %q, got:\n%s", want, printed)
+		}
+		if strings.Contains(printed, "in batch") || strings.Contains(printed, "in the batch") || strings.Contains(printed, "QUEUED TOO LONG") {
+			t.Fatalf("expected a story the batch did not take not to be said in it, got:\n%s", printed)
+		}
+	})
+	// The mark's lease lapsed during a long gate (the heartbeat renews it, but a
+	// slow tracker may not): the same batch still runs, so the story is still in it.
+	t.Run("taken by it, its lease lapsed while the same batch runs", func(t *testing.T) {
+		printed := aBatchRunningOverAQueuedStory(t, aBatchMark(statusNow.Add(-15*time.Minute), statusNow.Add(-10*time.Minute)))
+		if want := "in batch 1067, running since " + began; !strings.Contains(printed, want) {
+			t.Fatalf("expected %q for a lapsed lease of the same batch, got:\n%s", want, printed)
+		}
+	})
+	// A mark from before the running batch began is an earlier batch's, left behind.
+	t.Run("a mark an earlier batch left", func(t *testing.T) {
+		printed := aBatchRunningOverAQueuedStory(t, aBatchMark(statusNow.Add(-3*time.Hour), statusNow.Add(-170*time.Minute)))
+		if !strings.Contains(printed, "waits for the next batch (one is running since "+began+")") {
+			t.Fatalf("expected the story to wait for the next batch, got:\n%s", printed)
+		}
+	})
 }

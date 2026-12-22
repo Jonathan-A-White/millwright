@@ -29,6 +29,10 @@ type BatchWait struct {
 	// InBatchSince is when the batch-land job for the story's rig began
 	// running, zero when none is running.
 	InBatchSince time.Time
+	// Batch is the number of the running batch the story's closing_out mark names,
+	// 0 when the story carries none or it is an earlier batch's: the running batch
+	// took the story only when the mark names one (mw-gq6.2114).
+	Batch int
 	// Landing says an `mw land` of the story's rig is alive on this host, though
 	// no batch-land job event names the rig: the job names the rigs it was
 	// scheduled for, and a pass lands a rig that fell due after (mw-gq6.858).
@@ -52,6 +56,20 @@ type BatchWait struct {
 	Every time.Duration
 }
 
+// QueuedWait is what mw status and mw retry say of the queued story detail while
+// the batch-land job for its rig has run since began (zero when none runs). The
+// story is in the running batch only when its closing_out mark names a batch
+// that took it after the job began: the mark's lease is not asked, since a long
+// gate may outlast it while the same batch still runs, and a mark from before the
+// job began is an earlier batch's, left behind (mw-gq6.2114).
+func QueuedWait(detail StoryDetail, began time.Time) BatchWait {
+	w := BatchWait{Since: detail.QueuedAt, InBatchSince: began}
+	if mark := detail.ClosingOut; !began.IsZero() && mark.Batch > 0 && !mark.Since.Before(began) {
+		w.Batch = mark.Batch
+	}
+	return w
+}
+
 // Lines are the lines printed under the story.
 func (w BatchWait) Lines() []string {
 	since := "queued for batch landing"
@@ -63,8 +81,10 @@ func (w BatchWait) Lines() []string {
 		return []string{since + ", its batch landing on " + w.LandingOn}
 	case w.GateHeldBy != "":
 		return []string{since + ", its batch waiting for the gate held by " + w.GateHeldBy}
+	case !w.InBatchSince.IsZero() && w.Batch > 0:
+		return []string{fmt.Sprintf("%s, in batch %d, running since %s", since, w.Batch, w.InBatchSince.UTC().Format(QueuedClock))}
 	case !w.InBatchSince.IsZero():
-		return []string{since + ", in the batch running since " + w.InBatchSince.UTC().Format(QueuedClock)}
+		return []string{since + ", waits for the next batch (one is running since " + w.InBatchSince.UTC().Format(QueuedClock) + ")"}
 	case w.Landing:
 		return []string{since + ", its batch is landing now"}
 	case w.HeldOn != "":
@@ -119,7 +139,8 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 				}
 			}
 		}
-		w := BatchWait{Since: d.QueuedAt, InBatchSince: jobs[rig], Landing: landing[rig], Every: every[rig]}
+		w := QueuedWait(d, jobs[rig])
+		w.Landing, w.Every = landing[rig], every[rig]
 		if _, read := lands[rig]; !read {
 			lands[rig] = s.batchLandsElsewhere(ctx, rig, now)
 		}

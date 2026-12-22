@@ -769,7 +769,7 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 // when no batch will take it.
 func (r Retry) queuedWhy(ctx context.Context, detail StoryDetail, rig string) string {
 	id := detail.Story.ID
-	wait := BatchWait{Since: detail.QueuedAt, InBatchSince: batchJobsRunning(ctx, r.Log)[rig]}
+	wait := QueuedWait(detail, batchJobsRunning(ctx, r.Log)[rig])
 	return fmt.Sprintf("its work is done and it is %s (the batch of %s lands %s from origin): "+
 		"retrying it, with --force or without, would run a second attempt while the batch lands the first, so nothing was touched. "+
 		"Retry it once the batch has landed it or its queued state is gone; if no batch will take it, clear that first: bd update %s --remove-label %s:%s",

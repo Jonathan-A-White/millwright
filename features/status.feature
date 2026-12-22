@@ -197,9 +197,10 @@ Feature: mw status
     And the formula poured for "mw-gq6.58" has a step still open
     And the status story "mw-gq6.58" was queued for batch landing 40 minutes ago
     And a batch-land job for the rig "millwright" began running 1 minutes ago
+    And the batch running took "mw-gq6.58" as its batch 1067
     When mw status reads the host
     Then reading status succeeds
-    And the report says "mw-gq6.58" is in the batch running since 1 minutes ago
+    And the report says "mw-gq6.58" is in batch 1067, running since 1 minutes ago
     And the report does not say the close-out of "mw-gq6.58" is blocked
 
   Scenario: A story marked run=stopped is shown as stopped, not running
@@ -1045,10 +1046,11 @@ Feature: mw status
     And the claim on "mw-gq6.61" was last renewed 3 hours ago
     And the status story "mw-gq6.61" was queued for batch landing 150 minutes ago
     And a batch-land job for the rig "millwright" began running 20 minutes ago
+    And the batch running took "mw-gq6.61" as its batch 1067
     When mw status reads the host
     Then reading status succeeds
     And the report says "mw-gq6.61" is queued for batch landing since 150 minutes ago
-    And the report says "mw-gq6.61" is in the batch running since 20 minutes ago
+    And the report says "mw-gq6.61" is in batch 1067, running since 20 minutes ago
     And the report does not call any story stranded
     And the report does not say any story is queued too long
     And every line of the report is at most 60 columns wide
@@ -1062,10 +1064,11 @@ Feature: mw status
     And the claim on "mw-gq6.65" was last renewed 3 hours ago
     And the status story "mw-gq6.65" was queued for batch landing 150 minutes ago
     And a batch-land job for the rig "millwright" began running 20 minutes ago
+    And the batch running took "mw-gq6.65" as its batch 1067
     And 500 other events were written since
     When mw status reads the host
     Then reading status succeeds
-    And the report says "mw-gq6.65" is in the batch running since 20 minutes ago
+    And the report says "mw-gq6.65" is in batch 1067, running since 20 minutes ago
     And the report does not say any story is queued too long
 
   # mw-gq6.727: a follower restarted in the middle of a batch runs the pass again
@@ -1106,10 +1109,11 @@ Feature: mw status
     And the claim on "mw-gq6.67" was last renewed 3 hours ago
     And the status story "mw-gq6.67" was queued for batch landing 150 minutes ago
     And a batch-land job for the rig "millwright" began running 20 minutes ago
+    And the batch running took "mw-gq6.67" as its batch 1067
     And 100000 other events were written since
     When mw status reads the host
     Then reading status succeeds
-    And the report says "mw-gq6.67" is in the batch running since 20 minutes ago
+    And the report says "mw-gq6.67" is in batch 1067, running since 20 minutes ago
     And reading status scanned fewer than 1000 events of the log
 
   # mw-gq6.858: a rig's lander that began while another rig's batch was running

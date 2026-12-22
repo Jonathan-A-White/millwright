@@ -23,13 +23,14 @@ const queuedClock = "2006-01-02 15:04Z"
 func registerStatusQueuedSteps(ctx *godog.ScenarioContext, c *statusContext) {
 	ctx.Given(`^the rig "([^"]*)" lands in batches every (\d+) minutes$`, c.theRigLandsInBatchesEvery)
 	ctx.Given(`^the status story "([^"]*)" was queued for batch landing (\d+) minutes ago$`, c.theStoryWasQueuedMinutesAgo)
+	ctx.Given(`^the batch running took "([^"]*)" as its batch 1067$`, c.theBatchRunningTookTheStory)
 	ctx.Given(`^a batch-land job for the rig "([^"]*)" began running (\d+) minutes ago$`, c.aBatchLandJobBeganRunning)
 	ctx.Given(`^the batch-land job ended$`, c.theBatchLandJobEnded)
 	ctx.Given(`^the follower restarted and ran the batch-land job again$`, c.theFollowerRestartedTheBatchLandJob)
 	ctx.Given(`^(\d+) other events were written since$`, c.otherEventsWrittenSince)
 	ctx.Then(`^reading status scanned fewer than (\d+) events of the log$`, c.statusScannedFewerThan)
 	ctx.Then(`^the report says "([^"]*)" is queued for batch landing since (\d+) minutes ago$`, c.theReportSaysQueuedSince)
-	ctx.Then(`^the report says "([^"]*)" is in the batch running since (\d+) minutes ago$`, c.theReportSaysInTheBatchSince)
+	ctx.Then(`^the report says "([^"]*)" is in batch 1067, running since (\d+) minutes ago$`, c.theReportSaysInTheBatchSince)
 	ctx.Given(`^a landing of the rig "([^"]*)" is running$`, c.aLandingIsRunning)
 	ctx.Given(`^the host's gate lock is held by "([^"]*)"$`, c.theGateLockIsHeldBy)
 	ctx.Then(`^the report says "([^"]*)" is waiting for the gate held by "([^"]*)"$`, c.theReportSaysWaitingForTheGate)
@@ -143,7 +144,7 @@ func (c *statusContext) theReportSaysInTheBatchSince(id, minutes string) error {
 	if err != nil {
 		return err
 	}
-	return c.reportSaysOf(id, "in the batch running since "+at.UTC().Format(queuedClock))
+	return c.reportSaysOf(id, "in batch 1067, running since "+at.UTC().Format(queuedClock))
 }
 
 func (c *statusContext) theReportSaysQueuedTooLong(id string) error {
@@ -274,4 +275,11 @@ func (c *statusContext) reportDoesNotSayOf(id, words string) error {
 		return fmt.Errorf("expected the block of %s not to say %q:\n%s", id, words, c.report.String())
 	}
 	return nil
+}
+
+// theBatchRunningTookTheStory leaves the closing_out mark a batch writes on a
+// story it takes (holdQueue): its host, when it took it, and its number.
+func (c *statusContext) theBatchRunningTookTheStory(id string) error {
+	mark := application.ClosingOut{By: statusHost, Since: c.now, Until: c.now.Add(application.ClosingOutLease), Batch: 1067}
+	return c.tracker.SetStoryMetadata(context.Background(), id, map[string]string{application.ClosingOutField: mark.String()})
 }

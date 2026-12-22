@@ -1177,19 +1177,27 @@ func TestRetryRefusesAStoryQueuedForABatchLandingAndChangesNothing(t *testing.T)
 		name  string
 		force bool
 		log   func(*testing.T) application.EventLog
+		mark  string // the closing_out mark of the batch that took it, "" for none
 		names string // what the refusal must name of the batch
 	}{
 		{name: "waiting for its batch", names: "queued for batch landing since 2026-10-30 23:33Z"},
 		{name: "waiting for its batch, forced", force: true, names: "queued for batch landing since 2026-10-30 23:33Z"},
 		{name: "inside the running batch", log: func(t *testing.T) application.EventLog { return aBatchLandJobRunning(t, "millwright", batchAt) },
-			names: "in the batch running since 2026-10-31 02:04Z"},
+			mark: "vps 2026-10-31T02:10:00Z 2026-10-31T02:15:00Z batch=1067", names: "in batch 1067, running since 2026-10-31 02:04Z"},
 		{name: "inside the running batch, forced", force: true, log: func(t *testing.T) application.EventLog { return aBatchLandJobRunning(t, "millwright", batchAt) },
-			names: "in the batch running since 2026-10-31 02:04Z"},
+			mark: "vps 2026-10-31T02:10:00Z 2026-10-31T02:15:00Z batch=1067", names: "in batch 1067, running since 2026-10-31 02:04Z"},
+		{name: "a batch running that has not taken it", log: func(t *testing.T) application.EventLog { return aBatchLandJobRunning(t, "millwright", batchAt) },
+			names: "waits for the next batch (one is running since 2026-10-31 02:04Z)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker := apptest.NewFakeTracker()
 			aQueuedRetryStory(t, tracker, "mw-gq6.1", queuedAt)
+			if tc.mark != "" {
+				if err := tracker.SetStoryMetadata(context.Background(), "mw-gq6.1", map[string]string{application.ClosingOutField: tc.mark}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			before, err := tracker.ShowStory(context.Background(), "mw-gq6.1")
 			if err != nil {
 				t.Fatal(err)
