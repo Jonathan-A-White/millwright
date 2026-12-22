@@ -271,6 +271,7 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 	}
 	// Said before the part starts: a part counts at its commit alone (mw-gq6.2110).
 	k.warnUnfinishedMarks(ctx, c)
+	k.warnRefusalsOfTheCommits(ctx, c)
 	fit, unknown := k.partFitOf(ctx, c.path.Rig, k.Part, k.began)
 	if c.data != nil {
 		// The figures kept for the rig's part N are not this part's, and none is

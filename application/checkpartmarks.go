@@ -30,3 +30,40 @@ func (k Check) warnUnfinishedMarks(ctx context.Context, c *closeOut) {
 	fmt.Fprintf(k.Out, "  WARN    %s adds %d line(s) that say the work is unfinished: %s; mw check without --part will refuse them unless the closing comment has an %q line, and taking them out later makes a new commit, so every part has to run again\n",
 		c.branch, len(marked), strings.Join(named, ", "), AcceptedGapMark)
 }
+
+// warnRefusalsOfTheCommits is what a part of mw check --part N says before it
+// starts when the whole check would refuse the branch for what its commits add
+// or say (mw-gq6.2112): build output or a very large file, a git+ssh:// line in a
+// lockfile, a stale table of contents, a commit signed as a machine's. One WARN
+// line each, with the refusal's own words, and that mending any of them makes a
+// new commit, so every part has to run again. It refuses nothing and changes no
+// exit code, and it writes nothing: the table of contents is read as a check
+// reads it, not mended. A branch it cannot read, or a rig with no Changes, is not
+// warned.
+func (k Check) warnRefusalsOfTheCommits(ctx context.Context, c *closeOut) {
+	if k.Out == nil {
+		return
+	}
+	n := Next{Tracker: k.Tracker, Landing: k.Landing, Changes: k.Changes, Remote: k.Remote, Now: k.CallNow}
+	report := &NextReport{}
+	var refusals []Refusal
+	if k.Changes != nil {
+		if r, refused := n.trackedBinaryRefusal(ctx, c, report); refused {
+			refusals = append(refusals, r)
+		}
+		if r, refused := n.lockfileSSHRefusal(ctx, c, report); refused {
+			refusals = append(refusals, r)
+		}
+		if r, refused := n.tocRefusal(ctx, c, report, true); refused {
+			refusals = append(refusals, r)
+		}
+	}
+	if k.Landing != nil {
+		if stopped, reason, why, _ := n.signedByAMachine(ctx, c); stopped && reason == ReasonSignedCommit {
+			refusals = append(refusals, Refusal{Reason: reason, Why: why})
+		}
+	}
+	for _, r := range refusals {
+		fmt.Fprintf(k.Out, "  WARN    %s; mw check without --part will refuse it, and mending it makes a new commit, so every part has to run again\n", r.Why)
+	}
+}
