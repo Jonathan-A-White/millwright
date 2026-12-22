@@ -3,6 +3,7 @@ package config_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 )
@@ -30,10 +31,21 @@ func TestMinRootFreeGBIsReadFromTheTable(t *testing.T) {
 }
 
 func TestADispatchWindowMayCarryMinRootFreeGB(t *testing.T) {
-	writeConfig(t, "[dispatch]\nmin_root_free_gb = 10\n\n[[dispatch.windows]]\nfrom = \"00:00\"\nto = \"23:59\"\ntz = \"UTC\"\nmin_root_free_gb = 0\n")
-	got, err := config.Room()
-	if err != nil || got.MinRootFreeGB != 0 {
-		t.Errorf("a window saying min_root_free_gb = 0 while it holds: got %+v, %v, want 0", got, err)
+	// The window wraps midnight (from after to) and the clock is set, not read, so
+	// the test holds whatever time it runs at, 23:59:30 and 00:00:30 included.
+	writeConfig(t, "[dispatch]\nmin_root_free_gb = 10\n\n[[dispatch.windows]]\nfrom = \"12:00\"\nto = \"11:00\"\ntz = \"UTC\"\nmin_root_free_gb = 0\n")
+	for _, at := range []time.Time{
+		time.Date(2026, 9, 18, 23, 59, 30, 0, time.UTC),
+		time.Date(2026, 9, 19, 0, 0, 30, 0, time.UTC),
+		time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC),
+	} {
+		got, err := config.RoomAt(at)
+		if err != nil || got.MinRootFreeGB != 0 {
+			t.Errorf("at %s, a window saying min_root_free_gb = 0 while it holds: got %+v, %v, want 0", at.Format("15:04:05"), got, err)
+		}
+	}
+	if got, err := config.RoomAt(time.Date(2026, 9, 18, 11, 30, 0, 0, time.UTC)); err != nil || got.MinRootFreeGB != 10 {
+		t.Errorf("outside the window the table's 10 applies: got %+v, %v", got, err)
 	}
 }
 
