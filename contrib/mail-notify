@@ -401,6 +401,23 @@ told_mail() {
 		awk -v c="$cursor" '$1 + 0 <= c + 0 { print $2 }'
 }
 
+# leave_out FILE reads ids on stdin and prints those not a whole line of FILE.
+# grep's exit 1 alone means no id is left; any other failure (2 or more, 126)
+# is said on stderr and every id is printed, so a filter that fails announces
+# the mail rather than hiding it (mw-gq6.2116).
+leave_out() {
+	ids=$(cat)
+	left=$(echo "$ids" | grep -vxFf "$1")
+	rc=$?
+	if [ "$rc" -le 1 ]; then
+		[ -n "$left" ] && echo "$left"
+		return 0
+	fi
+	echo "mail-notify: the filter for mail already told failed (grep exit $rc, $1): the mail is announced" >&2
+	echo "$ids"
+	return 0
+}
+
 # 3. The inbox. Only lines that start with a bead id count: an empty inbox
 # prints a sentence, not an id. A bd that fails leaves this part with nothing,
 # rather than stopping the tick: the quiet alarm below still gets its turn.
@@ -419,15 +436,18 @@ list_new_mail() {
 	if listing=$(cd "$vault" && bd mail inbox "$MAILBOX" 2>/dev/null); then
 		current=$(echo "$listing" | awk 'NF { print $1 }' | grep -E '^[[:alnum:]]+(-[[:alnum:].]+)+$' | sort -u)
 		if [ -n "$current" ]; then
-			new=$(echo "$current" | grep -vxFf "$STATE/announced" 2>/dev/null || true)
-			if [ ! -f "$STATE/announced" ]; then new=$current; fi
+			new=$current
+			if [ -f "$STATE/announced" ]; then new=$(echo "$current" | leave_out "$STATE/announced"); fi
 		fi
 	fi
 	# The mail mw events follow has told the seat of already is not told twice
 	# (mw-gq6.457), even when the follower has since stopped.
 	if [ -n "$new" ] && subscribes_to_mail; then
-		told=$(told_mail)
-		[ -n "$told" ] && new=$(echo "$new" | grep -vxF "$told" || true)
+		# The told ids go to grep in a file, never as one argument: a host
+		# that has run for months has told more than the 128 KB Linux hands
+		# one argument (mw-gq6.2116).
+		told_mail >"$STATE/told-mail" 2>/dev/null
+		if [ -s "$STATE/told-mail" ]; then new=$(echo "$new" | leave_out "$STATE/told-mail"); fi
 	fi
 	[ -n "$new" ] && count=$(echo "$new" | wc -l | tr -d ' ')
 	return 0

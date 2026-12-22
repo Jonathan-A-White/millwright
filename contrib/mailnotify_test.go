@@ -2167,3 +2167,86 @@ func TestAPaneThatIgnoresTheHangupIsEndedBeforeTheCleanupReturns(t *testing.T) {
 		t.Fatalf("the pane was still writing into the temp dir after the cleanup returned (%q)", entries())
 	}
 }
+
+// bigToldLog writes the follower's log with the Mayor told of n mail ids and
+// archives the same many more, together over 200 KB: more than Linux hands one
+// argument (128 KB), as the log of a host that has run for months holds
+// (mw-gq6.2116). It returns the ids it wrote, so a test can take one as told.
+func (f *factory) bigToldLog(n int) []string {
+	var ids []string
+	var live, archived strings.Builder
+	line := `{"seq":%d,"ts":"2026-10-15T16:02:00Z","kind":"mail","bead":"%s","actor":"mw@laptop","from":"","to":"","detail":"mayor","lane":"normal"}` + "\n"
+	for i := 1; i <= 2*n; i++ {
+		id := fmt.Sprintf("mw-told.%06d", i)
+		ids = append(ids, id)
+		if i <= n {
+			fmt.Fprintf(&archived, line, i, id)
+		} else {
+			fmt.Fprintf(&live, line, i, id)
+		}
+	}
+	f.write(".local/state/mw/events/log.jsonl", live.String(), 0o600)
+	f.write(".local/state/mw/events/archive/log-1.jsonl", archived.String(), 0o600)
+	f.write(".local/state/mw/events/nudge.json", fmt.Sprintf(`{"control":%d,"mayor":%d}`, 2*n, 2*n), 0o600)
+	if size := 13 * len(ids); size < 200*1024 {
+		f.t.Fatalf("the told ids are %d bytes, under the 200 KB the story names", size)
+	}
+	return ids
+}
+
+// A told list longer than one argument may be is handed to grep in a file: the
+// one mail not told is typed, not lost to 'Argument list too long'
+// (mw-gq6.2116).
+func TestAToldListOverOneArgumentsLimitStillTypesTheMailNotTold(t *testing.T) {
+	f := newFactory(t)
+	f.mayor("idle", actingByID)
+	f.subscribesToMail()
+	ids := f.bigToldLog(9000)
+	f.inbox("mw-new")
+	_ = ids
+
+	out := f.tick()
+
+	f.typed(announce("mw-new"))
+	if strings.Contains(out, "Argument list too long") {
+		t.Fatalf("the tick said:\n%s", out)
+	}
+}
+
+// In the same state, mail the follower did tell of is still not typed.
+func TestAToldListOverOneArgumentsLimitStillLeavesOutTheMailTold(t *testing.T) {
+	f := newFactory(t)
+	f.mayor("idle", actingByID)
+	f.subscribesToMail()
+	ids := f.bigToldLog(9000)
+	f.inbox(ids[0], "mw-new", ids[len(ids)-1])
+
+	f.tick()
+
+	f.typed(announce("mw-new"))
+}
+
+// grepFailingOn puts a grep first on the script's PATH that fails with exit 2
+// when it is given the file named by a -f argument ending in suffix, and is the
+// real grep for everything else.
+func (f *factory) grepFailingOn(suffix string) {
+	f.write("bin/grep", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *"+suffix+") echo 'grep: broken' >&2; exit 2 ;; esac; done\nexec /usr/bin/grep \"$@\"\n", 0o755)
+}
+
+// A filter that fails is not read as 'nothing new': the mail is announced, and
+// the failure is said on stderr (mw-gq6.2116).
+func TestAFailingToldFilterAnnouncesTheMailAndSaysSo(t *testing.T) {
+	f := newFactory(t)
+	f.mayor("idle", actingByID)
+	f.subscribesToMail()
+	f.eventLog(1, "mw-aaa")
+	f.inbox("mw-aaa", "mw-bbb")
+	f.grepFailingOn("told-mail")
+
+	out := f.tick()
+
+	f.typed(announce("mw-aaa", "mw-bbb"))
+	if !strings.Contains(out, "mail-notify: the filter for mail already told failed") {
+		t.Fatalf("the tick did not say the filter failed:\n%s", out)
+	}
+}
