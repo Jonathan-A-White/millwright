@@ -7,8 +7,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // NoteStampToken is what a person types in a note where the time goes.
@@ -178,36 +176,8 @@ func (n Note) deliver(ctx context.Context, report *NoteReport, story StoryDetail
 	}
 	line := BuilderLine(id, said)
 
-	switch {
-	case !working || report.Host == "" || report.Host == domain.HostAuto:
-		report.Delivery = NoteNextAttempt
-	case report.Host == n.Host:
-		if n.Runner == nil {
-			report.Delivery, report.Why = NoteNotTyped, "this host has no runner to type with"
-			break
-		}
-		status, err := n.Runner.Status(ctx, report.Session)
-		switch {
-		case err == nil && !status.Running():
-			report.Delivery = NoteNextAttempt
-		default:
-			// A session that could not be asked about is not known to be gone
-			// (mw-gq6.886): the line is typed all the same.
-			if err := n.Runner.Send(ctx, report.Session, line); err != nil {
-				report.Delivery, report.Why = NoteNotTyped, err.Error()
-			} else {
-				report.Delivery = NoteTyped
-			}
-		}
-	case n.Reach == nil:
-		report.Delivery, report.Why = NoteNotTyped, "the story runs on "+report.Host+" and there is no way to reach it from here"
-	default:
-		if err := n.Reach.Type(ctx, report.Host, id, line); err != nil {
-			report.Delivery, report.Why = NoteNotTyped, err.Error()
-		} else {
-			report.Delivery = NoteTyped
-		}
-	}
+	typed := BuilderTyper{Host: n.Host, Runner: n.Runner, Reach: n.Reach}.Type(ctx, id, report.Host, working, line)
+	report.Delivery, report.Why = typed.Delivery, typed.Why
 
 	var record string
 	switch report.Delivery {

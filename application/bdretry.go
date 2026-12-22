@@ -78,6 +78,10 @@ type BdRetry struct {
 	// ReadFile reads the file of a comment written with -f, to see the word it
 	// opens with; nil reads none, and such a comment is not checked.
 	ReadFile func(string) ([]byte, error)
+	// Typer types a line into the live session of a story held over its claim
+	// (--over-claim), as mw note --to-builder does (mw-gq6.2106). A zero Typer
+	// types nothing on this host and says so for a story on another.
+	Typer BuilderTyper
 	// args is the command line Run was given, for the line that says what to run
 	// again.
 	args []string

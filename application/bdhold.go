@@ -97,10 +97,10 @@ func (c bdCall) hold(args []string) (hold bdHold, ok bool) {
 // server that does not answer). A bead is claimed when it is in progress, or
 // when it holds a live claim lease set back to open or held, as mw path set
 // reads it.
-func (r BdRetry) claimOf(ctx context.Context, call bdCall, id string) (claimer string, claimed bool) {
+func (r BdRetry) claimOf(ctx context.Context, call bdCall, id string) (claimer, assignee string, claimed bool) {
 	run, err := r.Program.Run(ctx, append(append([]string(nil), call.globals...), "show", id, "--json"))
 	if err != nil || run.Exit != 0 {
-		return "", false
+		return "", "", false
 	}
 	var shown []struct {
 		Status         string   `json:"status"`
@@ -109,7 +109,7 @@ func (r BdRetry) claimOf(ctx context.Context, call bdCall, id string) (claimer s
 		LeaseExpiresAt string   `json:"lease_expires_at"`
 	}
 	if json.Unmarshal([]byte(run.Stdout), &shown) != nil || len(shown) == 0 {
-		return "", false
+		return "", "", false
 	}
 	bead := shown[0]
 	detail := StoryDetail{Status: bead.Status, Assignee: bead.Assignee, Labels: bead.Labels}
@@ -118,13 +118,21 @@ func (r BdRetry) claimOf(ctx context.Context, call bdCall, id string) (claimer s
 	}
 	inProgress := strings.EqualFold(strings.TrimSpace(bead.Status), StatusInProgress)
 	if !inProgress && !LiveClaim(r.now(), detail) {
-		return "", false
+		return "", "", false
 	}
 	who := bead.Assignee
 	if who == "" {
 		who = "a session with no assignee named"
 	}
-	return fmt.Sprintf("%s (%s)", who, strings.ToLower(strings.TrimSpace(bead.Status))), true
+	return fmt.Sprintf("%s (%s)", who, strings.ToLower(strings.TrimSpace(bead.Status))), bead.Assignee, true
+}
+
+// overClaimNote is what a hold over a claim writes on the bead it held, and says
+// to the session that holds the claim.
+type overClaimNote struct {
+	// comment is written on the bead; line is typed into the Builder's session on
+	// the host its claim was made on (empty when the assignee names none).
+	comment, line, host string
 }
 
 // guardHold is the check of a hold before bd runs it: a bd update --status
@@ -132,7 +140,7 @@ func (r BdRetry) claimOf(ctx context.Context, call bdCall, id string) (claimer s
 // --over-claim "<why>", so that it never leaves a Builder's run held mid-work
 // (mw-gq6.1129). It returns the arguments to run bd with, the comments to write
 // once the hold has landed, and whether the hold was refused (said on Err).
-func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, comments map[string]string, refused bool) {
+func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, comments map[string]overClaimNote, refused bool) {
 	call := parseBdCall(args)
 	hold, ok := call.hold(args)
 	if !ok || len(hold.ids) == 0 {
@@ -142,9 +150,9 @@ func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, co
 		r.say("mw bd: %s needs a reason, as %s \"amending the story\": nothing was run\n", BdOverClaimFlag, BdOverClaimFlag)
 		return nil, nil, true
 	}
-	comments = map[string]string{}
+	comments = map[string]overClaimNote{}
 	for _, id := range hold.ids {
-		claimer, claimed := r.claimOf(ctx, call, id)
+		claimer, assignee, claimed := r.claimOf(ctx, call, id)
 		if !claimed {
 			continue
 		}
@@ -153,20 +161,31 @@ func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, co
 				"To hold it anyway, add %s \"<why>\" to the command.\n", id, claimer, BdOverClaimFlag)
 			return nil, nil, true
 		}
-		comments[id] = fmt.Sprintf("%s held over the claim of %s: %s\n\n%s", OverClaimPrefix, claimer, strings.Join(strings.Fields(hold.why), " "), WontLandSaid(id))
+		why := strings.Join(strings.Fields(hold.why), " ")
+		comments[id] = overClaimNote{
+			comment: fmt.Sprintf("%s held over the claim of %s: %s\n\n%s", OverClaimPrefix, claimer, why, WontLandSaid(id)),
+			line:    OverClaimLine(id, fmt.Sprintf("the story was held over your claim: %s. %s", why, WontLandSaid(id))),
+			host:    ClaimHost(assignee),
+		}
 	}
 	return hold.args, comments, false
 }
 
 // writeOverClaim writes the why of each hold that went over a claim on the bead
-// it held. It reports whether every comment was written.
-func (r BdRetry) writeOverClaim(ctx context.Context, call bdCall, comments map[string]string) bool {
+// it held, then types it into the Builder's live session as mw note --to-builder
+// does (BuilderTyper). It reports whether every comment was written; a line that
+// could not be typed is said on Err and changes nothing (mw-gq6.2106).
+func (r BdRetry) writeOverClaim(ctx context.Context, call bdCall, comments map[string]overClaimNote) bool {
 	ok := true
-	for id, text := range comments {
-		run, err := r.Program.Run(ctx, append(append([]string(nil), call.globals...), "comments", "add", id, text))
+	for id, note := range comments {
+		run, err := r.Program.Run(ctx, append(append([]string(nil), call.globals...), "comments", "add", id, note.comment))
 		if err != nil || run.Exit != 0 {
 			r.say("mw bd: the hold of %s landed, but the reason could not be written on it: %s\n", id, strings.TrimSpace(run.Stderr))
 			ok = false
+		}
+		typed := r.Typer.Type(ctx, id, note.host, true, note.line)
+		if said := typed.NotTypedSaid(id); said != "" {
+			r.say("mw bd: the hold of %s landed and its reason is written, but %s\n", id, said)
 		}
 	}
 	return ok

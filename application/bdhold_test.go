@@ -1,7 +1,9 @@
 package application_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -179,5 +181,132 @@ func TestPathSetOfAClosedStoryIsRefusedEvenOverClaim(t *testing.T) {
 	_, err := application.PathSet{Tracker: tracker, OverClaim: "why"}.Run(context.Background(), "mw-gq6.2", "", []string{"model=sonnet"})
 	if err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("want a refusal, got %v", err)
+	}
+}
+
+// mw-gq6.2106: a hold or a re-path over a claim is typed into the Builder's live
+// session, as mw note --to-builder types its note, and not only written.
+
+// aLiveBuilderSession starts the session of id on a fake runner.
+func aLiveBuilderSession(t *testing.T, id string) *apptest.FakeRunner {
+	t.Helper()
+	runner := apptest.NewFakeRunner()
+	if err := runner.Start(context.Background(), application.SessionSpec{
+		Name: application.SessionName(id), Command: []string{"claude"},
+	}); err != nil {
+		t.Fatalf("starting the session: %v", err)
+	}
+	return runner
+}
+
+// runBdRetryTyping runs mw bd with a Typer for host cloud2, where claimedBd claims.
+func runBdRetryTyping(t *testing.T, bd *apptest.FakeBd, typer application.BuilderTyper, args ...string) *bdRetryRun {
+	t.Helper()
+	run := &bdRetryRun{bd: bd}
+	run.exit, run.err = application.BdRetry{
+		Program: bd, Typer: typer,
+		Wait: func(context.Context, time.Duration) error { return nil },
+		Out:  &run.out, Err: &run.errs,
+	}.Run(context.Background(), args)
+	return run
+}
+
+func TestAHoldOverAClaimIsTypedIntoTheLiveSession(t *testing.T) {
+	bd := claimedBd("mw-x.1")
+	runner := aLiveBuilderSession(t, "mw-x.1")
+	typer := application.BuilderTyper{Host: "cloud2", Runner: runner}
+	run := runBdRetryTyping(t, bd, typer, "update", "mw-x.1", "--status", "deferred", "--over-claim", "amending the criteria")
+	if run.exit != 0 {
+		t.Fatalf("exit %d: %q", run.exit, run.errs.String())
+	}
+	typed := runner.Input(application.SessionName("mw-x.1"))
+	if len(typed) != 1 || !strings.Contains(typed[0], "a finished run will not land") || !strings.Contains(typed[0], "amending the criteria") ||
+		!strings.HasSuffix(typed[0], "\n") || strings.Count(typed[0], "\n") != 1 {
+		t.Errorf("want one line saying a finished run will not land, got %q", typed)
+	}
+}
+
+func TestAHoldOverAClaimOfAStoryOnAnotherHostIsTypedThereByReach(t *testing.T) {
+	bd := claimedBd("mw-x.1")
+	reach := &reachSpy{}
+	typer := application.BuilderTyper{Host: "laptop", Reach: reach}
+	if run := runBdRetryTyping(t, bd, typer, "update", "mw-x.1", "--status", "deferred", "--over-claim", "why"); run.exit != 0 {
+		t.Fatalf("exit %d: %q", run.exit, run.errs.String())
+	}
+	if reach.host != "cloud2" || reach.story != "mw-x.1" || !strings.Contains(reach.line, "a finished run will not land") {
+		t.Errorf("want the line typed on cloud2, got %+v", reach)
+	}
+}
+
+func TestAHoldOverAClaimWithNoLiveSessionTypesNothingAndExitsZero(t *testing.T) {
+	bd := claimedBd("mw-x.1")
+	runner := apptest.NewFakeRunner() // no session started
+	typer := application.BuilderTyper{Host: "cloud2", Runner: runner}
+	run := runBdRetryTyping(t, bd, typer, "update", "mw-x.1", "--status", "deferred", "--over-claim", "why")
+	if run.exit != 0 || bd.Status("mw-x.1") != "deferred" {
+		t.Fatalf("exit %d, status %s: %q", run.exit, bd.Status("mw-x.1"), run.errs.String())
+	}
+	if got := runner.Input(application.SessionName("mw-x.1")); len(got) != 0 {
+		t.Errorf("typed into a session that is not there: %q", got)
+	}
+	if len(bd.Comments("mw-x.1")) != 1 || run.errs.String() != "" {
+		t.Errorf("want the comment as before and nothing said, got %q and %q", bd.Comments("mw-x.1"), run.errs.String())
+	}
+}
+
+func TestAHoldOverAClaimWhoseLineCannotBeTypedSaysSoAndStillLands(t *testing.T) {
+	bd := claimedBd("mw-x.1")
+	reach := &reachSpy{err: errors.New("ssh: no route")}
+	typer := application.BuilderTyper{Host: "laptop", Reach: reach}
+	run := runBdRetryTyping(t, bd, typer, "update", "mw-x.1", "--status", "deferred", "--over-claim", "why")
+	if run.exit != 0 || bd.Status("mw-x.1") != "deferred" || len(bd.Comments("mw-x.1")) != 1 {
+		t.Fatalf("the hold should stand: exit %d, status %s, comments %q", run.exit, bd.Status("mw-x.1"), bd.Comments("mw-x.1"))
+	}
+	if !strings.Contains(run.errs.String(), "no route") || !strings.Contains(run.errs.String(), "mw-x.1") {
+		t.Errorf("want the failure said on stderr, got %q", run.errs.String())
+	}
+}
+
+func TestPathSetOverClaimIsTypedIntoTheLiveSessionNamingTheKeys(t *testing.T) {
+	tracker := aVaultWithTwoFormulas()
+	if err := tracker.ClaimAs("mw-gq6.2", "mw@laptop", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	runner := aLiveBuilderSession(t, "mw-gq6.2")
+	set := application.PathSet{Tracker: tracker, OverClaim: "wrong model", Typer: application.BuilderTyper{Host: "laptop", Runner: runner}}
+	if _, err := set.Run(context.Background(), "mw-gq6.2", "", []string{"model=sonnet", "effort=high"}); err != nil {
+		t.Fatalf("with --over-claim: %v", err)
+	}
+	typed := runner.Input(application.SessionName("mw-gq6.2"))
+	if len(typed) != 1 || !strings.Contains(typed[0], "model") || !strings.Contains(typed[0], "effort") || !strings.Contains(typed[0], "wrong model") {
+		t.Errorf("want one line naming the keys changed, got %q", typed)
+	}
+}
+
+func TestPathSetOverClaimWithNoLiveSessionTypesNothingAndFailureIsSaid(t *testing.T) {
+	tracker := aVaultWithTwoFormulas()
+	if err := tracker.ClaimAs("mw-gq6.2", "mw@laptop", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	runner := apptest.NewFakeRunner()
+	set := application.PathSet{Tracker: tracker, OverClaim: "why", Typer: application.BuilderTyper{Host: "laptop", Runner: runner}}
+	if _, err := set.Run(context.Background(), "mw-gq6.2", "", []string{"model=sonnet"}); err != nil {
+		t.Fatalf("with no session: %v", err)
+	}
+	if got := runner.Input(application.SessionName("mw-gq6.2")); len(got) != 0 {
+		t.Errorf("typed into a session that is not there: %q", got)
+	}
+
+	var errs bytes.Buffer
+	reach := &reachSpy{err: errors.New("ssh: no route")}
+	set = application.PathSet{Tracker: tracker, OverClaim: "why", Err: &errs, Typer: application.BuilderTyper{Host: "vps", Reach: reach}}
+	if _, err := set.Run(context.Background(), "mw-gq6.2", "", []string{"model=opus"}); err != nil {
+		t.Fatalf("a line that cannot be typed is no error: %v", err)
+	}
+	if detail, _ := tracker.ShowStory(context.Background(), "mw-gq6.2"); detail.Story.Overrides.Model != domain.ModelOpus {
+		t.Errorf("the path should stand: %+v", detail.Story.Overrides)
+	}
+	if !strings.Contains(errs.String(), "no route") {
+		t.Errorf("want the failure said on stderr, got %q", errs.String())
 	}
 }

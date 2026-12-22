@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/bdprogram"
+	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 	"github.com/Jonathan-A-White/millwright/infrastructure/procs"
+	"github.com/Jonathan-A-White/millwright/infrastructure/tmux"
 )
 
 // bdRealEnv names the bd that mw bd runs. The bd a Builder session finds first
@@ -112,7 +115,8 @@ func newBdCmd() *cobra.Command {
 			"A hold (bd update <id> --status deferred or blocked) of a story a Builder has claimed (in progress, or\n" +
 			"holding a live claim lease) is refused, naming the claimer, and nothing is written: it would leave that run\n" +
 			"held mid-work. " + application.BdOverClaimFlag + " \"<why>\" lets it land and writes the why on the bead as an " + application.OverClaimPrefix + "\n" +
-			"comment; bd never sees the flag. A bead that cannot be read is held as before.\n\n" +
+			"comment and, when a session works the story, types a line saying so into it, as mw note --to-builder does (a line\n" +
+			"that cannot be typed is said on stderr and the hold stands); bd never sees the flag. A bead that cannot be read is held as before.\n\n" +
 			"A bd create (or new) with --parent is run with --no-inherit-labels added, because bd hands a parent's\n" +
 			"labels (his-priority, hitl) down to the child, and a child filed by a Clerk or the Mayor would then say the\n" +
 			"Governor set what he never saw (mw-gq6.2091). " + application.BdInheritLabelsFlag + " keeps the parent's labels; bd never sees it.\n\n" +
@@ -154,6 +158,7 @@ func newBdCmd() *cobra.Command {
 				Dir:       bdOwnDir(args),
 				LockNotes: hostBdLockNotes(),
 				ReadFile:  os.ReadFile,
+				Typer:     overClaimTyper(args, cmd.ErrOrStderr()),
 				Out:       cmd.OutOrStdout(),
 				Err:       cmd.ErrOrStderr(),
 			}.Run(cmd.Context(), args)
@@ -167,4 +172,21 @@ func newBdCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// overClaimTyper is how a hold over a claim reaches the Builder's live session:
+// this host's sessions, and ssh for a story on another host, as mw note
+// --to-builder types (mw-gq6.2106). Only a call that gives --over-claim reads the
+// host; any other, and a host that cannot be read, gets a typer that types nothing.
+func overClaimTyper(args []string, errs io.Writer) application.BuilderTyper {
+	for _, arg := range args {
+		if arg == application.BdOverClaimFlag || strings.HasPrefix(arg, application.BdOverClaimFlag+"=") {
+			host, err := config.Host()
+			if err != nil {
+				return application.BuilderTyper{}
+			}
+			return application.BuilderTyper{Host: host, Runner: tmux.New(), Reach: lazyBuilderReach{out: errs}}
+		}
+	}
+	return application.BuilderTyper{}
 }

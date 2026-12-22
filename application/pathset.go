@@ -85,6 +85,9 @@ type PathSet struct {
 	// adjusted all the same (mw-gq6.1129). It is written as an OVER-CLAIM: comment
 	// after the path. A closed story is refused whatever it says.
 	OverClaim string
+	// Typer types a line into the live session of a story whose path --over-claim
+	// changed, as mw note --to-builder does (mw-gq6.2106).
+	Typer BuilderTyper
 
 	// Force is --force: why a story whose acceptance holds a criterion no Builder
 	// can meet before landing is released on path set all the same (mw-gq6.1686).
@@ -297,6 +300,7 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 		if err := s.Tracker.CommentOnStory(ctx, id, fmt.Sprintf("%s path set over the claim of %s: %s", OverClaimPrefix, claimedBy, overClaim)); err != nil {
 			return path, fmt.Errorf("the path of %s was set, but the reason could not be written on it: %w", id, err)
 		}
+		s.tellBuilder(ctx, id, story, from, pairs, overClaim)
 	}
 	if s.Out != nil {
 		// The echo is the path as PathShow reads it after the write: the keys

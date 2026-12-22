@@ -9,6 +9,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/infrastructure/beads"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/infrastructure/tmux"
 
 	"github.com/spf13/cobra"
 )
@@ -48,8 +49,10 @@ func newPathSetCmd() *cobra.Command {
 			"So is a files key naming a directory of more than " + strconv.Itoa(application.MostFilesInADirectory) + " files in the rig's checkout here, a glob matching more than that, or\n" +
 			"a whole directory (src/, src/**) or a glob ending in a wildcard (tests/e2e/*.ts) where the rig is not\n" +
 			"checked out to count it.\n\n" +
-			"--over-claim \"<why>\" adjusts the path of a story a Builder has claimed all the same, and writes the why on it as an\n" +
-			"OVER-CLAIM: comment; a closed story is refused whatever it says.\n\n" +
+			"--over-claim \"<why>\" adjusts the path of a story a Builder has claimed all the same, writes the why on it as an\n" +
+			"OVER-CLAIM: comment and, when a session works the story, types a line naming the keys changed into it, as\n" +
+			"mw note --to-builder does (a line that cannot be typed is said on stderr and the path stands); a closed story\n" +
+			"is refused whatever it says.\n\n" +
 			"A story with files and a size is told 'test callers: N for size S (allows M)': the rig's test\n" +
 			"files (features/, tests/, *_test.go) calling what its files declare, against XS 5, S 10, M 20,\n" +
 			"L 35, XL 50. Over that, a WARN on stderr says to split the story or size it up, or, where no signature changes, to give callers_ok; nothing is refused.\n" +
@@ -167,7 +170,7 @@ func newPathSetCmd() *cobra.Command {
 			dampers, _ := config.Dampers()
 			fixLimit := dampers.ReadyFixesPerRig
 			_, err = application.PathSet{Tracker: gateway, RepathNoRoom: repathNoRoom, Retired: retired, CloudBook: cloudBook, CloudPlan: cloudPlan, Readings: readings, Graph: gateway, FixLimit: fixLimit, UsageLine: usageLine, MaxAtOnce: maxAtOnce, Rigs: rigs, HeavyNet: heavy, RigFiles: rig.Files{}, Rules: rigRulesIfKnown(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(),
-				After: afterIDs, Hold: hold, OverClaim: overClaim, Force: force}.
+				After: afterIDs, Hold: hold, OverClaim: overClaim, Typer: pathTyper(cmd, overClaim), Force: force}.
 				Run(cmd.Context(), args[0], from, args[1:])
 			return err
 		},
@@ -217,4 +220,18 @@ func newPathShowCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// pathTyper is how a path set over a claim reaches the Builder's live session, as
+// mw note --to-builder types its note (mw-gq6.2106). It reads the host only when
+// --over-claim is given.
+func pathTyper(cmd *cobra.Command, overClaim string) application.BuilderTyper {
+	if overClaim == "" {
+		return application.BuilderTyper{}
+	}
+	host, err := config.Host()
+	if err != nil {
+		return application.BuilderTyper{}
+	}
+	return application.BuilderTyper{Host: host, Runner: tmux.New(), Reach: lazyBuilderReach{out: cmd.ErrOrStderr()}}
 }
