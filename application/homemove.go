@@ -25,8 +25,10 @@ const (
 	// to hand off before it gives up. It never kills the Mayor.
 	HomeMoveHandoffWait = 15 * time.Minute
 	// HomeMoveBeadsServerWait is how long the move waits for dolt-beads, started on
-	// a fresh data dir, to answer before it bootstraps into it.
-	HomeMoveBeadsServerWait = 30 * time.Second
+	// a fresh data dir, to answer before it bootstraps into it. A started server
+	// can need a minute or more to load (the Laptop's backend needed 59 s on
+	// 2026-12-22), so the wait is 2 minutes.
+	HomeMoveBeadsServerWait = 2 * time.Minute
 	// HomeMoveBackendWait is how long the move waits for the backend to answer as
 	// home. A backend on a host that is not home is in standby and re-reads
 	// `mw home --check` every 30 seconds, and a started one can need a minute or

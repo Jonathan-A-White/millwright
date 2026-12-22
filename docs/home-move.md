@@ -120,7 +120,7 @@ Everything here is what was done by hand on 2026-09-28 (`mw-nrcbe`), in this ord
    bootstrapping.** Read the unit's `WorkingDirectory` from systemd (`systemctl --user show
    dolt-beads -p WorkingDirectory`, never assumed), make that directory if it is missing
    (a directory with anything in it is refused, never cleared), start the unit on it and
-   wait up to 30 s until the server answers a connection (`BEADS_DOLT_SERVER_HOST` on
+   wait up to 2 minutes until the server answers a connection (`BEADS_DOLT_SERVER_HOST` on
    `BEADS_DOLT_SERVER_PORT`, `127.0.0.1:3307` when unset). A unit that fails to start, or a
    server that never answers, stops the move here with the ways back. **A host without the
    unit skips this step** and bootstraps embedded, as before. Then make the user bd logs in

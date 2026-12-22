@@ -154,8 +154,8 @@ func (w *moveWorld) EmptyDataDir(_ context.Context, dir string) error {
 }
 
 func (w *moveWorld) BeadsServerAnswers(_ context.Context, wait time.Duration) error {
-	if wait != 30*time.Second {
-		return errors.New("the wait is 30 s")
+	if wait != 2*time.Minute {
+		return errors.New("the wait is 2 minutes: a started server on a fresh data dir can need a minute to load")
 	}
 	return w.did("wait for the beads server")
 }
