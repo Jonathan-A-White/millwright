@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -643,5 +644,159 @@ func TestNudgeSaysNothingOfAStoryWhoseRunLandedAndNamesOneStillRunning(t *testin
 				t.Fatalf("expected no clause for a story with run=%s, got %+v", tc.run, clauses)
 			}
 		})
+	}
+}
+
+// partRunFiles is the run directory of stories, as Nudge reads a part's run
+// record: names and contents by story, and the pids that are alive.
+type partRunFiles struct {
+	files map[string]map[string]string
+	live  map[int]bool
+	reads int
+}
+
+func newPartRunFiles() *partRunFiles {
+	return &partRunFiles{files: map[string]map[string]string{}, live: map[int]bool{}}
+}
+
+func (p *partRunFiles) put(story, name, text string) {
+	if p.files[story] == nil {
+		p.files[story] = map[string]string{}
+	}
+	p.files[story][name] = text
+}
+
+func (p *partRunFiles) RunFiles(_ context.Context, story string) ([]string, error) {
+	var names []string
+	for name := range p.files[story] {
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+func (p *partRunFiles) ReadRunFile(_ context.Context, story, name string) (string, error) {
+	p.reads++
+	text, ok := p.files[story][name]
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	return text, nil
+}
+
+func (p *partRunFiles) Alive(pid int) bool { return p.live[pid] }
+
+const partRecordOf4242 = "pid 4242\nstarted 2026-12-22T22:21:00Z\n"
+
+// 2026-12-22: mw-u2w5klk.349.314 was called 'transcript quiet 16 min' while its
+// session waited inside mw check --part 5, a call that writes nothing to the
+// transcript for as long as the part runs.
+func TestNudgeSaysNothingOfAStoryWhoseCheckPartIsRunning(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.30", "Waiting in a long part", "vps")
+	claim(t, tracker, "mw-gq6.30", 68*time.Minute)
+	transcripts := apptest.NewFakeTranscriptTail()
+	transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
+	runs := newPartRunFiles()
+	runs.put("mw-gq6.30", application.CheckPartRunFileName(1, 5), partRecordOf4242)
+	runs.live[4242] = true
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+	if len(clauses) != 0 {
+		t.Fatalf("expected no clause for a story whose check part runs, got %+v", clauses)
+	}
+}
+
+func TestNudgeNamesAStoryWhoseCheckPartRecordNamesADeadProcessOrNone(t *testing.T) {
+	for name, record := range map[string]string{
+		"a dead process": partRecordOf4242,
+		"a told record":  "told\n",
+		"no record":      "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker := aTrackerPathedToVPS(t)
+			storyOn(t, tracker, "mw-gq6.30", "Quiet after a part", "vps")
+			claim(t, tracker, "mw-gq6.30", 68*time.Minute)
+			transcripts := apptest.NewFakeTranscriptTail()
+			transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
+			runs := newPartRunFiles()
+			if record != "" {
+				runs.put("mw-gq6.30", application.CheckPartRunFileName(1, 5), record)
+			}
+
+			clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+			if len(clauses) != 1 || clauses[0].Text != "mw-gq6.30 in progress 68 min, no mail, transcript quiet 16 min" {
+				t.Fatalf("expected the story named as quiet, got %+v", clauses)
+			}
+		})
+	}
+}
+
+func TestNudgeNamesAStoryWhoseLiveCheckPartIsOfAnEarlierAttempt(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.30", "On its second attempt", "vps")
+	claim(t, tracker, "mw-gq6.30", 68*time.Minute)
+	if err := tracker.SetStoryMetadata(context.Background(), "mw-gq6.30", map[string]string{application.AttemptsField: "2"}); err != nil {
+		t.Fatalf("recording the attempts: %v", err)
+	}
+	transcripts := apptest.NewFakeTranscriptTail()
+	transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
+	runs := newPartRunFiles()
+	runs.put("mw-gq6.30", application.CheckPartRunFileName(1, 5), partRecordOf4242)
+	runs.live[4242] = true
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+	if len(clauses) != 1 || clauses[0].Text != "mw-gq6.30 in progress 68 min, no mail, transcript quiet 16 min" {
+		t.Fatalf("expected an earlier attempt's part to hide nothing, got %+v", clauses)
+	}
+}
+
+// countingTracker counts the reads the alarm makes of the tracker per story.
+type countingTracker struct {
+	application.WorkTracker
+	workInHand, storyStates int
+}
+
+func (c *countingTracker) WorkInHand(ctx context.Context) (application.WorkInHand, error) {
+	c.workInHand++
+	return c.WorkTracker.WorkInHand(ctx)
+}
+
+func (c *countingTracker) StoryState(ctx context.Context, id, dimension string) (string, error) {
+	c.storyStates++
+	return c.WorkTracker.StoryState(ctx, id, dimension)
+}
+
+// A part's record is a file read: the alarm makes no bd call more for it than
+// without one (mw-gq6.613).
+func TestNudgeReadsAPartRecordWithoutAnotherBdCall(t *testing.T) {
+	calls := func(runs *partRunFiles) (int, int) {
+		tracker := aTrackerPathedToVPS(t)
+		storyOn(t, tracker, "mw-gq6.30", "Waiting in a long part", "vps")
+		claim(t, tracker, "mw-gq6.30", 68*time.Minute)
+		transcripts := apptest.NewFakeTranscriptTail()
+		transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
+		counted := &countingTracker{WorkTracker: tracker}
+		n := application.Nudge{Tracker: counted, Notes: tracker, Host: "vps", Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive,
+			Now: func() time.Time { return statusNow }}
+		if _, err := n.Run(context.Background()); err != nil {
+			t.Fatalf("reading the quiet alarm: %v", err)
+		}
+		return counted.workInHand, counted.storyStates
+	}
+	none := newPartRunFiles()
+	dead := newPartRunFiles()
+	dead.put("mw-gq6.30", application.CheckPartRunFileName(1, 5), partRecordOf4242)
+	live := newPartRunFiles()
+	live.put("mw-gq6.30", application.CheckPartRunFileName(1, 5), partRecordOf4242)
+	live.live[4242] = true
+	baseW, baseS := calls(none)
+	if w, s := calls(dead); w != baseW || s != baseS {
+		t.Fatalf("expected a dead part's record to cost no call, got %d and %d against %d and %d", w, s, baseW, baseS)
+	}
+	if w, s := calls(live); w > baseW || s > baseS {
+		t.Fatalf("expected a live part's record to cost no call, got %d and %d against %d and %d", w, s, baseW, baseS)
 	}
 }

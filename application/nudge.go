@@ -146,6 +146,15 @@ type Nudge struct {
 	Transcripts TranscriptWrites
 	Rigs        map[string]string
 
+	// PartRuns is where the run records of a story's check parts are read, and
+	// PartAlive says whether the process a record names is still running: a
+	// story whose current attempt has a check part with a live process is being
+	// worked, though its session writes nothing to its transcript while the call
+	// waits (mw-gq6.2115). Both are file and process reads, no bd call. A nil
+	// PartRuns or PartAlive leaves the story judged by its transcript alone.
+	PartRuns  FuelRuns
+	PartAlive func(pid int) bool
+
 	// Signs is where a host's other signs of life are read, so that a Boost
 	// that syncs only on its dispatch ticks is not called quiet while it is
 	// landing and pushing (mw-gq6.505). A nil Signs, or signs that cannot be
@@ -269,6 +278,14 @@ func (n Nudge) Run(ctx context.Context) ([]NudgeClause, error) {
 		// A close-out that is running — landing the story, or waiting its turn
 		// or for the host to calm — is the story being worked, not a quiet one.
 		if _, running := closing[detail.Story.ID]; running {
+			continue
+		}
+		// A session waiting inside mw check --part N writes nothing to its
+		// transcript for as long as the part runs, which a rig's builder_call
+		// lets be most of an hour: a story whose current attempt has a part with
+		// a live process is being worked. A hung part is killed by mw itself, so
+		// the alarm returns after it (mw-gq6.2115).
+		if PartRunning(ctx, n.PartRuns, n.PartAlive, detail.Story.ID, max(detail.Attempts, 1)) {
 			continue
 		}
 		// Only the run state is judged here: the formula's open steps, the

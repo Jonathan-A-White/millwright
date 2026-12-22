@@ -34,7 +34,9 @@ func newNudgeCmd() *cobra.Command {
 			"A story whose close-out (mw next) is running on this host is not quiet and is left out, however\n" +
 			"long it has been claimed: mw status shows it as closing out, and as waiting for calm when it is.\n" +
 			"So is a story whose session's transcript (read beside its rig's checkout, subagents included)\n" +
-			"was written in the last 15 minutes: it is working, however long it has gone with no mail. A\n" +
+			"was written in the last 15 minutes: it is working, however long it has gone with no mail. So is\n" +
+			"one whose current attempt has a check part (mw check --part N) with a live process: its session\n" +
+			"waits in that call and writes nothing to its transcript, and a part that hangs is killed by mw. A\n" +
 			"story named says how long its transcript has been quiet, or that it has none; where its rig\n" +
 			"is not checked out on this host it is judged by its mail and age alone.\n" +
 			"When this host's own sync is halted, the other hosts' ages are read off notes\n" +
@@ -106,6 +108,8 @@ func newNudgeCmd() *cobra.Command {
 				SyncHalt:     hostSyncHalt(),
 				CloseOuts:    hostCloseOuts(),
 				Transcripts:  transcripts,
+				PartRuns:     mwVault(dir, host),
+				PartAlive:    partProcess{}.Alive,
 				Rigs:         rigs,
 				Down:         boxesDown{files: mwVault(dir, host), book: pause.Book{Root: dir, Files: mwVault(dir, host), Notes: tracker}, cloud: application.CloudBoxesDown{Book: cloudBook, Plan: cloudPlan}},
 				SyncMode:     setting.Mode(),

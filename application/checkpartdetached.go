@@ -165,6 +165,12 @@ func (k Check) partRunOf(ctx context.Context, storyID, name string) (partRun, bo
 	if err != nil {
 		return partRun{}, false
 	}
+	return parsePartRun(text)
+}
+
+// parsePartRun reads a part's .run record: the process it names, false when it
+// names none (it is told, or empty).
+func parsePartRun(text string) (partRun, bool) {
 	var run partRun
 	for _, line := range strings.Split(text, "\n") {
 		word, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -176,6 +182,43 @@ func (k Check) partRunOf(ctx context.Context, storyID, name string) (partRun, bo
 		}
 	}
 	return run, run.pid > 0
+}
+
+// PartRunning says whether the story's attempt has a check part whose process is
+// alive by the part's .run records in the story's run directory: the quiet alarm's
+// reading of a session waiting inside mw check --part N, which writes nothing to
+// the transcript while the part runs. Only file reads and alive; a record that
+// names no process, or a dead one, or one of another attempt, says no
+// (mw-gq6.2115).
+func PartRunning(ctx context.Context, runs FuelRuns, alive func(pid int) bool, storyID string, attempt int) bool {
+	if runs == nil || alive == nil {
+		return false
+	}
+	names, err := runs.RunFiles(ctx, storyID)
+	if err != nil {
+		return false
+	}
+	prefix := strings.TrimSuffix(CheckPartRunFileName(attempt, 0), "0.run")
+	for _, name := range names {
+		rest, ok := strings.CutPrefix(name, prefix)
+		if !ok {
+			continue
+		}
+		if _, isPart := strings.CutSuffix(rest, ".run"); !isPart {
+			continue
+		}
+		if n, err := strconv.Atoi(strings.TrimSuffix(rest, ".run")); err != nil || n < 1 {
+			continue
+		}
+		text, err := runs.ReadRunFile(ctx, storyID, name)
+		if err != nil {
+			continue
+		}
+		if run, outstanding := parsePartRun(text); outstanding && alive(run.pid) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkPartDetached is checkPart for a part run by a process of its own: it joins
