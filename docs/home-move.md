@@ -175,7 +175,7 @@ puts the previous line back (or removes the file, when there was none).
 
 ### 4. The Postern backend
 
-Starts the `postern-backend` user unit and waits up to 45 s for its `/healthz` to answer
+Starts the `postern-backend` user unit and waits up to 3 minutes for its `/healthz` to answer
 as home: HTTP 200 and not `"standby": true`.
 
 - Both hosts run the backend all the time. On a host that is not home it is in **standby**

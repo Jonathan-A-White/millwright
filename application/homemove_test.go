@@ -190,8 +190,8 @@ func (w *moveWorld) StopUnit(_ context.Context, unit string) (bool, error) {
 }
 
 func (w *moveWorld) BackendServing(_ context.Context, url string, wait time.Duration) error {
-	if wait != 45*time.Second {
-		return errors.New("the wait is 45 s")
+	if wait != 3*time.Minute {
+		return errors.New("the wait is 3 minutes: a backend took 59 s to load on 2026-12-22")
 	}
 	return w.did("healthz " + url)
 }
@@ -404,6 +404,7 @@ func TestDryRunRunsNoneOfThem(t *testing.T) {
 		"Step 1 of 6", "Step 2 of 6", "Step 3 of 6", "Step 4 of 6", "Step 5 of 6", "Step 6 of 6",
 		"ssh desktop", "--old-home-dead", "--planned", "refs/dolt/data", "bd bootstrap --yes", "dolt-beads",
 		"postern-backend", "mw postern serve", "bin/mayor-up",
+		"waits up to 3m0s for http://laptop.mw:8787/healthz to answer as home",
 		"Way back:")
 	if n := strings.Count(out.String(), "Way back:"); n != 6 {
 		t.Errorf("expected a way back for each of the six steps, got %d:\n%s", n, out)

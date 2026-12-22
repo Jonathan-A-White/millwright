@@ -29,8 +29,9 @@ const (
 	HomeMoveBeadsServerWait = 30 * time.Second
 	// HomeMoveBackendWait is how long the move waits for the backend to answer as
 	// home. A backend on a host that is not home is in standby and re-reads
-	// `mw home --check` every 30 seconds.
-	HomeMoveBackendWait = 45 * time.Second
+	// `mw home --check` every 30 seconds, and a started one can need a minute or
+	// more to load (59 s on the Laptop on 2026-12-22), so the wait is 3 minutes.
+	HomeMoveBackendWait = 3 * time.Minute
 )
 
 // HomeMoveHost is what mw home move asks of the machines: the old home's ssh,
