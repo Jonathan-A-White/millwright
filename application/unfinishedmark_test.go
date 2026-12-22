@@ -20,15 +20,30 @@ const (
 )
 
 // someAddedLines is a branch's added lines, whatever the base and branch asked.
-type someAddedLines struct{ lines []application.AddedLine }
+type someAddedLines struct {
+	lines []application.AddedLine
+	// removed is the lines the branch removes (mw-gq6.2110).
+	removed []application.RemovedLine
+}
 
 func (s someAddedLines) AddedLines(context.Context, string, string, string) ([]application.AddedLine, error) {
 	return s.lines, nil
 }
 
+func (s someAddedLines) RemovedLines(context.Context, string, string, string) ([]application.RemovedLine, error) {
+	return s.removed, nil
+}
+
 // aCheckWithAddedLines is mw check of a story whose branch adds the lines given,
 // with the rig's tests passing and the comments given written on the story.
 func aCheckWithAddedLines(t *testing.T, lines []application.AddedLine, comments ...string) (application.CheckReport, error, string) {
+	t.Helper()
+	return aCheckWithAddedAndRemovedLines(t, lines, nil, comments...)
+}
+
+// aCheckWithAddedAndRemovedLines is aCheckWithAddedLines for a branch that also
+// removes the lines given.
+func aCheckWithAddedAndRemovedLines(t *testing.T, lines []application.AddedLine, removed []application.RemovedLine, comments ...string) (application.CheckReport, error, string) {
 	t.Helper()
 	tracker := apptest.NewFakeTracker()
 	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
@@ -41,7 +56,7 @@ func aCheckWithAddedLines(t *testing.T, lines []application.AddedLine, comments 
 	var out strings.Builder
 	report, err := application.Check{
 		Tracker: tracker, Landing: &fakeRetryLanding{AheadCount: 1}, Checks: &scriptedChecks{passes: []bool{true}},
-		AddedLines: someAddedLines{lines: lines},
+		AddedLines: someAddedLines{lines: lines, removed: removed},
 		Host:       "laptop", Remote: "origin",
 		Rigs: map[string]string{"millwright": "/rigs/millwright"},
 		Out:  io.MultiWriter(io.Discard, &out),
@@ -193,5 +208,51 @@ func TestAMarkedBranchWithNoClosingCommentIsToldOfBothInOneCheck(t *testing.T) {
 	}
 	if len(reasons) != 2 || reasons[0] != application.ReasonUnfinishedMark || reasons[1] != application.ReasonNoClosingComment {
 		t.Fatalf("expected %s and %s, got %v\n%s", application.ReasonUnfinishedMark, application.ReasonNoClosingComment, reasons, out)
+	}
+}
+
+// The mark words of mw-qtu3zvz.317: a comment already marked on the target, of
+// which the branch only changes the other words (mw-gq6.2110).
+func theEditedLines() ([]application.AddedLine, []application.RemovedLine) {
+	added := []application.AddedLine{{Path: "src/handsFree/commands.ts", Number: 20, Text: "// " + markWord + ", the Governor to confirm: the web search"}}
+	removed := []application.RemovedLine{{Path: "src/handsFree/commands.ts", Number: 20, Text: "// " + markWord + ", the Governor to confirm: the Subsplash search"}}
+	return added, removed
+}
+
+func TestCheckPassesABranchThatEditsALineAlreadyMarkedOnTheTarget(t *testing.T) {
+	added, removed := theEditedLines()
+	report, err, out := aCheckWithAddedAndRemovedLines(t, added, removed)
+	if err != nil || !report.Passed() {
+		t.Fatalf("expected an edit of an already marked line to pass, got err %v, %+v\n%s", err, report.Refusals, out)
+	}
+}
+
+func TestCheckRefusesAMarkedLineAddedToAFileThatLosesNoMarkedLine(t *testing.T) {
+	// A removed line with no mark in it excuses nothing.
+	removed := []application.RemovedLine{{Path: "grinds/enduringword.go", Number: 40, Text: "// the old words"}}
+	report, _, out := aCheckWithAddedAndRemovedLines(t, []application.AddedLine{theJohnLine()}, removed)
+	if len(report.Refusals) != 1 || report.Refusals[0].Reason != application.ReasonUnfinishedMark || !strings.Contains(out, "grinds/enduringword.go:42") {
+		t.Fatalf("expected an %s refusal naming grinds/enduringword.go:42, got %+v\n%s", application.ReasonUnfinishedMark, report.Refusals, out)
+	}
+}
+
+func TestOneRemovedMarkedLineExcusesOneAddedAndNoMore(t *testing.T) {
+	added := []application.AddedLine{
+		{Path: "src/a.ts", Number: 3, Text: "// " + markWord + " one"},
+		{Path: "src/a.ts", Number: 9, Text: "// " + markWord + " two"},
+	}
+	removed := []application.RemovedLine{{Path: "src/a.ts", Number: 3, Text: "// " + markWord + " one, old"}}
+	report, _, out := aCheckWithAddedAndRemovedLines(t, added, removed)
+	if len(report.Refusals) != 1 || report.Refusals[0].Reason != application.ReasonUnfinishedMark || !strings.Contains(report.Refusals[0].Why, "adds 1 line(s)") || !strings.Contains(out, "src/a.ts:9") {
+		t.Fatalf("expected one marked line of src/a.ts named, got %+v\n%s", report.Refusals, out)
+	}
+}
+
+func TestAMarkedLineRemovedFromOneFileExcusesNoneAddedToAnother(t *testing.T) {
+	added := []application.AddedLine{{Path: "src/b.ts", Number: 4, Text: "// " + markWord}}
+	removed := []application.RemovedLine{{Path: "src/a.ts", Number: 4, Text: "// " + markWord}}
+	report, _, out := aCheckWithAddedAndRemovedLines(t, added, removed)
+	if len(report.Refusals) != 1 || !strings.Contains(out, "src/b.ts:4") {
+		t.Fatalf("expected src/b.ts:4 refused, got %+v\n%s", report.Refusals, out)
 	}
 }

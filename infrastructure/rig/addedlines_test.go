@@ -73,3 +73,40 @@ func TestAddedLinesNameAFileWithANonASCIIPath(t *testing.T) {
 		t.Errorf("expected %+v, got %+v", want, got)
 	}
 }
+
+func TestRemovedLinesAreOnlyTheLinesTheBranchRemovesEachWithItsNumberOnTheTarget(t *testing.T) {
+	here := aRigWithAServer(t)
+	write(t, here, "a.go", "one\ntwo\nthree\nfour\n")
+	write(t, here, "gone.txt", "bye\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "Base")
+	run(t, here, "git", "push", "-q", "origin", "main")
+	run(t, here, "git", "checkout", "-q", "-b", "mw/story")
+	// Line 2 is replaced, line 4 removed, a file removed, a file added.
+	write(t, here, "a.go", "one\nTWO\nthree\n")
+	write(t, here, "b/new.go", "first\n")
+	run(t, here, "git", "rm", "-q", "gone.txt")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "The story's change")
+
+	got, err := rig.New().RemovedLines(context.Background(), here, "main", "mw/story")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []application.RemovedLine{
+		{Path: "a.go", Number: 2, Text: "two"},
+		{Path: "a.go", Number: 4, Text: "four"},
+		{Path: "gone.txt", Number: 1, Text: "bye"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %+v, got %+v", want, got)
+	}
+}
+
+func TestRemovedLinesOfABranchThatIsNotThereAreNone(t *testing.T) {
+	here := aRigWithAServer(t)
+	got, err := rig.New().RemovedLines(context.Background(), here, "main", "mw/worked-elsewhere")
+	if err != nil || len(got) != 0 {
+		t.Errorf("expected no lines and no error, got %+v, %v", got, err)
+	}
+}
