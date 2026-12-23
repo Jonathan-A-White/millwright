@@ -344,7 +344,8 @@ func StarvedAlarms(rigs []StarvedRig, work WorkInHand, now time.Time) []DamperAl
 		}
 		text := fmt.Sprintf("%s: %d ready, none running for %s, %s", rig, len(ready), elapsed(now.Sub(r.Since)), heldBy)
 		// The oldest host's own holds decide whether it is a wait and whether a
-		// harness stop is among them (mw-gq6.1439).
+		// harness stop is among them (mw-gq6.1439), but for a rig a host has not
+		// checked out, where every host's holds decide the wait (mw-gq6.2129).
 		own := hostsHolds(holding[rig], r.Host)
 		way := ""
 		for _, h := range own {
@@ -370,6 +371,9 @@ func StarvedAlarms(rigs []StarvedRig, work WorkInHand, now time.Time) []DamperAl
 			wait = wait && holdIsAWait(h)
 		}
 		wait = wait || standsAside
+		if waits, unchecked := judgedBesideAMissingCheckout(holding[rig]); unchecked {
+			wait = waits
+		}
 		identity := strings.Join(append([]string{rig}, slices.Sorted(slices.Values(ready))...), "\t")
 		alarms = append(alarms, DamperAlarm{Principle: StarvedPrinciple, Text: text, Beads: ready, Identity: identity, Wait: wait})
 	}
