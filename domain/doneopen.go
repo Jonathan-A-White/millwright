@@ -64,10 +64,15 @@ func (b GraphBead) isWayfinderTicket() bool {
 	return b.hasLabel("wayfinder:grilling") || b.hasLabel("wayfinder:research")
 }
 
-// IsGrilling reports whether a bead is a grilling ticket, by its title or its
-// wayfinder:grilling label.
+// IsGrilling reports whether a bead is a grilling ticket: its title opens
+// "Grilling:" or "Grilling (" (as in "Grilling (parked): ..."), or it carries the
+// label wayfinder:grilling or the plain label grilling.
 func (b GraphBead) IsGrilling() bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(b.Title)), "grilling:") || b.hasLabel("wayfinder:grilling")
+	title := strings.ToLower(strings.TrimSpace(b.Title))
+	if strings.HasPrefix(title, "grilling:") || strings.HasPrefix(title, "grilling (") {
+		return true
+	}
+	return b.hasLabel("wayfinder:grilling") || b.hasLabel("grilling")
 }
 
 // IsOpen reports whether a bead is open or in progress.
