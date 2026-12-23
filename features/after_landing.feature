@@ -35,6 +35,22 @@ Feature: mw after-landing runs a rig's after-landing command again by hand
     And the command did not start until the landing let go
     And mw after-landing succeeded
 
+  Scenario: a run that finds the rig already deployed at the checkout's commit once it has the lock runs nothing (mw-gq6.2118)
+    Given a rig "postern" whose after-landing command succeeds
+    And the rig is remembered as deployed at the checkout's commit
+    When mw after-landing is run for "postern"
+    Then the command did not run
+    And mw after-landing printed: after landing: <the command>: not run, postern is already deployed at abc1234
+    And mw after-landing succeeded
+
+  Scenario: mw after-landing asked for by hand runs the command although the rig is deployed at the checkout's commit (mw-gq6.2118)
+    Given a rig "postern" whose after-landing command succeeds
+    And the rig is remembered as deployed at the checkout's commit
+    When mw after-landing is run by hand for "postern"
+    Then the command ran once, in the rig checkout
+    And mw after-landing printed: after landing: <the command>: ok
+    And mw after-landing succeeded
+
   Scenario: mw after-landing refuses a rig this host names no command for
     Given a rig "millwright" whose after-landing command succeeds
     When mw after-landing is run for "elsewhere"
