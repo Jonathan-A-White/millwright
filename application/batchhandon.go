@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
 
 // BatchHandOn is how the follower asks the home's own landing of a rig to hand
-// its batch on (mw-gq6.1917): a landing begun with the home calm may find the gate
-// lock held and gates queued for it by the time it gets there, and wait behind
-// them for hours while another host sits idle (lampas waited 1h37m behind
-// mw-u2w5klk.713, 2026-12-10). Ask is the follower's, when a host has room;
+// its batch on (mw-gq6.1917; one it began on another host is asked through
+// BatchElsewhere.AskHandOn, mw-gq6.2149): a landing begun with the home calm may
+// find the gate lock held and gates queued for it by the time it gets there, and
+// wait behind them for hours while another host sits idle (lampas waited 1h37m
+// behind mw-u2w5klk.713, 2026-12-10). Ask is the follower's, when a host has room;
 // Asked is what mw land reads while it waits for its first turn at the gate lock,
 // and ends there with nothing landed (ErrHandedOn); Drop is the follower's, once
 // the landing has ended, and before it begins one. The adapter is
@@ -33,75 +35,199 @@ var ErrHandedOn = errors.New("the batch was handed on to a host with room before
 // follower, waiting on the landing apart from it, tells it from a failure.
 const BatchHandedOnExit = 9
 
-// The follower's looks at the room while the home's landing runs: every
-// HandOnLook, and at most HandOnLooks of them (two hours), so that a landing that
-// holds the gate lock for hours does not have the other hosts asked all along.
+// The follower's looks at the room while a landing runs, at home or on another
+// host: every HandOnLook, and at most HandOnLooks of them (two hours), so that a
+// landing that holds the gate lock for hours does not have the other hosts asked
+// all along.
 const (
 	HandOnLook  = 3 * time.Minute
 	HandOnLooks = 40
 )
 
-// landAtHome runs land, the home's own landing of d's rig in scope, as the
-// home's landing always ran, and while it runs looks at the room again every
-// HandOnEvery (mw-gq6.1917): once the home is busy and a host has room
-// (freeHost, the same look the landing began with), the landing is asked to hand
-// its batch on. A landing still waiting for the gate lock then ends with nothing
-// landed (ErrHandedOn) and the batch is landed on that host, once; one that had
-// taken the lock lands as it was, and the ask is dropped. With no HandOn, no host
+// theHome is the home in a batch's places: the empty name, apart from any host's.
+const theHome = ""
+
+// landAt lands d's rig in scope on host (theHome: here, with land), watching the
+// landing as it runs, and each time it ends handed on (ErrHandedOn: it gave the
+// batch up before its gate lock, so nothing landed) begins it again on a place
+// with room (nextPlace), until it ends another way. A host that handed this
+// batch on is not asked for room for it again, so it is not passed to and fro.
+// The home, taken again for want of anywhere else, that ends handed on once more
+// with no ask of this follower's is returned as it ended.
+func (b *BatchLandings) landAt(ctx context.Context, d batchDue, scope LandScope, host string, land func(context.Context) error) error {
+	from := map[string]bool{}
+	for {
+		var asked *string
+		var err error
+		if host == theHome {
+			asked, err = b.landAtHome(ctx, d, from, land)
+		} else {
+			asked, err = b.landOnHost(ctx, d, scope, host, from)
+		}
+		if !errors.Is(err, ErrHandedOn) || ctx.Err() != nil || (asked == nil && from[host]) {
+			return err
+		}
+		from[host] = true
+		host = b.nextPlace(ctx, d, from, asked)
+	}
+}
+
+// landAtHome runs land, the home's own landing of d's rig, as the home's landing
+// always ran, and while it runs looks at the room again every HandOnEvery
+// (mw-gq6.1917): once the home is busy and a host has room (freeHostBut, the
+// same look the landing began with), the landing is asked to hand its batch on.
+// A landing still waiting for the gate lock then ends with nothing landed
+// (ErrHandedOn); one that had taken the lock lands as it was, and the ask is
+// dropped. asked is the host that had room at the ask. With no HandOn, no host
 // book, or a landing adopted from a follower before this one, it is land alone;
 // such a landing that ends handed on (the follower that asked stopped after mw
-// land read the ask) is not a failure: it is landed again (landHandedOn).
-func (b *BatchLandings) landAtHome(ctx context.Context, d batchDue, scope LandScope, land func(context.Context) error) error {
+// land read the ask) is not a failure: it is landed again (landAt).
+func (b *BatchLandings) landAtHome(ctx context.Context, d batchDue, from map[string]bool, land func(context.Context) error) (asked *string, err error) {
 	if b.HandOn == nil || b.Elsewhere == nil || d.adopted {
-		err := land(ctx)
-		if errors.Is(err, ErrHandedOn) && ctx.Err() == nil {
-			return b.landHandedOn(ctx, d, scope, "", land)
+		err = land(ctx)
+		if b.HandOn != nil && errors.Is(err, ErrHandedOn) {
+			// The ask that ended it would end the next one too.
+			_ = b.HandOn.Drop(ctx, d.rig)
 		}
-		return err
+		return nil, err
 	}
 	// An ask a follower before this one left would end this landing unasked.
 	_ = b.HandOn.Drop(ctx, d.rig)
+	err = b.watched(ctx, land, func() bool {
+		host, ok := b.freeHostBut(ctx, d, from)
+		if !ok || b.HandOn.Ask(ctx, d.rig) != nil {
+			return false
+		}
+		asked = &host
+		return true
+	})
+	_ = b.HandOn.Drop(ctx, d.rig)
+	return asked, err
+}
+
+// landOnHost runs mw land <rig> in scope on host, another's, and while it runs
+// looks at the room again as landAtHome does (mw-gq6.2149): once host's gate
+// lock is held or queued for, so that the landing there may be waiting for it,
+// and the home or another host has room (roomBeside), the landing is asked, on
+// host, to hand its batch on. Whether it had the lock is its own to say: an ask
+// that comes too late is not read. The ask is removed on host before the landing
+// begins and once it has ended; one the follower leaves running keeps it. An ask
+// that cannot reach host is said and the wait goes on. With no HandOn or a
+// landing adopted it looks once, as the landing begins.
+func (b *BatchLandings) landOnHost(ctx context.Context, d batchDue, scope LandScope, host string, from map[string]bool) (asked *string, err error) {
+	land := func(ctx context.Context) error { return b.Elsewhere.Land(ctx, host, d.rig, scope) }
+	if b.HandOn == nil || d.adopted {
+		return nil, land(ctx)
+	}
+	// An ask left there before would end this landing unasked. A host that cannot
+	// be reached to remove it cannot begin the landing either, which says so.
+	_ = b.Elsewhere.DropHandOn(ctx, host, d.rig)
+	err = b.watched(ctx, land, func() bool {
+		place, ok := b.roomBeside(ctx, d, host, from)
+		if !ok {
+			return false
+		}
+		if err := b.Elsewhere.AskHandOn(ctx, host, d.rig); err != nil {
+			b.say("%s: %s could not be asked to hand its batch on, so it waits there: %v", d.rig, host, err)
+			return false
+		}
+		asked = &place
+		b.say("%s: the landing on %s may be waiting for its gate lock and %s has room: asked to hand the batch on", d.rig, host, b.placeName(place))
+		return true
+	})
+	if ctx.Err() == nil {
+		if dropErr := b.Elsewhere.DropHandOn(ctx, host, d.rig); dropErr != nil && asked != nil {
+			b.say("%s: the ask to hand on could not be removed on %s (the next landing there removes it first): %v", d.rig, host, dropErr)
+		}
+	}
+	return asked, err
+}
+
+// watched runs land and returns how it ended, and while it runs calls look every
+// HandOnEvery, at most HandOnLooks times and no more once look says it has asked.
+func (b *BatchLandings) watched(ctx context.Context, land func(context.Context) error, look func() bool) error {
 	done := make(chan error, 1)
 	go func() { done <- land(ctx) }()
 	every := b.HandOnEvery
 	if every <= 0 {
 		every = HandOnLook
 	}
-	host := ""
-	for looks := 0; ; {
-		var look <-chan time.Time
-		if host == "" && looks < HandOnLooks {
-			look = time.After(every)
+	for looks, asked := 0, false; ; {
+		var tick <-chan time.Time
+		if !asked && looks < HandOnLooks {
+			tick = time.After(every)
 		}
 		select {
 		case err := <-done:
-			_ = b.HandOn.Drop(ctx, d.rig)
-			if !errors.Is(err, ErrHandedOn) {
-				return err
-			}
-			return b.landHandedOn(ctx, d, scope, host, land)
-		case <-look:
+			return err
+		case <-tick:
 			looks++
-			if free, ok := b.freeHost(ctx, d); ok && b.HandOn.Ask(ctx, d.rig) == nil {
-				host = free
-			}
+			asked = look()
 		}
 	}
 }
 
-// landHandedOn lands on another host the batch the home's landing handed on: on
-// the freest host with room now, or on asked, the one that had room at the ask.
-// A landing that ended handed on with no ask of this follower's (asked empty)
-// and no host with room now is landed at home again.
-func (b *BatchLandings) landHandedOn(ctx context.Context, d batchDue, scope LandScope, asked string, land func(context.Context) error) error {
-	host, ok := b.freeHost(ctx, d)
-	if !ok {
-		host = asked
+// roomBeside is where a batch whose landing runs on at could be landed instead,
+// when that landing may be waiting for at's gate lock (it is held or queued for):
+// the home, when it has not handed this batch on and is not busy, else the
+// freest host of the book with room, but at and those in from. A host that could
+// not be asked is not asked to hand on either, which is said.
+func (b *BatchLandings) roomBeside(ctx context.Context, d batchDue, at string, from map[string]bool) (string, bool) {
+	rooms, err := b.Elsewhere.Rooms(ctx, d.rig)
+	if err != nil {
+		b.say("%s: the other hosts could not be asked for room, so the batch waits on %s: %v", d.rig, at, err)
+		return "", false
 	}
-	if host == "" {
-		return land(ctx)
+	i := slices.IndexFunc(rooms, func(r BatchRoom) bool { return r.Host == at })
+	switch {
+	case i < 0:
+		return "", false
+	case rooms[i].Trouble != "":
+		b.say("%s: %s could not be reached, so its landing is not asked to hand on and the wait goes on: %s", d.rig, at, rooms[i].Trouble)
+		return "", false
+	case rooms[i].GateHeldBy == "" && rooms[i].GateQueue == 0:
+		return "", false
 	}
-	return b.Elsewhere.Land(ctx, host, d.rig, scope)
+	if !from[theHome] && b.homeBusy(ctx) == "" {
+		return theHome, true
+	}
+	return b.freestBut(ctx, d, rooms, from, at)
+}
+
+// nextPlace is where a batch that was just handed on is begun again: the home,
+// when it has not handed it on and is not busy; else the freest host with room
+// now; else asked, the one that had room at the ask. A landing that ended handed
+// on with no ask of this follower's (asked nil) and no host with room now is
+// landed at home again.
+func (b *BatchLandings) nextPlace(ctx context.Context, d batchDue, from map[string]bool, asked *string) string {
+	if !from[theHome] && b.homeBusy(ctx) == "" {
+		return theHome
+	}
+	if b.Elsewhere != nil && !d.adopted {
+		if rooms, err := b.Elsewhere.Rooms(ctx, d.rig); err == nil {
+			if host, ok := b.freestBut(ctx, d, rooms, from, theHome); ok {
+				return host
+			}
+		}
+	}
+	if asked != nil && !from[*asked] {
+		return *asked
+	}
+	return theHome
+}
+
+// placeName is what a place of a batch is called in what is said of it.
+func (b *BatchLandings) placeName(place string) string {
+	if place == theHome {
+		return "the home"
+	}
+	return place
+}
+
+func (b *BatchLandings) say(format string, args ...any) {
+	if b.Out != nil {
+		fmt.Fprintf(b.Out, "  batch of "+format+"\n", args...)
+	}
 }
 
 // HandOnPoll is how often mw land, waiting for its first turn at the gate lock,
