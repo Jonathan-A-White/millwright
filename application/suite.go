@@ -136,6 +136,10 @@ type Suite struct {
 	// suite_epic and mails the Mayor (mw suite --file); nil does neither.
 	Filer *SuiteFiler
 
+	// Shadow, when it is set, makes the run the shadow run of a landed batch
+	// (suiteshadow.go); nil is the suite on main's head.
+	Shadow *SuiteShadow
+
 	// Clock, when it is set, is how the host's wall clock is watched against its
 	// monotonic clock all through each command line the run runs, so that the result
 	// can say the clock went back while the tests ran (mw-gq6.2050). nil watches
@@ -202,6 +206,9 @@ type SuiteResult struct {
 	// Lines are the command lines run, in order, each with its seconds. A result
 	// kept before mw-gq6.920 has none, and one with none writes no key.
 	Lines []SuiteLine `json:"lines,omitempty"`
+	// WholeSeconds are the seconds the whole tests ran, with no wait and no file's
+	// run alone; only a shadow run keeps them (mw-svhwiaj.5).
+	WholeSeconds float64 `json:"whole_seconds,omitempty"`
 	// Notes say what was read of the host's load when a command line failed
 	// (mw-gq6.1069): that it ran again after the host was far over its cores, or
 	// that it was busy and the failure counted at once.
@@ -686,7 +693,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		}
 		return step, ""
 	}}}
-	if specs := strings.TrimSpace(s.ChangedSpecs[rig]); specs != "" {
+	if specs := strings.TrimSpace(s.ChangedSpecs[rig]); specs != "" && s.Shadow == nil {
 		phases = append(phases, suitePhase{
 			name:    "changed_specs",
 			command: strings.ReplaceAll(specs, SpecsPlaceholder, ""),
@@ -745,17 +752,23 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	var lines []SuiteLine
 	var clockSteps []ClockStep
 	runLine := func(dir, command string) (Checked, error) {
-		held = false
-		defer giveBack()
-		defer slotDone() // before the lock, so a gate that takes it finds the slot free
-		ran = append(ran, command)
-		began := s.now()
-		// The watch ends with the line, and is over before runLine returns.
-		stopWatch := WatchClockSteps(ctx, s.Clock)
-		checked, err := runTestsLine(runCtx, s.Runner, rig, dir, command)
-		clockSteps = append(clockSteps, stopWatch()...)
-		lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
-		return checked, err
+		return s.untilNotEnded(command, func() (Checked, bool, error) {
+			held = false
+			defer giveBack()
+			defer slotDone() // before the lock, so a gate that takes it finds the slot free
+			ran = append(ran, command)
+			began := s.now()
+			// The watch ends with the line, and is over before runLine returns.
+			stopWatch := WatchClockSteps(ctx, s.Clock)
+			checked, ended, err := s.endedForAGate(runCtx, func(ctx context.Context) (Checked, error) {
+				return runTestsLine(ctx, s.Runner, rig, dir, command)
+			})
+			clockSteps = append(clockSteps, stopWatch()...)
+			if !ended {
+				lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
+			}
+			return checked, ended, err
+		}, turn)
 	}
 
 	// runTests runs the line of the tests phase: the rig's parts one after another,
@@ -777,6 +790,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		}
 		var commands []string
 		var output strings.Builder
+		passed := true
 		for i, part := range parts {
 			if i > 0 {
 				if err := turn(fmt.Sprintf("%s, part %d of %d (%s)", what, i+1, len(parts), part.Name)); err != nil {
@@ -792,11 +806,12 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			if run.Output != "" && !strings.HasSuffix(run.Output, "\n") {
 				output.WriteString("\n")
 			}
-			if run.NotRun || !run.Passed {
+			passed = passed && run.Passed
+			if run.NotRun || (!run.Passed && s.Shadow == nil) {
 				return Checked{Command: strings.Join(commands, " && "), NotRun: run.NotRun, Output: output.String()}, nil
 			}
 		}
-		return Checked{Command: strings.Join(commands, " && "), Passed: true, Output: output.String()}, nil
+		return Checked{Command: strings.Join(commands, " && "), Passed: passed, Output: output.String()}, nil
 	}
 
 	// lastLoad is the last reading of the host's load taken, the load a line is
@@ -808,7 +823,8 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	if err := take("the suite"); err != nil {
 		return SuiteReport{}, err
 	}
-	dir, head, release, err := s.cutTree(ctx, rig, rigDir, SuiteTreePrefix)
+	prefix, rev := s.tree()
+	dir, head, release, err := s.cutTreeAt(ctx, rig, rigDir, prefix, rev)
 	if err != nil {
 		return SuiteReport{}, err
 	}
@@ -833,6 +849,8 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	}
 
 	log := &suiteLog{}
+	// wholeFrom is the first of lines that the last run of the whole command made.
+	wholeFrom := 0
 	// attempt runs one command line, and runs it once more when it failed with the
 	// host far over its cores (mw-gq6.1069): the load read at once after the
 	// failure, or the one before the line, whichever is the busier, is the load it
@@ -844,6 +862,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		if err := turn(what); err != nil {
 			return suiteAttempt{}, err
 		}
+		wholeFrom = len(lines)
 		run.Checked, run.Err = runTests(dir, command, what)
 		if run.Err != nil || run.NotRun || run.Passed || s.Load == nil {
 			return run, nil
@@ -875,6 +894,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		if err := turn(what + " again"); err != nil {
 			return suiteAttempt{}, err
 		}
+		wholeFrom = len(lines)
 		run.Checked, run.Err = runTests(dir, command, what)
 		result.Notes = append(result.Notes, fmt.Sprintf("`%s` ran again after load %.1f of %d (%s was far over its cores when it failed): the second run stands", command, busy.Load, busy.Cores, s.Host))
 		return run, nil
@@ -890,6 +910,11 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		checked := whole.Checked
 		if whole.Err != nil {
 			return SuiteReport{}, fmt.Errorf("running `%s` in %s: %w", phase.command, dir, whole.Err)
+		}
+		if s.Shadow != nil {
+			for _, line := range lines[wholeFrom:] {
+				result.WholeSeconds += line.Seconds
+			}
 		}
 		log.section(phase.command, checked.Output)
 		if checked.NotRun {
@@ -925,6 +950,13 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 				result.Failing = append(result.Failing, file)
 				continue
 			}
+			if busy, err := s.notCalmForAlone(ctx, failed.File); err != nil {
+				return SuiteReport{}, err
+			} else if busy != "" {
+				file.Alone, file.Void = busy, true
+				result.Failing = append(result.Failing, file)
+				continue
+			}
 			attempted, err := attempt(dir, again, "the re-run of "+failed.File)
 			if err != nil {
 				return SuiteReport{}, err
@@ -941,7 +973,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 				file.Alone, file.Void = "recheck void: could not be run: "+alone.Tail(3), true
 			default:
 				log.section(again, alone.Output)
-				file.Alone, file.Flaky = "failed", false
+				file.Alone, file.Flaky = aloneFailed, false
 				if n := testFilesRun(alone.Output); n > 1 {
 					file.Alone, file.Void = fmt.Sprintf("recheck void: the runner ran %d test files, not %s alone", n, failed.File), true
 				} else if alone.Passed {
@@ -967,6 +999,13 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 
 	day := started.Format("2006-01-02")
 	report := SuiteReport{Result: result, Failed: !result.Passed}
+	if s.Shadow != nil {
+		// Its caller keeps what it found, and commits it.
+		if report.LogPath, err = s.Records.PutSuiteFile(ctx, rig, fmt.Sprintf("shadow-batch-%d.log", s.Shadow.Batch), log.b.String()); err != nil {
+			return report, fmt.Errorf("keeping the log of the shadow run: %w", err)
+		}
+		return report, nil
+	}
 	written, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return report, fmt.Errorf("writing the result of the suite: %w", err)

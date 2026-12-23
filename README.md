@@ -1992,6 +1992,9 @@ lampas = "npm run build && TZ=UTC npx playwright test --project=shots {specs}"  
 [related_tests]
 lampas = "npm ci --no-audit --no-fund && TZ=UTC npx vitest related --run --passWithNoTests {files} && npm run typecheck && npm run lint && npm run build"  # the landing gate runs this in place of [tests], on the files a story changed (default: the whole [tests] line)
 
+[shadow_suite]
+lampas = 10  # on the home: the rig's first 10 landings on its related-tests line are each checked by its whole suite on the same commit, after the landing (default: none)
+
 [always_run]
 lampas = ["tests/unit/open-tutor-only.test.ts"]  # test files the related-tests line is given besides the changed ones, whatever changed (default: none)
 
@@ -2489,6 +2492,15 @@ nothing new** (a failure to file is still mailed). The home's nightly files and 
 Write the keys only when every host's `mw` holds this change: an older `mw` refuses a rig file
 with a key it does not know. The way back is to delete the two lines. See
 `features/suite_nightly.feature`.
+
+**The shadow run** (mw-svhwiaj.5). A rig that lands on its `[related_tests]` line has its first
+landings checked: `[shadow_suite] lampas = 10` in the home's config makes the follower run
+`mw suite lampas --shadow <batch>` after each of the first ten, the whole `[tests]` line on the
+commit that landed. Nothing waits for it, and a gate that comes goes first. One line of
+`metrics/factory.jsonl` keeps the minutes of both and what failed only in the whole run; a file that
+fails again alone is a held `[bug]` and a mail. Two such real misses put the rig back on its whole
+gate, which `mw status` says as `SHORT GATE OFF`, until `mw suite lampas --shadow-clear`; after the
+tenth the Mayor is mailed the table. The rules are in `docs/dispatch-gates.md`.
 
 ## The Tester trial
 

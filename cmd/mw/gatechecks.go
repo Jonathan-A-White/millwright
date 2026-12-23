@@ -26,8 +26,8 @@ type gateCommands struct {
 }
 
 // gateLinesNow reads the gate's commands from the config file as which asks for
-// them: the lines landingChecks gives a Checks, again.
-func gateLinesNow(which gateCommands) (rig.GateLines, error) {
+// them (the related-tests lines as relatedTestsInForce leaves them): the lines landingChecks gives a Checks, again.
+func gateLinesNow(vaultDir string, which gateCommands) (rig.GateLines, error) {
 	var lines rig.GateLines
 	var err error
 	if lines.Tests, err = config.Tests(); err != nil {
@@ -37,7 +37,7 @@ func gateLinesNow(which gateCommands) (rig.GateLines, error) {
 		return lines, err
 	}
 	if which.related {
-		if lines.Related, err = config.RelatedTests(); err != nil {
+		if lines.Related, err = relatedTestsInForce(vaultDir); err != nil {
 			return lines, err
 		}
 	}
@@ -94,7 +94,7 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 	}
 	options := []rig.CheckOption{rig.WithCommands(tests), rig.WithSpecCommands(changedSpecs), rig.WithNamedCommands(named), rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(vault.New(vaultDir).TimingTests(context.Background())), rig.WithNamedLinks(vault.New(vaultDir).NamedTestsLinks(context.Background()))}
 	if which.related {
-		related, err := config.RelatedTests()
+		related, err := relatedTestsInForce(vaultDir)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +124,7 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 		options = append(options, rig.WithDataScope(scopes))
 	}
 	if which.reread {
-		options = append(options, rig.WithGateLinesFrom(func() (rig.GateLines, error) { return gateLinesNow(which) }, time.Now))
+		options = append(options, rig.WithGateLinesFrom(func() (rig.GateLines, error) { return gateLinesNow(vaultDir, which) }, time.Now))
 	}
 	return rig.NewChecks(options...), nil
 }

@@ -40,7 +40,7 @@ var giveWayGated = []string{
 // that only read or send.
 var giveWayGatedJobs = map[string]bool{
 	application.GristJobName: true, application.GristLevelJobName: true,
-	application.NightlySuiteJobName: true, application.NightlyTimingJobName: true,
+	application.NightlySuiteJobName: true, application.NightlyTimingJobName: true, application.ShadowSuiteJobName: true,
 	application.BatchLandJobName: true, application.SleepJobName: true,
 }
 

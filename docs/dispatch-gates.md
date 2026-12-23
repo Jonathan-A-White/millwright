@@ -430,6 +430,48 @@ first line names the command that ran, and the batch's line in `metrics/factory.
 has `gate_kind` beside `gate_minutes`: `related`, or `whole` when any of its runs was the
 rig's whole tests. The way back is to delete the rig's `[related_tests]` line.
 
+The first of those short landings are each checked by the whole suite, on the same commit
+(`application/shadowsuite.go`, mw-svhwiaj.5). `[shadow_suite] <rig> = 10` in the home's
+config.toml says how many. A landed batch's line in `metrics/factory.jsonl` names its
+`commit`; the home's follower (the job `shadow@<host>`) finds the oldest such line with
+`gate_kind` `related` and no record yet, whichever host landed it, and runs `mw suite <rig>
+--shadow <batch>` in a process of its own, one at a time, on another host with room while
+the home is busy. No landing knows of it, so none waits for it: the batch is over before
+the run starts. A gate never waits for it either. The shadow run lets every gate in the
+queue go first, as the suite does, and a gate that comes while it runs ends its command
+line, takes the lock, and the line is run again after it (a line ended 8 times ends the
+run, which is tried again an hour later). It runs the whole `[tests]` line, or every part
+of `[test_parts.<rig>]` even after one that failed, and no changed specs, which the landing
+ran; then each failing file once more alone, after a wait for a calm host.
+
+What it found is one line of `metrics/factory.jsonl`, `kind` `shadow`: `batch`, `commit`,
+`short_minutes` (one run of the short gate), `whole_minutes`, and the failing files under
+`misses` (failed again alone: a real miss), `false_alarms` (passed alone), `known` (failed
+again, on an open bug older than the batch or filed for a batch checked before it, so one
+fault left on main counts once) and `not_told` (its run alone said nothing). Each file under
+`misses` gets a held `[bug]` under the rig's `suite_epic` naming the file and the batch, and
+the Mayor one mail with the files for the rig's smoke list. The second real miss, counted
+by test file, puts the rig back on its whole gate on every host whose vault holds the
+lines: `mw next` and `mw land` then read no `[related_tests]` line for it, the Mayor is
+mailed, `mw status` says `SHORT GATE OFF` with the command, and no more shadow runs start.
+`mw suite <rig> --shadow-clear` ends that, and the rig's next short landings are its first
+again. After the last of the ten one mail has the table, from the records alone. A run that
+fails is tried again each hour, and a batch landed over 3 days before is then recorded as
+`not_run`. The way back is to delete the key: no more runs start and no more mails are
+sent. A rig already on its whole gate stays there until it is cleared.
+
+Who starts a suite run (`application.Suite`), and whether it can run beside a gate:
+
+| Caller | What runs | Beside a gate? |
+|-|-|-|
+| `mw suite <rig>` by hand (cmd/mw/suite.go) | the tests, changed specs, failing files alone | No: the gate lock, one command line at a time |
+| the nightly suite, here or on another host (cmd/mw/suitenightly.go, cmd/mw/nightlyroom.go): `mw suite <rig> --file` | the same, and `Suite.Alone` before a new bug | No: the gate lock, for `Suite.Alone` too |
+| the shadow run (cmd/mw/shadowsuite.go): `mw suite <rig> --shadow <batch>` | the whole tests, failing files alone | No: the lock, and a gate that comes ends its line |
+| the nightly timing run (application/timingnightly.go) | the rig's timing tests only; of `Suite` just its worktree and its calm wait | No: the gate lock, as `timing <rig>` |
+| `mw dispatch`, a suite bug's recheck (`Suite.Recheck`, `Suite.RecheckBetween`) | one spec | No: the caller holds the lock (`rerunUnderGate`) |
+| `mw next`, a handed-back bug's check (application/nexthandback.go) | one spec | No: `rerunUnderGate` |
+| `mw next`, `mw land`, `mw tester`: a finding's command (`Suite.RecheckFinding`, `Suite.RecheckFindingAt`) | one command | No for its command: `rerunUnderGate` |
+
 A story that changes only a rig's data files is gated by the data's own check, in place of
 the rig's parts (`application/datascope.go`, mw-gq6.1589). A host names, in the home's
 config.toml (hosts/boost-config.toml for the boxes), a table `[data_parts.<rig>]` beside

@@ -3,6 +3,7 @@ package vault_test
 import (
 	"context"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -75,5 +76,27 @@ func TestBatchLinesShareTheFileWithTheDailySnapshotsAndEachReaderSkipsTheOthers(
 	batches, err := v.Batches(ctx)
 	if err != nil || len(batches) != 1 || batches[0].Kind != application.BatchKind || batches[0].Stories != 4 || batches[0].Outcome != application.BatchGreen {
 		t.Fatalf("the batch reader should find only the batch line, got %+v, %v", batches, err)
+	}
+}
+
+func TestTheShadowRunsLinesShareTheFileAndEachReaderSkipsTheOthers(t *testing.T) {
+	v := vault.New(t.TempDir())
+	ctx := context.Background()
+	if err := v.AppendBatch(ctx, application.BatchMetric{Rig: "lampas", Batch: 1, Outcome: application.BatchGreen}); err != nil {
+		t.Fatal(err)
+	}
+	record := application.ShadowRecord{Kind: application.ShadowKind, Rig: "lampas", Batch: 1, Commit: "abc", ShortMinutes: 4, WholeMinutes: 38,
+		FalseAlarms: []application.ShadowFinding{{File: "a.test.ts"}}}
+	if err := v.AppendShadow(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v.Shadows(ctx); err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], record) {
+		t.Errorf("read back %+v, %v", got, err)
+	}
+	if got, err := v.Batches(ctx); err != nil || len(got) != 1 {
+		t.Errorf("the batch reader should find only the batch line, got %+v, %v", got, err)
+	}
+	if got, err := v.Snapshots(ctx); err != nil || len(got) != 0 {
+		t.Errorf("the daily snapshots should skip both, got %+v, %v", got, err)
 	}
 }

@@ -1877,7 +1877,7 @@ func (c *StrayPreviewsCheck) storyOf(dir string) (string, bool) {
 // story's. The merge slot and its queue sit there too but are files, which no
 // server runs in; a landing is made beside the rig, not here.
 func isRunTree(name string) bool {
-	for _, prefix := range []string{SuiteTreePrefix, RecheckTreePrefix, TimingTreePrefix} {
+	for _, prefix := range []string{SuiteTreePrefix, ShadowTreePrefix, RecheckTreePrefix, TimingTreePrefix} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}

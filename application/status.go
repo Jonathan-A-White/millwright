@@ -214,9 +214,8 @@ type Status struct {
 	// free and its head does not take it, "" when not (mw-gq6.1940). Nil says not stalled.
 	GateStalled func() string
 
-	// Batches, when set, is where the batch lines of metrics/factory.jsonl are read
-	// from, for the last batch of each rig under LAND RUSH (which rigs have a line is
-	// told by Rigs and Rules, landing = "batch"). Nil leaves the last batch out.
+	// Batches, when set, is where metrics/factory.jsonl's batch lines are read from, for each rig's
+	// last batch under LAND RUSH (its rigs: Rigs and Rules, landing = "batch"), and, when it is a ShadowRecords, SHORT GATE OFF.
 	Batches  BatchHistory
 	MainHead func(ctx context.Context, rig, branch string) (string, error) // main's head on the origin, for the wait on main's red (mw-gq6.1959); nil: unread
 
@@ -742,6 +741,7 @@ type StatusReport struct {
 	// BatchesNoOutcome are the batch directories of the vault's records with no
 	// outcome.txt whose rig's mw land is not running (mw-gq6.1264).
 	BatchesNoOutcome []BatchRef
+	ShortGatesOff    []ShortGateOff // the rigs put back on their whole gate (mw-svhwiaj.5)
 	// WrongRig are the open, held or running stories none of whose files exist
 	// in their rig's checkout on this host (mw-gq6.428).
 	WrongRig []WrongRig
@@ -1187,7 +1187,7 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 	for _, running := range report.Running {
 		inRigs = append(inRigs, running.Detail)
 	}
-	report.BatchesNoOutcome = s.batchesWithoutOutcome(ctx)
+	report.BatchesNoOutcome, report.ShortGatesOff = s.batchesWithoutOutcome(ctx), s.shortGatesOff(ctx)
 	report.WrongRig = wrongRigStories(s.Rigs, s.RigFiles, append(inRigs, held...)...)
 
 	report.NoSweep = bugsWithoutASweep(known)
