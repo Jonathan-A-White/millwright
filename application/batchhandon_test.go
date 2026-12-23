@@ -14,6 +14,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.1917: the follower looked at the room once, as the landing began. The
@@ -233,8 +234,8 @@ func theRoomsWhileItWaits(then ...application.BatchRoom) func(int) []application
 // farLandings are the landings on the other hosts, as the fake of the follower
 // sees them: the one on a host in waits waits for that host's gate lock until it
 // is asked to hand on, and then ends with nothing landed (ErrHandedOn). With no
-// ask by the fifth look at the rooms made while it waits, or after a minute's
-// hang guard, it lands.
+// ask by the fifth look at the rooms made while it waits, or once the hang
+// guard gives up, it lands.
 // Every other one lands at once. The stories are landed where it says.
 type farLandings struct {
 	a     *aBatchWithRoomElsewhere
@@ -261,28 +262,39 @@ func aFarLanding(t *testing.T, rooms func(int) []application.BatchRoom, waits ..
 func (f *farLandings) run(ctx context.Context, host, rig string, _ application.LandScope) error {
 	if f.waits[host] {
 		began := len(f.a.elsewhere.Asked())
-		deadline := time.After(time.Minute)
-		for waiting := true; waiting; {
-			asked := f.a.elsewhere.HandOnAsked(host, rig)
-			if asked && !f.lockTaken {
-				return fmt.Errorf("mw land %s on %s failed (exit status %d): %w", rig, host, application.BatchHandedOnExit, application.ErrHandedOn)
-			}
-			if asked || len(f.a.elsewhere.Asked()) >= began+5 {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-deadline:
-				waiting = false
-			case <-time.After(time.Millisecond):
-			}
+		f.a.waitsForLooks(ctx, func() bool {
+			return f.a.elsewhere.HandOnAsked(host, rig) || len(f.a.elsewhere.Asked()) >= began+5
+		})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if f.a.elsewhere.HandOnAsked(host, rig) && !f.lockTaken {
+			return fmt.Errorf("mw land %s on %s failed (exit status %d): %w", rig, host, application.BatchHandedOnExit, application.ErrHandedOn)
 		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.landed = append(f.landed, host+" "+rig)
 	return nil
+}
+
+// waitsForLooks returns once done is true, looking again each time the follower
+// asks for the rooms or asks a landing to hand on. The bound is a hang guard: a
+// follower that never looks fails the test rather than hangs it.
+func (a *aBatchWithRoomElsewhere) waitsForLooks(ctx context.Context, done func() bool) {
+	guard, cancel := hangguard.Context(ctx)
+	defer cancel()
+	for {
+		changed := a.elsewhere.Changed()
+		if done() {
+			return
+		}
+		select {
+		case <-changed:
+		case <-guard.Done():
+			return
+		}
+	}
 }
 
 func (f *farLandings) landedOn() []string {
@@ -467,9 +479,7 @@ func TestABatchIsNotHandedBackToAHomeThatHandedItOn(t *testing.T) {
 		h.queue = nil // the home is calm again
 		h.mu.Unlock()
 		began := len(a.elsewhere.Asked())
-		for deadline := time.Now().Add(time.Minute); len(a.elsewhere.Asked()) < began+5 && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
-		}
+		a.waitsForLooks(context.Background(), func() bool { return len(a.elsewhere.Asked()) >= began+5 })
 		return nil
 	}
 	a.run()

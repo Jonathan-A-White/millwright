@@ -36,6 +36,7 @@ type FakeBatchElsewhere struct {
 	landed  []string
 	handOns []string
 	handOn  map[string]bool
+	changed chan struct{}
 }
 
 var _ application.BatchElsewhere = (*FakeBatchElsewhere)(nil)
@@ -45,6 +46,7 @@ func (f *FakeBatchElsewhere) Rooms(_ context.Context, rig string) ([]application
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, rig)
+	f.change()
 	if f.Err != nil {
 		return nil, f.Err
 	}
@@ -91,6 +93,7 @@ func (f *FakeBatchElsewhere) AskHandOn(_ context.Context, host, rig string) erro
 		f.handOn = map[string]bool{}
 	}
 	f.handOn[host+" "+rig] = true
+	f.change()
 	return nil
 }
 
@@ -128,4 +131,23 @@ func (f *FakeBatchElsewhere) Landed() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.landed...)
+}
+
+// Changed is closed at the next ask for the rooms or ask to hand on: a landing
+// on a host waits on it, not on the clock.
+func (f *FakeBatchElsewhere) Changed() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.changed == nil {
+		f.changed = make(chan struct{})
+	}
+	return f.changed
+}
+
+// change closes what Changed gave out; f.mu is held.
+func (f *FakeBatchElsewhere) change() {
+	if f.changed != nil {
+		close(f.changed)
+		f.changed = nil
+	}
 }
