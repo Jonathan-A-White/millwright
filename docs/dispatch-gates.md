@@ -381,7 +381,10 @@ where the hand-back came:
 `mw suite` and so the nightly suite (which starts it) takes the gate lock too, for each
 command line it runs, and not before its wait for a calm host (`Suite.GateLock`,
 mw-gq6.914 and mw-gq6.917). It takes no merge slot: it runs on a throwaway worktree and
-touches no target branch. Its order is: the wait for a calm host (`--calm-bound`, up to
+touches no target branch. It never waits for a test-runner slot (`builder_test_runs`)
+with the lock held: with none free it gives the lock back, waits without it, and gives way
+again to what is queued before it tries for both (`Suite.runSlot`, mw-gq6.2138). Its order
+is: the wait for a calm host (`--calm-bound`, up to
 2 hours) without the lock; then the lock, held while the worktree is cut and the rig's
 tests run, and given back; then the lock again for the changed specs, given back; then
 the lock again for each re-run of a failing file. A close-out's gate or a Builder's check

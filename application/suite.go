@@ -58,6 +58,21 @@ type SuiteRunner interface {
 	RunLine(ctx context.Context, rig, dir, command string) (Checked, error)
 }
 
+// RunSlots is what a SuiteRunner may also say of the host's test-runner slots
+// (builder_test_runs), so that a suite that holds the gate lock never waits for
+// one with it (mw-gq6.2138).
+type RunSlots interface {
+	// TryRunSlot takes a slot for a run of rig's tests when one is free now,
+	// without waiting; free is false, and nothing is held, when none is. held is
+	// the context the run is made with, which takes no second slot, and release
+	// gives the slot back.
+	TryRunSlot(ctx context.Context, rig string) (held context.Context, release func(), free bool, err error)
+	// AwaitRunSlot waits its turn until a slot can be had for rig and holds none
+	// when it returns. said is told whom it waits for, once and then once a
+	// minute.
+	AwaitRunSlot(ctx context.Context, rig string, said func(line string)) error
+}
+
 // SuiteParts is how a rig's gate is named as parts on the host (GateParts is it
 // and the runner).
 type SuiteParts interface {
@@ -89,7 +104,9 @@ type Suite struct {
 	// (rerunUnderGate), which lend it to RecheckBetween for the wait for a calm
 	// host. It gives way to the close-outs queued for it: it takes the lock for a
 	// line only when none is (a lock that can say who is queued, gateLockQueue), and
-	// never takes it from one that holds it for a line (mw-gq6.1510).
+	// never takes it from one that holds it for a line (mw-gq6.1510). With a Runner
+	// that has RunSlots it never waits for a test-runner slot with the lock held
+	// either (mw-gq6.2138).
 	GateLock GateLock
 	// GateNoticeEvery is how often a suite that waits for the gate lock says
 	// again that it is waiting; zero reads CheckGateNoticeEvery.
@@ -536,6 +553,41 @@ func (s Suite) takeGateLock(ctx context.Context, rig, before string, ran []strin
 	}, nil
 }
 
+// runSlot is the test-runner slot of the command line before names, for a suite
+// that holds the gate lock: it returns the context the line is run with and what
+// gives the slot back. The suite never waits for a slot with the lock held, or a
+// gate would stand behind a suite that runs nothing (mw-gq6.2138): when none is
+// free it frees the lock, waits for a slot without it and gives that slot
+// straight back, so that it holds no slot while it waits for the lock either
+// (which would deadlock with a gate that holds the lock and wants the slot),
+// takes the lock again with retake, which gives way to the close-outs queued,
+// and tries again. A Runner with no RunSlots takes its own slot.
+func (s Suite) runSlot(ctx context.Context, rig, before string, free func(), retake func() error) (context.Context, func(), error) {
+	slots, ok := s.Runner.(RunSlots)
+	if !ok || s.GateLock == nil {
+		return ctx, func() {}, nil
+	}
+	for {
+		held, release, got, err := slots.TryRunSlot(ctx, rig)
+		if err != nil {
+			return nil, nil, fmt.Errorf("taking a test-runner slot before %s: %w", before, err)
+		}
+		if got {
+			return held, release, nil
+		}
+		free()
+		err = slots.AwaitRunSlot(ctx, rig, func(line string) {
+			s.say("  wait    waiting for a test-runner slot, the gate lock given back, before %s: %s\n", before, line)
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("waiting for a test-runner slot before %s: %w", before, err)
+		}
+		if err := retake(); err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
 // suiteLog is the whole output of a suite, section by section.
 type suiteLog struct{ b strings.Builder }
 
@@ -674,23 +726,33 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		return nil
 	}
 	// turn is the lock for the command line that follows, unless the one taken
-	// for the worktree is still held; runLine runs it and gives the lock back.
+	// for the worktree is still held, and then its test-runner slot, which is
+	// never waited for under the lock; runLine runs it and gives both back.
+	runCtx, slotDone := ctx, func() {}
 	turn := func(before string) error {
-		if held {
-			return nil
+		if !held {
+			if err := take(before); err != nil {
+				return err
+			}
 		}
-		return take(before)
+		slotCtx, done, err := s.runSlot(ctx, rig, before, func() { giveBack() }, func() error { return take(before) })
+		if err != nil {
+			return err
+		}
+		runCtx, slotDone = slotCtx, done
+		return nil
 	}
 	var lines []SuiteLine
 	var clockSteps []ClockStep
 	runLine := func(dir, command string) (Checked, error) {
 		held = false
 		defer giveBack()
+		defer slotDone() // before the lock, so a gate that takes it finds the slot free
 		ran = append(ran, command)
 		began := s.now()
 		// The watch ends with the line, and is over before runLine returns.
 		stopWatch := WatchClockSteps(ctx, s.Clock)
-		checked, err := runTestsLine(ctx, s.Runner, rig, dir, command)
+		checked, err := runTestsLine(runCtx, s.Runner, rig, dir, command)
 		clockSteps = append(clockSteps, stopWatch()...)
 		lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
 		return checked, err
@@ -1107,6 +1169,12 @@ func (s Suite) Alone(ctx context.Context, rig, file string) (SpecRecheck, error)
 	return s.RecheckBetween(ctx, rig, file, gate)
 }
 
+// slottedRecheckGate is a RecheckGate that takes each run's test-runner slot
+// itself, so that none is waited for under the lock it lends (mw-gq6.2138).
+type slottedRecheckGate interface {
+	slot(ctx context.Context) (context.Context, func(), error)
+}
+
 // suiteRecheckGate lends the gate lock a suite holds for one re-run to
 // RecheckBetween: Free gives it back and Retake takes it again.
 type suiteRecheckGate struct {
@@ -1117,6 +1185,18 @@ type suiteRecheckGate struct {
 }
 
 func (g *suiteRecheckGate) Free() { g.give() }
+
+// slot is runSlot under the lock this gate holds.
+func (g *suiteRecheckGate) slot(ctx context.Context) (context.Context, func(), error) {
+	return g.s.runSlot(ctx, g.rig, g.what, g.Free, func() error {
+		give, err := g.s.takeGateLock(ctx, g.rig, g.what, []string{"the suite"})
+		if err != nil {
+			return err
+		}
+		g.give = give
+		return nil
+	})
+}
 
 func (g *suiteRecheckGate) Retake(ctx context.Context) error {
 	give, err := g.s.takeGateLock(ctx, g.rig, g.what+" again", []string{"the suite"})
@@ -1195,7 +1275,18 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 		command = goTestCommand(dir, spec)
 	}
 
-	checked, err := runTestsLine(ctx, s.Runner, rig, dir, command)
+	run := func() (Checked, error) {
+		runCtx, done := ctx, func() {}
+		if slotted, ok := gate.(slottedRecheckGate); ok {
+			var err error
+			if runCtx, done, err = slotted.slot(ctx); err != nil {
+				return Checked{}, err
+			}
+		}
+		defer done()
+		return runTestsLine(runCtx, s.Runner, rig, dir, command)
+	}
+	checked, err := run()
 	if err != nil {
 		return SpecRecheck{}, fmt.Errorf("running `%s` in %s: %w", command, dir, err)
 	}
@@ -1224,7 +1315,7 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 					return SpecRecheck{}, err
 				}
 			}
-			if checked, err = runTestsLine(ctx, s.Runner, rig, dir, command); err != nil {
+			if checked, err = run(); err != nil {
 				return SpecRecheck{}, fmt.Errorf("running `%s` in %s: %w", command, dir, err)
 			}
 			if checked.NotRun {
