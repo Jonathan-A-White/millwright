@@ -245,6 +245,18 @@ Every part is a whole gate on the batch as merged, so what is pushed has passed
 as always; a wrong suspect costs one more gate, never a landing. A story the
 fixer named is a guess, never recorded as the cause.
 
+The follower rests no more than it must (mw-gq6.2141):
+
+- A landing still owed from before is waited for and is that rig's landing in
+  the pass: it is never taken for the landing of a part asked for after it.
+- A landing that ends with no new batch line in `metrics/factory.jsonl` (another
+  host's line reaches the home minutes later) is followed by no landing in parts
+  of the old batch until a line arrives, or `batch_every` has passed.
+- A part that took nothing rests for `batch_every`, and it alone.
+
+In each case the rest of the queue lands without the resting stories when it is
+due (`mw land <rig> --without <ids>`).
+
 By hand: `mw land <rig> --without <story>` makes one batch of the rest of the
 queue, `--only <story>[,<story>]` of just those, and `mw land <rig> --set-aside
 <story> --why "..."` takes a story out of the queue and lands nothing: its

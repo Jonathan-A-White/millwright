@@ -1749,7 +1749,8 @@ type QueuedStoryReader interface {
 // others, which land together, and lands alone after them; with none named they
 // land as two halves, and only a half held red again goes one story at a time,
 // stopping at the first that fails (mw-6ww.119.11.1.2). The story held red
-// alone is left out of the batches after it until one lands.
+// alone is left out of the batches after it until one lands. A part that took
+// nothing rests, and it alone (partsRest).
 type BatchLandings struct {
 	// Rigs are the rigs checked out on this host, by name, as the follower
 	// started; ReadRigs, when set, is asked on every pass for the rigs as they
@@ -1818,6 +1819,7 @@ type BatchLandings struct {
 	// nothing is, for a rig whose last landing ended clean and left its queue
 	// as it was (mw land found nothing it takes), the queue then and when.
 	nothing map[string]landedNothing
+	rest    partsRest // what rests of a batch held red, alone (mw-gq6.2141)
 }
 
 type landedNothing struct {
@@ -1885,6 +1887,7 @@ type batchDue struct {
 	// carrier is the open bug that carries the rig's main-red hold, landed alone
 	// while main's head is unchanged (mw-gq6.1708); "" for any other landing.
 	carrier string
+	without []string // the stories resting, which the landing leaves out
 }
 
 func (d batchDue) String() string {
@@ -1906,7 +1909,8 @@ type batchQueue struct {
 	oldest time.Time
 	// ids are the queued stories' ids, in name order: what the queue is,
 	// to tell a queue that changed from one a land left as it was.
-	ids []string
+	ids   []string
+	times map[string]time.Time // when each was queued
 }
 
 // among is the ids that the queue holds, in the order given.
@@ -1989,6 +1993,10 @@ func (b *BatchLandings) addToQueue(queues map[string]batchQueue, rigs map[string
 	}
 	q.queued++
 	q.ids = append(q.ids, id)
+	if q.times == nil {
+		q.times = map[string]time.Time{}
+	}
+	q.times[id] = queuedAt
 	queues[rig] = q
 }
 
@@ -2042,9 +2050,9 @@ func (b *BatchLandings) due(ctx context.Context) ([]batchDue, error) {
 		// story its fixer named is left out of the others, which land together;
 		// with none named it lands as two halves (mw-6ww.119.11.1.2).
 		together, heldTogether := HeldRedTogether(rigBatches(batches, name))
-		var heldIDs []string
+		var heldIDs, rested []string
 		if heldTogether && settings.Mode == domain.LandingBatch {
-			heldIDs = q.among(together.IDs)
+			heldIDs, rested = b.partsRested(name, together.Batch, q.among(together.IDs), len(rigBatches(batches, name)), settings.BatchEvery, now)
 		}
 		alone := len(heldIDs)
 		first := alone > 0 && b.drained[name] != together.Batch
@@ -2067,7 +2075,11 @@ func (b *BatchLandings) due(ctx context.Context) ([]batchDue, error) {
 				held: heldIDs, suspect: together.Suspect})
 			continue
 		}
-		if settings.Mode == domain.LandingEach {
+		if len(rested) > 0 {
+			if d, ok := dueWithout(name, q, rested, settings, now); ok {
+				due = append(due, d)
+			}
+		} else if settings.Mode == domain.LandingEach {
 			due = append(due, batchDue{rig: name, each: true, queued: q.queued, queue: q})
 		} else if BatchDue(settings, q.queued, q.oldest, now) {
 			due = append(due, batchDue{rig: name, queued: q.queued, queue: q})
@@ -2203,34 +2215,6 @@ func (b *BatchLandings) noteNothingLanded(ctx context.Context, d batchDue) {
 	b.nothing[d.rig] = landedNothing{at: b.now(), queue: after}
 }
 
-// pending puts first in due each rig of this host whose landing is pending
-// (Pending) and is not due already, on the home only: a landing begun by a
-// follower before this one, waited for whether or not its queue is due now.
-func (b *BatchLandings) pending(ctx context.Context, due []batchDue) ([]batchDue, error) {
-	if b.Pending == nil {
-		return due, nil
-	}
-	names, err := b.Pending(ctx)
-	if err != nil {
-		return due, fmt.Errorf("reading the landings in flight: %w", err)
-	}
-	var adopt []batchDue
-	rigs := b.rigs()
-	for _, name := range names {
-		if _, here := rigs[name]; !here || slices.ContainsFunc(due, func(d batchDue) bool { return d.rig == name }) {
-			continue
-		}
-		adopt = append(adopt, batchDue{rig: name, adopted: true})
-	}
-	if len(adopt) == 0 {
-		return due, nil
-	}
-	if at, err := b.Home(ctx); err != nil || !at {
-		return due, err
-	}
-	return append(adopt, due...), nil
-}
-
 // landRig lands the queue of one rig: all of it at once, or on a rig that lands
 // each story by itself, one story at a time until none is left. A landing that
 // leaves the queue as long as it was stops the drain, so that it cannot go on
@@ -2238,6 +2222,9 @@ func (b *BatchLandings) pending(ctx context.Context, due []batchDue) ([]batchDue
 func (b *BatchLandings) landRig(ctx context.Context, d batchDue) error {
 	if d.carrier != "" {
 		return b.landCarrier(ctx, d)
+	}
+	if len(d.without) > 0 && b.LandScoped != nil {
+		return b.landScoped(ctx, d, LandScope{Without: d.without})
 	}
 	if !d.each {
 		return b.landWhole(ctx, d)
