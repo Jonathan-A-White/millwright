@@ -1163,6 +1163,15 @@ its number (`AC 3`, `AC3`, `acceptance criterion 3`) or by the words "the
 acceptance criteria" as the subject of the phrase ("the acceptance criteria were
 not met"); the words "acceptance criteria" elsewhere in prose name none.
 
+A gate left to the close-out is not a criterion unmet (mw-gq6.2151). When the
+attempt's check ended on its wait limit (it left `runs/<story>/check-<attempt>-limit.slot`),
+a sentence that says a criterion is not met or not run is let through, by the
+close-out and by the guard, if every criterion it names speaks of the rig's gate
+or `mw check` and the gate not having run is its only reason: a failure, another
+check not run, or a reason of another kind keeps the refusal. The close-out runs
+the gate as it always does and lands only if it passes; the landing then writes a
+`GATE LEFT TO THE CLOSE-OUT:` comment on the bead naming the criteria.
+
 ### The `[findings]` table: findings join their fold
 
 ```toml

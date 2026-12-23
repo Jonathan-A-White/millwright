@@ -65,13 +65,39 @@ func UnmetCriteriaAfterHandoff(comment, acceptance string) (unmet []string, hand
 // sentences, each with the acceptance line of every criterion it names
 // (mw-gq6.2058).
 func UnmetCriteriaRead(comment, acceptance string) (unmet []UnmetSaid, handed MayorHanded) {
+	unmet, handed, _ = unmetCriteriaReadLeft(comment, acceptance, false)
+	return unmet, handed
+}
+
+// unmetCriteriaReadLeft is UnmetCriteriaRead for a close-out that knows whether
+// the Builder's check left the rig's gate to it (gateLeft): the sentences whose
+// only reason is the gate not run (saysOnlyGateLeft, mw-gq6.2151) are then left
+// out of unmet, and left is the criteria they named that no other sentence says
+// unmet, ascending.
+func unmetCriteriaReadLeft(comment, acceptance string, gateLeft bool) (unmet []UnmetSaid, handed MayorHanded, left []int) {
 	handed.Texts = map[int]string{}
 	seen := map[int]bool{}
 	// The whole comment is masked first, line breaks kept, so a quoted span
 	// wrapped across lines is masked on each of them (mw-gq6.1846).
 	maskedLines := strings.Split(maskQuoted(comment), "\n")
-	for i, line := range strings.Split(comment, "\n") {
+	lines := strings.Split(comment, "\n")
+	leftSeen := map[int]bool{}
+	for i, line := range lines {
 		sentences := withoutOptionalUnmet(unmetSentences(line, maskedLines[i]), acceptance)
+		if gateLeft {
+			var kept []unmetSentence
+			for _, s := range sentences {
+				numbers, only := saysOnlyGateLeft(s, criterionBlock(lines, maskedLines, i), acceptance)
+				if !only {
+					kept = append(kept, s)
+					continue
+				}
+				for _, n := range numbers {
+					leftSeen[n] = true
+				}
+			}
+			sentences = kept
+		}
 		if len(sentences) == 0 {
 			continue
 		}
@@ -90,7 +116,16 @@ func UnmetCriteriaRead(comment, acceptance string) (unmet []UnmetSaid, handed Ma
 		}
 	}
 	sortInts(handed.ACs)
-	return unmet, handed
+	for _, said := range unmet {
+		for _, named := range said.Criteria {
+			delete(leftSeen, named.N)
+		}
+	}
+	for n := range leftSeen {
+		left = append(left, n)
+	}
+	sortInts(left)
+	return unmet, handed, left
 }
 
 // handedCriteria is the criteria numbers a line hands to the Mayor, given the
