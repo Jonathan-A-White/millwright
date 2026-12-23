@@ -88,7 +88,8 @@ func newSeatUpCmd() *cobra.Command {
 			"instead, in the vault, which reaches the charter by the AGENTS.md at its root (mw member init\n" +
 			"--harness codex lays it): codex -m <model> -c model_reasoning_effort=<effort> --sandbox\n" +
 			"workspace-write -c sandbox_workspace_write.network_access=true -a never, or -a on-request with\n" +
-			"--attended. With no --model or --effort it runs " + string(application.MemberCodexModel) + " at " + string(application.MemberCodexEffort) + ".",
+			"--attended. With no --model or --effort it runs " + string(application.MemberCodexModel) + " at " + string(application.MemberCodexEffort) + ".\n\n" +
+			"A Claude Code seat with no --effort is started with --effort " + string(seatUpEffort) + ", and with no --model runs Claude Code's own.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir, err := config.Vault()
@@ -129,18 +130,27 @@ func newSeatUpCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&reapWhenIdle, "reap-when-idle", false, "close the new window once a handoff newer than it exists and its pane is idle")
 	cmd.Flags().BoolVar(&attended, "attended", false, "a person is at the keyboard: the session asks about permissions instead of denying them")
 	cmd.Flags().StringVar(&model, "model", "", "the model the session runs on (default: the harness's own)")
-	cmd.Flags().StringVar(&effort, "effort", "", "how hard the session is asked to think (default: the harness's own)")
+	cmd.Flags().StringVar(&effort, "effort", "", "how hard the session is asked to think (default: "+string(seatUpEffort)+")")
 	cmd.Flags().StringVar(&reason, "reason", "", "why the session is being started, told to it after the kickoff")
 	return cmd
 }
 
+// seatUpEffort is how hard mw seat up asks a Claude Code seat to think when it
+// is given no --effort: it is said rather than left to the model's own default,
+// which differs between models (mw-gq6.2121).
+const seatUpEffort = domain.EffortHigh
+
 // seatHarness is the harness a seat's own session is started with: Codex on a
-// host whose next.harness says codex, and Claude Code otherwise. A Codex seat
+// host whose next.harness says codex, and Claude Code otherwise. A Claude seat
+// with no effort given runs at seatUpEffort. A Codex seat
 // with no model or effort given runs the member's own (application.MemberCodexModel,
 // at MemberCodexEffort), since Codex has no alias of Claude's to leave to its
 // default; a model given is checked by the harness.
 func seatHarness(dir, host string, model domain.Model, effort domain.Effort) (application.SeatHarness, domain.Model, domain.Effort) {
 	if hostHarnessName() != domain.HarnessCodex {
+		if effort == "" {
+			effort = seatUpEffort
+		}
 		return claudeHarness(dir, host, sessionTuning{}), model, effort
 	}
 	if model == "" {

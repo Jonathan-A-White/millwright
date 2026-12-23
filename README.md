@@ -5614,11 +5614,11 @@ The session is primed with the seat's charter, by path, and is told the seat's
 own kickoff text if it keeps one, or a default that sends it to its charter and
 its newest handoff. Either way `mw` appends the newest handoff to boot from and
 the `--reason` it was started for. It runs in the vault, with `MW_SEAT` set to
-the seat so that its mail is signed and never defaulted, at `--model` and
-`--effort` when they are given, in `auto` permission mode. Nothing else the
-vault holds is read or passed: no ledger, no memory of a rig, no prime from the
-tracker — a session that wants any of it can read it itself, and a session
-primed with it pays for every line at boot.
+the seat so that its mail is signed and never defaulted, at `--model` when one
+is given and at `--effort`, `high` when none is, in `auto` permission mode.
+Nothing else the vault holds is read or passed: no ledger, no memory of a rig,
+no prime from the tracker — a session that wants any of it can read it itself,
+and a session primed with it pays for every line at boot.
 
 Handoffs are read from `seats/<seat>/hosts/<host>/handoffs/` for a seat that
 keeps a directory for this host, and from `seats/<seat>/handoffs/` for one that
