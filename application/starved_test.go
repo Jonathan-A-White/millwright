@@ -1301,3 +1301,81 @@ func TestAHostPassingARigsStoriesOverForTwoHoldsNamesBothInTheAlarm(t *testing.T
 		t.Errorf("expected the identity to leave the holds out, got %q", alarms[0].Identity)
 	}
 }
+
+// threeHostsWithOneStarved holds millwright on three hosts: the desktop has no
+// checkout of it, and yoga and the laptop run all the sessions they may
+// (mw-gq6.2129). The desktop's note is held for desktopFor.
+func threeHostsWithOneStarved(t *testing.T, desktopFor time.Duration, notes map[string]application.StarvedRig) *apptest.FakeTracker {
+	t.Helper()
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.1", "One", "auto")
+	all := map[string]application.StarvedRig{
+		"desktop": noCheckoutHold("desktop", desktopFor),
+		"yoga":    {Rig: "millwright", Since: statusNow.Add(-3 * time.Hour), Hold: application.StarvedHolds["cap"], Reason: "yoga has taken 2 of the 2 sessions it may run at once"},
+		"laptop":  {Rig: "millwright", Since: statusNow.Add(-3 * time.Hour), Hold: application.StarvedHolds["cap"], Reason: "laptop has taken 5 of the 5 sessions it may run at once"},
+	}
+	for host, note := range notes {
+		all[host] = note
+	}
+	for host, note := range all {
+		if err := tracker.SetNote(context.Background(), application.StarvedKey(host), application.FormatStarved([]application.StarvedRig{note})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tracker
+}
+
+// noCheckoutHold is the note of a host that has no checkout of millwright.
+func noCheckoutHold(host string, held time.Duration) application.StarvedRig {
+	return application.StarvedRig{Rig: "millwright", Since: statusNow.Add(-held), Hold: application.StarvedHolds["rig-not-checked-out"],
+		Reason: "the rig millwright is not checked out on " + host + ": add it under [rigs] in the config file"}
+}
+
+// mw-gq6.2129: a host without the checkout has room while the hosts that have it
+// are full. That is a wait for their room, not a fault that wakes a Millhand,
+// whether the desktop's note is the oldest or the newest.
+func TestAStarvedRigOneHostHasNotCheckedOutWaitsForTheRoomOfTheOthers(t *testing.T) {
+	for name, desktopFor := range map[string]time.Duration{"oldest": 4 * time.Hour, "newest": 2 * time.Hour} {
+		t.Run("the desktop's note is the "+name, func(t *testing.T) {
+			tracker := threeHostsWithOneStarved(t, desktopFor, nil)
+			alarms := starvedAlarms(t, tracker)
+			if len(alarms) != 1 {
+				t.Fatalf("expected one alarm for the rig, got %+v", alarms)
+			}
+			if !alarms[0].Wait {
+				t.Errorf("expected a wait, got a fault: %q", alarms[0].Line())
+			}
+			for _, want := range []string{"desktop: rig not checked out", "yoga: cap", "laptop: cap",
+				"not checked out on desktop", "yoga has taken 2 of the 2", "laptop has taken 5 of the 5"} {
+				if !strings.Contains(alarms[0].Line(), want) {
+					t.Errorf("expected %q in the line, got %q", want, alarms[0].Line())
+				}
+			}
+			check := aStarvedRigCheck(tracker, apptest.NewFakeMailbox())
+			if verdict, detail := check.Probe(context.Background()); verdict != application.DoctorOK {
+				t.Errorf("expected the doctor's check to stay ok, got %v: %s", verdict, detail)
+			}
+		})
+	}
+}
+
+// mw-gq6.2129: with no other host waiting for room, or one with a fault of its
+// own, a missing checkout is a fault as before.
+func TestAStarvedRigNotCheckedOutIsAFaultWhenNoHostCanOnlyBeWaitedFor(t *testing.T) {
+	for name, notes := range map[string]map[string]application.StarvedRig{
+		"every host lacks the checkout": {
+			"yoga":   noCheckoutHold("yoga", 3*time.Hour),
+			"laptop": noCheckoutHold("laptop", 3*time.Hour),
+		},
+		"one host is drained": {
+			"laptop": {Rig: "millwright", Since: statusNow.Add(-2 * time.Hour), Hold: application.StarvedHolds["drained"], Reason: "laptop is drained (cap 0)"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			alarms := starvedAlarms(t, threeHostsWithOneStarved(t, 2*time.Hour, notes))
+			if len(alarms) != 1 || alarms[0].Wait {
+				t.Errorf("expected one alarm that is a fault, got %+v", alarms)
+			}
+		})
+	}
+}
