@@ -666,6 +666,7 @@ Every place mw runs the rig's tests, and what it takes (for a step of an epic br
 | nightly `mw timing` | no | yes | yes; tests that failed while the host was far over its cores are run once more after the same wait, and the second run counts (mw-gq6.1063) |
 | the run of the failing tests on main alone (`mainAlone`) | no | yes, the close-out's own | yes; a failure read far over the cores is run once more after the same wait (mw-gq6.1064) |
 | `mw suite` and the nightly suite it is started by | no (it runs on a throwaway worktree of the rig's origin) | yes, taken after the wait for a calm host, for one command line at a time (the tests, the changed specs, each re-run of a failing file) and given back between them; a lock it cannot take ends the suite with nothing kept (`Suite.GateLock`, mw-gq6.914, mw-gq6.917) | yes |
+| `mw epic level` (application/epiclevel.go): the related-tests line, or the tests of a rig with none, on an epic branch with main merged in | its branch's, alone, for the push only, once the gate lock is given back | yes | yes |
 | a landing's after-landing command (deploy, shots) | its own after-landing slot | no | no: it is not the rig's tests; the shots run after the landing's gate has ended |
 | `mw grist eval` and `mw grist smoke` | no | no | not the rig's tests: they run the mill, under its own grind slots (`hostlock.GrindSlots`) |
 

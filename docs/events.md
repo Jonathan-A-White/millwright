@@ -191,7 +191,7 @@ the actor `<job>@<host>`: scheduled, whose detail says why (`bead mw-x opened`, 
 `alarm`, `heartbeat`, `clock`), running, then done, or failed with the failure as its detail. A
 job unrun for `[events] heartbeat` is run for `heartbeat`; the pass is in flight at most once,
 and an event that springs it meanwhile earns one more pass after it. A failed pass of a job on a clock of a day
-or longer (`suite`, `todo-rank`, `sleep`, `digest`, `contribute-back`) also mails the Mayor, from
+or longer (`suite`, `todo-rank`, `sleep`, `digest`, `contribute-back`, `epic-level`) also mails the Mayor, from
 `<job>@<host>`, subject `job failed: <job> on <host>`, the failure as the body, at most once in 24
 hours per job; the jobs of a shorter clock never do (mw-gq6.531). A pass cut short because the
 follower is stopping (a landing of millwright restarts it onto the new build, ending the systemctl
@@ -292,6 +292,14 @@ set before the pass runs, so a pass that fails is not repeated until the next da
 A pass is `mw sleep pass`: one fresh agent over the night's bundle, Opus at medium effort, or on a Sunday
 Fable at extra high (README, "The sleep pass"). `mw events jobs` lists the jobs the follower runs on a
 host, this one with its time.
+
+The `epic-level` job (mw-svhwiaj.12) runs on the home only, reason `a look for epic branches behind main`: once
+an hour it lists the `epic/<epic id>` branches at each rig's origin and runs `mw epic level <epic id> --rig <rig>`,
+in a process apart from the follower (state under `~/.local/state/mw/epic-level`), for each whose epic is open and
+that has had no level this UTC day (the tracker note `epic-level.<rig>.<epic id>`). A conflict or a red run is that
+day's level and mails the Mayor by itself; a level that came to no verdict (a busy host, a fetch that failed) fails
+the job and is tried again an hour later. An origin that cannot be read is named in the pass's `done` detail.
+`[events] epic_level = false` turns the job off.
 
 The `todo-rank` job (mw-ht6gsw.3) runs in the follower itself, on the home only, reason `clock`: one
 ranking pass over the To do board (`mw todo rank`) a UTC day, from `rank_hour` of the config's `[todo]`
