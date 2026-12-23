@@ -110,8 +110,8 @@ func TestEveryNextCmdMwRunsAfterALandingIsGivenTheHostRoom(t *testing.T) {
 			t.Errorf("%s builds the Next of a landing with no room: wrap it in withHostNextRoom(..., room)", file)
 		}
 	}
-	got := withHostNextRoom(application.Next{Host: "laptop"}, config.RoomSettings{LoadPerCore: 0.7, MinFreeMB: 900, MinDriveFreeGB: 12, MinRootFreeGB: 9})
-	if want := (application.RoomLimits{LoadPerCore: 0.7, MinFreeMB: 900, MinDriveFreeGB: 12, MinRootFreeGB: 9}); got.Room != want {
+	got := withHostNextRoom(application.Next{Host: "laptop"}, config.RoomSettings{LoadPerCore: 0.7, MinFreeMB: 900, MinDriveFreeGB: 12, MinRootFreeGB: 9, BatchFixerRoomWaitMinutes: 20})
+	if want := (application.RoomLimits{LoadPerCore: 0.7, MinFreeMB: 900, MinDriveFreeGB: 12, MinRootFreeGB: 9, FixerRoomWait: 20 * time.Minute}); got.Room != want {
 		t.Errorf("Room = %+v, want %+v", got.Room, want)
 	}
 }

@@ -2357,6 +2357,27 @@ func TestMinDriveFreeGBIsReadFromTheTable(t *testing.T) {
 	}
 }
 
+// mw-gq6.2136: a batch waits 20 minutes for room for its fixer until the table
+// says another; 0 is one look.
+func TestBatchFixerRoomWaitMinutesIsReadFromTheTable(t *testing.T) {
+	writeConfig(t, "host = \"laptop\"\n")
+	if got, err := config.Room(); err != nil || got.BatchFixerRoomWaitMinutes != 20 {
+		t.Fatalf("expected 20 minutes by default, got %+v, %v", got, err)
+	}
+	for said, want := range map[string]int{"45": 45, "0": 0} {
+		writeConfig(t, "[dispatch]\nbatch_fixer_room_wait_minutes = "+said+"\n")
+		if got, err := config.Room(); err != nil || got.BatchFixerRoomWaitMinutes != want {
+			t.Errorf("batch_fixer_room_wait_minutes = %s: got %+v, %v, want %d", said, got, err, want)
+		}
+	}
+	for _, bad := range []string{"-1", "lots", "1.5"} {
+		writeConfig(t, "[dispatch]\nbatch_fixer_room_wait_minutes = "+bad+"\n")
+		if _, err := config.Room(); err == nil || !strings.Contains(err.Error(), "batch_fixer_room_wait_minutes") {
+			t.Errorf("expected %q to be refused naming the key, got %v", bad, err)
+		}
+	}
+}
+
 func TestGristRoomIsReadFromTheDispatchTable(t *testing.T) {
 	writeConfig(t, "host = \"laptop\"\n")
 	got, err := config.Room()

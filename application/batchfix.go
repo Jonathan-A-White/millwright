@@ -254,9 +254,17 @@ func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.Epi
 
 	// A fixer started while the harness holds this host for a limit of the
 	// factory's would be stopped by it at once: none is spent on the limit.
-	if hold, held := readHarnessHold(ctx, n.Memory, n.Host); held && hold.Until.After(n.now()) {
+	// heldByHarness says so, and whether the batch may still go on.
+	heldByHarness := func() (goOn, held bool) {
+		hold, on := readHarnessHold(ctx, n.Memory, n.Host)
+		if !on || !hold.Until.After(n.now()) {
+			return false, false
+		}
 		f.Stopped = &hold
-		return notStarted(fmt.Sprintf("was not started: the harness holds %s for a limit of the factory's, %s, and no fixer is spent on it before then", n.Host, hold))
+		return notStarted(fmt.Sprintf("was not started: the harness holds %s for a limit of the factory's, %s, and no fixer is spent on it before then", n.Host, hold)), true
+	}
+	if goOn, held := heldByHarness(); held {
+		return goOn
 	}
 
 	// Where the batch stands as the fixer is given it, so that what it commits
@@ -276,19 +284,55 @@ func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.Epi
 	// begun, and its tests run, before the person at the host's screen turned give
 	// way on. A host that gives way starts no fixer, red batch or set-aside branches
 	// alike: the batch is held, and every story stays queued (mw-2891blf.19).
-	if standing, giving := GivesWayNow(ctx, n.GiveWay, false); giving {
-		f.Trouble = fmt.Sprintf("was not started: the host %s", standing)
-		report.Held = fmt.Sprintf("the host %s, so its fixer %s was not started; the stories stay queued", standing, f.Name)
+	givenWay := func() bool {
+		standing, giving := GivesWayNow(ctx, n.GiveWay, false)
+		if giving {
+			f.Trouble = fmt.Sprintf("was not started: the host %s", standing)
+			report.Held = fmt.Sprintf("the host %s, so its fixer %s was not started; the stories stay queued", standing, f.Name)
+		}
+		return giving
+	}
+	if givenWay() {
 		return false
 	}
-	// Nor does a host with no room (load, memory or the Windows drive's floor): a
-	// fixer is a Builder session, and dispatch starts none there (mw-gq6.1512).
-	if why := n.noRoomForASession(ctx); why != "" {
-		f.Trouble = fmt.Sprintf("was not started: the host has no room: %s", why)
-		report.Held = fmt.Sprintf("the host has no room (%s), so its fixer %s was not started; the stories stay queued", why, f.Name)
-		return false
+	// Nor does a host with no room (load, memory or a disk's floor): a fixer is a
+	// Builder session, and dispatch starts none there (mw-gq6.1512). A busy host
+	// is waited for, with the merge slot shared from here until the fixer ends
+	// (mw-gq6.2136); resume takes it alone again, and is nil until it is shared.
+	var resume func()
+	if why, disk := n.noRoomForASession(ctx); why != "" {
+		if disk || n.Room.FixerRoomWait <= 0 {
+			b.noRoomForTheFixer(f, report, why, 0)
+			return false
+		}
+		resume = b.yieldForTheFixer(ctx)
+		unfit := func() (goOn, stopped bool) {
+			if goOn, held := heldByHarness(); held {
+				return goOn, true
+			}
+			return false, givenWay()
+		}
+		if found, goOn := b.waitForTheFixersRoom(ctx, f, report, why, unfit); !found {
+			resume()
+			if lost := b.slotLost(); lost != "" {
+				if report.Held != "" {
+					lost = report.Held + "; and " + lost
+				}
+				report.Held = lost
+				return false
+			}
+			return goOn
+		}
 	}
 	if err := n.Runner.Start(ctx, spec); err != nil {
+		if resume != nil {
+			resume()
+			if lost := b.slotLost(); lost != "" {
+				report.Held = fmt.Sprintf("its fixer %s could not be started: %v; and %s", f.Name, err, lost)
+				f.Trouble = lost
+				return false
+			}
+		}
 		return notStarted(fmt.Sprintf("%s could not be started: %v", spec.Name, err))
 	}
 	f.Started = true
@@ -297,7 +341,9 @@ func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.Epi
 	// The batch waits for its fixer with the merge slot shared, so that the
 	// rig's checks run meanwhile; it takes the slot alone again before it looks
 	// at what the fixer left, and keeps it alone through its re-gate.
-	resume := b.yieldForTheFixer(ctx)
+	if resume == nil {
+		resume = b.yieldForTheFixer(ctx)
+	}
 	f.Ended, err = n.Runner.Wait(ctx, spec.Name)
 	resume()
 	if lost := b.slotLost(); lost != "" {
@@ -331,6 +377,73 @@ func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.Epi
 		return false
 	}
 	return b.afterFixer(ctx, dir, rigDir, report)
+}
+
+// fixerRoomPoll is how often a batch looks again for room for its fixer.
+const fixerRoomPoll = time.Minute
+
+// waitForTheFixersRoom looks for room for the batch's fixer every minute, for at
+// most the config's batch_fixer_room_wait_minutes, the host having had none for
+// why (mw-gq6.2136). found says the fixer may start. When it is not, the batch is
+// held or left to go on without one as goOn says: unfit ends the wait at once for
+// a host that gives way or that the harness holds, as does a disk that came under
+// its floor, and the limit ends it with how long it was waited.
+func (b BatchLand) waitForTheFixersRoom(ctx context.Context, f *BatchFixing, report *BatchReport, why string, unfit func() (goOn, stopped bool)) (found, goOn bool) {
+	n := b.Next
+	limit, since := n.Room.FixerRoomWait, n.now()
+	say := func(format string, args ...any) {
+		n.print(fmt.Sprintf("land on %s: %s: %s\n", n.Host, report.Label(), fmt.Sprintf(format, args...)))
+	}
+	say("no room for its fixer %s (%s); waiting up to %s for room", f.Name, why, minutesSaid(limit))
+	for {
+		waited := n.now().Sub(since)
+		if waited >= limit {
+			say("still no room after %s, so no fixer is started", minutesSaid(waited))
+			b.noRoomForTheFixer(f, report, why, waited)
+			return false, false
+		}
+		if err := n.loadWait(ctx, min(fixerRoomPoll, limit-waited)); err != nil {
+			say("the wait for room ended: %v", err)
+			f.Trouble = fmt.Sprintf("was not started: the wait for room ended: %v", err)
+			report.Held = fmt.Sprintf("the wait for room ended (%v), so its fixer %s was not started; the stories stay queued", err, f.Name)
+			return false, false
+		}
+		waited = n.now().Sub(since)
+		if goOn, stopped := unfit(); stopped {
+			say("the wait for room ended after %s: the fixer %s", minutesSaid(waited), f.Trouble)
+			return false, goOn
+		}
+		var disk bool
+		if why, disk = n.noRoomForASession(ctx); why == "" {
+			say("room for the fixer after %s", minutesSaid(waited))
+			return true, true
+		}
+		if disk {
+			say("the wait for room ended after %s: %s", minutesSaid(waited), why)
+			b.noRoomForTheFixer(f, report, why, waited)
+			return false, false
+		}
+	}
+}
+
+// noRoomForTheFixer holds the batch for a host with no room for its fixer, for
+// why, after waiting as long as waited for it (0: it did not wait).
+func (b BatchLand) noRoomForTheFixer(f *BatchFixing, report *BatchReport, why string, waited time.Duration) {
+	after := ""
+	if waited > 0 {
+		after = ", after waiting " + minutesSaid(waited)
+	}
+	f.Trouble = fmt.Sprintf("was not started: the host has no room%s: %s", after, why)
+	report.Held = fmt.Sprintf("the host has no room (%s)%s, so its fixer %s was not started; the stories stay queued", why, after, f.Name)
+}
+
+// minutesSaid is d in whole minutes.
+func minutesSaid(d time.Duration) string {
+	m := int(d.Round(time.Minute) / time.Minute)
+	if m == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", m)
 }
 
 // readFixer reads the result the fixer's harness left, and its word in it. A

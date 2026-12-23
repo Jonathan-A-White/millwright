@@ -1763,7 +1763,7 @@ func paneUnreadable(err error) string {
 func (n Next) givesWayBeforeASendBack(ctx context.Context, c *closeOut) bool {
 	standing, giving := GivesWayNow(ctx, n.GiveWay, false)
 	if !giving {
-		c.noRoom = n.noRoomForASession(ctx) // a host with no room starts none either (mw-gq6.1512)
+		c.noRoom, _ = n.noRoomForASession(ctx) // a host with no room starts none either (mw-gq6.1512)
 		return c.noRoom != ""
 	}
 	c.gaveWay = &standing
