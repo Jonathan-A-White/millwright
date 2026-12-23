@@ -800,3 +800,96 @@ func TestNudgeReadsAPartRecordWithoutAnotherBdCall(t *testing.T) {
 		t.Fatalf("expected a live part's record to cost no call, got %d and %d against %d and %d", w, s, baseW, baseS)
 	}
 }
+
+// specsRecordAt is a specs .run record of pid 4242 begun ago before statusNow.
+func specsRecordAt(ago time.Duration) string {
+	return "pid 4242\nstarted " + statusNow.Add(-ago).UTC().Format(time.RFC3339) + "\n"
+}
+
+// inSpecs is a story claimed 503 min ago whose transcript has been quiet 19 min.
+func inSpecs(t *testing.T) (*apptest.FakeTracker, *apptest.FakeTranscriptTail) {
+	t.Helper()
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.30", "Waiting in the changed specs", "vps")
+	claim(t, tracker, "mw-gq6.30", 503*time.Minute)
+	transcripts := apptest.NewFakeTranscriptTail()
+	transcriptWritten(transcripts, "mw-gq6.30", 19*time.Minute)
+	return tracker, transcripts
+}
+
+// 2026-12-23 09:37Z: mw-u2w5klk.974 was called 'transcript quiet 19 min' while its
+// session waited inside mw check, whose changed-specs worker was alive and waiting
+// for the merge slot.
+func TestNudgeSaysNothingOfAStoryWhoseCheckSpecsAreRunning(t *testing.T) {
+	tracker, transcripts := inSpecs(t)
+	runs := newPartRunFiles()
+	runs.put("mw-gq6.30", application.CheckSpecsRunFileName(1), specsRecordAt(19*time.Minute))
+	runs.live[4242] = true
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+	if len(clauses) != 0 {
+		t.Fatalf("expected no clause for a story whose changed specs run, got %+v", clauses)
+	}
+}
+
+func TestNudgeNamesAStoryWhoseCheckSpecsRecordHidesNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attempt int
+		record  string
+		alive   bool
+	}{
+		"a dead process":              {1, specsRecordAt(19 * time.Minute), false},
+		"an earlier attempt's":        {2, specsRecordAt(19 * time.Minute), true},
+		"begun over 2 hours ago":      {1, specsRecordAt(2*time.Hour + time.Minute), true},
+		"begun 2 hours ago exactly":   {1, specsRecordAt(2 * time.Hour), true},
+		"a start that cannot be read": {1, "pid 4242\nstarted yesterday\n", true},
+		"no start":                    {1, "pid 4242\n", true},
+		"a told record":               {1, "told\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker, transcripts := inSpecs(t)
+			if tc.attempt > 1 {
+				if err := tracker.SetStoryMetadata(context.Background(), "mw-gq6.30", map[string]string{application.AttemptsField: "2"}); err != nil {
+					t.Fatalf("recording the attempts: %v", err)
+				}
+			}
+			runs := newPartRunFiles()
+			runs.put("mw-gq6.30", application.CheckSpecsRunFileName(1), tc.record)
+			runs.live[4242] = tc.alive
+
+			clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+			if len(clauses) != 1 || clauses[0].Text != "mw-gq6.30 in progress 503 min, no mail, transcript quiet 19 min" {
+				t.Fatalf("expected the story named as quiet, got %+v", clauses)
+			}
+		})
+	}
+}
+
+// The specs' record is a file read too: no bd call more for it (mw-gq6.2130).
+func TestNudgeReadsASpecsRecordWithoutAnotherBdCall(t *testing.T) {
+	calls := func(runs *partRunFiles) (int, int, int) {
+		tracker, transcripts := inSpecs(t)
+		counted := &countingTracker{WorkTracker: tracker}
+		n := application.Nudge{Tracker: counted, Notes: tracker, Host: "vps", Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive,
+			Now: func() time.Time { return statusNow }}
+		if _, err := n.Run(context.Background()); err != nil {
+			t.Fatalf("reading the quiet alarm: %v", err)
+		}
+		return counted.workInHand, counted.storyStates, runs.reads
+	}
+	baseW, baseS, _ := calls(newPartRunFiles())
+	for name, alive := range map[string]bool{"dead": false, "live": true} {
+		runs := newPartRunFiles()
+		runs.put("mw-gq6.30", application.CheckSpecsRunFileName(1), specsRecordAt(19*time.Minute))
+		runs.live[4242] = alive
+		w, s, reads := calls(runs)
+		if reads == 0 {
+			t.Fatalf("expected the %s specs record to be read", name)
+		}
+		if w > baseW || s > baseS {
+			t.Fatalf("expected a %s specs record to cost no call, got %d and %d against %d and %d", name, w, s, baseW, baseS)
+		}
+	}
+}

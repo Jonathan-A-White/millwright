@@ -36,7 +36,9 @@ func newNudgeCmd() *cobra.Command {
 			"So is a story whose session's transcript (read beside its rig's checkout, subagents included)\n" +
 			"was written in the last 15 minutes: it is working, however long it has gone with no mail. So is\n" +
 			"one whose current attempt has a check part (mw check --part N) with a live process: its session\n" +
-			"waits in that call and writes nothing to its transcript, and a part that hangs is killed by mw. A\n" +
+			"waits in that call and writes nothing to its transcript, and a part that hangs is killed by mw. So\n" +
+			"is one whose current attempt has a changed-specs process alive and begun less than 2 hours ago;\n" +
+			"past that it is named again, since nothing kills a hung specs run. A\n" +
 			"story named says how long its transcript has been quiet, or that it has none; where its rig\n" +
 			"is not checked out on this host it is judged by its mail and age alone.\n" +
 			"When this host's own sync is halted, the other hosts' ages are read off notes\n" +
@@ -109,7 +111,7 @@ func newNudgeCmd() *cobra.Command {
 				CloseOuts:    hostCloseOuts(),
 				Transcripts:  transcripts,
 				PartRuns:     mwVault(dir, host),
-				PartAlive:    partProcess{}.Alive,
+				PartAlive:    quietAlarmAlive,
 				Rigs:         rigs,
 				Down:         boxesDown{files: mwVault(dir, host), book: pause.Book{Root: dir, Files: mwVault(dir, host), Notes: tracker}, cloud: application.CloudBoxesDown{Book: cloudBook, Plan: cloudPlan}},
 				SyncMode:     setting.Mode(),
@@ -126,6 +128,13 @@ func newNudgeCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// quietAlarmAlive is the quiet alarm's reading of whether the process a run
+// record names is still a worker of mw check: a part's or the changed specs'.
+// Each starter's own Alive knows only its own command line.
+func quietAlarmAlive(pid int) bool {
+	return partProcess{}.Alive(pid) || specsProcess{}.Alive(pid)
 }
 
 // boxesDown is application.DownHosts: a host is a down box when the pause in
