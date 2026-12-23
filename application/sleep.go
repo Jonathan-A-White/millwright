@@ -120,7 +120,8 @@ type SleepPart struct {
 	// Whole is what Keep keeps when Text was cut; empty keeps Text.
 	Whole string
 	// Keep also keeps the part in the pass's plans directory under File: the
-	// triage dump is, for tomorrow's diff to start from.
+	// triage dump is, for tomorrow's diff to start from, a line for every bead
+	// with what the diff reads (keptDump).
 	Keep bool
 	// Attach are files the agent is given beside the part, by name: his pictures.
 	Attach []SleepAttachment
@@ -530,7 +531,12 @@ func (p SleepPass) Run(ctx context.Context, opts SleepOptions) (SleepResult, err
 	}
 	for _, part := range bundle {
 		if part.Keep {
-			files = append(files, struct{ name, text string }{part.File, part.Text})
+			// The whole dump, never the agent's cut of it (mw-gq6.2124).
+			whole := part.Whole
+			if whole == "" {
+				whole = part.Text
+			}
+			files = append(files, struct{ name, text string }{part.File, keptDump(whole)})
 		}
 	}
 	paths := []string{result.Dir}

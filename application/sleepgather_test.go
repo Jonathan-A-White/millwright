@@ -15,6 +15,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 type earlierDump struct {
@@ -101,24 +102,17 @@ func TestTheBundleHoldsTheFoldListOfEachRigWithAnOpenOrHeldBug(t *testing.T) {
 		}, "\n")+"\n")
 		return err
 	}
-	var asked []string
-	g.Mw = func(_ context.Context, args ...string) (string, error) {
-		if args[0] == "fold" {
-			asked = append(asked, args[1])
-			return args[1] + ": 1 group of 3 or more\n\nscreen:Lampas Review (4)\n", nil
-		}
-		return "mw " + strings.Join(args, " ") + "\n", nil
-	}
+	g.Stories = &countedStories{stories: foldBugs("lampas", "Lampas Review", 4)}
 	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-10-16"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	part := partsByFile(bundle)[application.SleepFoldsFile]
-	if !strings.Contains(part.Text, "## lampas\nlampas: 1 group of 3 or more") || !strings.Contains(part.Text, "screen:Lampas Review (4)") {
+	if !strings.Contains(part.Text, "## lampas\nlampas: 1 groups of 3 or more") || !strings.Contains(part.Text, "screen:Lampas Review (4)") {
 		t.Errorf("folds = %q, want lampas's mw fold list", part.Text)
 	}
-	if got := strings.Join(asked, ","); got != "fellowship,lampas" {
-		t.Errorf("mw fold was run for %q, want only the rigs with an open or held bug: fellowship,lampas", got)
+	if !strings.Contains(part.Text, "## fellowship\nfellowship: no group") {
+		t.Errorf("folds = %q, want a list for each rig with an open or held bug: fellowship too", part.Text)
 	}
 	if strings.Contains(part.Text, "cairn") || strings.Contains(part.Text, "millwright") {
 		t.Errorf("a rig with no open or held bug is in the folds: %q", part.Text)
@@ -142,7 +136,7 @@ func TestAFoldListThatCannotBeReadIsSaidSoAndThePassGoesOn(t *testing.T) {
 		_, err := io.WriteString(w, `{"id":"lam-1","type":"bug","status":"open","rig":"lampas"}`+"\n")
 		return err
 	}
-	g.Mw = func(context.Context, ...string) (string, error) { return "", errors.New("bd is busy") }
+	g.Stories = &countedStories{err: errors.New("bd is busy")}
 	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-10-16"})
 	if err != nil {
 		t.Fatal(err)
@@ -162,17 +156,14 @@ func TestAFoldListOverItsBudgetKeepsALinePerRig(t *testing.T) {
 		_, err := io.WriteString(w, strings.Join(dump, "\n")+"\n")
 		return err
 	}
-	g.Mw = func(_ context.Context, args ...string) (string, error) {
-		if args[0] == "fold" {
-			var b strings.Builder
-			b.WriteString(args[1] + ": 40 groups of 3 or more\n")
-			for i := 0; i < 40; i++ {
-				fmt.Fprintf(&b, "screen:%s group %02d of its bugs (3)\n", args[1], i)
-			}
-			return b.String(), nil
+	stories := &countedStories{}
+	for n := 0; n < 30; n++ {
+		for i := 0; i < 40; i++ {
+			rig := fmt.Sprintf("rig%02d", n)
+			stories.stories = append(stories.stories, foldBugs(rig, fmt.Sprintf("Screen group %02d of its bugs", i), 3)...)
 		}
-		return "mw " + strings.Join(args, " ") + "\n", nil
 	}
+	g.Stories = stories
 	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-10-16"})
 	if err != nil {
 		t.Fatal(err)
@@ -778,16 +769,26 @@ func TestNoOrphanHalfSentenceDocCommentInApplication(t *testing.T) {
 	}
 }
 
-// foldList is mw fold's list of a rig with groups groups of bugs, each group a
-// line of about 1,250 bytes, so 28 of them come to about 35,000 bytes, as lampas
-// did on 2026-12-13.
+// foldList is mw fold's list of a rig with groups groups of bugs, each group
+// about 1,250 bytes, so 28 of them come to about 35,000 bytes, as lampas did on
+// 2026-12-13.
 func foldList(rig string, groups int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s: %d groups of 3 or more\n", rig, groups)
-	for i := 0; i < groups; i++ {
-		fmt.Fprintf(&b, "screen:%s group %02d of its bugs (3): %s\n", rig, i, strings.Repeat("a bug, said in a few words; ", 42))
-	}
+	_, _ = application.Fold{Tracker: &countedStories{stories: foldGroupsOf(rig, groups)}, Rig: rig, Out: &b}.Run(context.Background())
 	return b.String()
+}
+
+// foldGroupsOf are the bugs of groups groups of three, one group to a screen.
+func foldGroupsOf(rig string, groups int) []application.StoryDetail {
+	var stories []application.StoryDetail
+	for i := 0; i < groups; i++ {
+		bugs := foldBugs(rig, fmt.Sprintf("screen %02d", i), 3)
+		for n := range bugs {
+			bugs[n].Story.Title += " " + strings.Repeat("a bug, said in a few words; ", 13)
+		}
+		stories = append(stories, bugs...)
+	}
+	return stories
 }
 
 func foldGather(rigs map[string]int) application.SleepGather {
@@ -800,12 +801,12 @@ func foldGather(rigs map[string]int) application.SleepGather {
 		_, err := io.WriteString(w, strings.Join(dump, "\n")+"\n")
 		return err
 	}
-	g.Mw = func(_ context.Context, args ...string) (string, error) {
-		if args[0] == "fold" {
-			return foldList(args[1], rigs[args[1]]), nil
-		}
-		return "", nil
+	stories := &countedStories{}
+	for rig, groups := range rigs {
+		stories.stories = append(stories.stories, foldGroupsOf(rig, groups)...)
 	}
+	g.Stories = stories
+	g.Mw = func(context.Context, ...string) (string, error) { return "", nil }
 	return g
 }
 
@@ -999,5 +1000,129 @@ func TestARigWhoseCommitsWereAllVersionCommitsHasNoCommitOnTheSunday(t *testing.
 	got := partsByFile(bundle)[application.SleepGitFile].Text
 	if !strings.Contains(got, "## alpha\n(no commit in 10 days") || strings.Contains(got, "Version 0.7") {
 		t.Errorf("the Sunday git log of a rig with only version commits:\n%s", got)
+	}
+}
+
+// countedStories is the tracker the folds are read from: it counts the reads.
+type countedStories struct {
+	application.TesterStories
+	stories []application.StoryDetail
+	err     error
+	reads   int
+}
+
+func (c *countedStories) StoriesSince(context.Context, time.Time) ([]application.StoryDetail, error) {
+	c.reads++
+	return c.stories, c.err
+}
+
+// foldBugs are n open bugs of rig whose titles name screen.
+func foldBugs(rig, screen string, n int) []application.StoryDetail {
+	var out []application.StoryDetail
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("%s-%s-%d", rig, strings.ReplaceAll(screen, " ", "-"), i)
+		out = append(out, application.StoryDetail{
+			Story:    domain.Story{ID: id, Title: fmt.Sprintf("[bug] %s: %s: fault %d", rig, screen, i)},
+			Status:   application.StatusOpen,
+			Labels:   []string{application.LabelBug},
+			Defaults: domain.Path{Rig: rig},
+		})
+	}
+	return out
+}
+
+// The folds of every rig come from one read of the tracker, and hold the groups
+// mw fold <rig> prints (mw-gq6.2124).
+func TestTheFoldsOfEveryRigComeFromOneReadAndSayWhatMwFoldPrints(t *testing.T) {
+	g := gatherFixture()
+	rigs := []string{"alpha", "lampas", "millwright"}
+	var stories []application.StoryDetail
+	var dump strings.Builder
+	for _, rig := range rigs {
+		bugs := foldBugs(rig, rig+" Review", 3)
+		// a bug with no screen in its title is grouped by its files' directory
+		for i := 0; i < 3; i++ {
+			bugs = append(bugs, application.StoryDetail{
+				Story:  domain.Story{ID: fmt.Sprintf("%s-dir-%d", rig, i), Title: fmt.Sprintf("[bug] fault %d", i), Overrides: domain.Path{Rig: rig, Files: "src/a.go"}},
+				Status: application.StatusHeld,
+				Labels: []string{application.LabelBug},
+			})
+		}
+		stories = append(stories, bugs...)
+		fmt.Fprintf(&dump, `{"id":"%s-1","type":"bug","status":"open","rig":"%s"}`+"\n", rig, rig)
+	}
+	g.Dump = func(_ context.Context, w io.Writer) error { _, err := io.WriteString(w, dump.String()); return err }
+	tracker := &countedStories{stories: stories}
+	g.Stories = tracker
+	var ran []string
+	g.Mw = func(_ context.Context, args ...string) (string, error) {
+		ran = append(ran, args[0])
+		return "", nil
+	}
+	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-10-16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tracker.reads != 1 {
+		t.Errorf("the folds read the tracker %d times, want once", tracker.reads)
+	}
+	if slices.Contains(ran, "fold") {
+		t.Errorf("mw fold was run: %v", ran)
+	}
+	got := partsByFile(bundle)[application.SleepFoldsFile].Text
+	for _, rig := range rigs {
+		var printed strings.Builder
+		if _, err := (application.Fold{Tracker: &countedStories{stories: stories}, Rig: rig, Out: &printed}).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(printed.String(), "dir:src") {
+			t.Fatalf("the fixture has no directory group:\n%s", printed.String())
+		}
+		if !strings.Contains(got, "## "+rig+"\n"+printed.String()) {
+			t.Errorf("folds of %s differ from mw fold's:\n%s\nfolds:\n%s", rig, printed.String(), got)
+		}
+	}
+}
+
+// A dump mw cut lacks beads that are not new: the diff says the dump was cut,
+// and lists as new only a bead created after it (mw-gq6.2124).
+func TestTheDiffAgainstACutDumpCallsNoBeadNewForBeingCutFromIt(t *testing.T) {
+	cutLine := "(mw cut this part: it was 90,000 bytes (999 beads), compacted to the 1 most urgent beads)\n"
+	g := gatherFixture()
+	g.Earlier = earlierDump{
+		name: "plans/sleep-2026-10-15/triage.jsonl",
+		text: `{"id":"mw-a.1","type":"task","status":"open","priority":3}` + "\n" + cutLine,
+		ok:   true,
+	}
+	g.Dump = func(_ context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, strings.Join([]string{
+			`{"id":"mw-a.1","type":"task","status":"open","priority":1,"created":"2026-10-01T00:00:00Z"}`,
+			`{"id":"mw-old.2","type":"task","status":"open","priority":2,"created":"2026-10-02T00:00:00Z"}`,
+			`{"id":"mw-old.3","type":"task","status":"open","priority":2,"created":"2026-10-15T01:00:00Z"}`,
+			`{"id":"mw-new.4","type":"task","status":"open","priority":2,"created":"2026-10-16T01:00:00Z"}`,
+		}, "\n")+"\n")
+		return err
+	}
+	bundle, err := g.Gather(context.Background(), application.SleepWindow{Date: "2026-10-16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := partsByFile(bundle)[application.SleepDiffFile].Text
+	if strings.Contains(diff, "mw-old.") {
+		t.Errorf("a bead the cut dump lacked is called new:\n%s", diff)
+	}
+	for _, want := range []string{"New (1)\n  mw-new.4\n", "priority P3 -> P1"} {
+		if !strings.Contains(diff, want) {
+			t.Errorf("the diff lacks %q:\n%s", want, diff)
+		}
+	}
+	said := 0
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.Contains(line, "was cut") {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("the diff says the earlier dump was cut on %d lines, want one:\n%s", said, diff)
 	}
 }

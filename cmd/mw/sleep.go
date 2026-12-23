@@ -52,7 +52,7 @@ func newSleepPassCmd() *cobra.Command {
 			"with the principles (plans/principles.md, else the newest plans/triage-<date>/principles.md)\n" +
 			"and that bundle. The agent answers with the day's priorities (recommendations.json and\n" +
 			"questions.md), maps (maps.md) and improvements (improvements.md), which mw writes with a\n" +
-			"summary.md and the dump (triage.jsonl, tomorrow's diff starts from it) into\n" +
+			"summary.md and the dump (triage.jsonl: a line for every bead with what tomorrow's diff reads) into\n" +
 			"plans/sleep-<date>/ in the vault and commits, with the run log runs/sleep/<date>.json that\n" +
 			"mw fuel counts under the kind sleep. It also appends a line to plans/improvements/ledger.jsonl for\n" +
 			"each idea in the recommendations, so mw loop rank sees them. An answer may add stale.md: a line for each item of his Needs\n" +
@@ -174,6 +174,7 @@ func newSleepPass(dir, host string, out io.Writer) (application.SleepPass, error
 				return err
 			},
 			Mw:       runMwItself,
+			Stories:  gateway,
 			Git:      rigGitLog,
 			Rigs:     rigs,
 			Runs:     files,

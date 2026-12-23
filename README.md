@@ -4244,7 +4244,8 @@ fails is not tried again that day, for it costs fuel.
 The pass gathers a bundle, each part a file in the agent's working directory: the triage dump (`mw triage dump`)
 and what moved since the last one, the ready stories in dispatch's order with what holds the next ones back
 (`mw queue --json`), each rig's git log of the last 10 days, the sessions' results of the day aggregated by
-model, `mw report --since 7d --json`, `mw fold <rig>` for each rig with an open or held bug, and `needs-you.txt`
+model, `mw report --since 7d --json`, `mw fold <rig>`'s list for each rig with an open or held bug (all from one read
+of the tracker; mw-gq6.2124), and `needs-you.txt`
 (mw-gq6.674): every item of his review queue, counted as `mw stuck --dampers` counts it (the open cards, the live
 demos, the unrun hands steps), with its age, its question or step, the states of its epic and of what it needs, a
 demo's version against the rig's, its last two comments, and, first, the stale candidates mw found evidence for (a
@@ -4269,8 +4270,10 @@ for a bead already PROPOSED for that txid or already VERIFIED, and nothing close
 A demo met is a proposal and never also in `stale.md`: mw drops a stale line that names a proposed bead. After the
 agent's lines, mw adds a section naming each held bead held for 7 days or more (`SleepHoldDays`), oldest first, with its
 id, title, days held and its reason, the last `HELD:` comment, else `no reason on the bead`; it only names them), `summary.md`
-(which counts them, as the mail does), and the dump as `triage.jsonl` (tomorrow's diff starts
-from it), and commits them with the run log `runs/sleep/<date>.json`. It mails the Mayor the summary, at most
+(which counts them, as the mail does), and the dump as `triage.jsonl` (a line for every bead of the whole dump,
+never the agent's cut of it, holding only what tomorrow's diff reads: id, status, priority, labels, ready and days
+since update; against an older dump mw cut, the diff says so and lists as new only a bead created after that
+dump's date), and commits them with the run log `runs/sleep/<date>.json`. It mails the Mayor the summary, at most
 150 words. An answer that misses a part, or whose recommendations are not JSON, is refused: no plan is
 written, the run log of the spent fuel is.
 

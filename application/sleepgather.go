@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -117,6 +118,10 @@ type SleepGather struct {
 	Dump func(ctx context.Context, w io.Writer) error
 	// Mw runs mw itself with these arguments and reports what it printed.
 	Mw func(ctx context.Context, args ...string) (string, error)
+	// Stories is the tracker the folds are read from, once for all the rigs:
+	// what mw fold <rig> reads; nil leaves folds.txt saying there is nothing to
+	// read them from.
+	Stories TesterStories
 	// Git reports the git log of the rig checked out at dir since days days
 	// ago.
 	Git func(ctx context.Context, dir string, days int) (string, error)
@@ -400,8 +405,9 @@ func inversionsOfDump(dump string) string {
 
 // folds is mw fold's list of each rig that has an open or held bug, in the
 // rigs' name order: the groups of bugs the Mayor folds in the morning
-// (mw-gq6.607). A rig with no such bug adds nothing; a list that cannot be read
-// is said so under the rig's name.
+// (mw-gq6.607). The tracker is read once for all of them, not once a rig: each
+// read is large, and eleven of them timed out (mw-gq6.2124). A rig with no such
+// bug adds nothing; a list that cannot be read is said so under the rig's name.
 func (g SleepGather) folds(ctx context.Context, dump string) []sleepBlock {
 	lines, err := ReadTriageLines(strings.NewReader(dump))
 	if err != nil {
@@ -423,11 +429,34 @@ func (g SleepGather) folds(ctx context.Context, dump string) []sleepBlock {
 		rigs = append(rigs, rig)
 	}
 	sort.Strings(rigs)
+	read := readStories{TesterStories: g.Stories}
+	if g.Stories == nil {
+		err = fmt.Errorf("nothing was given to read the bugs from")
+	} else {
+		read.stories, err = g.Stories.StoriesSince(ctx, time.Time{})
+	}
 	blocks := make([]sleepBlock, 0, len(rigs))
 	for _, rig := range rigs {
-		blocks = append(blocks, sleepBlock{name: rig, head: "## " + rig + "\n", body: withNewline(g.said(g.Mw(ctx, "fold", rig))) + "\n"})
+		var list strings.Builder
+		failed := err
+		if failed == nil {
+			_, failed = Fold{Tracker: read, Rig: rig, Out: &list}.Run(ctx)
+		}
+		blocks = append(blocks, sleepBlock{name: rig, head: "## " + rig + "\n", body: withNewline(g.said(list.String(), failed)) + "\n"})
 	}
 	return blocks
+}
+
+// readStories is a tracker whose listing of the stories is already read, so
+// each rig's Fold is made from the one read.
+type readStories struct {
+	TesterStories
+	stories []StoryDetail
+}
+
+// StoriesSince is the listing already read.
+func (r readStories) StoriesSince(context.Context, time.Time) ([]StoryDetail, error) {
+	return r.stories, nil
 }
 
 // sleepBlock is one item of a part made of several: head is the line that names
@@ -534,6 +563,67 @@ type sleepLine struct {
 	Dependents      []string `json:"dependents,omitempty"`
 	Description     string   `json:"description,omitempty"`
 	HisPriority     bool     `json:"his_priority,omitempty"`
+}
+
+// keptLine is one bead of the dump as the pass keeps it: what DiffTriage reads,
+// and no more, so the vault does not grow by the whole dump a night.
+type keptLine struct {
+	ID              string   `json:"id"`
+	Status          string   `json:"status"`
+	Priority        int      `json:"priority"`
+	Labels          []string `json:"labels,omitempty"`
+	Ready           bool     `json:"ready,omitempty"`
+	DaysSinceUpdate int      `json:"days_since_update,omitempty"`
+}
+
+// keptDump is the dump as the pass keeps it for tomorrow's diff: a keptLine for
+// every bead. A text that cannot be read as a dump is kept as it is.
+func keptDump(dump string) string {
+	lines, err := ReadTriageLines(strings.NewReader(dump))
+	if err != nil {
+		return dump
+	}
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	for _, l := range lines {
+		_ = enc.Encode(keptLine{ID: l.ID, Status: l.Status, Priority: l.Priority, Labels: l.Labels, Ready: l.Ready, DaysSinceUpdate: l.DaysSinceUpdate})
+	}
+	return out.String()
+}
+
+// cutByMw is whether mw cut the dump: its last line says so.
+func cutByMw(dump string) bool {
+	dump = strings.TrimSpace(dump)
+	return strings.HasPrefix(dump[strings.LastIndex(dump, "\n")+1:], triageCutMark)
+}
+
+// dumpDate is the date in a kept dump's name, plans/sleep-<date>/triage.jsonl.
+var dumpDate = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
+
+// withoutCutOff is the diff against the cut dump called name: a bead the dump
+// lacks may only have been cut from it, so only one created after the dump's
+// date is left among the new (none, when the name holds no date). The line says
+// so, and how many beads are not listed.
+func withoutCutOff(diff TriageDiff, name string, fresh []TriageLine) (TriageDiff, string) {
+	date := dumpDate.FindString(name)
+	created := map[string]string{}
+	for _, l := range fresh {
+		created[l.ID] = l.Created
+	}
+	kept := []string{}
+	for _, id := range diff.New {
+		if at := created[id]; date != "" && len(at) >= len(date) && at[:len(date)] > date {
+			kept = append(kept, id)
+		}
+	}
+	after := "none can be told new"
+	if date != "" {
+		after = "only one created after " + date + " is listed as new"
+	}
+	left := len(diff.New) - len(kept)
+	diff.New = kept
+	return diff, fmt.Sprintf("(that dump was cut by mw, so %s; %d %s it lacks %s not listed)\n",
+		after, left, plural(left, "bead", "beads"), plural(left, "is", "are"))
 }
 
 // cutTriage is the dump compacted for the agent: the dates are left out (the
@@ -688,6 +778,11 @@ func (g SleepGather) diffPart(ctx context.Context, window SleepWindow, dump stri
 	}
 	diff := DiffTriage(old, fresh)
 	heading := "Since " + name + ":\n"
+	if cutByMw(earlier) {
+		var said string
+		diff, said = withoutCutOff(diff, name, fresh)
+		heading += said
+	}
 	if whole := heading + diff.String(); len(whole) <= budget {
 		part.Text = whole
 		return part

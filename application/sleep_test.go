@@ -1113,3 +1113,44 @@ func TestAHandSleepPassThatWroteNothingMarksNoDay(t *testing.T) {
 		t.Fatalf("a hand pass that wrote nothing left %s = %q, want nothing marked", application.SleepDayKey, got)
 	}
 }
+
+// A dump over its budget is cut for the agent only: the pass keeps a line for
+// every bead, so the next night's diff over the same beads calls none new
+// (mw-gq6.2124).
+func TestThePassKeepsEveryBeadOfADumpOverItsBudgetSoTheNextDiffCallsNoneNew(t *testing.T) {
+	gather := liveSizedGather()
+	var dump bytes.Buffer
+	if err := gather.Dump(context.Background(), &dump); err != nil {
+		t.Fatal(err)
+	}
+	beads := strings.Count(dump.String(), "\n")
+	f := newSleepFixture()
+	f.pass.Gatherer = gather
+	if _, err := f.pass.Run(context.Background(), application.SleepOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	const name = "sleep-2026-10-16/triage.jsonl"
+	kept := f.vault.files[name]
+	lines, err := application.ReadTriageLines(strings.NewReader(kept))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != beads {
+		t.Errorf("the kept dump holds %d beads, want every one of the %d", len(lines), beads)
+	}
+	if len(kept) > 150*beads {
+		t.Errorf("the kept dump is %d bytes for %d beads, want only what the diff reads", len(kept), beads)
+	}
+	if got := len(f.grinder.Calls()[0].Files[application.SleepTriageFile]); got > application.SleepBudgetOf(application.SleepTriageFile) {
+		t.Errorf("the agent's dump is %d bytes, over its budget", got)
+	}
+
+	gather.Earlier = earlierDump{name: "plans/" + name, text: kept, ok: true}
+	bundle, err := gather.Gather(context.Background(), application.SleepWindow{Date: "2026-10-17"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := partsByFile(bundle)[application.SleepDiffFile].Text; !strings.Contains(diff, "Nothing moved.") {
+		t.Errorf("the next night's diff over the same beads = %.600s", diff)
+	}
+}
