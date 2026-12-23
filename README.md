@@ -45,6 +45,7 @@ Standing up your own? Start with [Setting up a vault](docs/setting-up-a-vault.md
   - [Who mw writes as](#who-mw-writes-as)
   - [What a host is told](#what-a-host-is-told)
 - [Landing a rig's stories in batches](#landing-a-rigs-stories-in-batches)
+- [Keeping an epic's branch level with main](#keeping-an-epics-branch-level-with-main)
 - [Recovering a story after a refused landing](#recovering-a-story-after-a-refused-landing)
   - [The next attempt continues the branch (mw-1ljpo9.7)](#the-next-attempt-continues-the-branch-mw-1ljpo97)
 - [Running a rig's whole suite](#running-a-rigs-whole-suite)
@@ -2320,6 +2321,28 @@ rig at a time, never two at once; a batch that was held is not tried again until
 has passed. The job's `scheduled` event names the rigs and the counts
 (`landing of lampas (3 queued)`).
 
+## Keeping an epic's branch level with main
+
+`mw epic level <epic id>` merges a rig's main into `epic/<epic id>` (`docs/epic-branch.md`), the branch an
+epic's stories build on each other on, so that a branch open for days does not meet all of main at its end:
+
+```sh
+mw epic level mw-fi2wq9i                # in every rig here whose origin has the branch
+mw epic level mw-fi2wq9i --rig lampas   # in one
+```
+
+The merge is made in a throwaway worktree cut from the branch as the origin has it, by the rig's own merge
+rules. The rig's `[related_tests]` line then runs on the result, given the files the epic changed and none
+that only main did, under the host's gate lock and once a busy host has calmed; a rig with no line runs its
+tests. Green is pushed, never forced, under the branch's own merge slot. A push refused because a step
+landed meanwhile is tried once more from the new tip. A conflict or a red run pushes nothing, exits
+non-zero and mails the Mayor the files or the tests, once a UTC day for each branch; the epic's steps go on.
+A branch that already holds main, or whose epic is closed, is left alone.
+
+The home's follower does it by itself, once a UTC day for each branch that lacks commits of main (the job
+`epic-level@<host>`; it looks every hour). `mw config set events.epic_level false` turns that off, from
+the job's next look. See `features/epic_level.feature`.
+
 ## Recovering a story after a refused landing
 
 ```sh
@@ -3202,7 +3225,7 @@ heartbeat. Each pass is told in the log as `job` events, actor `dispatch@<host>`
 `millhand-tick@<host>` or `mail-notify@<host>`: `scheduled` (its detail says why: `bead mw-x opened`,
 `heartbeat`, `clock`), `running`, `done` or `failed`. The timers of `contrib/systemd` are now
 hourly heartbeats (a host with no follower gives them their old cadence with a drop-in), and
-`install-units.sh --enable mw-view-follow` disables `mw-mail-notify.timer`. Four more knobs:
+`install-units.sh --enable mw-view-follow` disables `mw-mail-notify.timer`. More knobs:
 
 ```toml
 [events]
@@ -3211,6 +3234,7 @@ clock = "5m"        # how often the follower runs mw-mail-notify.service
 idle_after = "10m"  # no event but the jobs' this long: mw status says IDLE since HH:MM
 suite_hour = 8      # the UTC hour the home's follower starts the nightly whole suite
 contribute_back_day = 1  # the UTC day of the month, 1 to 28, the contribute-back review is filed from
+epic_level = true   # false: main is not merged into the open epic branches each day (mw epic level still works)
 ```
 
 **The contribute-back review** (mw-gq6.400). The home's follower springs the job

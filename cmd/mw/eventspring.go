@@ -37,7 +37,7 @@ const (
 // dispatch pass, the Millhand's tick and the sync job of mail-notify, each
 // only when its unit is installed here (a host with none is told on out, and
 // left to its timers), the grist job where the config has a [grist] table, the
-// chain-stamp job, the To do reminder job, the To do rank job, the nightly timing job and the weekly digest job, which run in
+// chain-stamp job, the To do reminder job, the To do rank job, the nightly timing job, the epic-level job and the weekly digest job, which run in
 // the follower itself and so are always there, and the cloud job where the config has a [cloud] table.
 func homeSpring(path, host string, out io.Writer) (*application.EventSpring, error) {
 	knobs, err := config.Events()
@@ -131,6 +131,11 @@ func homeSpring(path, host string, out io.Writer) (*application.EventSpring, err
 	}
 	if job, err := batchLandSpringJob(host, out); err != nil {
 		fmt.Fprintf(out, "mw events follow: no batch-land job: %v\n", err)
+	} else {
+		jobs = append(jobs, job)
+	}
+	if job, err := epicLevelSpringJob(host); err != nil {
+		fmt.Fprintf(out, "mw events follow: no epic-level job: %v\n", err)
 	} else {
 		jobs = append(jobs, job)
 	}

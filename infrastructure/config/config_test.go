@@ -2604,6 +2604,20 @@ func TestEventsContributeBackDayThatIsNotADayOfEveryMonthIsRefused(t *testing.T)
 	}
 }
 
+// The epic branches are levelled each day unless the table turns it off (mw-svhwiaj.12).
+func TestEventsEpicLevelIsOnUntilTheTableTurnsItOff(t *testing.T) {
+	for said, want := range map[string]bool{"": true, "epic_level = true": true, "epic_level = false": false} {
+		writeConfig(t, "[events]\n"+said+"\n")
+		if got, err := config.EpicLevel(); err != nil || got != want {
+			t.Errorf("%q: expected %v, got %v: %v", said, want, got, err)
+		}
+	}
+	writeConfig(t, "[events]\nepic_level = 0.5\n")
+	if _, err := config.EpicLevel(); err == nil || !strings.Contains(err.Error(), "epic_level") {
+		t.Errorf("expected a refusal naming epic_level, got %v", err)
+	}
+}
+
 func TestSeatHandoffsListTheDeputyAndMillhandAt200000UntilTheConfigSaysOtherwise(t *testing.T) {
 	writeConfig(t, "vault = \"/v\"\n")
 	got, err := config.SeatHandoffs()

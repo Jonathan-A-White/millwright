@@ -47,7 +47,7 @@ Files: [codemap-detail.md](codemap-detail.md).
 |-|-|-|
 | File, Release, Ice, Thaw, Stuck (--inversions: DAMPERS), Retry, Cause, Note, Path*, Toc (nextfiles.go: toc-stale) | see Commands in detail | {file*,release,retry*,cause,note,path_set,toc} |
 | Show, Peek, Prove, StampHead, Tester[File], FactoryReport[Send], Invest[Book], Loop | see Commands in detail | {show,peek,prove,stamp,tester,report*,invest} |
-| Dispatch, Next, BatchLand, AfterLandingRun, BdRetry, StepGuard | see Commands in detail | {dispatch,next,batch_land,after_*,bd_*} |
+| Dispatch, Next, BatchLand, AfterLandingRun, BdRetry, StepGuard | see Commands in detail | {dispatch,next,batch_land,after_*,bd_*,epic_*} |
 | Check*, Status, CloudCheck, CloudMake, Brief | see Commands in detail | {check,status,cloud,brief} |
 | Sweep, Tidy, Sync, Nudge, Mail, Home[Move] | see Commands in detail | {sweep,tidy,sync,mail,home} |
 | Suite, SuiteFiler, NightlySuite, NightlyTiming, ContributeBack | see Commands in detail | {suite*,timing_nightly,contribute_back} |

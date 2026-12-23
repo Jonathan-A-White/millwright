@@ -29,6 +29,7 @@ var giveWayGated = []string{
 	"suite",         // a rig's whole suite, nightly or by hand
 	"land",          // a batch landing: the rig's tests under one run
 	"after-landing", // a rig's after_landing build
+	"epic level",    // main merged into an epic branch, and the rig's tests on it
 	"grist grind",   // the mill's pass: harness calls and the grind's tools
 	"sleep pass",    // one fresh agent
 	"deputy",        // the Deputy's session
@@ -41,6 +42,7 @@ var giveWayGated = []string{
 var giveWayGatedJobs = map[string]bool{
 	application.GristJobName: true, application.GristLevelJobName: true,
 	application.NightlySuiteJobName: true, application.NightlyTimingJobName: true, application.ShadowSuiteJobName: true,
+	application.EpicLevelJobName: true,
 	application.BatchLandJobName: true, application.SleepJobName: true,
 }
 
