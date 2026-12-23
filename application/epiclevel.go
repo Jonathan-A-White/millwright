@@ -247,6 +247,9 @@ func (l EpicLevel) level(ctx context.Context, rig, main, branch string, epic Sto
 		nr.Notes = append(nr.Notes, fmt.Sprintf("a step landed on %s while main was merged and tested, so it is done once more from the new tip", branch))
 	}
 	r.Notes = nr.Notes
+	if r.Outcome == EpicLevelAlready {
+		return r, nil
+	}
 	return r, l.keep(ctx, r, day)
 }
 
@@ -277,8 +280,13 @@ func (l EpicLevel) once(ctx context.Context, c *closeOut, nr *NextReport, r *Epi
 	if r.MainAt, err = n.Landing.RefHead(ctx, c.rigDir, c.branch); err != nil {
 		return fmt.Errorf("%s could not be read: %w", c.branch, err)
 	}
-	if behind, err := n.Landing.Ahead(ctx, c.rigDir, c.branch, base); err == nil && behind > 0 {
-		r.Behind = behind
+	// Counted again after the wait for the lock: a step may have brought main in.
+	if r.Behind, err = n.Landing.Ahead(ctx, c.rigDir, c.branch, base); err != nil {
+		return fmt.Errorf("counting the commits of %s it lacks: %w", r.Main, err)
+	}
+	if r.Behind == 0 {
+		r.Outcome = EpicLevelAlready
+		return nil
 	}
 	dir, err := n.Landing.OpenLanding(ctx, c.rigDir, base)
 	if err != nil {

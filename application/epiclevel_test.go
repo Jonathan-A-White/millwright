@@ -21,9 +21,17 @@ type levelLanding struct {
 	log    *portLog
 	merge  error
 	pushes []error
+	// levelAfter, when above zero, is how many counts find the branch behind before
+	// a step has brought main in.
+	levelAfter, counts int
 }
 
-func (levelLanding) Ahead(context.Context, string, string, string) (int, error) { return 3, nil }
+func (l *levelLanding) Ahead(context.Context, string, string, string) (int, error) {
+	if l.counts++; l.levelAfter > 0 && l.counts > l.levelAfter {
+		return 0, nil
+	}
+	return 3, nil
+}
 func (levelLanding) RefHead(_ context.Context, _, ref string) (string, error) {
 	if ref == "HEAD^2" {
 		return "aaaaaaaaaaaaaaaa", nil // main moved on after it was read
@@ -204,6 +212,22 @@ func TestTheMailOfABranchNotLevelNamesItAndWhatToDo(t *testing.T) {
 			!strings.Contains(inbox[0].Body, "mw epic level mw-x --rig lampas") {
 			t.Errorf("expected %q and %q, got %+v", c.subject, c.body, inbox)
 		}
+	}
+}
+
+// A step that brought main in while the level waited for the gate lock leaves it
+// nothing to merge, test or keep.
+func TestALevelFindsTheBranchLevelAfterItsWaitForTheLock(t *testing.T) {
+	l, log, tracker, _ := aLevel(&levelLanding{levelAfter: 1}, levelRelated{})
+	reports, err := l.Run(context.Background(), "mw-x", "")
+	if err != nil || len(reports) != 1 || reports[0].Outcome != application.EpicLevelAlready {
+		t.Fatalf("got %+v, %v", reports, err)
+	}
+	if want := []string{"lock", "unlock"}; !slices.Equal(log.seen(), want) {
+		t.Errorf("got %q, want %q", log.seen(), want)
+	}
+	if kept, _ := tracker.Note(context.Background(), application.EpicLevelKey("lampas", "mw-x")); kept != "" {
+		t.Errorf("kept %q", kept)
 	}
 }
 
