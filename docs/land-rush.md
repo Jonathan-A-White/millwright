@@ -67,7 +67,18 @@ merge: it pushes the story's branch to `origin/mw/<story>`, marks the run
 `queued`, writes a ledger line "queued for batch landing", closes the session
 and dispatches the next story. `mw status`, the sweep, dispatch and the quiet
 alarm all call a queued story alive. The worktree stays until the story is
-landed or held. On a batch rig nothing but `mw land` pushes the target branch.
+landed or held. On a batch rig nothing but `mw land` pushes the target branch, with
+one exception, an epic branch.
+
+A story whose `branch` is `epic/<epic id>` ([epic-branch.md](epic-branch.md)) is never
+queued, whatever the rig's `landing` says (`application/epicbranch.go`, mw-svhwiaj.8).
+`mw next` pushes it to that branch by itself, trusting a pass of `mw check` at its tip:
+a fast-forward runs no test again, and a branch that has moved is merged and tested once
+on the result. No version is raised, no What's new line is written, and no after-landing
+command, live check, grist smoke or backend swap follows; the mail, the close reason and
+the ledger line say "landed on epic/<epic id> and not on main yet", and Postern asks the
+Governor nothing of it. The epic's last story, whose `branch` is `main`, is queued like
+any other and does each of those once. The way back is `branch=main` on the stories.
 
 The rig's tests are not run again for a story that was tested at the commit it is
 queued at (`application/nextparts.go`, mw-6ww.119.11.1.1). A whole `mw check` that
