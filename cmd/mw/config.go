@@ -79,6 +79,7 @@ func newConfigSetCmd() *cobra.Command {
 			"  mw config set cloud.caps.desktop 3\n" +
 			"  mw config set cap 2\n" +
 			"  mw config set tester.rigs '[\"lampas\"]'\n" +
+			"  mw config set events.epic_level false\n" +
 			"  mw config set session.deny '[\"Bash(mw release *)\"]'\n\n" +
 			"A value that is already TOML (a quoted string, an array, an inline table, a number, true or\n" +
 			"false, a date) is written as typed; any other value is written as a quoted string. To store\n" +
