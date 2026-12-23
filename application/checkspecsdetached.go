@@ -63,10 +63,16 @@ func CheckSpecsOutFileName(attempt int) string {
 // mw check for the specs. Only a file read and alive; a record that names no
 // process, or a dead one, or whose start cannot be read, says no (mw-gq6.2130).
 func SpecsRunning(ctx context.Context, runs FuelRuns, alive func(pid int) bool, storyID string, attempt int, now time.Time) bool {
+	return workerRunning(ctx, runs, alive, storyID, CheckSpecsRunFileName(attempt), now)
+}
+
+// workerRunning says whether the .run record named, of a worker of a whole check,
+// names a live process begun less than SpecsRunHides before now.
+func workerRunning(ctx context.Context, runs FuelRuns, alive func(pid int) bool, storyID, name string, now time.Time) bool {
 	if runs == nil || alive == nil {
 		return false
 	}
-	text, err := runs.ReadRunFile(ctx, storyID, CheckSpecsRunFileName(attempt))
+	text, err := runs.ReadRunFile(ctx, storyID, name)
 	if err != nil {
 		return false
 	}

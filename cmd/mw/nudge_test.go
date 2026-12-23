@@ -6,14 +6,16 @@ import (
 	"testing"
 )
 
-// The quiet alarm reads a part's and the changed specs' run records through one
-// liveness reading: a specs worker's command line names --specs-worker, not
-// --part-worker (mw-gq6.2130).
-func TestQuietAlarmCountsAPartWorkerAndASpecsWorkerAsAlive(t *testing.T) {
+// The quiet alarm reads a part's, the changed specs' and the whole check's gate's
+// run records through one liveness reading: a specs worker's command line names
+// --specs-worker and the gate's --gate-worker, not --part-worker (mw-gq6.2130,
+// mw-gq6.2140).
+func TestQuietAlarmCountsEveryCheckWorkerAsAlive(t *testing.T) {
 	t.Parallel()
 	for flag, alive := range map[string]bool{
 		"--part-worker":  true,
 		"--specs-worker": true,
+		"--gate-worker":  true,
 		"--status":       false,
 	} {
 		// A shell that waits on its stdin, with the flag in its command line.
