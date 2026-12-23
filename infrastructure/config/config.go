@@ -1814,9 +1814,6 @@ type EventsSettings struct {
 	// SleepHour and SleepMinute are the UTC time from which the home's
 	// follower makes the nightly sleep pass.
 	SleepHour, SleepMinute int
-	// EpicLevel is whether the home's follower merges main into each open epic
-	// branch once a UTC day (mw-svhwiaj.12); mw epic level works either way.
-	EpicLevel bool
 }
 
 // Events reports the `[events]` table of ~/.config/mw/config.toml: `chain`
@@ -1829,8 +1826,7 @@ type EventsSettings struct {
 // (a whole number, 1 to 28, the UTC day of the month the contribute-back review is
 // filed from, default DefaultEventsContributeBackDay) and `sleep_hour` (a UTC time,
 // "07:30", or a whole hour, "7": from when the nightly sleep pass is made, default
-// 07:30) and `epic_level` (true or false, default true: whether main is merged into
-// each open epic branch once a day), each its default when the table says nothing.
+// 07:30), each its default when the table says nothing.
 func Events() (EventsSettings, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1846,7 +1842,6 @@ func Events() (EventsSettings, error) {
 		Heartbeat: DefaultEventsHeartbeat, Clock: DefaultEventsClock, IdleAfter: DefaultEventsIdleAfter,
 		SuiteHour: DefaultEventsSuiteHour, ContributeBackDay: DefaultEventsContributeBackDay,
 		SleepHour: DefaultEventsSleepHour, SleepMinute: DefaultEventsSleepMinute,
-		EpicLevel: true,
 	}
 	for key, into := range map[string]*time.Duration{"heartbeat": &settings.Heartbeat, "clock": &settings.Clock, "idle_after": &settings.IdleAfter} {
 		said := strings.TrimSpace(table[key])
@@ -1865,13 +1860,6 @@ func Events() (EventsSettings, error) {
 			return EventsSettings{}, fmt.Errorf("the [%s] table of %s says chain = %q: it must be true or false", EventsTable, path, said)
 		}
 		settings.Chain = on
-	}
-	if said := strings.TrimSpace(table["epic_level"]); said != "" {
-		on, err := strconv.ParseBool(said)
-		if err != nil {
-			return EventsSettings{}, fmt.Errorf("the [%s] table of %s says epic_level = %q: it must be true or false", EventsTable, path, said)
-		}
-		settings.EpicLevel = on
 	}
 	if said := strings.TrimSpace(table["chain_daily_cap"]); said != "" {
 		n, err := strconv.Atoi(said)

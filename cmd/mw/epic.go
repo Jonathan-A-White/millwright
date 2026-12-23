@@ -137,11 +137,7 @@ func epicLevelSpringJob(host string) (application.SpringJob, error) {
 	gateway := mwGateway(dir, host)
 	levels := &apartproc.EpicLevels{Dir: nightlyStateDir(home, "epic-level"), Program: self}
 	job := &application.EpicLevels{
-		On: func() (bool, error) {
-			knobs, err := config.Events()
-			return knobs.EpicLevel, err
-		},
-		Rigs: config.Rigs, Branches: rig.New(), Tracker: gateway, Notes: gateway,
+		On: config.EpicLevel, Rigs: config.Rigs, Branches: rig.New(), Tracker: gateway, Notes: gateway,
 		Home: func(ctx context.Context) (bool, error) {
 			return application.IsHome(ctx, mwVault(dir, host), host)
 		},
