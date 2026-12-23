@@ -113,14 +113,90 @@ func (t *TestRuns) path(n int) string {
 // The wait is not counted against any time of the run's own: a caller takes the
 // slot before it starts its limit.
 func (t *TestRuns) Take(ctx context.Context, holder string) (func(), error) {
+	return t.take(ctx, holder, func(line string) { t.say(ctx, line) })
+}
+
+// slotHeldKey marks a context whose run already holds a slot of runs (TryTake).
+type slotHeldKey struct{ runs *TestRuns }
+
+// free says Take and TryTake have nothing to take under ctx: there is no limit,
+// or ctx is one whose run already holds a slot.
+func (t *TestRuns) free(ctx context.Context) bool {
 	if t == nil || t.limit <= 0 {
-		return func() {}, nil
+		return true
 	}
+	held, _ := ctx.Value(slotHeldKey{t}).(bool)
+	return held
+}
+
+// tickets is the queue of the starts that wait for a slot, made with the slots'
+// directory.
+func (t *TestRuns) tickets() (*ticketq.Queue, error) {
 	if err := os.MkdirAll(t.dir, 0o755); err != nil {
 		return nil, fmt.Errorf("making the directory this host's test-runner slots belong in: %w", err)
 	}
+	return &ticketq.Queue{Dir: filepath.Join(t.dir, TestRunsQueueDir), Cap: TestRunsCap, Now: t.now}, nil
+}
+
+// TryTake is Take without the wait, for a start that must not wait while it
+// holds something else (mw suite with the gate lock, mw-gq6.2138): it takes a
+// slot for holder when one is free and no start stands in the queue for one.
+// taken is false, and nothing is held, when not. A run made with held takes no
+// second slot of its own, and release gives the one slot back.
+func (t *TestRuns) TryTake(ctx context.Context, holder string) (held context.Context, release func(), taken bool, err error) {
+	if t.free(ctx) {
+		return ctx, func() {}, true, nil
+	}
+	tickets, err := t.tickets()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	ticket, err := tickets.Join(holder, t.now())
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer ticket.Drop()
+	if head, _ := tickets.Head(ticket.Name()); !head {
+		return ctx, func() {}, false, nil
+	}
+	release, err = t.tryEach(holder)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if release == nil {
+		return ctx, func() {}, false, nil
+	}
+	// As in take: a start that joined first may have come between (mw-gq6.2074).
+	if first, _ := tickets.Head(ticket.Name()); !first {
+		release()
+		return ctx, func() {}, false, nil
+	}
+	return context.WithValue(ctx, slotHeldKey{t}, true), release, true, nil
+}
+
+// Await waits in the queue as Take does until holder could have a slot, and
+// gives it straight back: the wait of a start that will try for the slot again
+// once it has what else it needs (mw-gq6.2138). said is told what the wait says,
+// in place of the progress writer and the notice.
+func (t *TestRuns) Await(ctx context.Context, holder string, said func(line string)) error {
+	release, err := t.take(ctx, holder, said)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
+// take is Take, what its wait says given to said.
+func (t *TestRuns) take(ctx context.Context, holder string, said func(line string)) (func(), error) {
+	if t.free(ctx) {
+		return func() {}, nil
+	}
+	tickets, err := t.tickets()
+	if err != nil {
+		return nil, err
+	}
 	var began, lastSaid time.Time
-	tickets := &ticketq.Queue{Dir: filepath.Join(t.dir, TestRunsQueueDir), Cap: TestRunsCap, Now: t.now}
 	join := tickets.Join
 	if application.HasQueuePrecedence(ctx) {
 		// A batch's part takes the next free slot ahead of Builders' own runs
@@ -164,7 +240,7 @@ func (t *TestRuns) Take(ctx context.Context, holder string) (func(), error) {
 		}
 		if lastSaid.IsZero() || now.Sub(lastSaid) >= t.every {
 			lastSaid = now
-			t.say(ctx, t.heldLine(now, began, holder))
+			said(t.heldLine(now, began, holder))
 		}
 		if err := t.sleep(ctx, t.poll); err != nil {
 			return nil, fmt.Errorf("waiting for one of this host's %d test-runner slots: %w", t.limit, err)
@@ -265,4 +341,18 @@ func (t *TestRuns) say(ctx context.Context, line string) {
 	if t.notice != nil {
 		t.notice(line)
 	}
+}
+
+// Checks says of the host's slots what a suite that holds the gate lock asks.
+var _ application.RunSlots = (*Checks)(nil)
+
+// TryRunSlot implements application.RunSlots: TestRuns.TryTake under the name a
+// run of rig's tests takes its slot by.
+func (c *Checks) TryRunSlot(ctx context.Context, rig string) (context.Context, func(), bool, error) {
+	return c.runs.TryTake(ctx, application.TestRunHolder(ctx, "tests of "+rig))
+}
+
+// AwaitRunSlot implements application.RunSlots: TestRuns.Await under that name.
+func (c *Checks) AwaitRunSlot(ctx context.Context, rig string, said func(line string)) error {
+	return c.runs.Await(ctx, application.TestRunHolder(ctx, "tests of "+rig), said)
 }

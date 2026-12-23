@@ -408,3 +408,72 @@ func TestABuildersRunPausedBetweenItsHeadCheckAndItsSlotDoesNotTakeItAheadOfABat
 		t.Fatal("the Builder's run never took the slot once the batch's ticket was gone")
 	}
 }
+
+// mw suite tries for a slot with the gate lock held and never waits with it
+// (mw-gq6.2138): TryTake takes a free slot only, and the run made with the
+// context it returns takes no second one.
+func TestASlotTriedForIsTakenOnlyWhenFreeAndTheRunMadeWithItTakesNoSecondOne(t *testing.T) {
+	h := newHostWithTestRuns(t, 1)
+	ctx := context.Background()
+	held, release, taken, err := h.runs.TryTake(ctx, "tests of lampas")
+	if err != nil || !taken {
+		t.Fatalf("expected the free slot to be taken, got taken %v, %v", taken, err)
+	}
+	if _, _, again, err := h.runs.TryTake(ctx, "tests of millwright"); err != nil || again {
+		t.Fatalf("expected no slot while the only one is held, got taken %v, %v", again, err)
+	}
+	checks := rig.NewChecks(rig.WithTestRuns(h.runs))
+	work := t.TempDir()
+	if err := hangguard.Call(t, "a run made with the slot it already holds, which must not wait for another", func() error {
+		_, err := checks.RunLine(held, "lampas", work, "true")
+		return err
+	}); err != nil {
+		t.Errorf("running with the held slot: %v", err)
+	}
+	if h.sleeps != 0 {
+		t.Errorf("expected nothing to wait for a slot, waited %d times", h.sleeps)
+	}
+	release()
+	if _, release, taken, err = h.runs.TryTake(ctx, "tests of millwright"); err != nil || !taken {
+		t.Fatalf("expected the slot given back to be free, got taken %v, %v", taken, err)
+	}
+	release()
+}
+
+// A free slot that another start stands in the queue for is that start's.
+func TestASlotIsNotTriedForPastAStartThatWaits(t *testing.T) {
+	dir := t.TempDir()
+	runs := rig.NewTestRuns(dir, 1)
+	queue := &ticketq.Queue{Dir: filepath.Join(dir, rig.TestRunsQueueDir), Cap: rig.TestRunsCap, Now: time.Now}
+	if err := os.MkdirAll(queue.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := queue.Join("tests of millwright", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waiting.Drop()
+	if _, _, taken, err := runs.TryTake(context.Background(), "tests of lampas"); err != nil || taken {
+		t.Fatalf("expected the queued start not to be passed, got taken %v, %v", taken, err)
+	}
+}
+
+// Await is the wait of Take with no slot held at its end, what it says given to
+// its caller.
+func TestAwaitingASlotSaysWhomItWaitsForAndHoldsNoneWhenItReturns(t *testing.T) {
+	h := newHostWithTestRuns(t, 1)
+	h.running(t, "tests of millwright")
+	var said []string
+	ctx := context.Background()
+	if err := h.runs.Await(ctx, "tests of lampas", func(line string) { said = append(said, line) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "tests of millwright") {
+		t.Errorf("expected one line naming the slot's holder, got %q", said)
+	}
+	if _, release, taken, err := h.runs.TryTake(ctx, "tests of millwright"); err != nil || !taken {
+		t.Fatalf("expected Await to hold no slot, got taken %v, %v", taken, err)
+	} else {
+		release()
+	}
+}

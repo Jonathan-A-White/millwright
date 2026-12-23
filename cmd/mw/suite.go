@@ -34,7 +34,9 @@ func newSuiteCmd() *cobra.Command {
 			"It first takes the host's gate lock, the one a close-out's gate and a whole mw check take, so\n" +
 			"that it never runs beside a gate: it says every minute whom it waits for and since when, and a\n" +
 			"lock that cannot be taken ends the suite with nothing run. It holds the lock until its tests\n" +
-			"have ended. Then it waits for the host to be calm, by the rule a close-out's gate uses (the\n" +
+			"have ended. It never waits for a test-runner slot (builder_test_runs) with the lock held:\n" +
+			"with none free it gives the lock back, waits for one and then takes the lock again. Then\n" +
+			"it waits for the host to be calm, by the rule a close-out's gate uses (the\n" +
 			"load under the core count), for at most --calm-bound (default 2h); a host that never calms is\n" +
 			"run on anyway, and the result says so.\n\n" +
 			"Each test file that failed is then run once more alone: for a failure of [tests], the\n" +

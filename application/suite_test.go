@@ -13,6 +13,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 )
 
 func TestFailingFilesNamesEachFileOnceWithItsFirstTestAndError(t *testing.T) {
@@ -706,5 +707,250 @@ func TestSuiteRunAloneThatSkippedTests(t *testing.T) {
 	}
 	if len(tracker.Stories()) != 1 {
 		t.Errorf("expected the failure filed as a bug, got %v", tracker.Stories())
+	}
+}
+
+// aRunnerUnderTestRuns is the fake suite runner behind this host's test-runner
+// slots, as rig.Checks is: a line takes a slot before it runs (mw-gq6.2138).
+type aRunnerUnderTestRuns struct {
+	*apptest.FakeSuiteRunner
+	runs *rig.TestRuns
+}
+
+func (r aRunnerUnderTestRuns) TryRunSlot(ctx context.Context, name string) (context.Context, func(), bool, error) {
+	return r.runs.TryTake(ctx, "tests of "+name)
+}
+
+func (r aRunnerUnderTestRuns) AwaitRunSlot(ctx context.Context, name string, said func(string)) error {
+	return r.runs.Await(ctx, "tests of "+name, said)
+}
+
+func (r aRunnerUnderTestRuns) RunTestsLine(ctx context.Context, name, dir, command string) (application.Checked, error) {
+	release, err := r.runs.Take(ctx, "tests of "+name)
+	if err != nil {
+		return application.Checked{}, err
+	}
+	defer release()
+	return r.FakeSuiteRunner.RunTestsLine(ctx, name, dir, command)
+}
+
+// aCloseOutComingAsTheTreeIsCut has a close-out come while the suite cuts its
+// worktree, which it does with the gate lock held.
+type aCloseOutComingAsTheTreeIsCut struct {
+	*apptest.FakeSuiteTrees
+	come func()
+}
+
+func (c aCloseOutComingAsTheTreeIsCut) AddDetached(ctx context.Context, rigDir, dir, commit string) error {
+	c.come()
+	return c.FakeSuiteTrees.AddDetached(ctx, rigDir, dir, commit)
+}
+
+// aSuiteBesideTheSlots is a suite on a host of one test-runner slot, with a
+// close-out that queues for the gate lock while the suite holds it.
+type aSuiteBesideTheSlots struct {
+	*aSuiteBesideTheHostsGateLock
+	runs     *rig.TestRuns
+	ctx      context.Context
+	closeOut chan application.GateTurn
+	suite    application.Suite
+	heldBy   []string
+}
+
+func newSuiteBesideTheSlots(t *testing.T) *aSuiteBesideTheSlots {
+	t.Helper()
+	w := &aSuiteBesideTheSlots{closeOut: make(chan application.GateTurn, 1)}
+	w.aSuiteBesideTheHostsGateLock = newSuiteBesideTheGateLock(t, func(_, command string) (application.Checked, error) {
+		w.heldBy = append(w.heldBy, w.gate.Holder())
+		return application.Checked{Passed: true}, nil
+	})
+	w.runs = rig.NewTestRuns(t.TempDir(), 1, rig.WithTestRunsClock(time.Now, func(ctx context.Context, _ time.Duration) error {
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Millisecond):
+		}
+		return ctx.Err()
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	w.ctx = ctx
+	w.suite = w.aSuiteBesideTheHostsGateLock.suite()
+	w.suite.GateYieldPoll = 5 * time.Millisecond
+	w.suite.Runner = aRunnerUnderTestRuns{FakeSuiteRunner: w.runner, runs: w.runs}
+	return w
+}
+
+func (w *aSuiteBesideTheSlots) aCloseOutComesWhileTheSuiteHoldsTheLock(t *testing.T) {
+	w.suite.Trees = aCloseOutComingAsTheTreeIsCut{FakeSuiteTrees: w.trees, come: func() {
+		go func() {
+			turn, err := w.gate.Take(w.ctx, "mw-gq6.2129", nil)
+			if err == nil {
+				w.closeOut <- turn
+			}
+		}()
+		w.queued(t)
+	}}
+}
+
+func (w *aSuiteBesideTheSlots) start() chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.suite.Run(w.ctx, "lampas")
+		done <- err
+	}()
+	return done
+}
+
+func TestASuiteWithNoFreeTestRunnerSlotGivesTheGateLockBackToAQueuedCloseOut(t *testing.T) {
+	w := newSuiteBesideTheSlots(t)
+	w.aCloseOutComesWhileTheSuiteHoldsTheLock(t)
+	anotherRun, err := w.runs.Take(w.ctx, "tests of millwright")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer anotherRun()
+	done := w.start()
+
+	var turn application.GateTurn
+	select {
+	case turn = <-w.closeOut:
+	case <-time.After(hangGuard):
+		t.Fatalf("expected the suite to give the gate lock back to the close-out while every test-runner slot was taken, it said %q", w.told.String())
+	}
+	anotherRun()
+	select {
+	case err := <-done:
+		t.Fatalf("expected the suite to wait behind the close-out that holds the gate lock, it ended with %v and said %q", err, w.told.String())
+	case <-quietFor(150 * time.Millisecond):
+	}
+	if ran := w.runner.Ran(); len(ran) != 0 {
+		t.Fatalf("expected the suite to run nothing beside the close-out, it ran %+v", ran)
+	}
+	turn.Holding.Release(context.Background())
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expected the suite to pass, got %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatalf("expected the suite to run its part after the close-out, it said %q", w.told.String())
+	}
+	if len(w.heldBy) != 1 || w.heldBy[0] != "suite lampas" {
+		t.Errorf("expected the suite to run its part once, holding the gate lock, it ran under %q", w.heldBy)
+	}
+	said := w.told.String()
+	for _, want := range []string{"waiting for a test-runner slot, the gate lock given back", "tests of millwright"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("expected the suite to say %q, it said %q", want, said)
+		}
+	}
+	if n := strings.Count(said, "waiting for a test-runner slot"); n != 1 {
+		t.Errorf("expected the suite to say once, within a minute, that it waits for a slot, it said it %d times: %q", n, said)
+	}
+}
+
+func TestASuiteWithAFreeTestRunnerSlotHoldsTheGateLockFromBeforeItsPartToAfterIt(t *testing.T) {
+	var held []string
+	w := newSuiteBesideTheSlots(t)
+	w.runner.Respond = func(string, string) (application.Checked, error) {
+		held = append(held, w.gate.Holder())
+		time.Sleep(20 * time.Millisecond)
+		held = append(held, w.gate.Holder())
+		return application.Checked{Passed: true}, nil
+	}
+	select {
+	case err := <-w.start():
+		if err != nil {
+			t.Fatalf("expected the suite to pass, got %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatalf("expected the suite to run its part, it said %q", w.told.String())
+	}
+	if len(held) != 2 || held[0] != "suite lampas" || held[1] != "suite lampas" {
+		t.Errorf("expected the gate lock held from before the part to after it, it was held by %q", held)
+	}
+	if said := w.told.String(); strings.Contains(said, "test-runner slot") || strings.Contains(said, "gate lock") {
+		t.Errorf("expected the suite to wait for nothing, it said %q", said)
+	}
+	release, err := w.runs.Take(w.ctx, "tests of millwright")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+func TestASuiteAndAGateThatHoldsTheLockAndWantsTheOnlyTestRunnerSlotBothEnd(t *testing.T) {
+	w := newSuiteBesideTheSlots(t)
+	w.aCloseOutComesWhileTheSuiteHoldsTheLock(t)
+	anotherRun, err := w.runs.Take(w.ctx, "tests of millwright")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer anotherRun()
+	done := w.start()
+
+	gate := make(chan error, 1)
+	go func() {
+		var turn application.GateTurn
+		select {
+		case turn = <-w.closeOut:
+		case <-w.ctx.Done():
+			return
+		}
+		defer turn.Holding.Release(context.Background())
+		release, err := w.runs.Take(w.ctx, "tests of mw-gq6.2129")
+		if err == nil {
+			release()
+		}
+		gate <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	anotherRun()
+	for _, one := range []struct {
+		name string
+		ch   chan error
+	}{{"the gate", gate}, {"the suite", done}} {
+		select {
+		case err := <-one.ch:
+			if err != nil {
+				t.Errorf("expected %s to end well, got %v", one.name, err)
+			}
+		case <-time.After(hangGuard):
+			t.Fatalf("expected %s to end: a deadlock, the suite said %q", one.name, w.told.String())
+		}
+	}
+}
+
+// The re-run of a failing file at the end of a suite holds the gate lock too.
+func TestASuitesRunOfOneFileAloneGivesTheGateLockBackWhileNoTestRunnerSlotIsFree(t *testing.T) {
+	w := newSuiteBesideTheSlots(t)
+	w.aCloseOutComesWhileTheSuiteHoldsTheLock(t)
+	anotherRun, err := w.runs.Take(w.ctx, "tests of millwright")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer anotherRun()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.suite.Alone(w.ctx, "lampas", "tests/a.test.ts")
+		done <- err
+	}()
+	select {
+	case turn := <-w.closeOut:
+		anotherRun()
+		turn.Holding.Release(context.Background())
+	case <-time.After(hangGuard):
+		t.Fatalf("expected the suite to give the gate lock back to the close-out, it said %q", w.told.String())
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expected the file to be run, got %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatalf("expected the file to be run after the close-out, it said %q", w.told.String())
+	}
+	if len(w.heldBy) != 1 || w.heldBy[0] != "suite lampas" {
+		t.Errorf("expected the file run once, holding the gate lock, it ran under %q", w.heldBy)
 	}
 }
