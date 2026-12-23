@@ -14,6 +14,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 func TestFailingFilesNamesEachFileOnceWithItsFirstTestAndError(t *testing.T) {
@@ -751,6 +752,7 @@ func (c aCloseOutComingAsTheTreeIsCut) AddDetached(ctx context.Context, rigDir, 
 type aSuiteBesideTheSlots struct {
 	*aSuiteBesideTheHostsGateLock
 	runs     *rig.TestRuns
+	runsDir  string
 	ctx      context.Context
 	closeOut chan application.GateTurn
 	suite    application.Suite
@@ -764,10 +766,11 @@ func newSuiteBesideTheSlots(t *testing.T) *aSuiteBesideTheSlots {
 		w.heldBy = append(w.heldBy, w.gate.Holder())
 		return application.Checked{Passed: true}, nil
 	})
-	w.runs = rig.NewTestRuns(t.TempDir(), 1, rig.WithTestRunsClock(time.Now, func(ctx context.Context, _ time.Duration) error {
+	w.runsDir = t.TempDir()
+	w.runs = rig.NewTestRuns(w.runsDir, 1, rig.WithTestRunsClock(time.Now, func(ctx context.Context, _ time.Duration) error {
 		select {
 		case <-ctx.Done():
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(5 * time.Millisecond): // a real-time wait: the poll of real slot flocks, which signal nothing
 		}
 		return ctx.Err()
 	}))
@@ -854,7 +857,6 @@ func TestASuiteWithAFreeTestRunnerSlotHoldsTheGateLockFromBeforeItsPartToAfterIt
 	w := newSuiteBesideTheSlots(t)
 	w.runner.Respond = func(string, string) (application.Checked, error) {
 		held = append(held, w.gate.Holder())
-		time.Sleep(20 * time.Millisecond)
 		held = append(held, w.gate.Holder())
 		return application.Checked{Passed: true}, nil
 	}
@@ -904,7 +906,15 @@ func TestASuiteAndAGateThatHoldsTheLockAndWantsTheOnlyTestRunnerSlotBothEnd(t *t
 		}
 		gate <- err
 	}()
-	time.Sleep(100 * time.Millisecond)
+	// The slot comes free only once the suite and the gate both wait for it.
+	hangguard.Call(t, "the suite and the gate to queue for the test-runner slot", func() bool {
+		for {
+			if entries, _ := os.ReadDir(filepath.Join(w.runsDir, rig.TestRunsQueueDir)); len(entries) == 2 {
+				return true
+			}
+			time.Sleep(5 * time.Millisecond) // a real-time wait: the poll of the slot queue's tickets, which signal nothing
+		}
+	})
 	anotherRun()
 	for _, one := range []struct {
 		name string
