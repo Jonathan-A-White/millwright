@@ -1,0 +1,115 @@
+{
+ "epic": {
+  "key": "epic-branch",
+  "title": "An epic's stories build on each other on one branch",
+  "priority": 1,
+  "defaults": {
+   "rig": "millwright",
+   "branch": "main",
+   "harness": "claude",
+   "model": "sonnet",
+   "effort": "high",
+   "formula": "tdd-feature",
+   "host": "auto"
+  },
+  "description": "The build stories of docs/epic-branch.md (mw-svhwiaj.4). File them under the epic that asked for the design: mw file docs/epic-branch.plan.json --parent mw-svhwiaj\n\n## Demo\nHis thread gets the hours of the Lampas History trial, first claim to landing, against the epic's first stories.\n",
+  "success_criteria": "The Lampas History trial lands on main within 24 hours of its first claim."
+ },
+ "stories": [
+  {
+   "key": "steps-land",
+   "title": "A story whose branch is epic/<epic id> lands there by itself as soon as its own check has passed: no batch, no version, no deploy, and nothing asked of him",
+   "priority": 1,
+   "needs": [],
+   "estimate": 120,
+   "files": "domain/epicbranch.go,domain/epicbranch_test.go,application/nextqueue.go,application/next.go,application/afterlanding.go,application/landing.go,application/posternview.go,application/epicbranch_test.go,features/epic_branch.feature,features/steps/epic_branch_steps.go,docs/land-rush.md",
+   "path": {
+    "size": "M",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:42Z, txid direct:4e6f84f75b66ae716aacee09b52ca795add5f326ea3d48a9e38606b1023ccc35): \"maybe it would make sense to do all the coding for the Epic before you run the full Suite of tests and be wise with you know the test that you run connecting each layer for each piece of the Epic\"\n\nREAD FIRST: docs/epic-branch.md, the design. Its line numbers were read at 327b536e: find each place by its name.\n\nTODAY: the landing mode is the rig's, whatever the story's branch (application/nextqueue.go:61 and :131, application/next.go:3013). On a rig with landing = \"batch\" a story on epic/<id> is queued, waits for a batch of its own, has the version raised and a What's new line written on the epic branch, and the story that waits on it starts hours later.\n\nWHAT: a branch named epic/<id> is an epic branch (one function in domain/, which every place below asks). For a story whose branch key is one:\n1. mw next lands it on that branch by itself, whatever the rig's landing mode. A pass of mw check at the tip is trusted, as it is for a queued story (markBatch, Next.refusalsRead), so a fast-forward runs no test again. A branch that has moved is merged and tested once on the result, as on any rig that lands each.\n2. No version is raised and no What's new line is written (Next.merge). The epic's last story, on main, does both once.\n3. No [after_landing] command, live check or grist smoke is run, and the mail does not open with \"after landing NOT RUN\": it says the step is on epic/<id> and not on main yet. The close reason and the ledger say the same, and still begin \"landed on\" (LedgerLandsStory reads that) and still name the commit.\n4. The Postern view asks him nothing of it (the verify needs in application/posternview.go read run:landed alone): his phone does not have it.\nThe story that waits on it is started by the same mw next, as after any landing (carryOn).\n\nNOT HERE: making the branch (by hand: git push origin origin/main:refs/heads/epic/<id>), a merge slot of its own (own-slot), which tests a step runs (steps-reached), and the landing on main, which is an ordinary story.\n\nENOUGH ON ITS OWN: with this landed the trial on Lampas History starts.\nWay back: set the stories' branch key to main. Nothing else names an epic branch.",
+   "acceptance": "1. features/epic_branch.feature, on a rig with landing = \"batch\": a story on epic/mw-x whose mw check passed at its tip is put on origin's epic/mw-x by mw next, closed, and not queued; the story that waits on it is started by the same run, cut from the new tip; main at origin has not moved. It fails before the change.\n2. The rig's tests are not run again on a fast-forward, and are run once, on the merged result, when the epic branch had moved.\n3. After that landing the rig's version_files and changelog_files are byte for byte as they were. A story of the same rig on main is queued, raised and noted as before: the existing features and tests pass unedited.\n4. The [after_landing] command, the look at the site and the grist smoke are not run (a test with stand-ins); the mail, the close reason and the ledger line say the step is on epic/mw-x and not on main yet; the mail's first line is not \"after landing NOT RUN\"; LedgerLandsStory reads the line as a landing.\n5. The Postern view holds no verify need for a step landed on an epic branch whose closing comment has a HOW TO CHECK IT, and holds one for the same story landed on main.\n6. docs/land-rush.md no longer says that nothing but mw land pushes a target branch of a batch rig: it names the exception.\nSweep: every reader of LandingSettings().Mode and of run:landed (git grep) is named in the closing comment with what it does for a story on an epic branch; one that is wrong for it and not cured here is a Found line.\nExpect: dispatch-to-landing down",
+   "callers_ok": "additive: a new kind of target branch; no exported signature changes"
+  },
+  {
+   "key": "own-slot",
+   "title": "An epic branch has a merge slot of its own, so a step is checked and lands while a batch of main holds the rig's",
+   "priority": 1,
+   "needs": [
+    "steps-land"
+   ],
+   "estimate": 60,
+   "files": "application/closeoutslot.go,application/crossslot.go,application/next.go,application/checkparts.go,infrastructure/rig/slot.go,infrastructure/rig/slot_test.go,application/epicslot_test.go,docs/dispatch-gates.md",
+   "path": {
+    "size": "S"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:42Z, txid direct:4e6f84f75b66ae716aacee09b52ca795add5f326ea3d48a9e38606b1023ccc35): \"maybe it would make sense to do all the coding for the Epic before you run the full Suite of tests and be wise with you know the test that you run connecting each layer for each piece of the Epic\"\n\nREAD FIRST: docs/epic-branch.md, the design. Its line numbers were read at 327b536e: find each place by its name.\n\nTODAY: a rig has one merge slot on a host. A batch of main holds it alone while its gate runs (application/batchland.go:461, a median of 71 minutes on Lampas), and both mw next (application/next.go:1550) and a Builder's mw check (docs/dispatch-gates.md, \"takes, in this order, the rig's merge slot\") wait for it. A step of an epic branch touches nothing the batch does, and waits all the same.\n\nWHAT: for a story whose branch is an epic branch, the merge slot on this host, and the one across hosts (CrossSlotKey), are the branch's own. Two steps of one epic branch still take turns; a story on main takes the rig's as before. The order, slot and then gate lock, does not change, nor does the host's gate lock: two gates never run at once on one host.\nmw status and mw doctor, where they read slot files, read these too.\nWay back: revert; a step then waits as it does today.",
+   "acceptance": "1. A test: while another process holds the rig's merge slot, mw next lands a step on its epic branch, and mw check of such a story starts. Both fail before the change. (An endless holder and hangguard.Call, never a measured time.)\n2. Two close-outs of steps on one epic branch: the second waits for the first. A step and a story on main do not wait for each other.\n3. A story on main takes the same slot file and the same cross-host key as before: the existing slot tests pass unedited.\n4. docs/dispatch-gates.md says which slot a step takes.\nSweep: every taker of the merge slot and every reader of its file (git grep SlotSuffix, CrossSlotKey, merge-slot) is named in the closing comment with the slot it uses for a step.\nExpect: dispatch-to-landing down",
+   "callers_ok": "additive: the slot is chosen by the story's branch; no exported signature changes"
+  },
+  {
+   "key": "steps-reached",
+   "title": "On an epic branch a step's own check runs the tests its change reaches, with or without the rig's builder_gate key",
+   "priority": 1,
+   "needs": [
+    "steps-land"
+   ],
+   "estimate": 45,
+   "files": "application/check.go,application/checkparts.go,application/nextqueue.go,application/epicreached_test.go,docs/dispatch-gates.md",
+   "path": {
+    "size": "S"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:42Z, txid direct:4e6f84f75b66ae716aacee09b52ca795add5f326ea3d48a9e38606b1023ccc35): \"maybe it would make sense to do all the coding for the Epic before you run the full Suite of tests and be wise with you know the test that you run connecting each layer for each piece of the Epic\"\n\nREAD FIRST: docs/epic-branch.md, the design. Its line numbers were read at 327b536e: find each place by its name.\n\nWAITS ALSO ON mw-svhwiaj.3 (outside this plan: bd dep add this story to it while it is held), which builds the one-part check \"reached\" behind the key [builder_gate] <rig> = \"related\".\n\nWHAT: a story whose branch is an epic branch is checked that way without the key, when the rig names a [related_tests] line: its landing on main is preceded by a whole run (story landing-whole), so a step need not wait for the week of batches the key waits for. The files the line is given are what the step changed since the epic branch, not since main. The step's own changed specs run after it, as today: there are one or two, and the next step is built on the screen they prove. `mw check <story> --whole` runs every part.\nA rig with no [related_tests] line, or a step that leaves no file for it, runs the whole gate as now.\nWay back: delete the rig's [related_tests] line.",
+   "acceptance": "1. With no builder_gate key, mw check of a story on epic/mw-x of a rig that names a [related_tests] line runs the line once, given only the files the story changed since epic/mw-x, says so in its first lines and runs none of the parts. It fails before the change.\n2. mw next trusts that pass at the tip and runs no test again on a fast-forward; it does not trust it once the story's branch has moved.\n3. The same rig's story on main, with no key, runs its parts, output byte for byte as before (the existing tests pass unedited).\n4. --whole runs every part on a step; the step's changed specs run in both cases.\nSweep: every place that reads builder_gate (git grep) is named in the closing comment and asks the same one function.\nExpect: dispatch-to-landing down",
+   "callers_ok": "additive: one more reason to choose the reached part; no exported signature changes"
+  },
+  {
+   "key": "landing-whole",
+   "title": "The story that puts an epic branch on main lands only after the whole suite and every changed spec passed at its tip, with every step in it",
+   "priority": 1,
+   "needs": [
+    "steps-land"
+   ],
+   "estimate": 60,
+   "files": "domain/epicbranch.go,application/check.go,application/nextqueue.go,application/next.go,application/epiclanding_test.go,features/epic_landing.feature,features/steps/epic_landing_steps.go,docs/dispatch-gates.md",
+   "path": {
+    "size": "S"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:42Z, txid direct:4e6f84f75b66ae716aacee09b52ca795add5f326ea3d48a9e38606b1023ccc35): \"maybe it would make sense to do all the coding for the Epic before you run the full Suite of tests and be wise with you know the test that you run connecting each layer for each piece of the Epic\"\n\nREAD FIRST: docs/epic-branch.md, the design. Its line numbers were read at 327b536e: find each place by its name.\n\nWAITS ALSO ON mw-svhwiaj.3 (outside this plan: bd dep add this story to it while it is held): only its key can make a check shorter than the whole suite.\n\nTODAY: the epic's last story (\"the landing story\": branch key main, it merges origin/epic/<id> into its worktree) runs the whole gate in its mw check, and the specs changed since main, which are all the epic's (application/specs.go:30). With builder_gate set it would run the reached tests only, and nothing would say that the full run was skipped, or that a step landed after the merge is missing.\n\nWHAT: a story on main labelled epic-landing, whose epic branch is epic/<its epic's id>:\n1. mw check runs every part of the gate and the changed specs, whatever builder_gate says, and its first line says why.\n2. mw next trusts only a whole pass at the tip. With a reached pass alone it refuses, naming the command to run.\n3. mw check and mw next refuse it while origin's epic branch has commits its branch lacks, naming how many and the merge to make.\nFrom there it is a story like any other: queued, one version, one What's new line, one deploy.\nWay back: take the label off.",
+   "acceptance": "1. A test: with builder_gate = \"related\", mw check of a story labelled epic-landing runs every part and the specs changed since main, and says why in its first lines. It fails before the change.\n2. features/epic_landing.feature: mw next refuses it when only a reached check passed at its tip, and queues it when the whole one did.\n3. mw next refuses it, naming the count and the merge, when origin's epic/<id> has a commit it lacks, and when there is no such branch it says so.\n4. A story with no such label is checked and closed out byte for byte as before (the existing tests pass unedited).\nSweep: every place that decides a check may be shorter than the whole gate (builder_gate, a data scope, a trusted tip) is named in the closing comment and gives way to the label.\nExpect: escaped bugs down",
+   "callers_ok": "additive: a label read at the check and the close-out; no exported signature changes"
+  },
+  {
+   "key": "level",
+   "title": "Once a day mw merges main into each open epic branch, runs the tests the epic's own changes reach, and pushes only when they pass",
+   "priority": 2,
+   "needs": [
+    "own-slot"
+   ],
+   "estimate": 120,
+   "files": "application/epiclevel.go,application/epiclevel_test.go,cmd/mw/epic.go,cmd/mw/root.go,cmd/mw/eventspring.go,features/epic_level.feature,features/steps/epic_level_steps.go,docs/codemap.md,docs/codemap-detail.md,README.md",
+   "path": {
+    "size": "M",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:42Z, txid direct:4e6f84f75b66ae716aacee09b52ca795add5f326ea3d48a9e38606b1023ccc35): \"maybe it would make sense to do all the coding for the Epic before you run the full Suite of tests and be wise with you know the test that you run connecting each layer for each piece of the Epic\"\n\nREAD FIRST: docs/epic-branch.md, the design. Its line numbers were read at 327b536e: find each place by its name.\n\nTODAY: nothing merges main into a branch other stories are cut from. main takes about 14 Lampas stories a day, so an epic branch open for days meets all of them at once, at the end.\n\nWHAT: `mw epic level <epic id>`, and a follower job on the home that runs it once a UTC day for each epic/<id> at a rig's origin whose epic is open and which lacks commits of main:\n1. A landing worktree is cut at origin's epic/<id>, main is merged in with the rig's merge rules (union and regenerated files), as a landing merges.\n2. The rig's [related_tests] line is run on the result, given the files the epic changed since main (not the files main brought), under the gate lock and the calm rule. A rig with no line runs its tests.\n3. Green: pushed to epic/<id>, never forced, under the branch's own merge slot. A push refused because a step landed meanwhile is tried once more from the new tip.\n4. A conflict or a red: nothing is pushed, and the Mayor is mailed once a day the files or tests and the epic. The steps go on; the landing story meets it.\nLego pieces: factory-only.\nWay back: a config key turns the job off; the command stays.",
+   "acceptance": "1. features/epic_level.feature: an epic branch behind main gets main merged in and pushed when the tests pass; the line was given the epic's own files and none that only main changed. It fails before the change.\n2. A conflict, and a red run, each push nothing, leave no worktree behind and mail the Mayor once, naming the files or the tests.\n3. A branch that already holds main is left alone and nothing is run; so is one whose epic is closed.\n4. The job runs on the home only, once a UTC day per branch, and can be turned off by its key, which the README and mw config set know.\n5. A step that lands while the level runs is not lost: the push is refused, and the second try holds both.\nSweep: the other jobs that merge or push on their own (git grep OpenLanding) are named in the closing comment with the slot they take.\nExpect: refusals down"
+  },
+  {
+   "key": "preview",
+   "title": "An epic branch is shown at a second address: the home builds and copies it there within minutes of each step, and the live app is not touched",
+   "priority": 2,
+   "needs": [
+    "steps-land"
+   ],
+   "estimate": 90,
+   "files": "application/epicpreview.go,application/epicpreview_test.go,infrastructure/config/config.go,infrastructure/config/config_test.go,cmd/mw/eventspring.go,features/epic_preview.feature,features/steps/epic_preview_steps.go,docs/site-deploy.md,docs/codemap.md,docs/codemap-detail.md,README.md",
+   "path": {
+    "size": "M"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:42Z, txid direct:4e6f84f75b66ae716aacee09b52ca795add5f326ea3d48a9e38606b1023ccc35): \"maybe it would make sense to do all the coding for the Epic before you run the full Suite of tests and be wise with you know the test that you run connecting each layer for each piece of the Epic\"\n\nREAD FIRST: docs/epic-branch.md, the design. Its line numbers were read at 327b536e: find each place by its name.\n\nHELD FOR HIS CHOICE: only when he picks A (a second address) in docs/epic-branch.md, \"For the Governor\". If he picks B or C, close it.\n\nTODAY: a step on an epic branch is seen by nobody. The [after_landing] command runs in the rig's checkout, which is on main (infrastructure/rig/landing.go:1064).\n\nWHAT: a config table on the home, [epic_preview] <rig> = \"<command>\". The follower, on each pass, looks at the rig's epic/<id> branches at origin whose epic is open; when the newest tip is not the one last shown, it cuts a worktree at that tip, runs the command there with MW_EPIC=<id> under the after-landing limit, nice and test-runner slot, keeps its log in the vault, and takes the worktree away. A command that fails is a note and one mail a day, never a hold of a step. It never runs the rig's [after_landing] command and never touches the rig's checkout. One epic is shown for a rig at a time: the one whose branch moved last.\nmw status says, in one line, which epic and step the address shows.\n\nHAND STEPS, the Mayor's, not the Builder's: the site and its certificate on the VPS as Kestrel's was made (the vault's hosts/vps.md); the new address in the backend's allowed origins, or the tutor will not answer there; the command in the home's config. An address of its own, never a folder of the live one: a folder shares the live app's database, and a step that raises its version would lock the live app out of it.\nWay back: delete the key.",
+   "acceptance": "1. features/epic_preview.feature: with the key, a step landed on epic/mw-x is shown by the next pass: the command ran once, in a worktree at the new tip, with MW_EPIC=mw-x; a second pass runs nothing. It fails before the change.\n2. A command that fails or outlives its limit holds no story, leaves no worktree, and mails the Mayor once a day with the log's place.\n3. The rig's checkout, its [after_landing] command and its deployed mark are untouched by a preview.\n4. With no key, or on a host that is not the home, nothing is read and nothing is run.\n5. mw status names the epic and the step shown; the key is in the README and known to mw config set.\nSweep: every other job that runs a rig's own command (git grep AfterLandingLimit) is named in the closing comment with the limit, nice and slot it takes, and this one takes the same.\nExpect: none, because it shows him work sooner and moves no metric of the report",
+   "callers_ok": "additive: one new config table and one new job; no signature changes"
+  }
+ ]
+}
