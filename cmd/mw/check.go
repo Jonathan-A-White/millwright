@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -592,14 +594,76 @@ func (partProcess) Alive(pid int) bool { return processAlive(pid, "--part-worker
 
 // processAlive says whether pid is running and, where /proc says, still the mw
 // that was given flag.
-func processAlive(pid int, flag string) bool {
-	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+func processAlive(pid int, flag string) bool { return processAliveWith(pid, flag) }
+
+// A process just started does not show its command line yet: between fork and
+// exec it shows its parent's, and for an instant after, none. One that shows no
+// flag and is younger than youngProcess is looked at again for up to execSettle
+// before it is called dead (mw-gq6.2140).
+const (
+	execSettle   = 500 * time.Millisecond
+	youngProcess = 5 * time.Second
+)
+
+// processAliveWith is processAlive of a mw given any one of flags. Only a young
+// process that is no zombie and shows none of them costs a wait, so a caller
+// that polls a live worker, a dead one or an old one is answered at once.
+func processAliveWith(pid int, flags ...string) bool {
+	var until time.Time
+	for {
+		if !processAliveAny(pid) {
+			return false
+		}
+		args, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		if err != nil {
+			// No /proc to say, unless the process went as it was read.
+			return processAliveAny(pid)
+		}
+		if slices.ContainsFunc(flags, func(flag string) bool { return strings.Contains(string(args), flag) }) {
+			return true
+		}
+		if until.IsZero() {
+			until = time.Now().Add(execSettle)
+		}
+		if !time.Now().Before(until) || !justStarted(pid) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// userHZ is the clock ticks a second /proc/<pid>/stat counts in (USER_HZ).
+const userHZ = 100
+
+// justStarted says whether pid began less than youngProcess ago and has not
+// ended: a zombie, whose command line is empty for good, is not. One whose age
+// cannot be read is not either.
+func justStarted(pid int) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
 		return false
 	}
-	if args, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
-		return strings.Contains(string(args), flag)
+	// The name, in parentheses, may hold anything: the fields are counted from
+	// after it. The first of them is the state (field 3), and the 20th the start
+	// time (field 22).
+	fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	if len(fields) < 20 || fields[0] == "Z" || fields[0] == "X" {
+		return false
 	}
-	return true
+	ticks, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return false
+	}
+	uptime, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(string(uptime), " ")
+	up, err := strconv.ParseFloat(first, 64)
+	if err != nil {
+		return false
+	}
+	return time.Duration((up-float64(ticks)/userHZ)*float64(time.Second)) < youngProcess
 }
 
 // LiveWorkers implements application.PartWorkerFinder: the workers of the story's
