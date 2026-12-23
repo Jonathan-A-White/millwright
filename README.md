@@ -5083,7 +5083,8 @@ mailed to the Mayor about it since it was claimed (or last sent back by `mw next
 nothing written to its session's transcript for 15 minutes (the clause then says
 how long: `transcript quiet 32 min`) — a story whose check part (`mw check --part N`)
 is running is not named, since its session waits in that call and writes nothing to the
-transcript — and every other host a
+transcript, nor is one whose changed specs `mw check` is running as a process of its own,
+until 2 hours after that process began — and every other host a
 story is pathed to for one whose last recorded sync, as this host last heard
 it, is older than `nudge_sync_stale_minutes` (default 20) — both in
 `~/.config/mw/config.toml` (*What a host is told*). It writes nothing: no

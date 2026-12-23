@@ -30,6 +30,11 @@ const MayorNeedAfter = 30 * time.Minute
 // story has gone with nothing mailed about it.
 const TranscriptLive = 15 * time.Minute
 
+// SpecsRunHides is how long after it began a live changed-specs process keeps
+// its story out of the quiet alarm. Nothing kills a hung specs run, as
+// killHungPart does a part, so past this the alarm names the story again.
+const SpecsRunHides = 2 * time.Hour
+
 // TranscriptWrites is the port the quiet alarm reads a running session's last
 // sign of work through: when the harness last wrote its record of it. It is
 // read-only and costs no fuel.
@@ -146,12 +151,13 @@ type Nudge struct {
 	Transcripts TranscriptWrites
 	Rigs        map[string]string
 
-	// PartRuns is where the run records of a story's check parts are read, and
-	// PartAlive says whether the process a record names is still running: a
-	// story whose current attempt has a check part with a live process is being
-	// worked, though its session writes nothing to its transcript while the call
-	// waits (mw-gq6.2115). Both are file and process reads, no bd call. A nil
-	// PartRuns or PartAlive leaves the story judged by its transcript alone.
+	// PartRuns is where the run records of a story's check parts and changed
+	// specs are read, and PartAlive says whether the process a record names, a
+	// part's worker or the specs', is still running: a story whose current
+	// attempt has either with a live process is being worked, though its session
+	// writes nothing to its transcript while the call waits (mw-gq6.2115,
+	// mw-gq6.2130). Both are file and process reads, no bd call. A nil PartRuns
+	// or PartAlive leaves the story judged by its transcript alone.
 	PartRuns  FuelRuns
 	PartAlive func(pid int) bool
 
@@ -286,6 +292,11 @@ func (n Nudge) Run(ctx context.Context) ([]NudgeClause, error) {
 		// a live process is being worked. A hung part is killed by mw itself, so
 		// the alarm returns after it (mw-gq6.2115).
 		if PartRunning(ctx, n.PartRuns, n.PartAlive, detail.Story.ID, max(detail.Attempts, 1)) {
+			continue
+		}
+		// The same of one waiting inside mw check for the changed specs, whose
+		// process may itself be waiting for the merge slot (mw-gq6.2130).
+		if SpecsRunning(ctx, n.PartRuns, n.PartAlive, detail.Story.ID, max(detail.Attempts, 1), now) {
 			continue
 		}
 		// Only the run state is judged here: the formula's open steps, the

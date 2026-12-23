@@ -57,6 +57,23 @@ func CheckSpecsOutFileName(attempt int) string {
 	return fmt.Sprintf("check-%d-specs.out", max(attempt, 1))
 }
 
+// SpecsRunning says whether the story's attempt has a changed-specs process that
+// is alive by its .run record in the story's run directory and began less than
+// SpecsRunHides before now: the quiet alarm's reading of a session waiting inside
+// mw check for the specs. Only a file read and alive; a record that names no
+// process, or a dead one, or whose start cannot be read, says no (mw-gq6.2130).
+func SpecsRunning(ctx context.Context, runs FuelRuns, alive func(pid int) bool, storyID string, attempt int, now time.Time) bool {
+	if runs == nil || alive == nil {
+		return false
+	}
+	text, err := runs.ReadRunFile(ctx, storyID, CheckSpecsRunFileName(attempt))
+	if err != nil {
+		return false
+	}
+	run, outstanding := parsePartRun(text)
+	return outstanding && !run.started.IsZero() && now.Sub(run.started) < SpecsRunHides && alive(run.pid)
+}
+
 // specsKeptLines is how much of what the specs printed their record keeps.
 const specsKeptLines = 1000
 
