@@ -61,6 +61,13 @@ type AfterLandingRun struct {
 	// command runs; a passing run records its commit in it. A zero Claim takes none.
 	Claim DeployClaim
 
+	// Force runs the command although the rig's deployed mark already holds the
+	// checkout's commit: a person asking for it by hand wants the line run, as
+	// the self-update's note tells them. Without it a run that finds the mark at
+	// the checkout's commit once it has the lock says so and runs nothing, for the
+	// commit is already deployed (mw-gq6.2118).
+	Force bool
+
 	// Out is where the lines are printed. A nil Out prints nothing.
 	Out io.Writer
 }
@@ -100,6 +107,18 @@ func (a AfterLandingRun) run(ctx context.Context, rigName string) (afterFailure 
 	release, err := takeAfterLandingSlot(ctx, a.Slot, dir, afterLandingHolder(a.Host, rigName))
 	if err != nil {
 		return "", err
+	}
+	// The deployed mark is read now that the lock is held: a landing's own run, or
+	// the level tick's, may have deployed this very commit while this one waited
+	// for the lock (mw-gq6.2118).
+	if !a.Force {
+		if commit := a.alreadyDeployed(ctx, rigName, dir); commit != "" {
+			if relErr := release(ctx); relErr != nil {
+				a.say("the after-landing lock of %s could not be given back: %v", rigName, relErr)
+			}
+			a.say("%s", afterLandingLine(command, AlreadyDeployedWords(rigName, commit)))
+			return "", nil
+		}
 	}
 	// Another host's deploy of the rig is waited for, as a run of this host's is by
 	// the lock above; the claim is held until the run has said what became of it
@@ -169,6 +188,28 @@ func (a AfterLandingRun) run(ctx context.Context, rigName string) (afterFailure 
 		return "", errors.New(UnitRestartFailedLine)
 	}
 	return "", nil
+}
+
+// alreadyDeployed is the checkout's commit when the rig's deployed mark on this
+// host holds it, empty when it does not or either could not be read.
+func (a AfterLandingRun) alreadyDeployed(ctx context.Context, rigName, dir string) string {
+	if a.Built == nil || a.Checkout == nil {
+		return ""
+	}
+	head, err := a.Checkout.Head(ctx, dir)
+	if err != nil || head == "" {
+		return ""
+	}
+	if mark, _ := a.Built.Built(ctx, deployedMark(rigName)); mark == head {
+		return head
+	}
+	return ""
+}
+
+// AlreadyDeployedWords is the one line a run says in place of the command when the
+// rig's deployed mark already holds the commit it would deploy.
+func AlreadyDeployedWords(rig, commit string) string {
+	return fmt.Sprintf("not run, %s is already deployed at %s", rig, updatedRevision(commit))
 }
 
 // recordDeployed tells the other hosts, through the rig's deploy claim, that this

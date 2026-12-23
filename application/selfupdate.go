@@ -444,6 +444,13 @@ func (s SelfUpdate) deployRig(ctx context.Context, rig, dir string) []string {
 			words, updatedRevision(head), heldBy.Words()))
 	}
 
+	// A landing's own run, or the level tick's, may have deployed this commit while
+	// the slot was held: the mark is read again now that the tick has the slot, and
+	// nothing is run for a commit it holds (mw-gq6.2118).
+	if mark, _ := s.Built.Built(ctx, deployedMark(rig)); mark == head {
+		return nil
+	}
+
 	// One deploy of a rig at a time across hosts (mw-gq6.2015): a commit another
 	// host has put live is not run again, and a rig another host is deploying now is
 	// passed over like one whose slot is held, and left to the next tick.

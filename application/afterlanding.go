@@ -590,7 +590,15 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 		return
 	}
 
-	ran, retried, err := n.deploy(ctx, c, report)
+	ran, retried, already, err := n.deploy(ctx, c, report)
+	if already != "" {
+		// The level tick, or a landing before this one, deployed this commit while
+		// the command waited for its lock: the live check that follows still runs
+		// (mw-gq6.2118).
+		report.Notes = append(report.Notes, afterLandingLine(command, AlreadyDeployedWords(c.path.Rig, already)))
+		report.AfterLandingPassed = true
+		return
+	}
 	if !report.Rig.Current() {
 		// The checkout stopped being one to build from while the command waited
 		// for its lock: nothing was run (mw-6ww.175.51).
@@ -779,11 +787,13 @@ func (n Next) noSmokeLine(ctx context.Context, rig string) string {
 
 // deploy runs the rig's command under the rig's after-landing lock, so that it
 // never runs beside another run of it, and again once if it failed on a passing
-// network fault. retried is the line saying so, empty when it did not.
-func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran Ran, retried string, err error) {
+// network fault. retried is the line saying so, empty when it did not. already
+// is the commit when the rig's deployed mark held it once the lock was won, and
+// nothing was run.
+func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran Ran, retried, already string, err error) {
 	release, err := takeAfterLandingSlot(ctx, n.DeploySlot, c.rigDir, Holders(n.Seat, n.Host, c.id))
 	if err != nil {
-		return Ran{}, "", err
+		return Ran{}, "", "", err
 	}
 	// Another host's deploy of the rig is waited for here, and the checkout looked at
 	// after, as near the command's start as can be (mw-gq6.2015).
@@ -791,7 +801,9 @@ func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran 
 	report.Notes = append(report.Notes, claim.Said...)
 	defer func() { report.Notes = append(report.Notes, claim.release(ctx)...) }()
 	n.lookAgainAtCheckout(ctx, c, report)
-	if report.Rig.Current() {
+	if report.Rig.Current() && n.deployedAlready(ctx, c.path.Rig, report.How.Commit) {
+		already = report.How.Commit
+	} else if report.Rig.Current() {
 		ran, retried, err = runAfterLanding(ctx, n.AfterLanding, c.path.Rig, c.rigDir, n.AfterRetryWait, n.wait)
 		if err == nil && (ran.Succeeded() || ran.PassedStep(deployStepOf(n.AfterLanding, c.path.Rig))) {
 			if note := n.DeployClaim.Record(ctx, c.path.Rig, report.How.Commit); note != "" {
@@ -802,7 +814,18 @@ func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran 
 	if relErr := release(ctx); relErr != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the after-landing lock of %s could not be given back: %v", c.path.Rig, relErr))
 	}
-	return ran, retried, err
+	return ran, retried, already, err
+}
+
+// deployedAlready says the rig's deployed mark on this host holds commit, read
+// with the after-landing lock held: the commit is live and its command need not
+// run again (mw-gq6.2118). A landing with no commit or no marks reads none.
+func (n Next) deployedAlready(ctx context.Context, rig, commit string) bool {
+	if n.Deployed == nil || commit == "" {
+		return false
+	}
+	mark, _ := n.Deployed.Built(ctx, deployedMark(rig))
+	return mark == commit
 }
 
 // lookAgainAtCheckout reads the rig's checkout once more, with the after-landing

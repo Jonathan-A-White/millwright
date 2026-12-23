@@ -32,6 +32,7 @@ type afterLandingContext struct {
 	deployStep int
 	marks      application.BuiltMarks
 	head       string
+	byHand     bool // the run is one a person asked for, which runs the line whatever the mark says (mw-gq6.2118)
 
 	holding   application.Holding
 	ranBeside *atomic.Bool
@@ -68,10 +69,15 @@ func InitializeAfterLandingScenario(ctx *godog.ScenarioContext) {
 	ctx.Given(`^a rig "([^"]*)" whose after-landing command has (\d+) steps, all of which pass$`, func(name string, steps int) error { return c.aRigWithSteps(name, steps, 0) })
 	ctx.Given(`^the host names step (\d+) as the one after which the rig is deployed$`, c.theHostNamesTheDeployStep)
 	ctx.Given(`^the rig is remembered as deployed at an older commit and as having failed to deploy$`, c.theRigHasOldMarks)
+	ctx.Given(`^the rig is remembered as deployed at the checkout's commit$`, func() error { return c.marks0("postern.deployed", c.head) })
 	ctx.Given(`^the command is run again after (\d+) milliseconds$`, c.theCommandIsRetriedAfter)
 	ctx.Given(`^a landing holds the rig's after-landing lock until mw after-landing is waiting for it$`, c.aLandingHoldsTheLock)
 
 	ctx.When(`^mw after-landing is run for "([^"]*)"$`, c.mwAfterLandingIsRun)
+	ctx.When(`^mw after-landing is run by hand for "([^"]*)"$`, func(name string) error {
+		c.byHand = true
+		return c.mwAfterLandingIsRun(name)
+	})
 
 	ctx.Then(`^the command ran once, in the rig checkout$`, func() error { return c.theCommandRan(1) })
 	ctx.Then(`^the command ran twice, in the rig checkout$`, func() error { return c.theCommandRan(2) })
@@ -191,6 +197,7 @@ func (c *afterLandingContext) mwAfterLandingIsRun(name string) error {
 		RetryWait:    c.retry,
 		Built:        c.builtMarks(),
 		Checkout:     headAt(c.head),
+		Force:        c.byHand,
 		Out:          &c.printed,
 	}.Run(context.Background(), name)
 	return nil
@@ -198,7 +205,11 @@ func (c *afterLandingContext) mwAfterLandingIsRun(name string) error {
 
 // spoken puts the command line in where the feature names it.
 func (c *afterLandingContext) spoken(text string) string {
-	return strings.ReplaceAll(text, afterCommandToken, c.commands["millwright"])
+	command := c.commands["millwright"]
+	if command == "" {
+		command = c.commands["postern"]
+	}
+	return strings.ReplaceAll(text, afterCommandToken, command)
 }
 
 func (c *afterLandingContext) theCommandRan(times int) error {

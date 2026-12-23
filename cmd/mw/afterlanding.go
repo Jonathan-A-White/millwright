@@ -80,7 +80,10 @@ func newAfterLandingCmd() *cobra.Command {
 				Host:     host,
 				Landed:   rig.New(),
 				Live:     hostDeployCheck(mwGateway(dir, host), vault.New(dir), host),
-				Out:      cmd.OutOrStdout(),
+				// A run a person asks for runs the line whatever the deployed mark says:
+				// the self-update's note sends them here when the live site is behind.
+				Force: true,
+				Out:   cmd.OutOrStdout(),
 			}.Run(cmd.Context(), args[0])
 		},
 	}
