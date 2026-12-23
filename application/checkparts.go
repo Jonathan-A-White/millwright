@@ -335,8 +335,8 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 		// A wait for a calm host of minutes can have eaten the call (a part that
 		// took the slot was asked this when it won it).
 		k.keepRefusedLate(ctx, c, report.Attempt)
-		return report, earlier.told(label, fmt.Errorf("checking %s: %s did not start: the part needs about %s and only %s is left in this call, after waiting for %s to calm; nothing was run: run the same part again with `mw check %s --part %d`",
-			c.id, label, gateWaited(fit.expected), gateWaited(fit.left()), k.Host, c.id, k.Part))
+		return report, earlier.told(label, fmt.Errorf("checking %s: %s did not start: the part needs about %s and only %s is left in this call%s, after waiting for %s to calm; nothing was run: run the same part again with `mw check %s --part %d`",
+			c.id, label, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), k.Host, c.id, k.Part))
 	}
 	return k.runPart(ctx, report, c, label, part, tip, fit, before)
 }

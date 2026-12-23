@@ -71,3 +71,34 @@ func TestAPartPassedAtTheTipIsReportedAsPassed(t *testing.T) {
 		t.Errorf("expected the pass to name the tip, got %q", d.told.String())
 	}
 }
+
+// A part that takes the merge slot and whose usual time and a quarter more do not
+// fit a whole call is not started inside the call, though the usual time alone
+// would: a part that ran longer than usual was cut off by the tool with nothing
+// said. It is run by a process of its own, as a part longer than a call is
+// (mw-gq6.2134).
+func TestAPartWithoutAMarginInTheCallRunsAsAProcessOfItsOwn(t *testing.T) {
+	d := aDetachedPartRig(t, true)
+	d.parts.command = "npm run gate:shots"
+	slots := rig.NewSlots(rig.WithSlotPoll(5 * time.Millisecond))
+	clock := newCallClock()
+	d.tune = func(k *application.Check) {
+		k.Slot, k.CallNow = slots, clock.Now
+		k.PartSlotWait = time.Minute
+		k.PartExpected = func(context.Context, string, int) time.Duration { return 8*time.Minute + 17*time.Second }
+	}
+	go func() {
+		<-d.parts.started
+		close(d.parts.release)
+	}()
+
+	if err := d.check(application.CheckCallBudget); err != nil {
+		t.Fatalf("expected the call to see the part pass, got %v", err)
+	}
+	if d.starter.startedCount() != 1 || !d.starter.lastTookSlot() {
+		t.Errorf("expected the part to be handed to one process of its own that takes the slot, %d were started", d.starter.startedCount())
+	}
+	if d.parts.ranCount() != 1 {
+		t.Errorf("expected the part to run once, it ran %d time(s)", d.parts.ranCount())
+	}
+}

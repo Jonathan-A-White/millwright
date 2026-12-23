@@ -171,7 +171,7 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 	var left func() time.Duration
 	if fit != nil {
 		// The run again must end inside the call as the first run was to.
-		left = func() time.Duration { return max(fit.left()-fit.expected, 0) }
+		left = func() time.Duration { return max(fit.left()-fit.needs(), 0) }
 	}
 	busy, again, err := k.partCalm(c, attempt, n, label, left).waitToRunAgain(ctx, c, &NextReport{}, label, "it", before, true)
 	if err != nil {
@@ -181,8 +181,8 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 		return partAgain{}, nil
 	}
 	if fit != nil && fit.late() {
-		return partAgain{}, fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: it needs about %s and only %s is left in this call; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d`",
-			label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), c.id, n)
+		return partAgain{}, fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: it needs about %s and only %s is left in this call%s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d`",
+			label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), c.id, n)
 	}
 	from := k.callNow()
 	second, err := runTestsLine(ctx, k.Parts, c.path.Rig, c.worktree, part.Command)

@@ -105,7 +105,7 @@ func (k Check) partPoll() time.Duration {
 
 // detachesPart says the part is run by a process of its own: there is a way to
 // start one and a place for what it writes, and either the part takes no merge
-// slot, or it takes one and its usual time is at least a whole call (fit). A call
+// slot, or it takes one and it outruns a call (fit.outrunsACall). A call
 // cannot go on holding the slot after it ends, so a part that fits a call and
 // takes the slot is run in the call; one that outruns every call is run by a
 // process that takes the slot itself and holds it until the part is done
@@ -120,7 +120,7 @@ func (k Check) detachesPart(part GatePart, fit *callFit, unknown bool) bool {
 }
 
 // cannotHoldSlotPastCall says a part would be run in the call though it takes the
-// merge slot and usually takes at least a whole call, because the check has no way
+// merge slot and outruns a call (outrunsACall), because the check has no way
 // to start a process of its own to hold the slot until the part is done (no
 // PartStarter, no Logs, as with --log-is-stdout). A call cannot go on holding the
 // slot after it ends, and it would be cut off with the part half run, so the call
@@ -141,7 +141,7 @@ func (k Check) noFigurePartLine(c *closeOut, label string) string {
 
 // cannotDetachLine is the one line such a call ends with.
 func (k Check) cannotDetachLine(c *closeOut, label string, fit *callFit, why string) string {
-	return slotTry{noun: "part", why: why}.because2(fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
+	return slotTry{noun: "part", why: why}.because2(fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
 		c.id, label, c.path.Rig, gateWaited(fit.expected), c.id, k.Part))
 }
 

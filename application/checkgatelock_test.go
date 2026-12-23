@@ -856,7 +856,8 @@ func (w *aWholeCheckBesideTheHostsGateLock) checkInACall(wait, budget, expected 
 // once, the same command takes the place up and starts the gate.
 //
 // The call's clock is moved by hand (callClock): the lock is held for 1.5 s of
-// it, the gate expected is 9 s of a 10 s call, so the check is late and the
+// it, the gate expected is 9 s of a 12 s call (11.25 s with its quarter more), so
+// the check is late and the
 // second call, which starts with all its budget, fits, whatever the host took
 // time over (mw-gq6.983).
 func TestAForegroundWholeCheckThatGetsTheLockTooLateForTheGateKeepsItsPlaceAndSaysToRunItAgain(t *testing.T) {
@@ -872,7 +873,7 @@ func TestAForegroundWholeCheckThatGetsTheLockTooLateForTheGateKeepsItsPlaceAndSa
 		closeOut.Holding.Release(context.Background())
 	}()
 
-	report, err := w.checkInACall(time.Minute, 10*time.Second, 9*time.Second)
+	report, err := w.checkInACall(time.Minute, 12*time.Second, 9*time.Second)
 	if err != nil {
 		t.Fatalf("expected a check that kept its place to end without an error, got %v\n%s", err, report)
 	}
@@ -924,7 +925,7 @@ func TestAForegroundWholeCheckThatGetsTheLockTooLateForTheGateKeepsItsPlaceAndSa
 	case <-quietFor(200 * time.Millisecond):
 	}
 
-	report, err = w.checkInACall(time.Minute, 10*time.Second, 9*time.Second)
+	report, err = w.checkInACall(time.Minute, 12*time.Second, 9*time.Second)
 	if err != nil || report.Waiting != "" {
 		t.Fatalf("expected the second call to start the gate, got %v and %q\n%s", err, report.Waiting, report)
 	}
@@ -971,7 +972,8 @@ func (w *aWholeCheckBesideTheHostsGateLock) checkInACallAfterACalmWait(wait, bud
 // Run again on a calm host, it takes its place up and starts the gate.
 //
 // The call's clock is moved by hand (callClock): the gate is expected to take
-// 9 s of a 10 s call and the calm wait takes 1.5 s of it, so the lock is won in
+// 9 s of a 12 s call (11.25 s with its quarter more) and the calm wait takes
+// 1.5 s of it, so the lock is won in
 // time and the gate is late after the wait, and the second call fits, whatever
 // the host took time over. Before mw-gq6.983 the times were real, and a host
 // that took a second to start the second call made it late.
@@ -980,7 +982,7 @@ func TestAForegroundWholeCheckWhoseCalmWaitEatsTheFitKeepsItsPlaceAndSaysToRunIt
 	w := newWholeCheckBesideTheGateLock(t, checks)
 	w.keep = 10 * time.Minute
 
-	report, err := w.checkInACallAfterACalmWait(time.Minute, 10*time.Second, 9*time.Second, 1500*time.Millisecond)
+	report, err := w.checkInACallAfterACalmWait(time.Minute, 12*time.Second, 9*time.Second, 1500*time.Millisecond)
 	if err != nil {
 		t.Fatalf("expected a check that kept its place to end without an error, got %v\n%s", err, report)
 	}
@@ -1028,7 +1030,7 @@ func TestAForegroundWholeCheckWhoseCalmWaitEatsTheFitKeepsItsPlaceAndSaysToRunIt
 		t.Fatal("expected the close-out to wait behind the kept place")
 	case <-quietFor(200 * time.Millisecond):
 	}
-	report, err = w.checkInACall(time.Minute, 10*time.Second, 9*time.Second)
+	report, err = w.checkInACall(time.Minute, 12*time.Second, 9*time.Second)
 	if err != nil || report.Waiting != "" {
 		t.Fatalf("expected the second call to start the gate, got %v and %q\n%s", err, report.Waiting, report)
 	}
@@ -1044,7 +1046,7 @@ func TestAForegroundWholeCheckWhoseCalmWaitEatsTheFitKeepsItsPlaceAndSaysToRunIt
 }
 
 // The fit is judged by the call's clock (Check.CallNow) and by nothing else: a
-// call whose clock runs 2 s on at each reading is late for a 9 s gate in a 10 s
+// call whose clock runs 2 s on at each reading is late for a 9 s gate in a 12 s
 // call, with the gate lock free and no wait at all, and a call whose clock does
 // not move is never late however long the host takes (mw-gq6.983). This is how
 // the tests above stand for a wait without sleeping through it: a loaded host
@@ -1056,7 +1058,7 @@ func TestAForegroundWholeCheckIsLateByTheCallsClockAndNotByTheTimeTheHostTook(t 
 	w.keep = 10 * time.Minute
 	w.clock.step = 2 * time.Second
 
-	report, err := w.checkInACall(time.Minute, 10*time.Second, 9*time.Second)
+	report, err := w.checkInACall(time.Minute, 12*time.Second, 9*time.Second)
 	if err != nil {
 		t.Fatalf("expected a check that kept its place to end without an error, got %v\n%s", err, report)
 	}
@@ -1080,7 +1082,7 @@ func TestAForegroundWholeCheckIsLateByTheCallsClockAndNotByTheTimeTheHostTook(t 
 		time.Sleep(1100 * time.Millisecond)
 		holder.Holding.Release(context.Background())
 	}()
-	report, err = w2.checkInACall(time.Minute, 10*time.Second, 9*time.Second)
+	report, err = w2.checkInACall(time.Minute, 12*time.Second, 9*time.Second)
 	if err != nil || report.Waiting != "" {
 		t.Fatalf("expected a call whose clock stood still to start the gate, got %v and %q\n%s", err, report.Waiting, report)
 	}
@@ -1269,7 +1271,7 @@ func TestAForegroundPartThatGetsTheMergeSlotTooLateForItKeepsItsPlaceAndSaysToRu
 		}
 		return 0
 	}
-	_, err = p.checkPart(2, time.Minute, 12*time.Second, expected)
+	_, err = p.checkPart(2, time.Minute, 13*time.Second, expected)
 	if err == nil {
 		t.Fatal("expected a part that did not start to say so")
 	}
@@ -1287,7 +1289,7 @@ func TestAForegroundPartThatGetsTheMergeSlotTooLateForItKeepsItsPlaceAndSaysToRu
 	if got := p.queued(); got != 1 {
 		t.Errorf("expected the part's ticket to outlive the call, the queue holds %d", got)
 	}
-	if _, err := p.checkPart(2, time.Minute, 12*time.Second, expected); err != nil {
+	if _, err := p.checkPart(2, time.Minute, 13*time.Second, expected); err != nil {
 		t.Fatalf("expected the second call to run the part, got %v", err)
 	}
 	if p.parts.ranCount() != 1 {
@@ -1298,8 +1300,8 @@ func TestAForegroundPartThatGetsTheMergeSlotTooLateForItKeepsItsPlaceAndSaysToRu
 	}
 }
 
-// A part whose usual time is just under the call's budget, less what the call's
-// start took, fits no call: every fresh call is late for it by the start. It is
+// A part whose usual time and quarter more are just under the call's budget, but
+// not under what the call's start leaves of it, fits no call: every fresh call is late for it by the start. It is
 // refused once, with its place kept and the way to run it again said, and the
 // call that runs it again starts it instead of refusing it for ever, since no
 // fresh call would leave it more time (mw-gq6.1324).
@@ -1311,14 +1313,15 @@ func TestAPartJustUnderTheCallStarts(t *testing.T) {
 		}
 		return 0
 	}
-	// 12 s of call, 2 s taken by its start: 10 s are left to a part of 11 s.
-	if _, err := p.checkPartAfterAStart(2, time.Minute, 12*time.Second, 2*time.Second, expected); err == nil || !strings.Contains(err.Error(), "did not start") {
+	// 14 s of call, 2 s taken by its start: 12 s are left to a part of 11 s, which
+	// needs 13.75 s with its quarter more.
+	if _, err := p.checkPartAfterAStart(2, time.Minute, 14*time.Second, 2*time.Second, expected); err == nil || !strings.Contains(err.Error(), "did not start") {
 		t.Fatalf("expected the first call to refuse the part as late, got %v", err)
 	}
 	if p.parts.ranCount() != 0 {
 		t.Fatalf("expected the part not to run in the first call, it ran %d time(s)", p.parts.ranCount())
 	}
-	if _, err := p.checkPartAfterAStart(2, time.Minute, 12*time.Second, 2*time.Second, expected); err != nil {
+	if _, err := p.checkPartAfterAStart(2, time.Minute, 14*time.Second, 2*time.Second, expected); err != nil {
 		t.Fatalf("expected the second call, as late as the first, to start the part, got %v", err)
 	}
 	if p.parts.ranCount() != 1 {
@@ -1574,19 +1577,19 @@ func TestAForegroundCheckEndsItsWaitInsideTheCallsBudgetOnASlowStart(t *testing.
 }
 
 // The gate's fit to the call is judged from the start of the call too: a gate
-// expected to take 450 s does not fit what is left of a 540 s call after a start
-// that took 120 s, and is not started (mw-gq6.1251).
+// expected to take 420 s does not fit what is left of a 540 s call after a start
+// that took 150 s, and is not started (mw-gq6.1251).
 func TestAForegroundCheckDoesNotStartAGateThatDoesNotFitWhatASlowStartLeftOfTheCall(t *testing.T) {
 	checks := &scriptedChecks{passes: []bool{true}}
 	w := newWholeCheckBesideTheGateLock(t, checks)
-	report, err := w.checkAfterASlowStart(120*time.Second, 450*time.Second)
+	report, err := w.checkAfterASlowStart(150*time.Second, 420*time.Second)
 	if err != nil {
 		t.Fatalf("expected a check that kept its place to end without an error, got %v\n%s", err, report)
 	}
 	if checks.runs != 0 {
-		t.Fatalf("expected the gate not to start with 7m0s of the call left for a gate of 7m30s, the tests ran %d time(s)\n%s", checks.runs, report)
+		t.Fatalf("expected the gate not to start with 6m30s of the call left for a gate of 7m, the tests ran %d time(s)\n%s", checks.runs, report)
 	}
-	for _, want := range []string{"the gate needs about 7m30s and only ", " left in this call", "run the same command again"} {
+	for _, want := range []string{"the gate needs about 7m and only ", " left in this call", "run the same command again"} {
 		if !strings.Contains(report.Waiting, want) {
 			t.Errorf("expected the line to say %q, got %q", want, report.Waiting)
 		}
@@ -1973,6 +1976,102 @@ func TestAForegroundCheckOnAGateLongerThanTheCallReadsAFailedVerdict(t *testing.
 	}
 	if f.inCall.ranCount() != 0 || f.gate.ranCount() != 1 || f.starter.startedCount() != 1 {
 		t.Errorf("expected nothing run or started again, got %d in the call, %d by %d process(es)", f.inCall.ranCount(), f.gate.ranCount(), f.starter.startedCount())
+	}
+}
+
+// A foreground whole check waited behind another gate and then started a gate of
+// about 8m17s with 8m37s left in the call: the host was loaded, the gate ran
+// longer than usual, and the 600 s tool call was cut off with no last line
+// (mw-gq6.2134, seen by mw-gq6.2128 on the Yoga). A gate whose usual time and a
+// quarter more does not fit a whole call runs as a process of its own.
+func TestCheckDoesNotStartAGateWithoutAMarginInTheCall(t *testing.T) {
+	const usual = 8*time.Minute + 17*time.Second
+	f := newForegroundCheckOnAGateLongerThanTheCall(t, true)
+	f.expected, f.inCall.took = usual, application.CheckCallBudget
+	other, err := f.w.gate.Take(context.Background(), "a close-out", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		// The wait for the other gate leaves 8m37s of the call.
+		f.w.clock.PassOnceQueued(application.CheckCallBudget-usual-20*time.Second, f.w.queuedGate)
+		other.Holding.Release(context.Background())
+		<-f.gate.started
+		f.w.clock.Pass(application.CheckCallBudget)
+	}()
+
+	report, err := f.check()
+	if err != nil || len(report.Refusals) != 0 {
+		t.Fatalf("expected the call to end without an error or a refusal, got %v %+v\n%s", err, report.Refusals, report)
+	}
+	if f.inCall.ranCount() != 0 || f.starter.startedCount() != 1 {
+		t.Fatalf("expected the gate not to be started in the call and one process of its own, ran %d in the call, %d process(es)\n%s", f.inCall.ranCount(), f.starter.startedCount(), f.w.told.String())
+	}
+	if !strings.Contains(report.Waiting, "still running on laptop as a process of its own") {
+		t.Errorf("expected the line to say the process goes on, got %q", report.Waiting)
+	}
+	close(f.gate.release)
+	f.starter.wait()
+	if report, err = f.check(); err != nil || !report.Passed() {
+		t.Fatalf("expected the check run again to pass on what the process kept, got %v\n%s", err, report)
+	}
+}
+
+// heldForSoLongOfTheCall holds the gate lock while a check in a call of the
+// default budget waits for it, and gives it back once spent of the call has
+// passed.
+func heldForSoLongOfTheCall(t *testing.T, w *aWholeCheckBesideTheHostsGateLock, spent time.Duration) {
+	t.Helper()
+	other, err := w.gate.Take(context.Background(), "a close-out", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		w.clock.PassOnceQueued(spent, w.queuedGate)
+		other.Holding.Release(context.Background())
+	}()
+}
+
+// A gate that would end inside a fresh call with a quarter over, but not inside
+// what is left of this one, is late: the place is kept, and the same check run
+// again starts it (mw-gq6.2134).
+func TestAGateWithoutAMarginLeftInTheCallIsLateAndStartsInAFreshCall(t *testing.T) {
+	checks := &ranAt{at: make(chan time.Time, 4)}
+	w := newWholeCheckBesideTheGateLock(t, checks)
+	w.keep = 10 * time.Minute
+	// 4m30s of the call are left for a gate of 4m.
+	heldForSoLongOfTheCall(t, w, application.CheckCallBudget-4*time.Minute-30*time.Second)
+
+	report, err := w.checkInACall(application.CheckPartSlotWait, application.CheckCallBudget, 4*time.Minute)
+	if err != nil {
+		t.Fatalf("expected a check that kept its place to end without an error, got %v\n%s", err, report)
+	}
+	for _, want := range []string{"the gate needs about 4m and only 4m30s is left in this call", "a quarter more", "your place 1 of 1 in the queue is kept for 10 minutes", "run the same command again"} {
+		if !strings.Contains(report.Waiting, want) {
+			t.Errorf("expected the line to say %q, got %q", want, report.Waiting)
+		}
+	}
+	if len(checks.at) != 0 {
+		t.Fatal("expected the gate not to be started")
+	}
+
+	report, err = w.checkInACall(application.CheckPartSlotWait, application.CheckCallBudget, 4*time.Minute)
+	if err != nil || report.Waiting != "" || len(checks.at) != 1 {
+		t.Fatalf("expected the second call to start the gate, got %v and %q\n%s", err, report.Waiting, report)
+	}
+}
+
+// A gate with more than a quarter of its usual time over starts in the call, as
+// it did (mw-gq6.2134).
+func TestAGateWithAMarginLeftInTheCallStartsInIt(t *testing.T) {
+	checks := &ranAt{at: make(chan time.Time, 4)}
+	w := newWholeCheckBesideTheGateLock(t, checks)
+	w.keep = 10 * time.Minute
+	heldForSoLongOfTheCall(t, w, application.CheckCallBudget-8*time.Minute)
+
+	report, err := w.checkInACall(application.CheckPartSlotWait, application.CheckCallBudget, 4*time.Minute)
+	if err != nil || report.Waiting != "" || len(checks.at) != 1 {
+		t.Fatalf("expected the gate to be started in the call, got %v and %q\n%s", err, report.Waiting, report)
 	}
 }
 

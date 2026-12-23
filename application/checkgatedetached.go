@@ -69,18 +69,18 @@ func (k Check) detachesGate() bool {
 	return k.GateStarter != nil && !k.GateWorker && k.CallBudget > 0 && k.Logs != nil && k.Records != nil
 }
 
-// outrunsACall says the rig's gate usually takes at least a whole call: no call,
-// fresh or not, would see it end.
-func (f *callFit) outrunsACall() bool { return f != nil && f.expected >= f.budget }
+// outrunsACall says the rig's gate, with its margin (needs), takes at least a
+// whole call: no call, fresh or not, can be counted on to see it end.
+func (f *callFit) outrunsACall() bool { return f != nil && f.needs() >= f.budget }
 
 // cannotDetachGateLine is the one line a foreground whole check ends with, having
-// run nothing, when the rig's gate usually takes at least a whole call and the
+// run nothing, when the rig's gate outruns a call (outrunsACall) and the
 // check cannot start a process of its own to run it (detachesGate is false): the
 // call would cut the gate off with nothing said and the gate lock held, and a check
 // run again in a call would be cut off the same. `mw check --background` is kept to
 // no call (mw-gq6.1354).
 func (k Check) cannotDetachGateLine(c *closeOut, fit *callFit) string {
-	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s --background`",
+	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s --background`",
 		c.id, c.path.Rig, gateWaited(fit.expected), k.Host, c.id)
 }
 
@@ -108,7 +108,7 @@ func (k Check) gateRecordOf(ctx context.Context, storyID string, attempt int) (g
 
 // detachedGate is a foreground whole check whose gate outruns a call: it joins the
 // outstanding process of the check if there is one, else starts one when the gate
-// usually takes at least a whole call or has no figure here (noFigure, mw-gq6.1290),
+// outruns a call (outrunsACall) or has no figure here (noFigure, mw-gq6.1290),
 // and waits for it for what is left of the
 // call. done says the call's report is made: the one line the call ends in, or the
 // verdict the process kept. When it is not done the check goes on in the call as
@@ -222,7 +222,7 @@ func (k Check) startGate(ctx context.Context, c *closeOut, attempt int, fit *cal
 		fmt.Fprintf(k.Out, "  note    there is no figure for the rig's gate on %s, so how long it takes is not known here: the check runs as a process of its own, which takes the merge slot and gate lock itself and goes on if this call (%s) ends\n",
 			k.Host, gateWaited(k.CallBudget))
 	} else if k.Out != nil {
-		fmt.Fprintf(k.Out, "  note    the rig's gate usually takes about %s on %s, longer than this call's %s, so the check runs as a process of its own, which takes the merge slot and gate lock itself and goes on if this call ends\n",
+		fmt.Fprintf(k.Out, "  note    the rig's gate usually takes about %s on %s, too long with a quarter more for a slow run to end inside this call's %s, so the check runs as a process of its own, which takes the merge slot and gate lock itself and goes on if this call ends\n",
 			gateWaited(fit.expected), k.Host, gateWaited(fit.budget))
 	}
 	return run, nil

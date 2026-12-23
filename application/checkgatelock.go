@@ -207,6 +207,26 @@ func (k Check) noFigureLine(story string) string {
 		k.Host, gateWaited(k.CallBudget), story)
 }
 
+// callFitMarginDivisor is the one margin a gate or a part is given over its usual
+// time before it is said to end inside a call: a quarter of that time more. The
+// usual time is a median, and a loaded host runs longer: a gate of about 8m17s
+// started with 8m37s left outran the 600 s tool call, which cut it off with no
+// last line (mw-gq6.2134).
+const callFitMarginDivisor = 4
+
+// needs is the time a gate or a part is given to end in: its usual time and the
+// margin.
+func (f *callFit) needs() time.Duration { return f.expected + f.expected/callFitMarginDivisor }
+
+// marginSaid is what a too-late line adds after what is left when the usual time
+// alone would have ended inside it, so that the line says why nothing was started.
+func (f *callFit) marginSaid() string {
+	if f.expected > f.left() {
+		return ""
+	}
+	return fmt.Sprintf(" (a quarter more is kept for a slow run, %s in all)", gateWaited(f.needs()))
+}
+
 // left is what is left of the call's budget.
 func (f *callFit) left() time.Duration {
 	now := time.Now
@@ -216,8 +236,9 @@ func (f *callFit) left() time.Duration {
 	return max(f.budget-now().Sub(f.began), 0)
 }
 
-// late is whether the gate would not end inside what is left of the call. A gate
-// longer than a whole call is never late: no fresh call would fit it either. A
+// late is whether the gate, with its margin (needs), would not end inside what is
+// left of the call. A gate that with its margin is longer than a whole call
+// (outrunsACall) is never late: no fresh call would fit it either. A
 // foreground check that can start a process of its own runs such a gate there
 // (Check.GateStarter, checkgatedetached.go, mw-gq6.1273), and such a part that takes
 // the merge slot the same (Check.detachesPart, mw-gq6.1289); neither gets here with
@@ -229,7 +250,7 @@ func (f *callFit) left() time.Duration {
 // that said to run the part again must not be the same refusal for ever when the
 // part's time is within what a call's start takes of the budget (mw-gq6.1324).
 func (f *callFit) late() bool {
-	return !f.refusedBefore && f.expected < f.budget && f.expected > f.left()
+	return !f.refusedBefore && !f.outrunsACall() && f.needs() > f.left()
 }
 
 // tooLateLine is the one line a foreground check ends with when it won the gate
@@ -248,8 +269,8 @@ func backgroundWay(story string) string {
 }
 
 func (k Check) tooLateAt(story string, f *callFit, place, of int) string {
-	line := fmt.Sprintf("%s's gate lock is free, but the gate needs about %s and only %s is left in this call; your place %d of %d in the queue is kept for %s: run the same command again to start it; %s",
-		k.Host, gateWaited(f.expected), gateWaited(f.left()), place, of, keptFor(k.KeepPlace), backgroundWay(story))
+	line := fmt.Sprintf("%s's gate lock is free, but the gate needs about %s and only %s is left in this call%s; your place %d of %d in the queue is kept for %s: run the same command again to start it; %s",
+		k.Host, gateWaited(f.expected), gateWaited(f.left()), f.marginSaid(), place, of, keptFor(k.KeepPlace), backgroundWay(story))
 	k.waiting.set(line)
 	return line
 }
@@ -269,8 +290,8 @@ func (g checkGateLock) afterCalm(held Holding) error {
 			return GateLockHandBack{Why: g.k.tooLateAt(g.c.id, g.fit, place, of)}
 		}
 	}
-	line := fmt.Sprintf("the gate needs about %s and only %s is left in this call, after waiting for %s to calm; the gate lock is given back and nothing was run: run the same command again; %s",
-		gateWaited(g.fit.expected), gateWaited(g.fit.left()), g.k.Host, backgroundWay(g.c.id))
+	line := fmt.Sprintf("the gate needs about %s and only %s is left in this call%s, after waiting for %s to calm; the gate lock is given back and nothing was run: run the same command again; %s",
+		gateWaited(g.fit.expected), gateWaited(g.fit.left()), g.fit.marginSaid(), g.k.Host, backgroundWay(g.c.id))
 	g.k.waiting.set(line)
 	return GateLockHandBack{Why: line}
 }
@@ -279,8 +300,8 @@ func (g checkGateLock) afterCalm(held Holding) error {
 // to end inside its call (mw-gq6.944).
 func (k Check) tooLatePartLine(try slotTry, rig string, f *callFit, ask *QueuePlace) string {
 	_, place, of := ask.Result()
-	return try.because2(fmt.Sprintf("%s did not start: the merge slot of %s is free, but the part needs about %s and only %s is left in this call; your place %d of %d in the queue is kept for %s: %s to start it",
-		try.label, rig, gateWaited(f.expected), gateWaited(f.left()), place, of, keptFor(k.KeepPlace), try.again))
+	return try.because2(fmt.Sprintf("%s did not start: the merge slot of %s is free, but the part needs about %s and only %s is left in this call%s; your place %d of %d in the queue is kept for %s: %s to start it",
+		try.label, rig, gateWaited(f.expected), gateWaited(f.left()), f.marginSaid(), place, of, keptFor(k.KeepPlace), try.again))
 }
 
 // gateNotices says every CheckGateNoticeEvery, while a check waits for the gate
