@@ -716,6 +716,9 @@ func TestSuiteRunAloneThatSkippedTests(t *testing.T) {
 type aRunnerUnderTestRuns struct {
 	*apptest.FakeSuiteRunner
 	runs *rig.TestRuns
+	// reaching, when set, is run between the suite giving the gate lock back and
+	// its wait for a slot, where a loaded host may hold it up (mw-svhwiaj.14).
+	reaching func()
 }
 
 func (r aRunnerUnderTestRuns) TryRunSlot(ctx context.Context, name string) (context.Context, func(), bool, error) {
@@ -723,6 +726,9 @@ func (r aRunnerUnderTestRuns) TryRunSlot(ctx context.Context, name string) (cont
 }
 
 func (r aRunnerUnderTestRuns) AwaitRunSlot(ctx context.Context, name string, said func(string)) error {
+	if r.reaching != nil {
+		r.reaching()
+	}
 	return r.runs.Await(ctx, "tests of "+name, said)
 }
 
@@ -812,6 +818,17 @@ func TestASuiteWithNoFreeTestRunnerSlotGivesTheGateLockBackToAQueuedCloseOut(t *
 		t.Fatal(err)
 	}
 	defer anotherRun()
+	// The suite is slow to reach its wait for a slot: it gets there once the slot
+	// is given up, or after a stretch in which it is not.
+	givenUp := make(chan struct{})
+	runner := w.suite.Runner.(aRunnerUnderTestRuns)
+	runner.reaching = func() {
+		select {
+		case <-givenUp:
+		case <-quietFor(100 * time.Millisecond):
+		}
+	}
+	w.suite.Runner = runner
 	done := w.start()
 
 	var turn application.GateTurn
@@ -820,7 +837,17 @@ func TestASuiteWithNoFreeTestRunnerSlotGivesTheGateLockBackToAQueuedCloseOut(t *
 	case <-time.After(hangGuard):
 		t.Fatalf("expected the suite to give the gate lock back to the close-out while every test-runner slot was taken, it said %q", w.told.String())
 	}
+	// The lock is given back before the suite looks at the slots' queue, so the slot
+	// stays taken until the suite has said it waits for one: freed sooner, there is
+	// no wait to say, or no holder left to name (mw-svhwiaj.14).
+	hangguard.Call(t, "the suite to say it waits for a test-runner slot", func() bool {
+		for !strings.Contains(w.told.String(), "waiting for a test-runner slot") {
+			time.Sleep(5 * time.Millisecond) // a real-time wait: the poll of what the suite has said, which signals nothing
+		}
+		return true
+	})
 	anotherRun()
+	close(givenUp)
 	select {
 	case err := <-done:
 		t.Fatalf("expected the suite to wait behind the close-out that holds the gate lock, it ended with %v and said %q", err, w.told.String())
@@ -909,7 +936,14 @@ func TestASuiteAndAGateThatHoldsTheLockAndWantsTheOnlyTestRunnerSlotBothEnd(t *t
 	// The slot comes free only once the suite and the gate both wait for it.
 	hangguard.Call(t, "the suite and the gate to queue for the test-runner slot", func() bool {
 		for {
-			if entries, _ := os.ReadDir(filepath.Join(w.runsDir, rig.TestRunsQueueDir)); len(entries) == 2 {
+			entries, _ := os.ReadDir(filepath.Join(w.runsDir, rig.TestRunsQueueDir))
+			tickets := 0
+			for _, entry := range entries {
+				if !strings.HasPrefix(entry.Name(), ".") { // a ticket still being written is no wait yet
+					tickets++
+				}
+			}
+			if tickets == 2 {
 				return true
 			}
 			time.Sleep(5 * time.Millisecond) // a real-time wait: the poll of the slot queue's tickets, which signal nothing
