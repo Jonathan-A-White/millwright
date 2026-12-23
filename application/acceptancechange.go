@@ -427,7 +427,7 @@ func (n Next) recordMetByMayor(ctx context.Context, c *closeOut, report *NextRep
 	// the refusal passes is not recorded here as unmet (mw-gq6.2065).
 	var unmet []UnmetSaid
 	if at >= 0 {
-		unmet, _ = UnmetCriteriaRead(comments[at].Text, c.detail.Acceptance)
+		unmet, _, _ = unmetCriteriaReadLeft(comments[at].Text, c.detail.Acceptance, n.gateLeft(ctx, c))
 	}
 	if at < 0 || len(unmet) == 0 {
 		report.Notes = append(report.Notes, "--met-by-mayor: the closing comment of "+c.id+" does not say a criterion is not met, so nothing was recorded")

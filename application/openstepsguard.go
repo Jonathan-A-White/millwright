@@ -300,7 +300,8 @@ func (g OpenStepsGuard) readClosingComment(ctx context.Context, story, root stri
 	newest := newestMade(commits)
 	if written := closingComments(comments, func(comment Comment) bool { return comment.Created.After(newest) }); len(written) > 0 {
 		text := comments[written[0]].Text
-		read := closingRead{unmet: unmetWithoutReason(text, detail.Acceptance)}
+		gateLeft := gateLeftToCloseOut(ctx, g.Records, story, max(detail.Attempts, 1))
+		read := closingRead{unmet: unmetWithoutReason(text, detail.Acceptance, gateLeft)}
 		if g.Criteria {
 			read.gaps = criteriaWithNoLine(text, detail.Acceptance)
 		}
@@ -330,9 +331,10 @@ func (r closingRead) none() bool { return r.missing == "" && len(r.unmet) == 0 &
 // would refuse as an acceptance criterion unmet: UnmetCriteriaRead, the one
 // reader, which leaves out a sentence that gives a reason of an allowed kind
 // (allowedUnmetReason, mw-gq6.1997), each with the acceptance line of the
-// criteria it names (mw-gq6.2058).
-func unmetWithoutReason(comment, acceptance string) []UnmetSaid {
-	unmet, _ := UnmetCriteriaRead(comment, acceptance)
+// criteria it names (mw-gq6.2058). With gateLeft, a sentence whose only reason is
+// the gate left to the close-out is left out too (mw-gq6.2151).
+func unmetWithoutReason(comment, acceptance string, gateLeft bool) []UnmetSaid {
+	unmet, _, _ := unmetCriteriaReadLeft(comment, acceptance, gateLeft)
 	return unmet
 }
 

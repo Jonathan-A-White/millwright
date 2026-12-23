@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,6 +194,9 @@ func acNotMetDescription(c *closeOut, found ACNotMet, host string) string {
 // already filed, so a close-out run again files nothing (mw-gq6.602).
 func (n Next) landedWithoutACs(ctx context.Context, c *closeOut, report *NextReport, again bool, comments []Comment) (verdict, block string) {
 	found := withoutOptionalACs(n.withoutMayorsToRun(c, comments, closingACNotMet(comments)), c.detail.Acceptance)
+	// A criterion left to the close-out held when its gate ran: no bug (mw-gq6.2151).
+	left := n.leftToCloseOut(ctx, c, comments)
+	found.ACs = slices.DeleteFunc(found.ACs, func(ac int) bool { return slices.Contains(left, ac) })
 	if !found.Found() {
 		return MailLanded, ""
 	}
@@ -256,6 +260,41 @@ func (n Next) landedWithoutACs(ctx context.Context, c *closeOut, report *NextRep
 	}
 	report.Notes = append(report.Notes, fmt.Sprintf("filed %s, held: %s landed without its AC %s", id, c.id, found.Words()))
 	return verdict, block + "\nFiled: " + id + ", held."
+}
+
+// leftToCloseOut is the criteria the closing comment says unmet only because the
+// gate was left to the close-out, none unless the check left its record of it.
+func (n Next) leftToCloseOut(ctx context.Context, c *closeOut, comments []Comment) []int {
+	at := closingCommentAt(comments)
+	if at < 0 || !n.gateLeft(ctx, c) {
+		return nil
+	}
+	_, _, left := unmetCriteriaReadLeft(comments[at].Text, c.detail.Acceptance, true)
+	return left
+}
+
+// landedWithGateLeft writes on the bead, once, which criteria the close-out took
+// over from the Builder and that the gate it ran passed, and gives the block the
+// Landed mail carries (mw-gq6.2151). A note that cannot be written is a note of
+// the report, and the landing stands.
+func (n Next) landedWithGateLeft(ctx context.Context, c *closeOut, report *NextReport, comments []Comment) string {
+	left := n.leftToCloseOut(ctx, c, comments)
+	if len(left) == 0 {
+		return ""
+	}
+	text := fmt.Sprintf("%s AC %s was left to the close-out, because the rig's gate had not run when the Builder's check reached its wait limit; the gate mw next ran passed, and the story landed.",
+		GateLeftMark, ACNotMet{ACs: left}.Words())
+	for _, comment := range comments {
+		if strings.TrimSpace(comment.Text) == text {
+			return text
+		}
+	}
+	if err := n.Tracker.CommentOnStory(ctx, c.id, text); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the note on the gate left to the close-out could not be written on %s: %v", c.id, err))
+	} else {
+		report.Notes = append(report.Notes, "wrote on "+c.id+": "+text)
+	}
+	return text
 }
 
 // optionalCriterion marks a criterion of an acceptance field that asks for

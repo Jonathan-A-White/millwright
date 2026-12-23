@@ -2572,7 +2572,7 @@ func (n Next) closingCommentRefusal(ctx context.Context, c *closeOut, report *Ne
 	// after it (--met-by-mayor, mw-gq6.1378): that comment is answered.
 	// Each sentence is printed with the acceptance line of the criteria it
 	// names (unmetCriterionRefusal, mw-gq6.2058).
-	unmet, _ := UnmetCriteriaRead(text, c.detail.Acceptance)
+	unmet, _, _ := unmetCriteriaReadLeft(text, c.detail.Acceptance, n.gateLeft(ctx, c))
 	if written && len(unmet) > 0 && !metByMayorAfter(comments, at) {
 		return unmetCriterionRefusal(c.id, unmet), true
 	}

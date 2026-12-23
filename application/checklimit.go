@@ -151,6 +151,32 @@ func limitOf(text string) (holder, why string, ok bool) {
 	return holder, why, ok
 }
 
+// gateLeftToCloseOut reports whether the attempt's latest check ended on its wait
+// limit and ran nothing, the record noteLimit leaves (a later call takes it
+// away): the gate was then left to the close-out (mw-gq6.2151). The comment's
+// own words are never taken for it. A record that cannot be read is none.
+func gateLeftToCloseOut(ctx context.Context, records runFileReader, storyID string, attempt int) bool {
+	if records == nil {
+		return false
+	}
+	text, err := records.ReadRunFile(ctx, storyID, CheckLimitFileName(attempt))
+	if err != nil {
+		return false
+	}
+	_, _, ok := limitOf(text)
+	return ok
+}
+
+// runFileReader reads a file of a story's run.
+type runFileReader interface {
+	ReadRunFile(ctx context.Context, storyID, name string) (string, error)
+}
+
+// gateLeft is gateLeftToCloseOut of the story being closed out.
+func (n Next) gateLeft(ctx context.Context, c *closeOut) bool {
+	return n.GateRecords != nil && gateLeftToCloseOut(ctx, n.GateRecords, c.id, c.attempt())
+}
+
 // stepsLostToAWait is stepsLostToTheLock and then the same for a check's wait: the
 // open steps a Builder's check left because it reached its wait limit and ran
 // nothing (mw-gq6.1506) are a refusal of ReasonGateWait, which gives the story
