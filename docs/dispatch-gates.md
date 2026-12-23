@@ -467,6 +467,7 @@ Who starts a suite run (`application.Suite`), and whether it can run beside a ga
 | `mw suite <rig>` by hand (cmd/mw/suite.go) | the tests, changed specs, failing files alone | No: the gate lock, one command line at a time |
 | the nightly suite, here or on another host (cmd/mw/suitenightly.go, cmd/mw/nightlyroom.go): `mw suite <rig> --file` | the same, and `Suite.Alone` before a new bug | No: the gate lock, for `Suite.Alone` too |
 | the shadow run (cmd/mw/shadowsuite.go): `mw suite <rig> --shadow <batch>` | the whole tests, failing files alone | No: the lock, and a gate that comes ends its line |
+| the nightly timing run (application/timingnightly.go) | the rig's timing tests only; of `Suite` just its worktree and its calm wait | No: the gate lock, as `timing <rig>` |
 | `mw dispatch`, a suite bug's recheck (`Suite.Recheck`, `Suite.RecheckBetween`) | one spec | No: the caller holds the lock (`rerunUnderGate`) |
 | `mw next`, a handed-back bug's check (application/nexthandback.go) | one spec | No: `rerunUnderGate` |
 | `mw next`, `mw land`, `mw tester`: a finding's command (`Suite.RecheckFinding`, `Suite.RecheckFindingAt`) | one command | No for its command: `rerunUnderGate` |
