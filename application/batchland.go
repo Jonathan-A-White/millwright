@@ -2301,7 +2301,8 @@ type LandScope struct {
 // of several, goes one story at a time, stopping at the first held red alone:
 // that story is left out of the batches after it (BatchLand.leaveOutHeldAlone),
 // so the rest of the queue lands without it (mw-gq6.1246). A part held does not
-// stop the next: it is separate work, and what was in it stays queued.
+// stop the next: it is separate work, and what was in it stays queued. But a
+// part with no line in the history yet (partUnseen) stops the drain.
 func (b *BatchLandings) landHeld(ctx context.Context, d batchDue) error {
 	b.mu.Lock()
 	if b.drained == nil {
@@ -2324,6 +2325,11 @@ func (b *BatchLandings) landHeld(ctx context.Context, d batchDue) error {
 				return err
 			}
 			errs = append(errs, err)
+			// With no line of the part, the history cannot say what held it.
+			var unseen *partUnseen
+			if errors.As(err, &unseen) {
+				break
+			}
 			// A part held on main's own red says the rest would meet it too:
 			// they stay queued until main's head moves (mw-gq6.1704).
 			lines := rigBatches(readBatches(ctx, b.History), d.rig)
@@ -2356,40 +2362,6 @@ func heldParts(ids []string, suspect string) [][]string {
 	}
 	half := len(ids) / 2
 	return [][]string{ids[:half], ids[half:]}
-}
-
-// landPart lands ids as one batch. A batch of several that ends held red, as
-// the rig's last batch line says, is landed again one story at a time.
-func (b *BatchLandings) landPart(ctx context.Context, d batchDue, ids []string) error {
-	err := b.landScoped(ctx, d, LandScope{Only: ids})
-	if err == nil || len(ids) < 2 || errors.Is(err, ErrLeftRunning) || !b.heldRedAgain(ctx, d.rig, ids) {
-		return err
-	}
-	for _, id := range ids {
-		if err := b.landScoped(ctx, d, LandScope{Only: []string{id}}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// heldRedAgain says the rig's last batch line is a batch held red of exactly
-// ids.
-func (b *BatchLandings) heldRedAgain(ctx context.Context, rig string, ids []string) bool {
-	lines := rigBatches(readBatches(ctx, b.History), rig)
-	if len(lines) == 0 {
-		return false
-	}
-	last := lines[len(lines)-1]
-	if !last.heldRed() || len(last.IDs) != len(ids) {
-		return false
-	}
-	for _, id := range last.IDs {
-		if !slices.Contains(ids, id) {
-			return false
-		}
-	}
-	return true
 }
 
 // BatchFixerName is the name the fixer of a batch is run under, and its run's
