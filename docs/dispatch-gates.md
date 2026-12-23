@@ -276,14 +276,18 @@ call, which is cut off at 600 seconds with no words (mw-gq6.939); that is the ha
   deadline, so a check that won the gate lock after a long wait could start a gate
   the call cannot finish: it is then cut off at 600 seconds with the lock held
   (mw-gq6.940). So when the lock is won and the rig's usual gate on this host (the
-  median of the last gates in the vault's bench lines, `GateExpectedFor`) is more than
-  what is left of `CheckCallBudget`, 540 seconds from the check's start, the check
+  median of the last gates in the vault's bench lines, `GateExpectedFor`) with a quarter
+  more for a slow run (mw-gq6.2134: a gate of 8m17s started with 8m37s left was cut off)
+  is more than what is left of `CheckCallBudget`, 540 seconds from the check's start, the check
   gives the lock back, keeps its place and ends in one line, exit 0: *the gate needs
   about G and only R is left in this call; your place N of M in the queue is kept for
   10 minutes: run the same command again to start it; if it keeps saying so, run `mw check <story> --background` instead, which is not kept to a call* (`Check.CallBudget`,
   `QueuePlace.Late`; a gate whose usual time is just over what a call has left may never fit one, mw-gq6.1197); run at once it takes the place up and starts the gate, saying
-  *gate expected about G, R left in this call*. A rig with no figure, or a gate longer
-  than a whole call, is started as it always was. The same test is made again once the
+  *gate expected about G, R left in this call*. A gate that with its quarter more does not
+  fit a whole call (a usual 7m12s or longer of 540 seconds) is never late, since no call
+  would fit it: it, and a rig with no figure, is run as a process of its own that outlives
+  the call (mw-gq6.1273, mw-gq6.1290); a check that cannot start one refuses the first in
+  one line and starts the second saying it may be cut off. The same test is made again once the
   wait for a calm host that follows the lock is over (mw-gq6.945), with the time left
   then, since a calm wait of several minutes can eat the fit the lock's win had: a
   gate that no longer fits is not started, the lock is given back, the place is put
@@ -320,8 +324,8 @@ call, which is cut off at 600 seconds with no words (mw-gq6.939); that is the ha
   same command again to start it* (an error, like the part's other did-not-start lines,
   with nothing run). A part that needs no merge slot (nothing to wait for, so the whole
   call is left) is run by a process of its own that outlives the call; so is a part that
-  takes the slot and has no figure yet on this host (mw-gq6.1331) or whose usual time is
-  longer than a whole call (mw-gq6.1289): that process waits for the slot itself and holds
+  takes the slot and has no figure yet on this host (mw-gq6.1331) or whose usual time and
+  quarter more do not fit a whole call (mw-gq6.1289, mw-gq6.2134): that process waits for the slot itself and holds
   it until the part is done. Only a check with no way to start such a process (no part
   starter or logs, as with `--log-is-stdout`) runs a no-figure part in the call, saying
   first that it may be cut off, and ends before a part known to outrun a call starts.
