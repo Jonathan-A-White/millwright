@@ -46,6 +46,7 @@
 //	room_min_free_mb   = 2048          # none while less memory than this is available
 //	min_drive_free_gb  = 15            # none while a WSL host's Windows drive has less free than this; 0 is off (mw-gq6.1381, mw-gq6.1428)
 //	drive_warn_gb      = 30            # mw doctor warns, before dispatch stops, under this much free on that drive; 0 is off (mw-gq6.1428)
+//	batch_fixer_room_wait_minutes = 20 # a batch waits this long for room for its fixer; 0 looks once (mw-gq6.2136)
 //	skip_rigs          = ["millwright"] # this host leaves these rigs' auto stories to the others, taking one itself after skip_rigs_wait_min (20) minutes of none doing so (mw-6ww.119.11.1.3)
 //	grist_cap          = 4             # stories at once while a tutor is in use (default: cap less 2)
 //	grist_recent_s     = 600           # a tutor is in use this long after its last answer
@@ -1519,6 +1520,8 @@ type RoomSettings struct {
 	GristRecentSeconds int
 	GristSlowFactor    float64
 	Skip               SkipRigsSettings // the rigs the host declines, skip_rigs
+
+	BatchFixerRoomWaitMinutes int // batch_fixer_room_wait_minutes: how long a batch waits for room for its fixer; 0 looks once
 }
 
 // Room reports the `[dispatch]` table of ~/.config/mw/config.toml:
@@ -1569,6 +1572,9 @@ func RoomAt(now time.Time) (RoomSettings, error) {
 		settings.MinFreeMB = n
 	}
 	if err := roomFloorsIn(table, path, &settings); err != nil {
+		return RoomSettings{}, err
+	}
+	if settings.BatchFixerRoomWaitMinutes, err = fixerRoomWaitIn(table, path); err != nil {
 		return RoomSettings{}, err
 	}
 	var skipErr error

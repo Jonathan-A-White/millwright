@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // HostLoad is how busy this host is, read when a story is about to be taken
@@ -164,6 +165,9 @@ type RoomLimits struct {
 	// guard off.
 	MinRootFreeGB int64
 	NoRootGuard   bool
+	// FixerRoomWait is how long a batch waits for room for its fixer
+	// (batch_fixer_room_wait_minutes); zero looks once (mw-gq6.2136).
+	FixerRoomWait time.Duration
 }
 
 func (l RoomLimits) minRootFreeGB() int64 {
@@ -209,7 +213,7 @@ func (r LoadReading) NoRoom(limits RoomLimits) string {
 	if floor := limits.minFreeMB(); r.MemKnown && r.MemAvailableMB < floor {
 		why = append(why, fmt.Sprintf("%d MB free, under %d MB", r.MemAvailableMB, floor))
 	}
-	if floor := limits.minDriveFreeGB(); !limits.NoDriveGuard && r.DriveKnown && r.DriveFreeBytes < floor<<30 {
+	if floor := limits.minDriveFreeGB(); r.driveUnderFloor(limits) {
 		why = append(why, fmt.Sprintf("%s has %.1f GB free, under %d GB: the WSL disk cannot grow", r.DriveName, float64(r.DriveFreeBytes)/(1<<30), floor))
 	}
 	if r.blindToItsDrive(limits) {
@@ -219,6 +223,17 @@ func (r LoadReading) NoRoom(limits RoomLimits) string {
 		why = append(why, r.rootSaid(limits))
 	}
 	return strings.Join(why, "; ")
+}
+
+// driveUnderFloor is whether the Windows drive of a WSL host has less free than
+// its floor, with the guard on.
+func (r LoadReading) driveUnderFloor(limits RoomLimits) bool {
+	return !limits.NoDriveGuard && r.DriveKnown && r.DriveFreeBytes < limits.minDriveFreeGB()<<30
+}
+
+// diskShort is whether a disk's guard is among the reasons NoRoom gives.
+func (r LoadReading) diskShort(limits RoomLimits) bool {
+	return r.driveUnderFloor(limits) || r.blindToItsDrive(limits) || r.rootUnderFloor(limits)
 }
 
 // DriveFloorAlarm is the DAMPERS line for a host whose dispatch starts no new

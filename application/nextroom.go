@@ -6,13 +6,20 @@ import (
 )
 
 // noRoomForASession reads the host's room right before a close-out would start a
-// Builder session (the send-back to rebase, the send-back to fix the merged tests)
-// and says why it has none, or "" when it has room or cannot be asked: Dispatch
-// starts no story on a host with no room, and a send-back is a story's session
-// too (mw-gq6.1512). It is ReadRoom, the one read dispatch and status make.
-func (n Next) noRoomForASession(ctx context.Context) string {
-	why, _ := ReadRoom(ctx, n.Load, n.Room)
-	return why
+// Builder session (the send-back to rebase, the send-back to fix the merged tests,
+// a batch's fixer) and says why it has none, or "" when it has room or cannot be
+// asked: Dispatch starts no story on a host with no room, and a send-back is a
+// story's session too (mw-gq6.1512). diskShort says a disk's floor is among the
+// reasons, which no wait eases (mw-gq6.2136). It is the read ReadRoom makes.
+func (n Next) noRoomForASession(ctx context.Context) (why string, diskShort bool) {
+	if n.Load == nil {
+		return "", false
+	}
+	reading, err := n.Load.Load(ctx)
+	if err != nil {
+		return "", false
+	}
+	return reading.NoRoom(n.Room), reading.diskShort(n.Room)
 }
 
 // heldWhy is why a send-back found the host unfit to start a Builder session: the

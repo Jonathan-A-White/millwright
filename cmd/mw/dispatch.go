@@ -643,5 +643,6 @@ func roomLimits(room config.RoomSettings) application.RoomLimits {
 		LoadPerCore: room.LoadPerCore, MinFreeMB: room.MinFreeMB,
 		MinDriveFreeGB: room.MinDriveFreeGB, NoDriveGuard: room.MinDriveFreeGB == 0,
 		MinRootFreeGB: room.MinRootFreeGB, NoRootGuard: room.MinRootFreeGB == 0,
+		FixerRoomWait: time.Duration(room.BatchFixerRoomWaitMinutes) * time.Minute,
 	}
 }

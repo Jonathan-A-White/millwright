@@ -503,6 +503,15 @@ running to failed, running to done), not one per tick; `mw status` prints
 `host: N of cap M` and, while the host has no room, a `held back, no room:` line
 for each reason.
 
+A batch's one fixer (below) is a Builder session too, and needs the same room. A
+batch that finds none does not give up at the first look (mw-gq6.2136): it asks
+again every minute, for at most `batch_fixer_room_wait_minutes` of the
+`[dispatch]` table (default 20; `0` looks once), with the rig's merge slot shared
+meanwhile as it is while the fixer works, and starts the fixer at the first look
+that finds room. A disk under its floor is refused at once, and a host that gives
+way or that the harness holds ends the wait. Still no room at the limit, the batch
+is held with its stories queued, and the line says how long it waited.
+
 **Grist comes first in the caps.** A tutor's answer is the Governor, or his child,
 waiting with the app open; a Builder story can wait minutes. On the host where the
 mill runs, while grist is in use (a grind running, or one answered within
@@ -2275,7 +2284,8 @@ or whose tests are red, is given one fixer: a Builder session in the batch's lan
 worktree, on the rig's `batch_fixer_model`, `batch_fixer_effort` and at most
 `batch_fixer_turns` turns, named `batch-<rig>-<n>` (its run under `runs/batch-<rig>-<n>/`).
 Its boot file names every branch, which merged, git's conflict list and the tests' last
-lines; it may merge what was set aside, keep both intents and fix code or tests, and may
+lines; a host with no room for it is waited for (`batch_fixer_room_wait_minutes`, above);
+it may merge what was set aside, keep both intents and fix code or tests, and may
 not push, revert or drop a story's change, or delete, skip or loosen a test without
 saying so on that story. It comments on each story it touched. mw land waits for it,
 then runs the tests on the batch itself: green lands it, with "resolved by the fixer" in
