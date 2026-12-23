@@ -123,6 +123,14 @@ func (r Remote) LandRoom(ctx context.Context, host, rig string) (application.Bat
 	return application.ParseBatchRoom(host, text)
 }
 
+// LandHandOn implements application.BatchElsewhere's ask to hand on: it runs mw
+// land <rig> --hand-on <word> ("ask" or "drop") on host, which writes or removes
+// the ask that host's own landing of the rig reads (mw-gq6.2149).
+func (r Remote) LandHandOn(ctx context.Context, host, rig, word string) error {
+	_, err := r.run(ctx, host, "mw land "+quote(rig)+" --hand-on "+quote(word))
+	return err
+}
+
 // LandArgv is the command that runs mw land <rig> on host over its ssh line, for
 // a landing begun apart from the follower (apartproc.Landings.BeginOn), with
 // --one, --only and --without as the scope names them.

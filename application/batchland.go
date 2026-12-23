@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"sort"
@@ -1732,7 +1733,9 @@ type QueuedStoryReader interface {
 // is a session of that host. A rig has one batch at a time across all hosts, by
 // its batch claim (BatchClaim), which mw land itself takes (mw-gq6.1616).
 // Each landing of a drain (--one) and each part of a held batch (--only) is
-// handed on the same way, deciding for itself (mw-gq6.1618).
+// handed on the same way, deciding for itself (mw-gq6.1618). A landing still
+// waiting for its gate lock, here or there, is handed on when another host has
+// room (landAt, mw-gq6.1917, mw-gq6.2149).
 //
 // A rig whose landing failed (a held batch, which the Mayor is mailed, or a
 // story landed that left the queue as it was) is not tried again until
@@ -1804,9 +1807,11 @@ type BatchLandings struct {
 	GateQueue  func() []string
 	// HandOn asks a landing begun here, still waiting for the gate lock, to hand
 	// its batch to a host that has freed since (landAtHome, mw-gq6.1917), looking
-	// every HandOnEvery (zero: HandOnLook); nil looks once, as the landing begins.
+	// every HandOnEvery (zero: HandOnLook); nil looks once, as the landing begins,
+	// there too (landOnHost, mw-gq6.2149). Out is where that is said; nil says none.
 	HandOn      BatchHandOn
 	HandOnEvery time.Duration
+	Out         io.Writer
 
 	rigsMu sync.Mutex // guards Rigs once ReadRigs has replaced it
 
@@ -2260,31 +2265,26 @@ func (b *BatchLandings) landRig(ctx context.Context, d batchDue) error {
 // wait for its load and its gate lock while another host sits idle: it has the
 // batch landed there (the batch claim keeps it one batch at a time,
 // mw-gq6.1616). So do the landings of a drain (landOne) and of a held batch in
-// parts (landPart), each deciding for itself (mw-gq6.1618), and each landing here
-// is handed on when a host frees while it waits for the gate lock (landAtHome).
+// parts (landPart), each deciding for itself (mw-gq6.1618), and each landing,
+// here or there, is handed on when another has room while it waits for the gate
+// lock (landAt).
 func (b *BatchLandings) landWhole(ctx context.Context, d batchDue) error {
-	if host, elsewhere := b.freeHost(ctx, d); elsewhere {
-		return b.Elsewhere.Land(ctx, host, d.rig, LandScope{})
-	}
-	return b.landAtHome(ctx, d, LandScope{}, func(ctx context.Context) error { return b.Land(ctx, d.rig, false) })
+	host, _ := b.freeHost(ctx, d)
+	return b.landAt(ctx, d, LandScope{}, host, func(ctx context.Context) error { return b.Land(ctx, d.rig, false) })
 }
 
 // landOne lands the oldest queued story of a rig by itself, on a host with room
 // when the home is busy, as mw land <rig> --one there.
 func (b *BatchLandings) landOne(ctx context.Context, d batchDue) error {
-	if host, elsewhere := b.freeHost(ctx, d); elsewhere {
-		return b.Elsewhere.Land(ctx, host, d.rig, LandScope{One: true})
-	}
-	return b.landAtHome(ctx, d, LandScope{One: true}, func(ctx context.Context) error { return b.Land(ctx, d.rig, true) })
+	host, _ := b.freeHost(ctx, d)
+	return b.landAt(ctx, d, LandScope{One: true}, host, func(ctx context.Context) error { return b.Land(ctx, d.rig, true) })
 }
 
 // landScoped lands the stories a scope names (mw land <rig> --only), on a host
 // with room when the home is busy.
 func (b *BatchLandings) landScoped(ctx context.Context, d batchDue, scope LandScope) error {
-	if host, elsewhere := b.freeHost(ctx, d); elsewhere {
-		return b.Elsewhere.Land(ctx, host, d.rig, scope)
-	}
-	return b.landAtHome(ctx, d, scope, func(ctx context.Context) error { return b.LandScoped(ctx, d.rig, scope) })
+	host, _ := b.freeHost(ctx, d)
+	return b.landAt(ctx, d, scope, host, func(ctx context.Context) error { return b.LandScoped(ctx, d.rig, scope) })
 }
 
 // LandScope is which of a rig's queued stories an mw land takes: Only, when set,

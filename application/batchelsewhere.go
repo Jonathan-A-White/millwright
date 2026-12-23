@@ -146,6 +146,11 @@ type BatchElsewhere interface {
 	// as the scope names them (the zero scope is the whole queue), apart from the
 	// follower as a landing here is (DetachedLand), and waits for it.
 	Land(ctx context.Context, host, rig string, scope LandScope) error
+	// AskHandOn asks the landing of rig on host to hand its batch on, as
+	// BatchHandOn.Ask does the home's, and DropHandOn removes the ask there
+	// (mw-gq6.2149).
+	AskHandOn(ctx context.Context, host, rig string) error
+	DropHandOn(ctx context.Context, host, rig string) error
 }
 
 // homeBusy says why the home's own landing would wait (homeBusyWithQueue).
@@ -196,19 +201,37 @@ func homeBusyWithQueue(ctx context.Context, load HostLoad, gateHolder func() str
 // None, and so the home's own landing as before, when the home is not busy, the
 // book is not there or cannot be read, or no host has room.
 func (b *BatchLandings) freeHost(ctx context.Context, d batchDue) (string, bool) {
-	rig := d.rig
+	return b.freeHostBut(ctx, d, nil)
+}
+
+// freeHostBut is freeHost with the hosts in from left out: those that have handed
+// this batch on.
+func (b *BatchLandings) freeHostBut(ctx context.Context, d batchDue, from map[string]bool) (string, bool) {
 	if b.Elsewhere == nil || d.adopted || b.homeBusy(ctx) == "" {
 		return "", false
 	}
-	rooms, err := b.Elsewhere.Rooms(ctx, rig)
+	rooms, err := b.Elsewhere.Rooms(ctx, d.rig)
 	if err != nil {
 		return "", false
 	}
-	rooms, err = b.onDataHosts(ctx, rig, rooms)
+	return b.freestBut(ctx, d, rooms, from, theHome)
+}
+
+// freestBut is the freest host of rooms with room that the rig's batch may be
+// landed on, but the home, but (when it names one) and those in from. A rig whose
+// file cannot be read has none.
+func (b *BatchLandings) freestBut(ctx context.Context, d batchDue, rooms []BatchRoom, from map[string]bool, but string) (string, bool) {
+	rooms, err := b.onDataHosts(ctx, d.rig, rooms)
 	if err != nil {
 		return "", false
 	}
-	return freestHost(rooms, b.Host)
+	var left []BatchRoom
+	for _, r := range rooms {
+		if r.Host != but && !from[r.Host] {
+			left = append(left, r)
+		}
+	}
+	return freestHost(left, b.Host)
 }
 
 // onDataHosts is the rooms of the hosts the rig's batch may be landed on: when

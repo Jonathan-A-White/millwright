@@ -151,6 +151,23 @@ that already had the gate lock when the ask came lands as it was, and no other
 host lands the batch. The follower removes the ask once the landing ends, and
 before it begins one.
 
+A landing the follower began on another host is watched the same way, on the
+same cadence and limit (mw-gq6.2149; a batch of spell-forge waited at the
+desktop's gate behind a run of 1h45m while cloud1 was free). It is asked once
+that host's gate lock is held or queued for, so that the landing may be waiting
+for it, and there is room elsewhere: the home, if it is not busy, else the
+freest other host of the book, chosen as above. The ask goes over ssh, as
+`mw land <rig> --hand-on ask` on the host where the landing runs, and
+`--hand-on drop` removes it there before a landing begins and once it has
+ended. A host that cannot be reached is not asked, the follower's log says so,
+and the wait goes on. So does an ask that fails, as on a host whose mw has no
+`--hand-on`.
+
+A host that handed a batch on is not asked for room for that batch again, so a
+batch is not passed to and fro. Each landing of a drain or part of a held batch
+is a batch of its own here. A landing adopted from a follower that has since
+restarted is waited for and not watched.
+
 ### A branch set aside does not hold the rest
 
 When some branches of a batch merge and others are set aside, the ones that

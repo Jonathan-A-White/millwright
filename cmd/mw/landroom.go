@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -43,7 +44,33 @@ func runLandRoom(ctx context.Context, rigName string, out io.Writer) error {
 	return err
 }
 
-// landRoomLimit is how long the home waits on one host's answer to mw land --room.
+// runLandHandOn is mw land <rig> --hand-on ask|drop: it writes or removes, on
+// this host, the ask that the rig's landing here hand its batch on, and lands
+// nothing. It is what the home runs over ssh for a landing it began here
+// (mw-gq6.2149).
+func runLandHandOn(ctx context.Context, rig, word string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("finding the home directory the landings' state is kept in: %w", err)
+	}
+	asks := apartproc.HandOns{Dir: landStateDir(home)}
+	switch word {
+	case handOnAsk:
+		return asks.Ask(ctx, rig)
+	case handOnDrop:
+		return asks.Drop(ctx, rig)
+	}
+	return fmt.Errorf("land %s: --hand-on takes %s or %s, not %q", rig, handOnAsk, handOnDrop, word)
+}
+
+// The words of mw land <rig> --hand-on.
+const (
+	handOnAsk  = "ask"
+	handOnDrop = "drop"
+)
+
+// landRoomLimit is how long the home waits on one host's answer to mw land --room
+// or --hand-on.
 const landRoomLimit = 30 * time.Second
 
 // sshBatchHosts is application.BatchElsewhere over ssh: the hosts it asks are the
@@ -116,4 +143,24 @@ func (h sshBatchHosts) Land(ctx context.Context, host, rig string, scope applica
 		return application.LeftRunning(ctx, fmt.Errorf("beginning mw land %s on %s: %w", rig, host, err))
 	}
 	return application.LeftRunning(ctx, h.landings.WaitOn(ctx, rig))
+}
+
+// AskHandOn implements application.BatchElsewhere.
+func (h sshBatchHosts) AskHandOn(ctx context.Context, host, rig string) error {
+	return h.handOn(ctx, host, rig, handOnAsk)
+}
+
+// DropHandOn implements application.BatchElsewhere.
+func (h sshBatchHosts) DropHandOn(ctx context.Context, host, rig string) error {
+	return h.handOn(ctx, host, rig, handOnDrop)
+}
+
+func (h sshBatchHosts) handOn(ctx context.Context, host, rig, word string) error {
+	bounded, cancel := context.WithTimeout(ctx, landRoomLimit)
+	defer cancel()
+	reach, gaps, err := h.reach(bounded)
+	if err != nil {
+		return fmt.Errorf("reading where %s is reached: %w", host, err)
+	}
+	return peekremote.Remote{Reach: reach, Gaps: gaps}.LandHandOn(bounded, host, rig, word)
 }

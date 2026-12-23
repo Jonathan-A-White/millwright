@@ -70,6 +70,7 @@ func batchLandSpringJob(host string, out io.Writer) (application.SpringJob, erro
 		// A landing here still waiting for the gate lock is handed on when a host
 		// frees while it waits (mw-gq6.1917): mw land reads the ask in landed.
 		HandOn: apartproc.HandOns{Dir: landed},
+		Out:    out, // where an ask to hand on that could not be made is said (mw-gq6.2149)
 	}
 	return landings.Job(), nil
 }
