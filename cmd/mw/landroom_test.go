@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,5 +171,57 @@ func TestMwLandRoomSaysWhenGatesAreQueuedForTheGateLock(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "\nqueue: 1 mw-b\n") {
 		t.Fatalf("expected a queue line naming mw-b, got %q", out.String())
+	}
+}
+
+// mw-gq6.2149: the follower asks a landing on another host to hand on by running
+// mw land <rig> --hand-on there over ssh.
+func TestTheHostBookAsksALandingOnAHostToHandOnAndRemovesTheAsk(t *testing.T) {
+	log := aBookOfHostsOverSSH(t)
+	h := testBatchHosts(t)
+	if err := h.AskHandOn(context.Background(), "cloud14", "lampas"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DropHandOn(context.Background(), "cloud14", "lampas"); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	for _, word := range []string{"ask", "drop"} {
+		want := "mw@cloud14 bash -lc 'mw land '\\''lampas'\\'' --hand-on '\\''" + word + "'\\'''"
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("expected --hand-on %s run on cloud14 over ssh, got %q", word, calls)
+		}
+	}
+	if err := h.AskHandOn(context.Background(), "cloud99", "lampas"); err == nil || !strings.Contains(err.Error(), "no way to reach cloud99") {
+		t.Fatalf("expected a host that is not in the book refused, got %v", err)
+	}
+}
+
+func TestMwLandHandOnWritesTheAskTheLandingHereReadsAndRemovesIt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	asks := apartproc.HandOns{Dir: landStateDir(home)}
+	run := func(args ...string) error {
+		cmd := newLandCmd()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	for _, step := range []struct {
+		word  string
+		asked bool
+	}{{"ask", true}, {"drop", false}} {
+		if err := run("lampas", "--hand-on", step.word); err != nil {
+			t.Fatal(err)
+		}
+		if got := asks.Asked(context.Background(), "lampas"); got != step.asked {
+			t.Fatalf("after --hand-on %s expected asked=%v, got %v", step.word, step.asked, got)
+		}
+	}
+	for _, args := range [][]string{{"lampas", "--hand-on", "now"}, {"lampas", "--hand-on", "ask", "--one"}} {
+		if err := run(args...); err == nil {
+			t.Errorf("expected %v refused", args)
+		}
 	}
 }

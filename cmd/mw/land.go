@@ -21,7 +21,7 @@ import (
 func newLandCmd() *cobra.Command {
 	var dryRun, one, room bool
 	var only, without []string
-	var setAside, why string
+	var setAside, why, handOn string
 
 	cmd := &cobra.Command{
 		Use:   "land <rig>",
@@ -49,7 +49,9 @@ func newLandCmd() *cobra.Command {
 			"(Held) each story and why, and land exits non-zero.\n\n" +
 			"While it waits for its first turn at the gate lock, land reads ~/.local/state/mw/land/<rig>/hand-on,\n" +
 			"which the follower writes once another host has room: it then gives up the wait, runs nothing, holds\n" +
-			"the batch as handed on with its stories queued, and exits 9 for the follower to land it there.\n\n" +
+			"the batch as handed on with its stories queued, and exits 9 for the follower to land it there.\n" +
+			"For a landing the follower began on another host it runs mw land <rig> --hand-on ask there over ssh,\n" +
+			"and --hand-on drop to remove the ask before a landing begins and once it has ended.\n\n" +
 			"A batch with a branch set aside for its conflicts (even when every branch was, so that nothing\n" +
 			"merged), or whose run is red, is first given one fixer:\n" +
 			"a Builder session (batch-<rig>-<n>) in the landing worktree, on the rig's\n" +
@@ -83,6 +85,12 @@ func newLandCmd() *cobra.Command {
 			"the cores) and runs mw land there over ssh.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if handOn != "" {
+				if room || dryRun || one || len(only) > 0 || len(without) > 0 || setAside != "" || why != "" {
+					return fmt.Errorf("land %s: --hand-on asks this host's landing to hand its batch on, or removes the ask, and lands nothing: it goes with no other flag", args[0])
+				}
+				return runLandHandOn(cmd.Context(), args[0], handOn)
+			}
 			if room {
 				if dryRun || one || len(only) > 0 || len(without) > 0 || setAside != "" || why != "" {
 					return fmt.Errorf("land %s: --room says whether this host has room to land the batch and lands nothing: it goes with no other flag", args[0])
@@ -275,6 +283,8 @@ func newLandCmd() *cobra.Command {
 	cmd.Flags().StringVar(&why, "why", "", "why the story is set aside: the SET-ASIDE comment on it carries this")
 	cmd.Flags().BoolVar(&room, "room", false,
 		"print whether this host has room to land the rig's batch (rig checked out, gate lock free, load under its cores) and land nothing: what the home asks over ssh")
+	cmd.Flags().StringVar(&handOn, "hand-on", "",
+		"\"ask\" writes the ask that this host's landing of the rig hand its batch on, \"drop\" removes it; lands nothing: what the home runs over ssh")
 	cmd.Flags().BoolVar(&one, "one", false,
 		"take only the oldest queued story: how the follower lands what a rig flipped back to landing = each had queued")
 	return cmd
