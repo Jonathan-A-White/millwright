@@ -260,6 +260,16 @@ tests that failed while the host was busy). Each gets what the earlier ones left
 which is one try, not a wait. The tests themselves take as long as they take, and are
 not under it.
 
+**Which slot a step takes.** A story whose branch is an epic branch, `epic/<epic id>`
+(`docs/epic-branch.md`), takes a merge slot of that branch's own, never the rig's
+(mw-svhwiaj.9): on this host the file `<rig>.merge-slot.epic-<epic id>` beside the
+rig's `<rig>.merge-slot`, and across hosts the key `merge-slot.<rig>.epic-<epic id>`
+(its turn under `merge-turn.`, the same). `mw next` and `mw check`, parts and changed
+specs included, take it where this page says "the rig's merge slot". So two steps of
+one epic branch take turns, and a step and a story of main, or a batch of main, never
+wait for each other on a slot. The gate lock stays one for the host: a step's tests
+still wait while another gate runs, and two gates never run at once on one host.
+
 How long the deadline is depends on whether the call can outlast a Builder's tool
 call, which is cut off at 600 seconds with no words (mw-gq6.939); that is the harness's default cap, which
 `BASH_MAX_TIMEOUT_MS` raises (see *A rig's longer call* below):
@@ -641,7 +651,7 @@ over its cores at the end of the wait does not call main red: the tests are labe
 "not run" with the load as the reason, and the branch's failure stands as if main were
 unknown. A failure on a calm host, or a busy one under twice its cores, is main's at once.
 
-Every place mw runs the rig's tests, and what it takes:
+Every place mw runs the rig's tests, and what it takes (for a step of an epic branch, "Merge slot" is its branch's own):
 
 | Where | Merge slot | Gate lock | Follows the rule |
 |-|-|-|-|

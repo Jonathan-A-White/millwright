@@ -1321,3 +1321,33 @@ func TestACloseOutPausedBetweenItsHeadCheckAndItsFlockDoesNotWinTheMergeSlotAhea
 		t.Fatal("mw-a never took the merge slot once the batch's ticket was gone")
 	}
 }
+
+func TestAnEpicBranchHasAMergeSlotOfItsOwnBesideTheRigs(t *testing.T) {
+	ctx, dir := context.Background(), aRigDir(t)
+
+	rigs, err := impatient().Take(ctx, dir, "mw land on vps, landing a batch of millwright")
+	if err != nil {
+		t.Fatalf("taking the rig's merge slot: %v", err)
+	}
+	defer rigs.Release(ctx)
+
+	step, err := impatient().OfBranch("epic/mw-x").Take(ctx, dir, "builder@vps closing out mw-x.1")
+	if err != nil {
+		t.Fatalf("expected the epic branch's slot free while the rig's is held: %v", err)
+	}
+	if _, err := os.Stat(rig.SlotPath(dir) + ".epic-mw-x"); err != nil {
+		t.Errorf("expected the branch's slot beside the rig's: %v", err)
+	}
+	if _, err := impatient().OfBranch("epic/mw-x").Take(ctx, dir, "builder@vps closing out mw-x.2"); err == nil {
+		t.Error("expected a second step of the epic branch not to get its slot while the first has it")
+	}
+	other, err := impatient().OfBranch("epic/mw-y").Take(ctx, dir, "builder@vps closing out mw-y.1")
+	if err != nil {
+		t.Errorf("expected another epic branch's slot free: %v", err)
+	} else {
+		_ = other.Release(ctx)
+	}
+	if err := step.Release(ctx); err != nil {
+		t.Errorf("giving the branch's slot back: %v", err)
+	}
+}

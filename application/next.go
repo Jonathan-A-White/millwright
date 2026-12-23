@@ -1547,14 +1547,14 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 	// one whose gate on the merged result waits for this host's gate lock or
 	// calm, which gives it back while it waits (mw-gq6.422). Whatever race gets
 	// past both is settled by the remote itself, below.
-	holding, err := n.Slot.Take(byPriority(ctx, c), c.rigDir, Holders(n.Seat, n.Host, c.id))
+	holding, err := slotOn(n.Slot, c.target).Take(byPriority(ctx, c), c.rigDir, Holders(n.Seat, n.Host, c.id))
 	if errors.Is(err, ErrSlotCap) {
 		// Waited the overall most, on a live holder or a queue of them: the
 		// work is not at fault, so only the close-out is run again (mw-gq6.467).
-		return n.handBack(ctx, c, report, ReasonMergeSlot, fmt.Sprintf("the merge slot of %s could not be taken: %v", c.path.Rig, err))
+		return n.handBack(ctx, c, report, ReasonMergeSlot, fmt.Sprintf("the merge slot of %s could not be taken: %v", c.slotName(), err))
 	}
 	if err != nil {
-		return n.stop(ctx, c, report, ReasonMergeSlot, fmt.Sprintf("the merge slot of %s could not be taken: %v", c.path.Rig, err), "")
+		return n.stop(ctx, c, report, ReasonMergeSlot, fmt.Sprintf("the merge slot of %s could not be taken: %v", c.slotName(), err), "")
 	}
 	n.takeCrossSlot(ctx, c, report)
 	landed, landErr := n.mergeYielding(ctx, c, report, holding)
@@ -1564,7 +1564,7 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 		n.giveTheGateLockBack(report, c.merged.lock)
 	}
 	if err := holding.Release(ctx); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the merge slot of %s could not be given back: %v", c.path.Rig, err))
+		report.Notes = append(report.Notes, fmt.Sprintf("the merge slot of %s could not be given back: %v", c.slotName(), err))
 	}
 	if landErr != nil {
 		// A landing cut off by its caller failed for the caller, not the
