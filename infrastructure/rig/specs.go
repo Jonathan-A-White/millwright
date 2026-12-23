@@ -120,6 +120,13 @@ func WithAlwaysRun(files map[string][]string) CheckOption {
 	}
 }
 
+// NamesRelated says whether rig names a related-tests line, which a batch's gate
+// runs in place of the rig's parts (mw-svhwiaj.2).
+func (c *Checks) NamesRelated(rig string) bool {
+	_, named := c.view().related[rig]
+	return named
+}
+
 // RunRelated implements application.RelatedChecks: the files dir has added,
 // copied, modified or renamed since its merge-base with base, put into the
 // rig's related-tests line where it says {files} and run as the rig's tests

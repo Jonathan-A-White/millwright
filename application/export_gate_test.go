@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/domain"
 )
@@ -190,4 +191,10 @@ func QueuedStoryWithAcceptance(id, title, acceptance string) BatchStory {
 // landing that writes the batch's records (BatchLand.keepRecords).
 func (b BatchLand) KeepTheBatchRecords(ctx context.Context, report *BatchReport) {
 	b.keepRecords(ctx, report)
+}
+
+// HeldLineSaid is the one line a check says when it finds the gate lock held by
+// holder.
+func (k Check) HeldLineSaid(holder string) string {
+	return k.heldLine(slotTry{label: "its tests"}, holder, time.Minute)
 }
