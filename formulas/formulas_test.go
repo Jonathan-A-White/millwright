@@ -3,6 +3,7 @@ package formulas_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -115,6 +116,42 @@ func TestTheGateStepSaysWhatToDoOnTheWaitLimitLine(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: no step names the wait limit line", tc.file)
+		}
+	}
+}
+
+// bd writes a formula's blocking links in the order its steps are listed, and
+// checks each for a cycle by walking what the step waited on already has. A step
+// listed before the steps it waits on is checked while they wait on nothing yet,
+// so no check walks the whole chain: at 130,000 links the slowest one fell from
+// 6 to 7 s to 1 to 4 s, under the client's 10 s read timeout (mw-gq6.1568).
+func TestEachFormulaListsAStepBeforeTheStepsItDependsOn(t *testing.T) {
+	files, err := filepath.Glob("*.formula.json")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("finding the formulas: %v (%d found)", err, len(files))
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var formula struct {
+			Steps []struct {
+				ID        string   `json:"id"`
+				DependsOn []string `json:"depends_on"`
+			} `json:"steps"`
+		}
+		if err := json.Unmarshal(raw, &formula); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		listed := map[string]bool{}
+		for _, step := range formula.Steps {
+			for _, on := range step.DependsOn {
+				if listed[on] {
+					t.Errorf("%s: step %q is listed after %q, which it depends on", file, step.ID, on)
+				}
+			}
+			listed[step.ID] = true
 		}
 	}
 }

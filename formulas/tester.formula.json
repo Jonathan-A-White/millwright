@@ -16,38 +16,11 @@
   },
   "steps": [
     {
-      "id": "understand",
-      "title": "Understand {{story}}: {{title}}",
-      "description": "Read {{story}}'s description: the line 'Landed story: <id>' names the landed story you test and the commit it landed at, and the HOW TO CHECK IT section below it is the Governor's steps, copied from that story's closing comment. Read the landed story's closing comment too. This is a Tester story: it commits nothing, to any branch, ever. Everything you make goes under /tmp/tester-{{story}}/, nothing is added to the rig.",
-      "type": "task"
-    },
-    {
-      "id": "serve",
-      "title": "Build and serve the landed commit",
-      "description": "Make a scratch worktree of the rig at the landed commit under /tmp/tester-{{story}}/app (git worktree add --detach), never your own story worktree. Build it as the rig builds (npm ci, then npm run build for Lampas) and serve it (npm run preview for Lampas), noting the URL. Stop the server you started (kill it, and check its port is free) before you take the scratch worktree away (git worktree remove) when you are done with it; mw stops what is left under /tmp/tester-{{story}}/ when your session ends, but a server left running holds its port until then. This step commits nothing.",
+      "id": "findings",
+      "title": "Write FINDINGS on the landed story",
+      "description": "Comment on the LANDED story (its id is on {{story}}'s 'Landed story:' line), not on {{story}}. Start the comment with a line 'FINDINGS', then one item per finding, each starting '- [bug]' (it does not do what HOW TO CHECK IT says, or breaks) or '- [taste]' (it works, and he would not like it), each saying what he would see, the steps that show it, and the shot path, and ending with the mark from the 'main' step: 'still on main: yes' or 'still on main: no (<version>)', the version main reports; and then, on its own line, what the 'file' step did with it: 'held: <id>' (the story it filed), 'duplicate of: <id>' (the open bead it matched, nothing filed), 'joined: <id>' (the story of the same class and app it was added to, nothing filed) or 'not filed: <reason>' (gone from main, or crossing the app's VISION.md, which you flag). The Mayor reads those ids from this comment. With nothing found, write the single line 'FINDINGS: none'. Write nothing of the fuel this session spent: mw next records it from the session's result. A Tester commits nothing: leave your branch with no commits, and run mw check {{story}} before you stop. Post the comment from a file, never from a heredoc on stdin: write the text to a file and run `bd comments add <id> -f <file>` (bd has no stdin dash, so `bd comments add <id> - <<EOF` posts a literal '-' and the story is refused), then read it back with `bd show <id>` and confirm the whole text is there before you close this step.",
       "type": "task",
-      "depends_on": ["understand"]
-    },
-    {
-      "id": "check",
-      "title": "Follow HOW TO CHECK IT at 390x844",
-      "description": "Write a Playwright script under /tmp/tester-{{story}}/ (nothing added to the rig) that opens the served app at a 390x844 viewport, touch on, as a phone. Follow HOW TO CHECK IT step by step, exactly as written, with the exact labels it names, and take a shot after each step into /tmp/tester-{{story}}/shots/ named by step number. For each step note what right looks like and what you saw. This step commits nothing.",
-      "type": "task",
-      "depends_on": ["serve"]
-    },
-    {
-      "id": "adversarial",
-      "title": "At least five adversarial moves",
-      "description": "Still at 390x844, with a shot of each, try at least five adversarial moves on the screens HOW TO CHECK IT touched: (1) leave the app and come back (page hidden, then visible); (2) hold and let go at once on each button that holds; (3) tap twice fast on each button; (4) slow 3G (Playwright network throttling) through the steps; (5) rotate to 844x390 and back; (6) Back at each screen. Note each move, what happened and its shot path. This step commits nothing. A check 'under load' runs under contrib/mw-under-load <command>; never hand-rolled busy loops, stress or yes on a host.",
-      "type": "task",
-      "depends_on": ["check"]
-    },
-    {
-      "id": "main",
-      "title": "Re-run each finding on the rig's main head",
-      "description": "Write down each finding you have so far against the landed commit (what he would see, the steps, the shot path). Main has usually moved on since the landing, so then make a second scratch worktree of the rig's target branch head under /tmp/tester-{{story}}/main (git worktree add --detach, from the target branch named on {{story}}, never your own story worktree), build and serve it as you did the landed commit, and re-run each finding's steps there. Note for each finding whether it still happens on main, and the version main reports (for Lampas, the version shown in the app). The findings keep describing the landed commit; the mark says whether they survive. Stop the server you started on it before you take this scratch worktree away (git worktree remove) when you are done with it, and the landed commit's one too if it is still there (its server first). This step commits nothing.",
-      "type": "task",
-      "depends_on": ["adversarial"]
+      "depends_on": ["file"]
     },
     {
       "id": "file",
@@ -57,11 +30,38 @@
       "depends_on": ["main"]
     },
     {
-      "id": "findings",
-      "title": "Write FINDINGS on the landed story",
-      "description": "Comment on the LANDED story (its id is on {{story}}'s 'Landed story:' line), not on {{story}}. Start the comment with a line 'FINDINGS', then one item per finding, each starting '- [bug]' (it does not do what HOW TO CHECK IT says, or breaks) or '- [taste]' (it works, and he would not like it), each saying what he would see, the steps that show it, and the shot path, and ending with the mark from the 'main' step: 'still on main: yes' or 'still on main: no (<version>)', the version main reports; and then, on its own line, what the 'file' step did with it: 'held: <id>' (the story it filed), 'duplicate of: <id>' (the open bead it matched, nothing filed), 'joined: <id>' (the story of the same class and app it was added to, nothing filed) or 'not filed: <reason>' (gone from main, or crossing the app's VISION.md, which you flag). The Mayor reads those ids from this comment. With nothing found, write the single line 'FINDINGS: none'. Write nothing of the fuel this session spent: mw next records it from the session's result. A Tester commits nothing: leave your branch with no commits, and run mw check {{story}} before you stop. Post the comment from a file, never from a heredoc on stdin: write the text to a file and run `bd comments add <id> -f <file>` (bd has no stdin dash, so `bd comments add <id> - <<EOF` posts a literal '-' and the story is refused), then read it back with `bd show <id>` and confirm the whole text is there before you close this step.",
+      "id": "main",
+      "title": "Re-run each finding on the rig's main head",
+      "description": "Write down each finding you have so far against the landed commit (what he would see, the steps, the shot path). Main has usually moved on since the landing, so then make a second scratch worktree of the rig's target branch head under /tmp/tester-{{story}}/main (git worktree add --detach, from the target branch named on {{story}}, never your own story worktree), build and serve it as you did the landed commit, and re-run each finding's steps there. Note for each finding whether it still happens on main, and the version main reports (for Lampas, the version shown in the app). The findings keep describing the landed commit; the mark says whether they survive. Stop the server you started on it before you take this scratch worktree away (git worktree remove) when you are done with it, and the landed commit's one too if it is still there (its server first). This step commits nothing.",
       "type": "task",
-      "depends_on": ["file"]
+      "depends_on": ["adversarial"]
+    },
+    {
+      "id": "adversarial",
+      "title": "At least five adversarial moves",
+      "description": "Still at 390x844, with a shot of each, try at least five adversarial moves on the screens HOW TO CHECK IT touched: (1) leave the app and come back (page hidden, then visible); (2) hold and let go at once on each button that holds; (3) tap twice fast on each button; (4) slow 3G (Playwright network throttling) through the steps; (5) rotate to 844x390 and back; (6) Back at each screen. Note each move, what happened and its shot path. This step commits nothing. A check 'under load' runs under contrib/mw-under-load <command>; never hand-rolled busy loops, stress or yes on a host.",
+      "type": "task",
+      "depends_on": ["check"]
+    },
+    {
+      "id": "check",
+      "title": "Follow HOW TO CHECK IT at 390x844",
+      "description": "Write a Playwright script under /tmp/tester-{{story}}/ (nothing added to the rig) that opens the served app at a 390x844 viewport, touch on, as a phone. Follow HOW TO CHECK IT step by step, exactly as written, with the exact labels it names, and take a shot after each step into /tmp/tester-{{story}}/shots/ named by step number. For each step note what right looks like and what you saw. This step commits nothing.",
+      "type": "task",
+      "depends_on": ["serve"]
+    },
+    {
+      "id": "serve",
+      "title": "Build and serve the landed commit",
+      "description": "Make a scratch worktree of the rig at the landed commit under /tmp/tester-{{story}}/app (git worktree add --detach), never your own story worktree. Build it as the rig builds (npm ci, then npm run build for Lampas) and serve it (npm run preview for Lampas), noting the URL. Stop the server you started (kill it, and check its port is free) before you take the scratch worktree away (git worktree remove) when you are done with it; mw stops what is left under /tmp/tester-{{story}}/ when your session ends, but a server left running holds its port until then. This step commits nothing.",
+      "type": "task",
+      "depends_on": ["understand"]
+    },
+    {
+      "id": "understand",
+      "title": "Understand {{story}}: {{title}}",
+      "description": "Read {{story}}'s description: the line 'Landed story: <id>' names the landed story you test and the commit it landed at, and the HOW TO CHECK IT section below it is the Governor's steps, copied from that story's closing comment. Read the landed story's closing comment too. This is a Tester story: it commits nothing, to any branch, ever. Everything you make goes under /tmp/tester-{{story}}/, nothing is added to the rig.",
+      "type": "task"
     }
   ]
 }
