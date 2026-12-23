@@ -123,6 +123,24 @@ func TestStuckLeavesAHeldBeadWithAReasonAndARootWithNothingLiveBehindIt(t *testi
 	}
 }
 
+// A held grilling carrying only the label wayfinder:grilling, with no HELD:
+// comment and a title that does not say grilling, was listed as held with no
+// reason written (mw-gq6.2123).
+func TestStuckTakesAWayfinderGrillingLabelAsAHoldReason(t *testing.T) {
+	f := newStuckFixture()
+	f.bead("mw-s.0", "closed", nil)
+	f.bead("mw-s.1", "deferred", []string{"wayfinder:grilling"}, "mw-s.0")
+	f.bead("mw-s.2", "open", nil, "mw-s.1")
+
+	report := f.find(t)
+	if got := rootIDs(report); len(got) != 0 {
+		t.Errorf("roots = %v, want none: the label wayfinder:grilling says why mw-s.1 is held", got)
+	}
+	if len(report.ForgottenHolds) != 0 {
+		t.Errorf("forgotten holds = %v, want none", report.ForgottenHolds)
+	}
+}
+
 func TestStuckListsAClaimWhoseLeaseRanOutOverSixHoursAgo(t *testing.T) {
 	f := newStuckFixture()
 	f.bead("mw-s.1", "open", nil)

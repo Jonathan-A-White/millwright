@@ -43,7 +43,7 @@ const StuckClaimAge = 6 * time.Hour
 // HoldReasonLabels are the labels that say why a bead is held. A label starting
 // LabelHitlKindPrefix counts as LabelHitl.
 func HoldReasonLabels() []string {
-	return []string{"grilling", LabelHitl, LabelDemo, LabelIcebox}
+	return []string{"grilling", "wayfinder:grilling", LabelHitl, LabelDemo, LabelIcebox}
 }
 
 // stuckNoReason is the Why of a held root with no reason written.

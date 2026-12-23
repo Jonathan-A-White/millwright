@@ -104,9 +104,9 @@ func newPathSetCmd() *cobra.Command {
 			"whose file in the vault says release_on_path = true (off by default), a held story given --after\n" +
 			"is then released, last, as mw release <id> releases it, with the comment 'released on path set'.\n" +
 			"It stays held, and one 'held: <id>: <reason>' line says why, when it has a hold label (grilling,\n" +
-			"hitl, demo, icebox), a HELD: comment, a hold on the Governor's word, no files key on a rig that\n" +
-			"expects one, no rig or branch, or a gate mw dispatch would pass it over at (a bug with no Sweep:\n" +
-			"line, a Tester story with no Landed story: line), or, for a story labelled model-story, the pace of\n" +
+			"wayfinder:grilling, hitl, demo, icebox), a HELD: comment, a hold on the Governor's word, no files\n" +
+			"key on a rig that expects one, no rig or branch, or a gate mw dispatch would pass it over at (a bug\n" +
+			"with no Sweep: line, a Tester story with no Landed story: line), or, for a story labelled model-story, the pace of\n" +
 			"mw release-paced: usage over 60% of the week, missing or stale, or 3 model stories of its epic open\n" +
 			"or running. With no --after nothing is released, and on a release_on_path rig one 'held:' line on stderr says so; on a rig\n" +
 			"without the key --after only adds the dependencies.\n" +

@@ -721,8 +721,8 @@ and I waits on X, and it prints each move. An X that reaches I through a closed 
 cannot be waited on (bd refuses the wait as a cycle), so it is freed of I and I is not
 moved behind it; the line says so. `mw stuck` (zero tokens, exit 0) lists every held
 root that live beads wait behind, over `blocks` links: an iced bead, a deferred bead
-whose blockers are all closed and which has no reason (a label `grilling`, `hitl`,
-`demo` or `icebox`, or a comment opening `HELD:`), and a claim whose lease ran out
+whose blockers are all closed and which has no reason (a label `grilling`,
+`wayfinder:grilling`, `hitl`, `demo` or `icebox`, or a comment opening `HELD:`), and a claim whose lease ran out
 over 6 hours ago; each with the count and ids of the live beads behind it. `mw status`
 prints `stuck: N live beads behind M held roots: <ids>` in its DAMPERS section when N is
 above 0, and the sleep pass's bundle holds `stuck.txt`, `mw stuck`'s output, so its
