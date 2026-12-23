@@ -72,14 +72,14 @@ func TestTalkModelSpeaksPrintsTheRespawnLineAndTouchesNoWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mw talk model sonnet: %v\n%s", err, out)
 	}
-	if want := "hand off, then: bin/respawn-mayor high claude-sonnet-5-5\n"; out != want {
+	if want := "hand off, then: bin/respawn-mayor high claude-sonnet-5-6\n"; out != want {
 		t.Errorf("expected exactly %q printed, got %q", want, out)
 	}
 	if tmuxCalls != "" {
 		t.Errorf("expected tmux never to be run, it was run with:\n%s", tmuxCalls)
 	}
 	log, err := os.ReadFile(filepath.Join(vault, ".mayor-talk.log"))
-	if err != nil || !strings.Contains(string(log), "talk model sonnet: spoke the switch on talk talk-7 turn 3; hand off, then: bin/respawn-mayor high claude-sonnet-5-5") {
+	if err != nil || !strings.Contains(string(log), "talk model sonnet: spoke the switch on talk talk-7 turn 3; hand off, then: bin/respawn-mayor high claude-sonnet-5-6") {
 		t.Errorf("expected the talk log to say what was done, got %q (%v)", log, err)
 	}
 }

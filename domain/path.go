@@ -601,9 +601,9 @@ func FullModelID(m Model) string {
 	case ModelFable:
 		return "claude-fable-5-2"
 	case ModelOpus:
-		return "claude-opus-5-5"
+		return "claude-opus-5-6"
 	case ModelSonnet:
-		return "claude-sonnet-5-5"
+		return "claude-sonnet-5-6"
 	case ModelHaiku:
 		return "claude-haiku-5-5"
 	}

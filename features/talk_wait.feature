@@ -22,7 +22,7 @@ Feature: mw talk wait
     Then mw talk wait ends within 1 second
     And the wait printed "talk talk-7 turn 3"
     And the wait printed "model sonnet"
-    And the wait printed "hand off, then: bin/respawn-mayor high claude-sonnet-5-5"
+    And the wait printed "hand off, then: bin/respawn-mayor high claude-sonnet-5-6"
     And the wait printed "cut yes"
     And the wait printed "What landed today?"
     And the wait printed an index-to-print time in milliseconds

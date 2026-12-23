@@ -49,7 +49,7 @@ func newTalkModelCmd() *cobra.Command {
 			"switch is a fresh Mayor on the chosen one: it speaks on the talk 'Switching to <Name>: a fresh\n" +
 			"Mayor takes the line in about a minute', appends a dated line to .mayor-talk.log in the vault, and\n" +
 			"prints the one line the Mayor runs next: 'hand off, then: bin/respawn-mayor high <full model id>'.\n" +
-			"The chip name is mapped to the full id (sonnet is claude-sonnet-5-5).\n\n" +
+			"The chip name is mapped to the full id (sonnet is claude-sonnet-5-6).\n\n" +
 			"It types into no window and starts nothing itself; --talk and --turn name the Governor's turn it\n" +
 			"answers, as mw talk wait printed them. An unknown chip name is refused before anything is said.",
 		Args: cobra.ExactArgs(1),

@@ -58,8 +58,8 @@ func TestPermissionModeOfADirectoryWithNoModeIsEmpty(t *testing.T) {
 func TestAStorySessionIsStartedOnTheModelsFullID(t *testing.T) {
 	for model, want := range map[string]string{
 		"haiku":  "--model claude-haiku-5-5 ",
-		"sonnet": "--model claude-sonnet-5-5 ",
-		"opus":   "--model claude-opus-5-5 ",
+		"sonnet": "--model claude-sonnet-5-6 ",
+		"opus":   "--model claude-opus-5-6 ",
 		"fable":  "--model claude-fable-5-2 ",
 	} {
 		spec, err := New().Session(launch(func(l *application.Launch) { l.Path.Model = domain.Model(model) }))

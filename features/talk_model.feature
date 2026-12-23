@@ -17,8 +17,8 @@ Feature: mw talk model
     When mw talk model "sonnet" is run for talk "talk-7" turn 3
     Then no key was typed into any window
     And the Governor hears "Switching to Sonnet: a fresh Mayor takes the line in about a minute" on talk "talk-7" turn 3
-    And mw talk model printed "bin/respawn-mayor high claude-sonnet-5-5"
-    And the talk log's last line says "spoke the switch on talk talk-7 turn 3; hand off, then: bin/respawn-mayor high claude-sonnet-5-5"
+    And mw talk model printed "bin/respawn-mayor high claude-sonnet-5-6"
+    And the talk log's last line says "spoke the switch on talk talk-7 turn 3; hand off, then: bin/respawn-mayor high claude-sonnet-5-6"
 
   Scenario Outline: Each chip maps to its full model id
     When mw talk model "<chip>" is run for talk "talk-7" turn 1
@@ -28,7 +28,7 @@ Feature: mw talk model
 
     Examples:
       | chip   | name   | id                        |
-      | opus   | Opus   | claude-opus-5-5           |
+      | opus   | Opus   | claude-opus-5-6           |
       | fable  | Fable  | claude-fable-5-2          |
       | haiku  | Haiku  | claude-haiku-5-5          |
 
