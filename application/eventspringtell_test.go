@@ -14,7 +14,8 @@ import (
 
 // A tellRig is an EventSpring over the jobs the follower runs, each a stand-in
 // that fails with the error its test sets, and a fake mailbox to read what the
-// Mayor is told (mw-gq6.531).
+// Mayor is told (mw-gq6.531). A test may write fail only while no pass runs:
+// newTellRig and pass both wait for the passes they begin.
 type tellRig struct {
 	*springRig
 	mail *apptest.FakeMailbox
@@ -33,6 +34,10 @@ func newTellRig(t *testing.T, jobs map[string]application.SpringJob) *tellRig {
 		list = append(list, job)
 	}
 	r.spring = &application.EventSpring{Log: r.log, Host: "laptop", Jobs: list, Mailbox: r.mail, Now: r.spring.Now}
+	// The first look, which runs every job once with nothing in fail: waited
+	// for, so that pass does not read what the test sets next (mw-gq6.2128).
+	r.spin(t)
+	r.spring.Wait()
 	return r
 }
 
@@ -58,7 +63,6 @@ func TestSpringADailyJobThatFailsMailsTheMayorOnceWithTheFailure(t *testing.T) {
 	for _, name := range []string{application.NightlySuiteJobName, application.TodoRankJobName, application.SleepJobName} {
 		t.Run(name, func(t *testing.T) {
 			r := newTellRig(t, map[string]application.SpringJob{name: {TellFailure: true}})
-			r.spin(t)
 			r.fail[name] = errors.New("running the suite of millwright: exit status 1")
 			r.pass(t)
 
@@ -76,7 +80,6 @@ func TestSpringADailyJobThatFailsMailsTheMayorOnceWithTheFailure(t *testing.T) {
 
 func TestSpringADailyJobThatFailsAgainWithinADayMailsNoSecondTime(t *testing.T) {
 	r := newTellRig(t, map[string]application.SpringJob{"sleep": {TellFailure: true}})
-	r.spin(t)
 	r.fail["sleep"] = errors.New("first")
 	r.pass(t)
 	r.fail["sleep"] = errors.New("second")
@@ -100,7 +103,6 @@ func TestSpringAJobThatSucceedsOrThatDoesNotTellMailsNoOne(t *testing.T) {
 		jobs[name] = application.SpringJob{}
 	}
 	r := newTellRig(t, jobs)
-	r.spin(t)
 	for name := range jobs {
 		if name != "sleep" {
 			r.fail[name] = errors.New("laptop has no room: load 20.9 of 20 cores")
@@ -143,7 +145,6 @@ func TestSpringTheJobsOnAClockOfADayOrLongerTellTheMayorWhenTheyFail(t *testing.
 // run, not as a failure of main.
 func TestSpringASuiteThatDidNotRunForTheGateLockIsMailedAsNotRunAndNotAsAFailureOfMain(t *testing.T) {
 	r := newTellRig(t, map[string]application.SpringJob{application.NightlySuiteJobName: {TellFailure: true}})
-	r.spin(t)
 	r.fail[application.NightlySuiteJobName] = fmt.Errorf("the suite of lampas: %w", application.SuiteNotRunError(
 		"the suite of lampas did not run: laptop's gate lock was held by batch 1013 of lampas", errors.New("still held after 3h")))
 	r.pass(t)
