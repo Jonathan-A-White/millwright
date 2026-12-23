@@ -43,9 +43,6 @@ type epicLevelContext struct {
 func InitializeEpicLevelScenario(ctx *godog.ScenarioContext) {
 	c := &epicLevelContext{}
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
-		if c.root != "" {
-			os.RemoveAll(c.root)
-		}
 		if err != nil && c.out.Len() > 0 {
 			err = fmt.Errorf("%w\nmw said:\n%s", err, c.out.String())
 		}
@@ -93,7 +90,7 @@ func (c *epicLevelContext) tip(ref string) (string, error) {
 }
 
 func (c *epicLevelContext) aRigWithAnEpicBranch(name, branch, epic, file string) error {
-	root, err := os.MkdirTemp("", "mw-epic-level-")
+	root, err := scenarioTempDir("", "mw-epic-level-")
 	if err != nil {
 		return err
 	}
