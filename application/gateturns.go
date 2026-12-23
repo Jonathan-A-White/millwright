@@ -10,25 +10,28 @@ import (
 // A batch gate holds the host's gate lock for as long as its rig's tests run:
 // lampas's took 39 to 46 minutes on the laptop, and every other rig's check and
 // gate on the host waited behind it, 40 minutes to 1h27m, past any call of a
-// Builder's (mw-gq6.1275). A rig whose gate is named as parts on the host (its
-// [test_parts.<rig>] table, each part short enough for a Builder's call) is gated
-// by a batch part by part instead: the lock is given back after each part and
-// taken again, behind whoever queued for it meanwhile, so no wait behind a batch
-// gate is longer than one part of it and the gates of other rigs between. The
-// parts are the rig's whole gate, so a batch of such a rig runs them in place of
-// its related-tests line too: a wait bounded by a part is worth more to the host
-// than the narrowing, and lampas's related run was its whole vitest anyway. A
-// close-out's gate of a single story takes turns the same way (Next.gate,
-// mw-gq6.1301); the gate on a merged result keeps the lock it holds across the
-// merge (mergedResultGate) and runs the rig's gate whole.
+// Builder's (mw-gq6.1275). A close-out's gate of a single story of a rig whose
+// gate is named as parts on the host (its [test_parts.<rig>] table, each part
+// short enough for a Builder's call) therefore takes turns (Next.gate,
+// mw-gq6.1301): it runs the parts one after another, gives the lock back after
+// each and takes it again behind whoever queued for it meanwhile, so no wait
+// behind it is longer than one part and the gates between. The parts are the
+// rig's whole gate, and such a close-out runs them in place of its related-tests
+// line too. The gate on a merged result keeps the lock it holds across the merge
+// (mergedResultGate) and takes no turns.
 //
-// A batch no longer takes turns (mw-gq6.1450): it takes precedence over single
-// stories' checks and close-outs in every queue it waits in on the host
+// A batch takes no turns (mw-gq6.1450): it takes precedence over single stories'
+// checks and close-outs in every queue it waits in on the host
 // (WithQueuePrecedence), so nobody it would give the lock to between its parts may
 // go ahead of it, and lampas's batch 555, which gave it back after each part and
-// queued behind single stories' close-outs, took hours. A gate whose waits take
-// precedence keeps the lock across its parts, and still gives it back for a wait
-// for a calm host (gatecalm.go), asking for it again at the head of the queue.
+// queued behind single stories' close-outs, took hours. It keeps the lock, and
+// still gives it back for a wait for a calm host (gatecalm.go), asking for it
+// again at the head of the queue. With nobody between its parts, they buy the
+// host nothing, so a batch of a rig that names a related-tests line runs that
+// line and not the parts (mw-svhwiaj.2): from 2026-11-14 to 2026-12-23 it ran
+// the parts in the line's place and lampas's landings ran the whole suite. A
+// batch of a rig with parts and no line, or one that left no file to give the
+// line, runs the parts, keeping the lock across them.
 
 // gateTurns is the host's gate lock as a gate that takes turns holds it: what it
 // holds now, nil once the lock could not be taken again, and how long the turns
@@ -59,9 +62,10 @@ func (n Next) takingTurns(c *closeOut, report *NextReport, lock Holding) func() 
 	}
 }
 
-// turnParts is the parts of the rig's gate a close-out takes turns between: none
-// unless the close-out holds the lock by turns (a batch's gate or a story's) and the rig's gate
-// is named as more than one part on the host.
+// turnParts is the parts of the rig's gate a close-out runs under a lock it holds
+// by turns (a batch's gate or a story's): none unless the rig's gate is named as
+// more than one part on the host. Whether they are run, or the rig's
+// related-tests line in their place, is timedChecks's choice.
 func (n Next) turnParts(c *closeOut) []GatePart {
 	if c.turns == nil || c.turns.whole || n.GateParts == nil {
 		return nil

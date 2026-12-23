@@ -405,9 +405,8 @@ rig's one line runs its steps, gives the lock back after each and takes it again
 whoever queued for it meanwhile (`application/gateturns.go`, mw-gq6.1275, mw-gq6.1301).
 A close-out of a batch rig's story that has a pass of some parts at its queued tip runs only
 the others: the turns are taken between the parts that run (`application/nextparts.go`,
-mw-6ww.119.11.1.1, `docs/land-rush.md` "Where a story waits"). A batch's gate runs the parts
-in place of its related-tests line too, but keeps the lock
-across them (mw-gq6.1450): a batch takes precedence over single stories' checks and
+mw-6ww.119.11.1.1, `docs/land-rush.md` "Where a story waits"). A batch's gate keeps the
+lock across its parts (mw-gq6.1450): a batch takes precedence over single stories' checks and
 close-outs in every queue it waits in on the host, the gate lock, the test-runner slots
 (`builder_test_runs`) and its rig's merge slot, through a ticket that stands ahead of
 every ordinary one (`application.WithQueuePrecedence`, `ticketq.Queue.JoinFirst`). Lampas
@@ -416,8 +415,20 @@ single stories' close-outs, and its parts waited for test-runner slots that went
 Builder's run to the next: it took hours. A batch still gives the lock back for a wait for
 a calm host (mw-gq6.1420) and asks for it again at the head of the queue. A check that
 finds the lock held says so in one line: who holds it (a batch named with its rig, that it
-goes ahead of single stories, and that it keeps the lock across its parts), since when,
-and that the check waits for its turn up to what its deadline has left.
+goes ahead of single stories, and, when it runs its rig's parts, that it keeps the lock
+across them), since when, and that the check waits for its turn up to what its deadline
+has left.
+
+A batch's gate of a rig that names a `[related_tests]` line runs that line, on the files
+its stories changed, and not the rig's parts (mw-svhwiaj.2). From 2026-11-14 to 2026-12-23
+a batch ran the parts in the line's place, so that other gates could go between them
+(mw-gq6.1275); since mw-gq6.1450 nobody goes between, and the whole suite was only cost.
+A batch of a rig with parts and no line runs the parts, and so does one that only deleted
+files, which leaves nothing to give the line. A single story's close-out runs the parts,
+whatever line the rig names. The run after a batch's fixer is the line again. `gate.log`'s
+first line names the command that ran, and the batch's line in `metrics/factory.jsonl`
+has `gate_kind` beside `gate_minutes`: `related`, or `whole` when any of its runs was the
+rig's whole tests. The way back is to delete the rig's `[related_tests]` line.
 
 A story that changes only a rig's data files is gated by the data's own check, in place of
 the rig's parts (`application/datascope.go`, mw-gq6.1589). A host names, in the home's

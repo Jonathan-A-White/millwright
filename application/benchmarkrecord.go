@@ -34,6 +34,24 @@ type gateRecord struct {
 	// lockWaited and calmWaited are how long the close-out's gates waited for the
 	// host's gate lock and for the host to calm, in all (mw-gq6.1420).
 	lockWaited, calmWaited time.Duration
+	// kind is what the runs of the rig's tests ran, gateRelated or gateWhole
+	// (mw-svhwiaj.2), empty when none ran.
+	kind string
+}
+
+// What a gate ran, as a batch's line in metrics/factory.jsonl names it: the
+// rig's related-tests line, or its whole tests (its parts, or its tests line).
+const (
+	gateRelated = "related"
+	gateWhole   = "whole"
+)
+
+// ranGate notes what a run of the rig's tests ran. A gate of which any run was
+// whole is whole: its time is not that of a short run.
+func (g *gateRecord) ranGate(kind string) {
+	if g.kind != gateWhole {
+		g.kind = kind
+	}
 }
 
 // beginGate takes the host's reading and the count of stories running at the
@@ -58,12 +76,18 @@ func (n Next) beginGate(ctx context.Context, c *closeOut, reading LoadReading) {
 // timedChecks runs the rig's tests and adds how long they took to the gate. A
 // rig that names a related-tests line (mw-gq6.601) is run that line in place of
 // its tests, given the files the span says changed; an empty span, a rig with no
-// line, and a branch with no file to give it run the rig's whole tests.
+// line, and a branch with no file to give it run the rig's whole tests: its
+// parts when the gate takes turns between them, else its tests line. A single
+// story's gate that takes turns runs its parts, whatever line the rig names; a
+// batch's, which goes ahead of others and takes no turns, runs the line
+// (mw-svhwiaj.2, gateturns.go).
 func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, dir string, span RelatedSpan) (Checked, error) {
 	started, waitedBefore := n.now(), c.turnsWaited()
 	// The turns' waits for other gates are no time of this gate's (mw-gq6.1275).
 	defer func() { c.gate.seconds += (n.now().Sub(started) - (c.turnsWaited() - waitedBefore)).Seconds() }()
-	if parts := n.turnParts(c); parts != nil {
+	parts := n.turnParts(c)
+	if parts != nil && !HasQueuePrecedence(ctx) {
+		c.gate.ranGate(gateWhole)
 		return n.partsTakingTurns(ctx, c, report, dir, parts)
 	}
 	if n.RelatedChecks != nil && span.Base != "" {
@@ -73,6 +97,7 @@ func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, 
 		case err != nil:
 			return Checked{}, err
 		case run.Ran:
+			c.gate.ranGate(gateRelated)
 			n.sayGateRead(run.Checked)
 			return run.Checked, nil
 		case run.NoFiles:
@@ -82,6 +107,10 @@ func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, 
 			}
 			report.Notes = appendNew(report.Notes, note)
 		}
+	}
+	c.gate.ranGate(gateWhole)
+	if parts != nil {
+		return n.partsTakingTurns(ctx, c, report, dir, parts)
 	}
 	checked, err := n.Checks.Run(ctx, c.path.Rig, dir)
 	n.sayGateRead(checked)

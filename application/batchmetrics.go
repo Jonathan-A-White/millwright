@@ -48,6 +48,10 @@ type BatchMetric struct {
 	// and the minutes they took.
 	GateRuns    int     `json:"gate_runs"`
 	GateMinutes float64 `json:"gate_minutes"`
+	// GateKind says what those runs ran, "related" (the rig's related-tests line)
+	// or "whole" (its whole tests, in any one of them), so that their minutes can
+	// be compared (mw-svhwiaj.2). Empty when no tests ran.
+	GateKind string `json:"gate_kind,omitempty"`
 	// Fixer says a fixer was asked to mend the batch, and FixerTokens is the
 	// fuel it spent. A batch with no fixer spent none.
 	Fixer       bool   `json:"fixer"`
@@ -120,6 +124,7 @@ func (r BatchReport) Metric(at time.Time) BatchMetric {
 	if r.Tested {
 		m.GateRuns = max(r.GateRuns, 1)
 		m.GateMinutes = r.GateTook.Minutes()
+		m.GateKind = r.gate.kind
 	}
 	if f := r.Fixer; f != nil && f.Started {
 		m.Fixer, m.FixerTokens = true, f.Result.Fuel.Total()

@@ -2068,8 +2068,11 @@ landing raises is left out of them, since a test runner relates `package.json` t
 great part of the tests. The same line is used wherever the gate runs the rig's
 tests for a landing: in the worktree, in the throwaway worktree where a batch rig's
 failure is run again with the target merged in, on a merged result, and on a batch
-after its fixer. A branch that only deleted files leaves nothing to name: the
-`[tests]` line is run, and `mw next` says so on stderr. `mw check`, `mw suite` and a
+after its fixer. A batch of a rig whose gate is also named as parts
+(`[test_parts.<rig>]`) runs this line and not the parts (mw-svhwiaj.2); a single
+story's close-out of such a rig runs the parts. A branch that only deleted files
+leaves nothing to name: the `[tests]` line is run (by a batch of a rig with parts,
+the parts), and `mw next` says so on stderr. `mw check`, `mw suite` and a
 rig the table does not name run the whole `[tests]` line, so the nightly suite
 (`mw suite <rig>`) still runs everything once a day. For vitest, end the line's test
 command with `--passWithNoTests`, so a story whose files no test is related to does
