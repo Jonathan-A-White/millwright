@@ -13,8 +13,18 @@ import (
 func TestAShadowRunOutlivesTheFollowerAndTheNextBatchsIsARunOfItsOwn(t *testing.T) {
 	prog := heldStandIn(t)
 	s := &apartproc.Shadows{Dir: t.TempDir(), Program: prog, Scope: noScope(t), Poll: 20 * time.Millisecond}
-	stopped, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	stopped, stop := context.WithCancel(context.Background())
 	defer stop()
+	go func() {
+		look := time.NewTicker(5 * time.Millisecond)
+		defer look.Stop()
+		for range look.C {
+			if _, err := os.Stat(prog + ".args"); err == nil || stopped.Err() != nil { // the run is under way
+				stop()
+				return
+			}
+		}
+	}()
 	if err := s.Run(stopped, "lampas", 556); err == nil {
 		t.Fatal("expected the wait cut short by the follower stopping")
 	}
