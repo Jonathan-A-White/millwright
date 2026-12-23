@@ -947,6 +947,11 @@ func (v PosternView) needs(ctx context.Context, b *viewBuild, notes map[string]s
 		if !hasLanded(d) {
 			continue
 		}
+		// A step landed on an epic branch is not on his phone: the epic's last
+		// story, which lands it on main, asks him once (mw-svhwiaj.8).
+		if onEpicBranch(d) {
+			continue
+		}
 		verifies = append(verifies, e)
 		if d.CommentCount == 0 {
 			continue

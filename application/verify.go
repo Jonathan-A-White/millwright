@@ -643,7 +643,7 @@ func landingCommit(closeReason string) string {
 		return m[1]
 	}
 	if strings.HasPrefix(closeReason, "landed") {
-		return anyCommit.FindString(closeReason)
+		return anyCommit.FindString(epicBranchName.ReplaceAllString(closeReason, ""))
 	}
 	return ""
 }

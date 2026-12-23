@@ -681,16 +681,17 @@ func Transient(err error) bool { return errors.Is(err, ErrPushTransient) }
 // Conflicted reports whether err is a merge that could not be made.
 func Conflicted(err error) bool { return errors.Is(err, ErrMergeConflict) }
 
-// LandedAs is how a landing is written down in the ledger and on the story.
+// LandedAs is how a landing is written down in the ledger and on the story. One
+// on an epic branch says it is not on main yet (landedOn).
 func (l Landed) LandedAs(target string) string {
 	how := "merge commit"
 	if l.FastForward {
 		how = "fast-forward"
 	}
 	if l.Version != "" {
-		return fmt.Sprintf("landed on %s (%s, %s, version %s)", target, how, shortCommit(l.Commit), l.Version)
+		return fmt.Sprintf("landed on %s (%s, %s, version %s)", landedOn(target), how, shortCommit(l.Commit), l.Version)
 	}
-	return fmt.Sprintf("landed on %s (%s, %s)", target, how, shortCommit(l.Commit))
+	return fmt.Sprintf("landed on %s (%s, %s)", landedOn(target), how, shortCommit(l.Commit))
 }
 
 // shortCommit is a commit as a person names it, in a sentence.

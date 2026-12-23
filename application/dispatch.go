@@ -2757,13 +2757,13 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 	found.StoryID, found.Session = id, session
 	outcome := fmt.Sprintf("landed on %s already: %s; closed by mw dispatch on %s, "+
 		"which found the claim with a dead pane (%s) and its lease run out",
-		found.Target, found.By, d.Host, session)
+		landedOn(found.Target), found.By, d.Host, session)
 	demo := isDemo(detail)
 	if demo {
 		// A demo is closed on the Governor's "Looks good" alone: held, not closed.
 		outcome = fmt.Sprintf("landed on %s already: %s; found by mw dispatch on %s, "+
 			"which found the claim with a dead pane (%s) and its lease run out",
-			found.Target, found.By, d.Host, session)
+			landedOn(found.Target), found.By, d.Host, session)
 		notes, err := holdLandedDemo(ctx, d.Tracker, id, outcome, detail.Assignee)
 		report.Notes = append(report.Notes, notes...)
 		if err != nil {

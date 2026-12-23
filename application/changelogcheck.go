@@ -22,7 +22,8 @@ import (
 // whatever earlier pass of the gate is trusted, for none of them saw the line.
 //
 // It is false when the rig names no changelog_check, keeps no changelog or
-// raises no version, when the story says "What's new: none", and when the
+// raises no version, when the story lands on an epic branch, where no line is
+// written, when the story says "What's new: none", and when the
 // command passed. A story with no What's new line has its title checked, as the
 // title is what the landing writes. A rig's file that cannot be read is a note:
 // the landing reads it again, and says what is wrong with it there.
@@ -35,7 +36,7 @@ func (n Next) changelogCheckRefusal(ctx context.Context, c *closeOut, report *Ne
 		report.Notes = appendNew(report.Notes, fmt.Sprintf("the changelog check was not run, because %s/%s.toml could not be read: %v", RigsDir, c.path.Rig, err))
 		return Refusal{}, false
 	}
-	if rules.ChangelogCheck == "" || len(rules.VersionFiles) == 0 || len(rules.ChangelogFiles) == 0 {
+	if rules.ChangelogCheck == "" || len(versionFilesOn(rules, c.target)) == 0 || len(rules.ChangelogFiles) == 0 {
 		return Refusal{}, false
 	}
 	notRun := func(why string, err error) (Refusal, bool) {

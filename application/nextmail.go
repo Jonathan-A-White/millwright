@@ -327,7 +327,7 @@ func (r NextReport) text(forMail bool) string {
 			fmt.Fprintf(&b, "            %s\n", line)
 		}
 	case r.LandedEarlier:
-		fmt.Fprintf(&b, "  landed  on %s by an earlier run of mw next: nothing was merged, tested or pushed again\n", r.Target)
+		fmt.Fprintf(&b, "  landed  on %s by an earlier run of mw next: nothing was merged, tested or pushed again\n", landedOn(r.Target))
 	case r.Queued:
 		fmt.Fprintf(&b, "  queued  for batch landing as %s (%d commits); %s is not touched until its batch lands\n", r.QueuedAs, r.Commits, r.Target)
 		if r.Trusted != "" {
@@ -374,6 +374,12 @@ func (r NextReport) text(forMail bool) string {
 		}
 	}
 	if r.Landed {
+		if line := r.epicStepLine(); line != "" {
+			b.WriteString(line + "\n")
+			if r.TestedParts != "" {
+				fmt.Fprintf(&b, "          %s\n", r.TestedParts)
+			}
+		}
 		for _, line := range r.Tags.Lines() {
 			b.WriteString(line + "\n")
 		}

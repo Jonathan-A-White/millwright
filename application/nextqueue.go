@@ -42,7 +42,9 @@ func landedNow(ctx context.Context, tracker WorkTracker, detail StoryDetail) boo
 // readLanding reads how the story's rig lands its stories, before its checks:
 // on a rig that lands in batches, the commit at the branch's tip, and whether
 // mw check passed at that very commit, which the checks then trust in place of
-// running the rig's tests again (plans/0117, his answer to Q2). A rig that
+// running the rig's tests again (plans/0117, his answer to Q2). A story on an
+// epic branch is never queued, whatever the rig's mode, and its check is trusted
+// the same way (mw-svhwiaj.8). A rig that
 // lands each by itself, one whose file says nothing of it, and one whose file
 // cannot be read are left exactly as they were: the landing reads the file
 // again, and says what is wrong with it there.
@@ -58,7 +60,11 @@ func (n Next) readLanding(ctx context.Context, c *closeOut, report *NextReport) 
 	for _, warning := range rules.Warnings {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s/%s.toml: %s", RigsDir, c.path.Rig, warning))
 	}
-	if rules.LandingSettings().Mode != domain.LandingBatch {
+	if domain.IsEpicBranch(c.target) {
+		n.trustTheCheck(ctx, c)
+		return
+	}
+	if !landsInBatches(rules, c.target) {
 		n.markData(ctx, c)
 		return
 	}
@@ -86,29 +92,11 @@ func (n Next) markData(ctx context.Context, c *closeOut) {
 	}
 }
 
-// markBatch records that the story is to be queued: its branch's tip, and the
-// commit mw check passed at, which the checks trust when it is that very tip.
+// markBatch records that the story is to be queued, and what its checks trust:
+// its branch's tip, and the commit mw check passed at, when it is that very tip.
 func (n Next) markBatch(ctx context.Context, c *closeOut) {
 	c.batch = true
-	tip, err := n.Landing.RefHead(ctx, c.rigDir, c.branch)
-	if err != nil {
-		// The queue reads it again, and stops there if it still cannot.
-		return
-	}
-	c.tip = tip
-	n.dataGate(ctx, c)
-	if log, err := n.Vault.ReadRunFile(ctx, c.id, CheckLogFileName(c.attempt())); err == nil && CheckedTip(log) == tip {
-		// A check in the data scope is trusted only while the story is still in it:
-		// its pass is of the data's own check, not of the rig's gate.
-		if _, ofData := CheckedDataScope(log); !ofData || c.data != nil {
-			c.trusted, c.trustedData = tip, ofData
-			return
-		}
-	}
-	// No whole check passed at the tip: the part records of the attempt say which
-	// parts of a split gate did, and the close-out runs only the rest
-	// (mw-6ww.119.11.1.1).
-	c.parts = n.readPartsAtTip(ctx, c, tip)
+	n.trustTheCheck(ctx, c)
 }
 
 // rereadLanding settles, once the checks have passed, whether the rig lands in
@@ -128,7 +116,7 @@ func (n Next) rereadLanding(ctx context.Context, c *closeOut, report *NextReport
 		return
 	}
 	c.landingReadErr = nil
-	if rules.LandingSettings().Mode != domain.LandingBatch {
+	if !landsInBatches(rules, c.target) {
 		return
 	}
 	report.Notes = append(report.Notes, fmt.Sprintf("%s lands in batches now: %s/%s.toml said otherwise when this close-out began, and was read again after the rig's tests, so the story is queued",
@@ -209,13 +197,13 @@ func (n Next) queue(ctx context.Context, c *closeOut, report *NextReport) (NextR
 	report.Queued, report.QueuedAs, report.Trusted = true, c.branch+" at "+n.remote(), c.trusted
 
 	tested := "mw next re-ran the rig's tests: pass"
-	if c.trusted != "" && c.trustedData {
-		// What mw check passed at the tip is the data's own check: the ledger and the
-		// mail say so, and not that the rig's tests were not run again.
-		tested = fmt.Sprintf("tested by mw check, %s at %s: pass (%d changed file(s))", DataScopeName, shortCommit(c.trusted), c.data.files)
-		report.Trusted, report.TestedParts = "", tested
-	} else if c.trusted != "" {
-		tested = fmt.Sprintf("tested by mw check at %s: pass", shortCommit(c.trusted))
+	if said := c.trustedSaid(); said != "" {
+		tested = said
+		if c.trustedData {
+			// What mw check passed at the tip is the data's own check: the mail says
+			// so, and not that the rig's tests were not run again.
+			report.Trusted, report.TestedParts = "", tested
+		}
 	} else if said := c.parts.tested(); said != "" {
 		tested, report.TestedParts = said, said
 	}

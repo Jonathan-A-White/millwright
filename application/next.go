@@ -1537,7 +1537,7 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 	// the target (landedtail.go).
 	t, s := n.singleTail(ctx, c, report)
 	s.base, s.branch = StartPoint(n.remote(), c.target), c.branch
-	t.walk(singleReads, s)
+	t.walk(readsOn(c.target), s)
 
 	// Only one close-out at a time may touch a rig's target branch: this host's
 	// own slot keeps this host's out, and inside it the rig's slot across hosts
@@ -1625,7 +1625,7 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 		s.outcome += "; " + LandedAfterTurnCap
 	}
 	s.merge, s.atTarget = landed.Commit, landed.Commit
-	t.walk(singleAfterPush, s)
+	t.walk(afterPushOn(c.target), s)
 	return t.walkFinish(s)
 }
 
@@ -2788,7 +2788,7 @@ func (n Next) signedByAMachine(ctx context.Context, c *closeOut) (bool, Reason, 
 // are the ones that come after a landing.
 func (n Next) closeALanding(ctx context.Context, c *closeOut, report *NextReport) (NextReport, error) {
 	report.Landed, report.LandedEarlier = true, true
-	outcome := fmt.Sprintf("landed on %s by an earlier mw next on %s; closed by a later run", c.target, n.Host)
+	outcome := fmt.Sprintf("landed on %s by an earlier mw next on %s; closed by a later run", landedOn(c.target), n.Host)
 	// A story found by its ledger line carries no run=landed, because writing it
 	// is what failed. The Verify card is built from it, so it is written now,
 	// before the close; failing to write it never stops the close.
@@ -3010,7 +3010,7 @@ func (n Next) merge(ctx context.Context, c *closeOut, report *NextReport) (Lande
 		// (plans/0117): a close-out that got this far on one, its reads of the
 		// rig's file before and after the tests having failed or said otherwise,
 		// is stopped before anything is merged.
-		if rules.LandingSettings().Mode == domain.LandingBatch {
+		if landsInBatches(rules, c.target) {
 			why := "its file said so only when the merge read it, after the reads before and after the rig's tests"
 			if c.landingReadErr != nil {
 				why = c.landingReadErr.Error()
@@ -3018,10 +3018,10 @@ func (n Next) merge(ctx context.Context, c *closeOut, report *NextReport) (Lande
 			return Landed{}, failedFor(ReasonLandingFailed, fmt.Errorf("%s lands in batches, so only mw land pushes %s: nothing was merged (%s); run mw next %s again to queue it",
 				c.path.Rig, c.target, why, c.id))
 		}
-		version.Files = rules.VersionFiles
+		version.Files = versionFilesOn(rules, c.target)
 		version.Minor = c.path.Bump == domain.BumpMinor
 		union = rules.MergeRules()
-		if len(rules.VersionFiles) > 0 && len(rules.ChangelogFiles) > 0 {
+		if len(version.Files) > 0 && len(rules.ChangelogFiles) > 0 {
 			if version.Entry, err = n.changelogEntry(ctx, c, report); err != nil {
 				return Landed{}, failedFor(ReasonLandingFailed, err)
 			}
