@@ -52,6 +52,14 @@ func CheckGateOutFileName(attempt int) string {
 	return fmt.Sprintf("check-%d-gate.out", max(attempt, 1))
 }
 
+// GateRunning says whether the story's attempt has a whole check's gate process
+// that is alive by its .run record and began less than SpecsRunHides before now:
+// the quiet alarm's reading of a session waiting inside mw check for the gate, as
+// SpecsRunning is for the changed specs (mw-gq6.2140).
+func GateRunning(ctx context.Context, runs FuelRuns, alive func(pid int) bool, storyID string, attempt int, now time.Time) bool {
+	return workerRunning(ctx, runs, alive, storyID, CheckGateRunFileName(attempt), now)
+}
+
 // gateVerdict is the verdict of a whole check run by a process of its own, at the
 // commit it ran at.
 type gateVerdict struct {

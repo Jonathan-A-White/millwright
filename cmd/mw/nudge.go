@@ -131,10 +131,11 @@ func newNudgeCmd() *cobra.Command {
 }
 
 // quietAlarmAlive is the quiet alarm's reading of whether the process a run
-// record names is still a worker of mw check: a part's or the changed specs'.
-// Each starter's own Alive knows only its own command line.
+// record names is still a worker of mw check: a part's, the changed specs' or
+// the whole check's gate's. Each starter's own Alive knows only its own command
+// line, and asking them in turn would wait on a young worker for each.
 func quietAlarmAlive(pid int) bool {
-	return partProcess{}.Alive(pid) || specsProcess{}.Alive(pid)
+	return processAliveWith(pid, "--part-worker", "--specs-worker", "--gate-worker")
 }
 
 // boxesDown is application.DownHosts: a host is a down box when the pause in

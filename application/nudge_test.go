@@ -893,3 +893,50 @@ func TestNudgeReadsASpecsRecordWithoutAnotherBdCall(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.2140: a session waiting inside mw check on the whole check's gate worker
+// writes nothing to its transcript, and was called quiet.
+func TestNudgeSaysNothingOfAStoryWhoseCheckGateIsRunning(t *testing.T) {
+	tracker, transcripts := inSpecs(t)
+	runs := newPartRunFiles()
+	runs.put("mw-gq6.30", application.CheckGateRunFileName(1), specsRecordAt(19*time.Minute))
+	runs.live[4242] = true
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+	if len(clauses) != 0 {
+		t.Fatalf("expected no clause for a story whose check gate runs, got %+v", clauses)
+	}
+}
+
+func TestNudgeNamesAStoryWhoseCheckGateRecordHidesNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attempt int
+		record  string
+		alive   bool
+	}{
+		"a dead process":         {1, specsRecordAt(19 * time.Minute), false},
+		"an earlier attempt's":   {2, specsRecordAt(19 * time.Minute), true},
+		"begun over 2 hours ago": {1, specsRecordAt(2*time.Hour + time.Minute), true},
+		"no start":               {1, "pid 4242\n", true},
+		"a told record":          {1, "told\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker, transcripts := inSpecs(t)
+			if tc.attempt > 1 {
+				if err := tracker.SetStoryMetadata(context.Background(), "mw-gq6.30", map[string]string{application.AttemptsField: "2"}); err != nil {
+					t.Fatalf("recording the attempts: %v", err)
+				}
+			}
+			runs := newPartRunFiles()
+			runs.put("mw-gq6.30", application.CheckGateRunFileName(1), tc.record)
+			runs.live[4242] = tc.alive
+
+			clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive})
+
+			if len(clauses) != 1 || clauses[0].Text != "mw-gq6.30 in progress 503 min, no mail, transcript quiet 19 min" {
+				t.Fatalf("expected the story named as quiet, got %+v", clauses)
+			}
+		})
+	}
+}
