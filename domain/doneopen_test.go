@@ -251,3 +251,26 @@ func TestIsGrillingKnowsEachShapeAGrillingTakes(t *testing.T) {
 		})
 	}
 }
+
+func TestWayfinderTicketKnowsEachGrillingShape(t *testing.T) {
+	for name, tc := range map[string]struct {
+		title  string
+		labels []string
+	}{
+		"title Grilling:":          {"Grilling: which colour", nil},
+		"title Grilling (":         {"Grilling (parked): which colour", nil},
+		"label wayfinder:grilling": {"Which colour", []string{"wayfinder:grilling"}},
+		"label grilling":           {"Which colour", []string{"grilling"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := finished(t,
+				bead("g-1", tc.title, "open", "task", tc.labels, linkedTo("e-1", domain.EdgeRelated)),
+				bead("e-1", "one", "closed", "epic", nil),
+			)
+			want := map[string]string{"g-1": "its epics e-1 closed"}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("listed %v, want %v", got, want)
+			}
+		})
+	}
+}
