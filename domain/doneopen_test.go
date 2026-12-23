@@ -228,3 +228,26 @@ func TestTheListKeepsTheOrderTheBeadsCameIn(t *testing.T) {
 		t.Fatalf("listed %+v, want b then a", list)
 	}
 }
+
+func TestIsGrillingKnowsEachShapeAGrillingTakes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		title  string
+		labels []string
+		want   bool
+	}{
+		"title Grilling:":                        {"Grilling: which colour", nil, true},
+		"title Grilling (":                       {"Grilling (parked): which colour", nil, true},
+		"title grilling ( in lower":              {"  grilling (parked): which colour", nil, true},
+		"label wayfinder:grilling":               {"Which colour", []string{"wayfinder:grilling"}, true},
+		"label grilling":                         {"Which colour", []string{"grilling"}, true},
+		"none of them":                           {"Which colour", []string{"wayfinder:research", "demo"}, false},
+		"a title that only starts with the word": {"Grillings of the week", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := domain.GraphBead{ID: "g-1", Title: tc.title, Labels: tc.labels}
+			if got := b.IsGrilling(); got != tc.want {
+				t.Errorf("IsGrilling() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
