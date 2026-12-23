@@ -92,7 +92,19 @@ type Slots struct {
 }
 
 // Slots satisfies the port.
-var _ application.SharedMergeSlot = (*Slots)(nil)
+var (
+	_ application.SharedMergeSlot = (*Slots)(nil)
+	_ application.BranchMergeSlot = (*Slots)(nil)
+)
+
+// OfBranch implements application.BranchMergeSlot: the same slots, with their
+// waits and notices, on a file of branch's own beside the rig's
+// (mw-svhwiaj.9), "<rig>.merge-slot.epic-<id>" for epic/<id>.
+func (s *Slots) OfBranch(branch string) application.MergeSlot {
+	of := *s
+	of.suffix += "." + application.BranchSlotName(branch)
+	return &of
+}
 
 // SlotOption is a setting of a Slots, given to NewSlots.
 type SlotOption func(*Slots)

@@ -287,7 +287,7 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 	if why := PartSlotReason(part); why != "" && k.Slot != nil && k.Out != nil {
 		// Said before any wait, so that a Builder held up on the slot reads the cause
 		// as its own command's and not as a landing's (mw-gq6.2003).
-		fmt.Fprintf(k.Out, "  note    %s\n", k.takesSlotLine(c.path.Rig, label, why))
+		fmt.Fprintf(k.Out, "  note    %s\n", k.takesSlotLine(c.slotName(), label, why))
 	}
 	if k.detachesPart(part, fit, unknown) {
 		return k.checkPartDetached(ctx, report, c, label, part, tip)
@@ -599,13 +599,13 @@ func (k Check) takeSlotFit(ctx context.Context, c *closeOut, fit *callFit, withi
 	if ask != nil && fit != nil {
 		ask.Late = fit.late
 	}
-	holding, err := takeForCheck(waitCtx, k.Slot, c.rigDir, fmt.Sprintf("%s checking %s", SeatIdentity("", k.Host), c.id))
+	holding, err := takeForCheck(waitCtx, slotOn(k.Slot, c.target), c.rigDir, fmt.Sprintf("%s checking %s", SeatIdentity("", k.Host), c.id))
 	if err != nil {
 		if errors.Is(err, ErrPlaceKeptLate) {
 			if try.late != "" {
 				_, _ = k.Records.PutRunFile(context.WithoutCancel(ctx), c.id, try.late, "refused as late\n")
 			}
-			return nil, errors.New(k.tooLatePartLine(try, c.path.Rig, fit, ask))
+			return nil, errors.New(k.tooLatePartLine(try, c.slotName(), fit, ask))
 		}
 		return nil, k.slotRefusal(ctx, c, try, err, ask)
 	}
@@ -637,29 +637,29 @@ func (k Check) partFitOf(ctx context.Context, rig string, n int, began time.Time
 func (k Check) slotRefusal(ctx context.Context, c *closeOut, try slotTry, err error, ask *QueuePlace) error {
 	var waited *SlotWaitError
 	if ctx.Err() != nil || !errors.As(err, &waited) || !errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("the merge slot of %s could not be taken: %w", c.path.Rig, err)
+		return fmt.Errorf("the merge slot of %s could not be taken: %w", c.slotName(), err)
 	}
 	since := "a moment ago"
 	if !waited.Since.IsZero() {
 		since = fmt.Sprintf("%s (%s ago)", waited.Since.UTC().Format("15:04:05Z"), k.callNow().Sub(waited.Since).Round(time.Second))
 	}
-	if line, ok := k.placeKept(try, fmt.Sprintf("the merge slot of %s", c.path.Rig), waited.Holder, since, ask); ok {
+	if line, ok := k.placeKept(try, fmt.Sprintf("the merge slot of %s", c.slotName()), waited.Holder, since, ask); ok {
 		return errors.New(line)
 	}
 	if k.HandBackAtOnce {
-		return errors.New(k.limitReachedNoted(ctx, c, try.label, waited.Waited, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.path.Rig, waited.Holder, since), waited.Holder) + try.because())
+		return errors.New(k.limitReachedNoted(ctx, c, try.label, waited.Waited, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.slotName(), waited.Holder, since), waited.Holder) + try.because())
 	}
 	earlier := k.noteSlotWait(ctx, c.id, try.record, waited)
 	if earlier != "" {
 		// The line tells the Builder to hand back if the slot is held again: keep
 		// what the close-out reads that hand-back by (mw-gq6.1516).
-		k.noteLimit(ctx, c, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.path.Rig, waited.Holder, since), waited.Holder)
+		k.noteLimit(ctx, c, fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.slotName(), waited.Holder, since), waited.Holder)
 		return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; it was held when this %s was tried at %s as well, which is counted once for this attempt and is not a failure of the %s%s%s",
-			try.label, waited.Waited.Round(time.Second), c.path.Rig, waited.Holder, since, try.noun, earlier, try.noun,
+			try.label, waited.Waited.Round(time.Second), c.slotName(), waited.Holder, since, try.noun, earlier, try.noun,
 			k.repeatedWaitEnd(ctx, c, try.label, try.again, fmt.Sprintf(", and if the slot is held again, comment on the story naming this %s and who holds the slot, and hand back", try.noun)), try.because())
 	}
 	return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; that is the landing's wait and not a failure of the %s: %s%s",
-		try.label, waited.Waited.Round(time.Second), c.path.Rig, waited.Holder, since, try.noun, try.again, try.because())
+		try.label, waited.Waited.Round(time.Second), c.slotName(), waited.Holder, since, try.noun, try.again, try.because())
 }
 
 // noteSlotWait keeps what a check waited on in the attempt, once for the record

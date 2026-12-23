@@ -3,11 +3,47 @@ package application
 import (
 	"context"
 	"fmt"
+	"strings"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // The slots a close-out of one story holds while it lands: the rig's merge slot
 // on this host, taken alone before the merge and given back after the push, and
-// inside it the rig's merge slot across hosts.
+// inside it the rig's merge slot across hosts. A step of an epic branch touches
+// nothing a landing on main does, so both are the branch's own (mw-svhwiaj.9):
+// steps of one epic branch take turns, and none waits for a batch of main. The
+// host's gate lock stays one for both.
+
+// BranchMergeSlot is a MergeSlot that has, besides the rig's own slot, one for
+// each epic branch of the rig.
+type BranchMergeSlot interface {
+	MergeSlot
+	// OfBranch is branch's own slot of whatever rig it is then taken for.
+	OfBranch(branch string) MergeSlot
+}
+
+// slotOn is the merge slot of this host that a story bound for target takes:
+// the rig's, or an epic branch's own when slot has one.
+func slotOn(slot MergeSlot, target string) MergeSlot {
+	if branched, ok := slot.(BranchMergeSlot); ok && domain.IsEpicBranch(target) {
+		return branched.OfBranch(target)
+	}
+	return slot
+}
+
+// BranchSlotName is branch as it is written in the name of its slot.
+func BranchSlotName(branch string) string { return strings.ReplaceAll(branch, "/", "-") }
+
+// slotName is what the merge slots of the close-out are named after, in the key
+// of the slot across hosts and in what is said of either: the rig, and for a
+// step of an epic branch the branch besides.
+func (c *closeOut) slotName() string {
+	if domain.IsEpicBranch(c.target) {
+		return c.path.Rig + "." + BranchSlotName(c.target)
+	}
+	return c.path.Rig
+}
 
 // mergeYielding is merge with the rig's merge slot on this host, holding, given
 // up to shared for the close-out's own waits on the way, as a batch landing gives
@@ -39,13 +75,13 @@ func (c *closeOut) slotLostBeforePush() error {
 	if c.slot == nil || c.slot.lost == nil {
 		return nil
 	}
-	return failedFor(ReasonMergeSlot, fmt.Errorf("the merge slot of %s could not be taken alone again after a wait, so nothing was pushed: %w", c.path.Rig, c.slot.lost))
+	return failedFor(ReasonMergeSlot, fmt.Errorf("the merge slot of %s could not be taken alone again after a wait, so nothing was pushed: %w", c.slotName(), c.slot.lost))
 }
 
 // takeCrossSlot waits for the rig's merge slot across hosts and takes it, and
 // the report says what became of it.
 func (n Next) takeCrossSlot(ctx context.Context, c *closeOut, report *NextReport) {
-	cross, said := n.CrossSlot.Take(ctx, c.path.Rig, Holders(n.Seat, n.Host, c.id))
+	cross, said := n.CrossSlot.Take(ctx, c.slotName(), Holders(n.Seat, n.Host, c.id))
 	report.CrossSlot = append(report.CrossSlot, said...)
 	c.cross = cross
 }
@@ -61,7 +97,7 @@ func (n Next) takeCrossSlot(ctx context.Context, c *closeOut, report *NextReport
 func (n Next) waitOffTheSlot(ctx context.Context, c *closeOut, report *NextReport, waits string) error {
 	if c.cross != nil {
 		report.CrossSlot = append(report.CrossSlot, fmt.Sprintf("gave the cross-host merge slot of %s back while it waited for %s before %s",
-			c.path.Rig, waits, c.merged.what()))
+			c.slotName(), waits, c.merged.what()))
 	}
 	report.Notes = append(report.Notes, c.cross.Release(ctx)...)
 	c.cross = nil

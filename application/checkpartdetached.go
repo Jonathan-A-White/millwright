@@ -142,7 +142,7 @@ func (k Check) noFigurePartLine(c *closeOut, label string) string {
 // cannotDetachLine is the one line such a call ends with.
 func (k Check) cannotDetachLine(c *closeOut, label string, fit *callFit, why string) string {
 	return slotTry{noun: "part", why: why}.because2(fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
-		c.id, label, c.path.Rig, gateWaited(fit.expected), c.id, k.Part))
+		c.id, label, c.slotName(), gateWaited(fit.expected), c.id, k.Part))
 }
 
 // takesSlotLine is the note a part that takes the rig's merge slot prints before

@@ -1692,7 +1692,9 @@ lines, go test's `--- FAIL:`, Playwright's `✘`; at most 20), then the last
 lines; the ledger row names the first three.
 
 The **merge slot** is an advisory lock (`flock`) on a file beside the rig's
-worktrees, one per rig per host. It is a lock rather than a file somebody writes
+worktrees, one per rig per host, and one more per epic branch: a step of
+`epic/<id>` takes `<rig>.merge-slot.epic-<id>`, so it waits for the other steps
+of that branch and never for a landing on main (mw-svhwiaj.9). It is a lock rather than a file somebody writes
 their name in because the kernel holds it: an `mw` that is killed, runs out of
 memory or has its terminal closed under it gives the slot back the moment the
 process ends, so there is no stale slot to break by hand. A close-out waits for
@@ -1723,8 +1725,9 @@ within three hours of the wait beginning is said, and the tests run without it.
 
 The two *hosts* take turns by the rig's **merge slot across hosts**, taken
 around this host's own: a lease in the beads server's key-value store
-(`merge-slot.<rig>`: holder, host, expiry), renewed while the close-out lands and
-given back after the push. A close-out that finds the other host holding it
+(`merge-slot.<rig>`, for a step of an epic branch `merge-slot.<rig>.epic-<id>`:
+holder, host, expiry), renewed while the close-out lands and given back after the
+push. A close-out that finds the other host holding it
 waits, and its report says so (`slot    waited 27m for laptop's landing of
 lampas`); then it fetches before it merges. Before the slot existed, a host whose
 merged-result tests took longer than the other host's landings never landed:

@@ -41,7 +41,7 @@ import (
 func (n Next) calmedWithoutTheLock(ctx context.Context, report *NextReport, c *closeOut, what, then string, handBack, again bool, reading LoadReading) (_ LoadReading, gaveUp bool, err error) {
 	if c.cross != nil {
 		report.CrossSlot = append(report.CrossSlot, fmt.Sprintf("gave the cross-host merge slot of %s back while it waited for %s to calm before %s",
-			c.path.Rig, n.Host, what))
+			c.slotName(), n.Host, what))
 		report.Notes = append(report.Notes, c.cross.Release(ctx)...)
 		c.cross = nil
 		defer func() {
