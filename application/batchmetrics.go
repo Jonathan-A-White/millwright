@@ -40,6 +40,9 @@ type BatchMetric struct {
 	Host string    `json:"host"`
 	// Batch is the number under runs/batch/<rig>/.
 	Batch int `json:"batch"`
+	// Commit is where the target stood when a batch had landed: what its shadow
+	// run is made on (mw-svhwiaj.5). Empty for a batch held, or one kept before.
+	Commit string `json:"commit,omitempty"`
 	// Stories are the stories a batch landed, or when it was held the stories
 	// it tried to; SetAside those it left queued for a later batch.
 	Stories  int `json:"stories"`
@@ -106,7 +109,7 @@ func (r BatchReport) Metric(at time.Time) BatchMetric {
 		Stories: len(r.Queue), SetAside: len(r.SetAside), Outcome: BatchHeld,
 	}
 	if r.Landed {
-		m.Stories, m.Outcome = len(r.Merged), BatchGreen
+		m.Stories, m.Outcome, m.Commit = len(r.Merged), BatchGreen, r.Commit
 	}
 	m.IDs, m.Red = storyIDs(r.Queue), !r.RedAt.IsZero()
 	if r.Landed {

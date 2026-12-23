@@ -1,0 +1,113 @@
+package application
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+)
+
+// ShadowTreePrefix names the worktree a shadow run is made in, after the rig: not
+// the suite's own, which a nightly run may be using.
+const ShadowTreePrefix = "shadow-"
+
+// ShadowYields is how often one command line of a shadow run is ended for a gate
+// before the run gives up, to be made again later: a host with that many gates
+// has no room for it.
+const ShadowYields = 8
+
+// aloneFailed is what SuiteFile.Alone says of a file that failed again alone.
+const aloneFailed = "failed"
+
+var errShadowYields = errors.New("gates kept coming")
+
+// SuiteShadow makes Suite.Run the shadow run of a landed batch (mw-svhwiaj.5):
+// the whole tests on the commit it landed at, not on main's head, and no changed
+// specs, which the landing ran. It differs from a suite in what it may cost and
+// what it must find out:
+//   - a gate never waits for it: a gate queued for the lock ends the command line
+//     in hand, takes the lock, and the line is run again after it;
+//   - a part that fails does not end the run, so that what the later parts would
+//     have failed is found too;
+//   - a failing file is run alone only once the host is calm;
+//   - it keeps its log as shadow-batch-<n>.log and no result for the day, which
+//     the nightly suite and mw status would take for main's.
+type SuiteShadow struct {
+	Batch  int
+	Commit string
+}
+
+// tree is the worktree's prefix and the commit it is cut at: main's head for a
+// suite that is no shadow run.
+func (s Suite) tree() (prefix, rev string) {
+	if s.Shadow != nil {
+		return ShadowTreePrefix, s.Shadow.Commit
+	}
+	return SuiteTreePrefix, ""
+}
+
+// endedForAGate runs one command line, and for a shadow run ends it as soon as a
+// gate is queued for the lock; ended says it was, with no result to read.
+func (s Suite) endedForAGate(ctx context.Context, run func(ctx context.Context) (Checked, error)) (checked Checked, ended bool, err error) {
+	if _, ok := s.GateLock.(gateLockQueue); s.Shadow == nil || !ok {
+		checked, err = run(ctx)
+		return checked, false, err
+	}
+	poll := s.GateYieldPoll
+	if poll <= 0 {
+		poll = SuiteYieldPoll
+	}
+	lineCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var queued atomic.Bool
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		for waitFor(lineCtx, poll) == nil {
+			if s.closeOutsQueued() > 0 {
+				queued.Store(true)
+				stop()
+				return
+			}
+		}
+	}()
+	checked, err = run(lineCtx)
+	stop()
+	<-watched
+	// A line that had passed by then has its result all the same.
+	return checked, queued.Load() && (err != nil || !checked.Passed), err
+}
+
+// untilNotEnded runs a command line of the suite, once, or for a shadow run until
+// no gate ends it, taking the turn again after each gate that did.
+func (s Suite) untilNotEnded(command string, once func() (Checked, bool, error), turn func(before string) error) (Checked, error) {
+	for tries := 1; ; tries++ {
+		checked, ended, err := once()
+		if !ended {
+			return checked, err
+		}
+		if tries >= ShadowYields {
+			return Checked{}, SuiteNotRunError(fmt.Sprintf("the shadow run gave up: `%s` was ended %d times for a gate queued on %s", command, tries, s.Host), errShadowYields)
+		}
+		s.say("  turn    a gate is queued on %s: `%s` was ended for it, and is run again after it\n", s.Host, command)
+		if err := turn("`" + command + "` again"); err != nil {
+			return Checked{}, err
+		}
+	}
+}
+
+// notCalmForAlone waits, for a shadow run, for the host to calm before file is run
+// alone, and says why it is not to be run when the host never does.
+func (s Suite) notCalmForAlone(ctx context.Context, file string) (string, error) {
+	if s.Shadow == nil {
+		return "", nil
+	}
+	reading, _, waited, gaveUp, err := s.calmed(ctx, "the re-run of "+file)
+	if err != nil {
+		return "", fmt.Errorf("waiting for %s to calm: %w", s.Host, err)
+	}
+	if gaveUp {
+		return fmt.Sprintf("recheck void: %s was still at load %.1f of %d cores after %s", s.Host, reading.Load, reading.Cores, waited), nil
+	}
+	return "", nil
+}

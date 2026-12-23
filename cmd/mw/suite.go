@@ -20,6 +20,7 @@ import (
 func newSuiteCmd() *cobra.Command {
 	var calmBound time.Duration
 	var file bool
+	var shadow shadowFlags
 	cmd := &cobra.Command{
 		Use:   "suite <rig>",
 		Short: "Run a rig's whole test suite on its main and keep the result in the vault",
@@ -62,6 +63,15 @@ func newSuiteCmd() *cobra.Command {
 			"and no second bug. One mail to the mayor then names each bead and whether it is new. A rig with\n" +
 			"no suite_epic in its rules file is refused with --file before anything runs. Without --file\n" +
 			"nothing is filed and no mail is sent.\n\n" +
+			"With --shadow <batch> it is the shadow run of a landed batch, which the home's follower makes for the\n" +
+			"first landings of a rig in [shadow_suite] that ran its [related_tests] line: the whole [tests] line on\n" +
+			"the commit the batch landed at, and no changed specs. A gate queued for the lock ends the command line\n" +
+			"in hand and goes first; a part that fails does not end the run; each failing file is run alone once\n" +
+			"the host is calm. A file that passes alone is a false alarm; one that fails again is a real miss,\n" +
+			"filed as a held bug and mailed. It keeps one line in metrics/factory.jsonl and exits 0 whatever failed:\n" +
+			"1 says no comparison was kept. --shadow-line gives the batch's line of that file, for a vault that has\n" +
+			"not synced it. The second real miss puts the rig back on its whole gate until --shadow-clear, which\n" +
+			"runs nothing and starts the rig's count again (docs/dispatch-gates.md).\n\n" +
 			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run, except\n" +
 			"that a run whose every failing file is flaky (passed alone) and named, with --file, on a bead\n" +
 			"already open exits 0: its mail and summary say it failed, and a unit that failed too would\n" +
@@ -77,6 +87,12 @@ func newSuiteCmd() *cobra.Command {
 			host, err := config.Host()
 			if err != nil {
 				return err
+			}
+			if shadow.line != "" && !cmd.Flags().Changed("shadow") {
+				return fmt.Errorf("--shadow-line is the line of the batch --shadow names: say --shadow <batch> too")
+			}
+			if shadow.clear {
+				return clearShadows(cmd.Context(), cmd.OutOrStdout(), dir, host, args[0])
 			}
 			rigs, err := config.Rigs()
 			if err != nil {
@@ -115,7 +131,7 @@ func newSuiteCmd() *cobra.Command {
 			}
 			worktrees := rig.New()
 			checks := rig.NewChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(vault.New(dir).TimingTests(cmd.Context())))
-			report, err := application.Suite{
+			suite := application.Suite{
 				Trees:        worktrees,
 				Heads:        worktrees,
 				Runner:       checks,
@@ -132,7 +148,17 @@ func newSuiteCmd() *cobra.Command {
 				Tests:        tests,
 				ChangedSpecs: changedSpecs,
 				Out:          cmd.OutOrStdout(),
-			}.Run(cmd.Context(), args[0])
+			}
+			if cmd.Flags().Changed("shadow") {
+				read, gateway := vault.New(dir), mwGateway(dir, host)
+				batch, err := shadow.theBatch(cmd.Context(), read, args[0])
+				if err != nil {
+					return err
+				}
+				_, err = application.ShadowSuite{Suite: suite, Records: read, Tracker: gateway, Rules: read, Mailbox: gateway}.Run(cmd.Context(), args[0], batch)
+				return err
+			}
+			report, err := suite.Run(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -144,5 +170,9 @@ func newSuiteCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&file, "file", false, "file a held bug per failing file under the rig's suite_epic (or comment on its open one) and mail the mayor")
 	cmd.Flags().DurationVar(&calmBound, "calm-bound", application.SuiteCalmBound, "the longest to wait for a busy host to calm before the suite runs anyway")
+	cmd.Flags().IntVar(&shadow.batch, "shadow", 0, "run the whole tests on the commit this landed batch landed at, and keep the comparison with its short gate")
+	cmd.Flags().StringVar(&shadow.line, "shadow-line", "", "with --shadow, the batch's line of metrics/factory.jsonl, for a vault that has not got it yet")
+	cmd.Flags().BoolVar(&shadow.clear, "shadow-clear", false, "put the rig back on its short gate after two real misses, its next short landings checked afresh")
+	cmd.MarkFlagsMutuallyExclusive("file", "shadow", "shadow-clear")
 	return cmd
 }

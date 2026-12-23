@@ -109,6 +109,11 @@ func homeSpring(path, host string, out io.Writer) (*application.EventSpring, err
 	} else {
 		jobs = append(jobs, job)
 	}
+	if job, err := shadowSuiteSpringJob(host, out); err != nil {
+		fmt.Fprintf(out, "mw events follow: no shadow job: %v\n", err)
+	} else {
+		jobs = append(jobs, job)
+	}
 	if job, err := nightlyTimingSpringJob(host, knobs.SuiteHour, out); err != nil {
 		fmt.Fprintf(out, "mw events follow: no timing job: %v\n", err)
 	} else {

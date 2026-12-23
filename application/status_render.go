@@ -610,6 +610,11 @@ func (r StatusReport) String() string {
 		b.WriteString("\n")
 	}
 
+	for _, off := range r.ShortGatesOff {
+		// Not clipped: the line ends with the command that clears it.
+		b.WriteString(ShortGateOffHeading + "  " + off.Line() + "\n\n")
+	}
+
 	r.writeSuite(&b)
 	r.writeLandRush(&b)
 

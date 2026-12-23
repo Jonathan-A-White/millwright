@@ -78,7 +78,7 @@ func TestTheFollowersHeavyJobsAreHeldWhileTheHostGivesWayAndTheOthersAreNot(t *t
 	aStandingMarker(t)
 	ran := map[string]bool{}
 	var jobs []application.SpringJob
-	names := []string{application.NightlySuiteJobName, application.NightlyTimingJobName, application.GristJobName,
+	names := []string{application.NightlySuiteJobName, application.ShadowSuiteJobName, application.NightlyTimingJobName, application.GristJobName,
 		application.GristLevelJobName, application.BatchLandJobName, application.SleepJobName, "dispatch", "mail-notify"}
 	for _, name := range names {
 		jobs = append(jobs, application.SpringJob{Name: name, Run: func(context.Context) error { ran[name] = true; return nil }})
