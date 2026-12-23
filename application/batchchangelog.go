@@ -22,7 +22,7 @@ func (b BatchLand) changelogWhy(ctx context.Context, rigDir string, s BatchStory
 	if why := b.changelogUnreadableWhy(ctx, rigDir, s, rules, report, nr); why != "" {
 		return why
 	}
-	if rules.ChangelogCheck == "" || len(rules.VersionFiles) == 0 || len(rules.ChangelogFiles) == 0 || s.OnTarget {
+	if rules.ChangelogCheck == "" || len(versionFilesOn(rules, report.Target)) == 0 || len(rules.ChangelogFiles) == 0 || s.OnTarget {
 		return ""
 	}
 	if why, done := report.changelogChecked[s.ID]; done {
@@ -72,7 +72,7 @@ func putIn[V any](m map[string]V, id string, v V) map[string]V {
 // queued with a note for the next batch to try again (mw-qqxlwm3.5). What is read
 // is kept for raiseVersion, which reads nothing again.
 func (b BatchLand) changelogUnreadableWhy(ctx context.Context, rigDir string, s BatchStory, rules domain.EpicRequirements, report *BatchReport, nr *NextReport) string {
-	if len(rules.VersionFiles) == 0 || len(rules.ChangelogFiles) == 0 || s.OnTarget {
+	if len(versionFilesOn(rules, report.Target)) == 0 || len(rules.ChangelogFiles) == 0 || s.OnTarget {
 		return ""
 	}
 	if why, unread := report.changelogRead.unread[s.ID]; unread {

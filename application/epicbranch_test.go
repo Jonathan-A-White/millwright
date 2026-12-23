@@ -167,3 +167,131 @@ func TestTheViewHasNoVerifyNeedForAStepLandedOnAnEpicBranch(t *testing.T) {
 		t.Errorf("expected a verify need on %q alone, got %q", want, asked)
 	}
 }
+
+// noParts is a rig whose gate is not split, with a runner for its changelog check.
+type noParts struct{ *apptest.FakeSuiteRunner }
+
+func (noParts) Parts(string) []application.GatePart { return nil }
+
+// batchOn lands two queued stories with What's new lines as one batch on target,
+// the second set aside on a conflict and merged by the fixer, on a rig that
+// raises a version, keeps a changelog and checks it with a line that fails.
+func batchOn(t *testing.T, target string) (aSetAsideBatch, *aFixerMergingLanding, *apptest.FakeSuiteRunner) {
+	t.Helper()
+	ctx := context.Background()
+	a := aBatchOf(t, 2, "mw-e.2")
+	a.report.Target = target
+	landing := &aFixerMergingLanding{aBranchConflictLanding: a.landing, started: func() bool { return len(a.runner.Started()) > 0 }}
+	a.land.Next.Landing = landing
+	a.checks.passes = []bool{false, true} // red as merged, green after the fixer
+	for _, id := range []string{"mw-e.1", "mw-e.2"} {
+		mustDo(t, a.tracker.CommentOnStory(ctx, id, "What's new: New: "+id+" does a thing"))
+	}
+	aQueuedInTheTracker(t, a)
+	rules := domain.EpicRequirements{
+		VersionFiles: []string{"package.json"}, ChangelogFiles: []string{"CHANGELOG.md"}, ChangelogCheck: "check the changelog",
+	}
+	known := apptest.NewFakeEpicRules()
+	known.Require("", rules) // a BatchStory made here has no path, so no rig
+	a.land.Next.Rules = known
+	check := &apptest.FakeSuiteRunner{Respond: func(string, string) (application.Checked, error) {
+		return application.Checked{Command: "check the changelog"}, nil
+	}}
+	a.land.Next.GateParts = noParts{check}
+
+	a.land.LandTheBatchUnder(ctx, "/rigs/millwright/.landing-595", rules, a.report)
+	return a, landing, check
+}
+
+func TestABatchOnAnEpicBranchRaisesNoVersion(t *testing.T) {
+	// On main the check holds its lines against the stories, so that its not being
+	// asked on the epic branch means something.
+	onMain, _, check := batchOn(t, "main")
+	if len(check.Ran()) == 0 || len(onMain.report.SetAside) == 0 {
+		t.Fatalf("expected a batch on main to run the changelog check and set aside, ran %d, set aside %+v", len(check.Ran()), onMain.report.SetAside)
+	}
+
+	a, landing, check := batchOn(t, "epic/mw-e")
+	r := a.report
+	if !r.Landed || r.Held != "" {
+		t.Fatalf("expected the batch landed, got landed %v, held %q", r.Landed, r.Held)
+	}
+	if r.Fixer == nil || len(r.Fixer.Merged) != 1 {
+		t.Fatalf("expected the fixer to have merged mw-e.2, got %+v", r.Fixer)
+	}
+	if len(landing.bumps) != 0 || r.Version != "" {
+		t.Errorf("expected no version raised and no What's new line written on an epic branch, got version %q and %+v", r.Version, landing.bumps)
+	}
+	if ran := check.Ran(); len(ran) != 0 {
+		t.Errorf("expected no changelog check held against a story, it ran %+v", ran)
+	}
+	boot, written := a.land.Next.Vault.(*fakeVault).written[r.Fixer.Name+"/boot.md"]
+	if !written || strings.Contains(boot, "What mw writes into the batch itself") {
+		t.Errorf("expected the fixer told of no version and no line, got boot file written %v:\n%s", written, boot)
+	}
+}
+
+// mw verify match offers no step on an epic branch as a landing: his phone does
+// not have it. The branch may be the story's own or its epic's default.
+func TestVerifyCandidatesLeaveOutAStepOnAnEpicBranch(t *testing.T) {
+	step := func(id string, own, epics domain.Path) application.StoryDetail {
+		return application.StoryDetail{Story: domain.Story{ID: id, Overrides: own}, Defaults: epics}
+	}
+	beads := &apptest.FakeVerifyBeads{
+		Closed: []application.ClosedStory{
+			verifyClosed("s-own", "e-1", "landed on epic/e-1 and not on main yet", time.Hour),
+			verifyClosed("s-epics", "e-1", "landed on epic/e-1 and not on main yet", time.Hour),
+			verifyClosed("s-main", "e-1", "landed on main", time.Hour),
+		},
+		Details: map[string]application.StoryDetail{
+			"s-own":   step("s-own", domain.Path{Branch: "epic/e-1"}, domain.Path{Branch: "main"}),
+			"s-epics": step("s-epics", domain.Path{}, domain.Path{Branch: "epic/e-1"}),
+			"s-main":  step("s-main", domain.Path{Branch: "main"}, domain.Path{Branch: "epic/e-1"}),
+		},
+		Comments: map[string][]application.Comment{
+			"s-own": verifyComment(closingWithCheck), "s-epics": verifyComment(closingWithCheck), "s-main": verifyComment(closingWithCheck),
+		},
+	}
+
+	got, err := application.VerifyCandidates(context.Background(), beads, verifyNow, 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, c := range got {
+		ids = append(ids, c.Bead)
+	}
+	if want := []string{"s-main"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("expected the candidates %v, got %v", want, ids)
+	}
+}
+
+// The NOT MET card of a landing goes on waiting on the factory while its fix is
+// landed on an epic branch only; a fix on main asks him itself, so the card goes.
+func TestANotMetLandingWaitsWhileItsFixIsOnAnEpicBranch(t *testing.T) {
+	doc := func(branch string) application.PosternViewDoc {
+		ctx := context.Background()
+		tracker := apptest.NewFakeTracker()
+		liveEpic(tracker, "mw-a", domain.Path{})
+		tracker.AddStory("mw-a", domain.Story{ID: "mw-a.1", Title: "Open in the app"})
+		tracker.AddStory("mw-a", domain.Story{ID: "mw-a.2", Title: "Make Open in the app work", Overrides: domain.Path{Branch: branch}})
+		closedAt(t, tracker, "mw-a.1", viewNow.Add(-5*24*time.Hour))
+		closedAt(t, tracker, "mw-a.2", viewNow.Add(-time.Hour))
+		mustDo(t, tracker.CommentOnStory(ctx, "mw-a.1", "HOW TO CHECK IT, for the Governor: 1. Open the app."))
+		mustDo(t, tracker.CommentOnStory(ctx, "mw-a.1", application.NotMetComment("direct:abc", "2026-11-04 21:17Z", "mw-a.2")))
+		return viewDoc(t, tracker)
+	}
+
+	viewLacksNeed(t, doc("main"), "verify", "mw-a.1")
+
+	n := viewNeed(t, doc("epic/mw-a"), "verify", "mw-a.1")
+	if n.WaitsFor != application.PosternWaitsFactory || !n.NotReady || len(n.Options) != 0 {
+		t.Errorf("expected a factory wait with no options, got %+v", n)
+	}
+	if !reflect.DeepEqual(n.WaitingOn, []string{"Make Open in the app work"}) {
+		t.Errorf("expected a wait on the fix's title, got %q", n.WaitingOn)
+	}
+	if !strings.Contains(n.Text, "epic/mw-a and not on main yet") {
+		t.Errorf("expected the text to say the fix is not on main yet, got %q", n.Text)
+	}
+}
