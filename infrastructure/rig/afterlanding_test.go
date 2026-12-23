@@ -356,14 +356,41 @@ func TestAnAfterLandingCommandStillFindsItsFreePortUnderALimit(t *testing.T) {
 	}
 }
 
+// lateRead is a clock that reads one time late, as on a loaded host: it is also
+// the run's progress writer, which a run gives each piece of output just before
+// it reads the clock, so the step that begins at mark is read late by late.
+type lateRead struct {
+	mark string
+	late time.Duration
+	next bool
+}
+
+func (l *lateRead) Write(p []byte) (int, error) {
+	l.next = strings.Contains(string(p), l.mark)
+	return len(p), nil
+}
+
+func (l *lateRead) now() time.Time {
+	at := time.Now()
+	if l.next {
+		l.next = false
+		at = at.Add(l.late)
+	}
+	return at
+}
+
 // The time each step of a line took is kept: the steps that ended, with the one
 // the run was stopped in, add up to the time the run took (mw-gq6.2076).
 func TestTheTimesOfTheStepsOfAStoppedLineAddUpToItsTime(t *testing.T) {
+	// Step 2's start is read over half a second late: its time goes to step 1.
+	clock := &lateRead{mark: application.AfterLandingStepMark(2, 3, "sleep 1"), late: 600 * time.Millisecond}
 	after := rig.NewAfterLanding(
 		rig.WithAfterLimit(2*time.Second),
 		rig.WithAfterCommands(map[string]string{"millwright": "sleep 1 && sleep 1 && sleep 30"}),
+		rig.WithAfterCommandsFrom(nil, clock.now),
 	)
-	ran, err := after.Run(context.Background(), "millwright", t.TempDir())
+	ctx := application.WithRunProgress(context.Background(), clock)
+	ran, err := after.Run(ctx, "millwright", t.TempDir())
 	if err != nil {
 		t.Fatalf("expected a stopped line to be reported: %v", err)
 	}
@@ -377,8 +404,11 @@ func TestTheTimesOfTheStepsOfAStoppedLineAddUpToItsTime(t *testing.T) {
 	if diff := sum - ran.Took; diff > time.Second || diff < -time.Second {
 		t.Errorf("expected the steps' times %v to add up to %s within a second, got %s", ran.StepTook, ran.Took, sum)
 	}
-	if ran.StepTook[0] < time.Second || ran.StepTook[1] < time.Second {
-		t.Errorf("expected the first two steps to take at least a second each, got %v", ran.StepTook)
+	// A step's start is read no sooner than it is printed, and may be read late,
+	// which moves time from that step to the one before it. So a lower bound
+	// holds from the line's start to a mark, never between two marks.
+	if first, two := ran.StepTook[0], ran.StepTook[0]+ran.StepTook[1]; first < time.Second || two < 2*time.Second {
+		t.Errorf("expected step 1 to take at least 1s and steps 1 and 2 at least 2s, got %v", ran.StepTook)
 	}
 	if line := ran.Line(); !strings.Contains(line, "the whole line was stopped after 4s") || !strings.Contains(line, "step 3 ") {
 		t.Errorf("expected the line to say the whole was stopped and give the steps, got %q", line)
