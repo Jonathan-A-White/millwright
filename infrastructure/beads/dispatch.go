@@ -944,31 +944,69 @@ func (g *Gateway) PourFormula(ctx context.Context, formula, storyID, title strin
 		args = append(args, "--var", "kind=bug")
 	}
 	args = append(args, "--json")
+	since := time.Now().Add(-pourSinceMargin)
 	out, errs, err := g.run(ctx, args...)
 	if err != nil {
 		// bd refusing what it was asked to make (a step title over its limit) is
 		// the story's fault and will be the same next time; a bd that could not
 		// be run, or reached its database, is not, and is reported as before.
-		if reason := said(out, errs); refusedAtPour(reason) {
+		reason := said(out, errs)
+		if refusedAtPour(reason) {
 			return application.Molecule{}, &application.PourRefused{Formula: formula, Story: storyID, Reason: reason}
 		}
-		return application.Molecule{}, g.failed(err, out, errs, args)
+		failure := g.failed(err, out, errs, args)
+		// An open breaker or a refused connection is before bd did anything.
+		if breakerOpen(reason) {
+			return application.Molecule{}, &application.PourLeft{Err: failure}
+		}
+		return application.Molecule{}, g.pourLeft(ctx, failure, title, since)
 	}
 	var poured struct {
 		Root string `json:"new_epic_id"`
 	}
 	if err := json.Unmarshal(out, &poured); err != nil {
-		return application.Molecule{}, fmt.Errorf("reading what pouring %s for %s made: %w", formula, storyID, err)
+		return application.Molecule{}, g.pourLeft(ctx, fmt.Errorf("reading what pouring %s for %s made: %w", formula, storyID, err), title, since)
 	}
 	if poured.Root == "" {
-		return application.Molecule{}, fmt.Errorf("%s poured %s for %s without saying what it made", g.program, formula, storyID)
+		return application.Molecule{}, g.pourLeft(ctx, fmt.Errorf("%s poured %s for %s without saying what it made", g.program, formula, storyID), title, since)
 	}
 
 	steps, err := g.steps(ctx, poured.Root)
 	if err != nil {
-		return application.Molecule{}, fmt.Errorf("reading the steps of %s poured for %s: %w", formula, storyID, err)
+		return application.Molecule{}, &application.PourLeft{
+			Err:   fmt.Errorf("reading the steps of %s poured for %s: %w", formula, storyID, err),
+			Beads: []string{poured.Root},
+		}
 	}
 	return application.Molecule{Formula: formula, RootID: poured.Root, Steps: steps}, nil
+}
+
+// pourSinceMargin is how far before a pour began its molecule is looked for:
+// bd writes a bead's creation time, on this host's clock, to the second.
+const pourSinceMargin = 2 * time.Second
+
+// pourLeft is the failure why of a pour, with the molecules it made before it
+// failed: a pour that timed out after bd's SQL commit has made them all. They
+// are the molecules of the story's title made since the try began, read by one
+// bd list; when that fails too, the failure says they could not be read.
+func (g *Gateway) pourLeft(ctx context.Context, why error, title string, since time.Time) *application.PourLeft {
+	left := &application.PourLeft{Err: why}
+	out, err := g.call(ctx, "list", "--type", TypeMolecule, "--all", "--created-after", since.UTC().Format(time.RFC3339), "--limit", "0", "--json")
+	if err != nil {
+		left.Unread = err
+		return left
+	}
+	made, err := decodeBeads(out)
+	if err != nil {
+		left.Unread = err
+		return left
+	}
+	for _, molecule := range made {
+		if strings.TrimSpace(molecule.Title) == strings.TrimSpace(title) {
+			left.Beads = append(left.Beads, molecule.ID)
+		}
+	}
+	return left
 }
 
 // refusedAtPour says whether what bd said on failing to pour is a refusal of

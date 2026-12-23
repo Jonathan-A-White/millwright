@@ -1842,3 +1842,89 @@ func TestDispatchStartsLowerPriorityStoriesWhenTheP1CloseOutIsNotWaitingForCalm(
 		t.Fatalf("expected all three ready stories started with no close-out waiting for calm, got %+v (passed %+v)", report.Started, report.Passed)
 	}
 }
+
+// mw-gq6.1568: a pour that timed out can have made its molecule before it
+// failed. When a later try works, one comment on the story names what the
+// failed tries left, each bead once; when they left nothing there is none.
+func TestDispatchNamesTheBeadsFailedPoursLeftOnceAPourWorks(t *testing.T) {
+	ctx := context.Background()
+	timeout := errors.New("read tcp 10.88.0.3:49398->10.88.0.2:3307: i/o timeout")
+	for name, tc := range map[string]struct {
+		first, second application.PourLeft
+		comments      int
+		want          []string
+	}{
+		"left": {
+			application.PourLeft{Err: timeout, Beads: []string{"f-mol-aaa"}},
+			application.PourLeft{Err: timeout, Beads: []string{"f-mol-aaa", "f-mol-bbb"}},
+			1, []string{"f-mol-aaa, f-mol-bbb"},
+		},
+		"none": {application.PourLeft{Err: timeout}, application.PourLeft{Err: timeout}, 0, nil},
+		"unread": {
+			application.PourLeft{Err: timeout, Unread: errors.New("bd list: i/o timeout")},
+			application.PourLeft{Err: timeout, Beads: []string{"f-mol-bbb"}},
+			1, []string{"f-mol-bbb", "could not be read", "bd list: i/o timeout"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dispatch, tracker, _, _, _ := aFactory(t)
+			dispatch.Wait = func(context.Context, time.Duration) error { return nil }
+			tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "A story"})
+			tracker.FailPours(&tc.first, &tc.second)
+
+			report, err := dispatch.Run(ctx)
+			if err != nil {
+				t.Fatalf("dispatching: %v", err)
+			}
+			if len(report.Started) != 1 || len(report.Failed) != 0 {
+				t.Fatalf("expected the story started on the third try, got started %+v failed %+v", report.Started, report.Failed)
+			}
+			comments := tracker.Comments("mw-gq6.1")
+			if len(comments) != tc.comments {
+				t.Fatalf("expected %d comments, got %q", tc.comments, comments)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(comments[0], want) {
+					t.Errorf("expected the comment to hold %q, got %q", want, comments[0])
+				}
+			}
+		})
+	}
+}
+
+// mw-gq6.1568: when every try fails the claim is given back as before, and the
+// comment names the beads the tries left behind, or says there are none.
+func TestDispatchSaysWhatFailedPoursLeftWhenNoTryWorks(t *testing.T) {
+	ctx := context.Background()
+	timeout := errors.New("i/o timeout")
+	left := func(ids ...string) error { return &application.PourLeft{Err: timeout, Beads: ids} }
+	for name, tc := range map[string]struct {
+		faults []error
+		want   string
+	}{
+		"left":   {[]error{left("f-mol-aaa"), left("f-mol-bbb"), left("f-mol-ccc")}, "left behind and not recorded on the story: f-mol-aaa, f-mol-bbb, f-mol-ccc (each with its steps)"},
+		"none":   {[]error{left(), left(), left()}, "the failed tries left no beads behind"},
+		"unread": {[]error{left(), left(), &application.PourLeft{Err: timeout, Unread: errors.New("bd list: broke")}}, "could not be read"},
+		"not a transient failure": {[]error{&application.PourLeft{Err: errors.New("stage and commit failed"), Beads: []string{"f-mol-ddd"}}},
+			"left behind and not recorded on the story: f-mol-ddd"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dispatch, tracker, _, _, _ := aFactory(t)
+			dispatch.Wait = func(context.Context, time.Duration) error { return nil }
+			tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "A story"})
+			tracker.FailPours(tc.faults...)
+
+			report, err := dispatch.Run(ctx)
+			if err == nil {
+				t.Fatal("expected the dispatch to report the failure")
+			}
+			if len(report.Failed) != 1 || !report.Failed[0].Released {
+				t.Fatalf("expected one failure with the claim given back, got %+v", report.Failed)
+			}
+			comments := tracker.Comments("mw-gq6.1")
+			if len(comments) != 1 || !strings.Contains(comments[0], tc.want) {
+				t.Errorf("expected one comment holding %q, got %q", tc.want, comments)
+			}
+		})
+	}
+}
