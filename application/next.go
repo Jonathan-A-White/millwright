@@ -2233,9 +2233,9 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 		return found
 	}
 
-	// A batch landing trusts mw check's own run at this very commit, and does
-	// not run the rig's tests, or the changed specs after them, a second time:
-	// the batch's gate runs them again on the merged result (plans/0117, Q2).
+	// A batch or epic-branch landing trusts mw check's own run at this very commit,
+	// and does not run the rig's tests, or the changed specs after them, again: a
+	// merged result is tested by the batch's gate, or by merge (plans/0117, Q2).
 	if c.trusted != "" {
 		return found
 	}
