@@ -225,6 +225,7 @@ func initializeScenarios(ctx *godog.ScenarioContext) {
 	steps.InitializeSessionEnvScenario(ctx)
 	steps.InitializeSeatUpScenario(ctx)
 	steps.InitializeContributeBackScenario(ctx)
+	steps.InitializeEpicLevelScenario(ctx)
 	steps.InitializeSecretsScenario(ctx)
 	steps.InitializeStatusScenario(ctx)
 	steps.InitializeSuiteScenario(ctx)
