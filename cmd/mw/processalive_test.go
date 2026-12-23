@@ -2,15 +2,12 @@ package main
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/Jonathan-A-White/millwright/internal/hangguard"
+	"golang.org/x/sys/unix"
 )
 
 // startedShell starts a shell running script with args, its stdin a pipe that is
@@ -66,19 +63,10 @@ func TestProcessAliveCallsAZombieAndAnotherProgramDead(t *testing.T) {
 		if err := cmd.Process.Kill(); err != nil {
 			t.Fatalf("killing the process: %v", err)
 		}
-		// Not waited for until the test ends, so it stays a zombie.
-		stat := fmt.Sprintf("/proc/%d/stat", cmd.Process.Pid)
-		for deadline := time.Now().Add(hangguard.Bound); ; time.Sleep(time.Millisecond) {
-			text, err := os.ReadFile(stat)
-			if err != nil {
-				t.Skipf("reading %s: %v", stat, err)
-			}
-			if strings.Contains(string(text), ") Z ") {
-				break
-			}
-			if !time.Now().Before(deadline) {
-				t.Fatalf("expected a zombie, got %s", text)
-			}
+		// Wait until it has ended and leave it unreaped (WNOWAIT), so it stays a
+		// zombie until the test ends.
+		if err := unix.Waitid(unix.P_PID, cmd.Process.Pid, nil, unix.WEXITED|unix.WNOWAIT, nil); err != nil {
+			t.Fatalf("waiting for the process to end: %v", err)
 		}
 		if processAlive(cmd.Process.Pid, "--part-worker") {
 			t.Fatalf("expected a zombie to be dead")
