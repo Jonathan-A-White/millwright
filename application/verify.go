@@ -261,8 +261,8 @@ func isHowToCheckHeading(line string) bool {
 // demo (QueuedDemos, the demos mw stuck --dampers counts) with its description
 // and the HOW TO CHECK IT of its epic's closed stories, and every unverified
 // landing closed within since with its own HOW TO CHECK IT. A bead with a
-// VERIFIED-first comment is none. Demos come first, by id, then landings by
-// close time.
+// VERIFIED-first comment is none, nor is a landing of a step on an epic branch.
+// Demos come first, by id, then landings by close time.
 func VerifyCandidates(ctx context.Context, beads VerifyBeads, now time.Time, since time.Duration) ([]VerifyCandidate, error) {
 	work, err := beads.WorkInHand(ctx)
 	if err != nil {
@@ -320,6 +320,8 @@ func VerifyCandidates(ctx context.Context, beads VerifyBeads, now time.Time, sin
 	for _, c := range out {
 		have[c.Bead] = true
 	}
+	var landings []VerifyCandidate
+	var asked []string
 	for _, c := range landed {
 		if have[c.ID] || c.ClosedAt.Before(now.Add(-since)) || verifiedIn(comments[c.ID]) {
 			continue
@@ -329,10 +331,47 @@ func VerifyCandidates(ctx context.Context, beads VerifyBeads, now time.Time, sin
 			section = strings.TrimSpace(section + "\n\n" + toRun)
 		}
 		if section != "" {
-			out = append(out, VerifyCandidate{Bead: c.ID, Kind: VerifyKindLanding, Title: c.Title, Check: section + "\n", LandedAt: c.ClosedAt})
+			landings = append(landings, VerifyCandidate{Bead: c.ID, Kind: VerifyKindLanding, Title: c.Title, Check: section + "\n", LandedAt: c.ClosedAt})
+			asked = append(asked, c.ID)
+		}
+	}
+	// A step landed on an epic branch is not on his phone, so no picture of his
+	// shows it met.
+	step, err := stepsOnEpicBranches(ctx, beads, asked)
+	if err != nil {
+		return nil, err
+	}
+	for _, landing := range landings {
+		if !step[landing.Bead] {
+			out = append(out, landing)
 		}
 	}
 	return out, nil
+}
+
+// wholeBeadReader is what a VerifyBeads may also be, and the tracker's adapter
+// is: it reads beads whole, each with its epic's defaults.
+type wholeBeadReader interface {
+	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
+}
+
+// stepsOnEpicBranches says which of ids are landed on an epic branch. The list
+// of closed beads holds no epic's defaults, so they are read whole to ask their
+// branch; a VerifyBeads that cannot read them so names none.
+func stepsOnEpicBranches(ctx context.Context, beads VerifyBeads, ids []string) (map[string]bool, error) {
+	whole, ok := beads.(wholeBeadReader)
+	if !ok || len(ids) == 0 {
+		return nil, nil
+	}
+	details, err := whole.ShowBeads(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading the branches of the landings: %w", err)
+	}
+	steps := map[string]bool{}
+	for _, d := range details {
+		steps[d.Story.ID] = onEpicBranch(d)
+	}
+	return steps, nil
 }
 
 // VerifyEvidence is one message of his, or one picture, or both: the files the

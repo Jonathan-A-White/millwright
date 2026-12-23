@@ -107,9 +107,10 @@ type WhatsNewLine struct {
 // whatsNewLines are the lines mw will write at landing for the stories of the
 // batch, read with the function a landing reads them with (Next.changelogNote),
 // so that the fixer is told what the tests will meet. A rig that raises no
-// version or keeps no changelog has none; one that cannot be read is a note.
+// version or keeps no changelog has none, nor does a batch on an epic branch; one
+// that cannot be read is a note.
 func (b BatchLand) whatsNewLines(ctx context.Context, rigDir string, rules domain.EpicRequirements, report *BatchReport, nr *NextReport) []WhatsNewLine {
-	if len(rules.VersionFiles) == 0 || len(rules.ChangelogFiles) == 0 {
+	if len(versionFilesOn(rules, report.Target)) == 0 || len(rules.ChangelogFiles) == 0 {
 		return nil
 	}
 	var lines []WhatsNewLine
@@ -274,7 +275,7 @@ func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.Epi
 	spec, err := n.Boot.BatchFix(ctx, BatchFixBrief{
 		Rig: report.Rig, Target: report.Target, Number: report.Number, Base: report.Base,
 		Stories: report.storiesInOrder(), Tested: report.Tested, Gate: report.Gate, Settings: rules.LandingSettings(),
-		VersionFiles: rules.VersionFiles, ChangelogFiles: rules.ChangelogFiles,
+		VersionFiles: versionFilesOn(rules, report.Target), ChangelogFiles: rules.ChangelogFiles,
 		WhatsNew: b.whatsNewLines(ctx, rigDir, rules, report, nr),
 	}, dir)
 	if err != nil {

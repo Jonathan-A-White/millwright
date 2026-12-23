@@ -1188,7 +1188,9 @@ func (v PosternView) notMetFixes(ctx context.Context, b *viewBuild, ids []string
 // notMetNeed is the verify need of a landing whose newest verdict is NOT MET, and
 // whether it has one: waiting on the factory while its fix is open, on the Mayor
 // when no fix is named, the tracker lacks it or it closed without landing, and
-// none once the fix closed as landed (its own verify card asks him then).
+// none once the fix closed as landed (its own verify card asks him then). A fix
+// landed on an epic branch is not on main and has no card there, so the landing
+// goes on waiting on the factory.
 func (b *viewBuild) notMetNeed(e *viewEntry, fix string, fixes map[string]StoryDetail) (PosternViewNeed, bool) {
 	need := b.need(PosternNeedVerify, e, e.detail.ClosedAt, "")
 	need.NotReady = true
@@ -1196,7 +1198,7 @@ func (b *viewBuild) notMetNeed(e *viewEntry, fix string, fixes map[string]StoryD
 	case fix == "" || !known || (detail.Closed() && !hasLanded(detail)):
 		need.WaitsFor = PosternWaitsMayor
 		need.WaitingOn = []string{viewMayorNamesFix}
-	case detail.Closed():
+	case detail.Closed() && !onEpicBranch(detail):
 		return PosternViewNeed{}, false
 	default:
 		title := strings.TrimSpace(detail.Story.Title)
@@ -1207,6 +1209,9 @@ func (b *viewBuild) notMetNeed(e *viewEntry, fix string, fixes map[string]StoryD
 		need.WaitingOn = []string{title}
 	}
 	need.Text = "Not met: waiting on " + strings.Join(need.WaitingOn, ", ")
+	if detail := fixes[fix]; need.WaitsFor == PosternWaitsFactory && detail.Closed() {
+		need.Text += ", landed on " + landedOn(detail.Merged().Branch)
+	}
 	return need, true
 }
 

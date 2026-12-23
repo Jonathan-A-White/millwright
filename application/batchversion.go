@@ -15,8 +15,9 @@ func (b BatchLand) raiseVersion(ctx context.Context, dir, rigDir string, rules d
 	n := b.Next
 	// A batch every branch of which was on the target already brings nothing
 	// new: no version is raised for it and no What's new line written.
-	if len(rules.VersionFiles) > 0 && !report.allOnTarget() {
-		bump := VersionBump{Files: rules.VersionFiles, Before: report.Base, Branch: "HEAD", StoryID: report.Label()}
+	// Nor is either for a batch on an epic branch (versionFilesOn).
+	if files := versionFilesOn(rules, report.Target); len(files) > 0 && !report.allOnTarget() {
+		bump := VersionBump{Files: files, Before: report.Base, Branch: "HEAD", StoryID: report.Label()}
 		for _, s := range report.Merged {
 			// One story of the batch asking for the minor raises it for all.
 			if s.path.Bump == domain.BumpMinor && !s.OnTarget {
@@ -67,7 +68,7 @@ func (b BatchLand) noteFixerMerged(ctx context.Context, dir, rigDir string, rule
 	if f == nil || len(f.Merged) == 0 || len(report.changelogFiles) == 0 || len(rules.ChangelogFiles) == 0 {
 		return true
 	}
-	bump := VersionBump{Files: rules.VersionFiles, Before: report.Base, Branch: "HEAD", StoryID: report.Label(), Changelog: rules.ChangelogFiles, NoRaise: true}
+	bump := VersionBump{Files: versionFilesOn(rules, report.Target), Before: report.Base, Branch: "HEAD", StoryID: report.Label(), Changelog: rules.ChangelogFiles, NoRaise: true}
 	for _, s := range report.Merged {
 		if !s.ByFixer || s.OnTarget {
 			continue
