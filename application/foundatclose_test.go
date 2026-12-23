@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -1329,5 +1330,107 @@ func TestASentBackAttemptsNothingDoesNotHideTheFirstAttemptsFoundLines(t *testin
 		"Changed no code.\nFound, not fixed: nothing\nFor the rig memory: nothing")
 	if len(filed) != 1 || !strings.Contains(filed[0].Story.Title, "A is wrong (a.go:1)") {
 		t.Fatalf("expected the first attempt's finding filed, got %d: %+v", len(filed), filed)
+	}
+}
+
+// aBeadBesideALegendFinding is the one other bead in the tracker when a legend
+// story lands with a finding: its rig ("" for none), and whether it is closed
+// (since the finder's branch forked) or carries the finding's very title.
+type aBeadBesideALegendFinding struct {
+	rig       string
+	closed    bool
+	sameTitle bool
+}
+
+const aLegendFinding = "The precache guard lets a stale shell through (src/precacheGuard.ts:64). AC: npm test passes. By design? no"
+
+// aLegendFindingBeside lands a legend story with aLegendFinding while other is in
+// the tracker, and gives the bugs filed and the report's notes.
+func aLegendFindingBeside(t *testing.T, other aBeadBesideALegendFinding) ([]application.StoryDetail, []string) {
+	t.Helper()
+	ctx := context.Background()
+	forked := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+	path := domain.Path{Rig: "legend", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"}
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-l", path)
+	path.Rig = other.rig
+	tracker.AddEpic("mw-o", path)
+	tracker.AddStory("mw-l", domain.Story{ID: "mw-l.1", Title: "A landed story", Overrides: domain.Path{Files: "src/app.ts"}})
+
+	title := "[bug] The service worker keeps an old shell"
+	if other.sameTitle {
+		title = "[bug] " + application.ParseFoundItem(aLegendFinding).What
+	}
+	tracker.AddStory("mw-o", domain.Story{ID: "mw-o.9", Title: title})
+	if !other.sameTitle {
+		mustDo(t, tracker.SetDescription("mw-o.9", "The precache guard lets a stale shell through (src/precacheGuard.ts:64)."))
+	}
+	mustDo(t, tracker.SetLabels("mw-o.9", "bug", "found-at-close"))
+	mustDo(t, tracker.SetStatus("mw-o.9", apptest.StatusDeferred))
+	if other.closed {
+		mustDo(t, tracker.CloseStory(ctx, "mw-o.9", "landed"))
+		mustDo(t, tracker.SetClosedAt("mw-o.9", forked.Add(time.Hour)))
+	}
+
+	mustDo(t, tracker.ClaimStory(ctx, "mw-l.1"))
+	mustDo(t, tracker.SetStarted("mw-l.1", forked))
+	mustDo(t, tracker.SetStoryState(ctx, "mw-l.1", application.RunState, application.RunLanded, "landed on main"))
+	mustDo(t, tracker.CommentOnStory(ctx, "mw-l.1", "Done.\nFound, not fixed:\n"+aLegendFinding+"\nFor the rig memory: nothing"))
+	before := tracker.Stories()
+	lands := &fakeRetryLanding{}
+	report, err := application.Next{
+		Tracker: tracker, Vault: newFakeVault(), Worktrees: lands, Landing: lands,
+		Checks: checkStub{}, Slot: slotStub{}, Mailbox: apptest.NewFakeMailbox(),
+		Seat: "builder", Host: "laptop",
+		Rigs: map[string]string{"legend": "/rigs/legend", "postern": "/rigs/postern"},
+		Out:  io.Discard, Err: io.Discard,
+	}.Run(ctx, "mw-l.1")
+	mustDo(t, err)
+	return theTestersFiled(t, tracker, before), report.Notes
+}
+
+// Two apps that carry the same code have the same path and line for the same
+// fault: a finding is joined only to a bead of its own rig, and one of another
+// rig that would have matched is named in the new bug's text (mw-gq6.2152).
+func TestAFindingIsNotJoinedToAnotherRigsBug(t *testing.T) {
+	cases := []struct {
+		name  string
+		other aBeadBesideALegendFinding
+	}{
+		{"open at the same line", aBeadBesideALegendFinding{rig: "postern"}},
+		{"closed since the branch forked", aBeadBesideALegendFinding{rig: "postern", closed: true}},
+		{"the very same title", aBeadBesideALegendFinding{rig: "postern", sameTitle: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			filed, notes := aLegendFindingBeside(t, c.other)
+			if len(filed) != 1 {
+				t.Fatalf("expected 1 bug filed, got %d; notes %v", len(filed), notes)
+			}
+			if got := filed[0].Merged().Rig; got != "legend" {
+				t.Errorf("expected the bug in rig legend, got %q", got)
+			}
+			want := "Same fault in another rig: mw-o.9 (rig postern)."
+			if !strings.Contains(filed[0].Description, want) {
+				t.Errorf("expected %q in the bug's text, got:\n%s", want, filed[0].Description)
+			}
+		})
+	}
+}
+
+// A bead of the finder's own rig, or of no rig, is the one already filed.
+func TestAFindingIsJoinedToABugOfItsOwnRigOrOfNoRig(t *testing.T) {
+	for _, rig := range []string{"legend", ""} {
+		for _, other := range []aBeadBesideALegendFinding{{rig: rig}, {rig: rig, closed: true}, {rig: rig, sameTitle: true}} {
+			t.Run(fmt.Sprintf("%+v", other), func(t *testing.T) {
+				filed, notes := aLegendFindingBeside(t, other)
+				if len(filed) != 0 {
+					t.Fatalf("expected the finding joined to mw-o.9, got %d filed; notes %v", len(filed), notes)
+				}
+				if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "mw-o.9") }) {
+					t.Errorf("expected a note naming mw-o.9, got %v", notes)
+				}
+			})
+		}
 	}
 }
