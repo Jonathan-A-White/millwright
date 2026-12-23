@@ -774,11 +774,64 @@ func foundBeadText(d StoryDetail) string {
 	text := []string{strings.TrimPrefix(d.Story.Title, "[bug] ")}
 	for _, line := range strings.Split(d.Description, "\n") {
 		if !strings.Contains(line, " landed, and its closing comment lists ") && !strings.HasPrefix(line, "Seen by:") &&
-			!strings.HasPrefix(line, "Source:") && !strings.HasPrefix(line, "The Builder saw it and did not fix it") {
+			!strings.HasPrefix(line, "Source:") && !strings.HasPrefix(line, "The Builder saw it and did not fix it") &&
+			!strings.HasPrefix(line, foundOtherRigPrefix) {
 			text = append(text, strings.TrimPrefix(line, "> "))
 		}
 	}
 	return strings.Join(text, "\n")
+}
+
+// foundOtherRigPrefix starts the line of a finding's bug that names the beads of
+// other rigs holding the same fault.
+const foundOtherRigPrefix = "Same fault in another rig:"
+
+// foundOfRig says a finding of rig may be joined to d: a bead of that rig or of
+// none. Two apps that carry the same code name the same file, line and symbol, so
+// another rig's bead never mends this one's (mw-gq6.2152). With no rig to tell
+// the finding's by, any bead may be it.
+func foundOfRig(d StoryDetail, rig string) bool {
+	of := d.Merged().Rig
+	return rig == "" || of == "" || of == rig
+}
+
+// foundByRig splits beads into those a finding of rig may be joined to and the
+// others. The bugs this close-out filed before are the finding's own whatever
+// their rig is now, so a close-out run again files nothing.
+func foundByRig(beads []StoryDetail, rig, finder string) (own, others []StoryDetail) {
+	for _, d := range beads {
+		if foundOfRig(d, rig) || strings.Contains(d.Description, "Seen by: "+finder+"\n") {
+			own = append(own, d)
+		} else {
+			others = append(others, d)
+		}
+	}
+	return own, others
+}
+
+// foundTitled is the last of beads with that very title, or none.
+func foundTitled(beads []StoryDetail, title string) (id string) {
+	for _, d := range beads {
+		if d.Story.Title == title {
+			id = d.Story.ID
+		}
+	}
+	return id
+}
+
+// foundElsewhere are the beads of other rigs that the finding would have been
+// joined to had they been of its own, each as 'id (rig name)'.
+func foundElsewhere(bug foundBug, others []StoryDetail, finder string, forked time.Time) []string {
+	var named []string
+	for _, d := range others {
+		one := []StoryDetail{d}
+		same, _, _ := foundMatch(bug, one, finder)
+		closed, _ := foundClosedSince(bug, one, finder, forked)
+		if d.Story.Title == bug.title || same != "" || closed != "" {
+			named = append(named, fmt.Sprintf("%s (rig %s)", d.Story.ID, d.Merged().Rig))
+		}
+	}
+	return named
 }
 
 // foundMatch is the open found-at-close beads a finding meets: same is the one
@@ -1440,8 +1493,10 @@ func (n Next) foundPathing(c *closeOut, bug foundBug, beads []StoryDetail) (over
 // (mw-t5shinh.24); so is a bead not closed that another story's finding filed
 // for the same fault, worded as it likes (mw-gq6.1068); a bead that shares only a
 // file or symbol is not, and the bug filed names it as one it may overlap
-// (mw-gq6.1103). A bead closed since the finder's branch forked that holds the
-// fault is the one already filed too (foundClosedSince, mw-gq6.1638). A bug's files key is the
+// (mw-gq6.1103). Only a bead of the finding's rig, or of none, is the one filed;
+// another rig's is named in the new bug's text (foundOfRig, mw-gq6.2152). A
+// bead closed since the finder's branch forked that holds the fault is the one
+// already filed too (foundClosedSince, mw-gq6.1638). A bug's files key is the
 // files its lines name, else the finder's.
 func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *NextReport, again bool, comments []Comment) string {
 	section := closingFoundNotFixed(comments)
@@ -1477,7 +1532,6 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 		block = append(block, "The bugs for them could not be filed (see the lost write mail).")
 	}
 
-	filed := map[string]string{}
 	var beads []StoryDetail
 	lister, ok := n.Tracker.(TesterStories)
 	if !ok && again {
@@ -1489,23 +1543,25 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 			lost(err, bugs)
 			return strings.Join(block, "\n")
 		}
-		for _, d := range stories {
-			filed[d.Story.Title] = d.Story.ID
-		}
 		beads = stories
 	}
 
 	folds := foldBook{stories: slices.Clone(beads)}
 	for i, bug := range bugs {
-		id, there := filed[bug.title]
+		// A finding is joined only to a bead of the rig its bug would be filed
+		// in: the finder's, unless the finding is about another (mw-gq6.2152).
+		overrides, epicID, standalone := n.foundPathing(c, bug, beads)
+		own, others := foundByRig(beads, overrides.Rig, c.id)
+		id := foundTitled(own, bug.title)
+		there := id != ""
 		near, why := "", "the same title"
 		if !there {
-			id, near, why = foundMatch(bug, beads, c.id)
+			id, near, why = foundMatch(bug, own, c.id)
 			there = id != ""
 			if !there {
 				// A bead closed since the finder's branch forked has fixed the fault the
 				// branch saw unfixed (mw-gq6.1638).
-				closedID, closedWhy := foundClosedSince(bug, beads, c.id, c.detail.ClaimStarted())
+				closedID, closedWhy := foundClosedSince(bug, own, c.id, c.detail.ClaimStarted())
 				if closedID != "" {
 					id = closedID
 					n.keepJoin(ctx, c, report, fmt.Sprintf("joined the finding %q of %s to %s, closed since its branch forked, by %s", strings.Join(bug.said(), " "), c.id, id, closedWhy))
@@ -1530,9 +1586,12 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 			block = append(block, "already fixed on main: "+said)
 			continue
 		}
-		overrides, epicID, standalone := n.foundPathing(c, bug, beads)
+		elsewhere := foundElsewhere(bug, others, c.id, c.detail.ClaimStarted())
 		if n.JoinFolds && bug.item != nil {
 			if line, joined := n.joinFold(ctx, c, report, &folds, bug, overrides, epicID, standalone); joined {
+				if len(elsewhere) > 0 {
+					line += fmt.Sprintf(" %s %s.", foundOtherRigPrefix, strings.Join(elsewhere, ", "))
+				}
 				block = append(block, line)
 				continue
 			}
@@ -1550,11 +1609,15 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 		if bug.item != nil && bug.item.Size != "" {
 			overrides.Size = bug.item.Size
 		}
+		description := foundDescription(c, bug, n.Host, overrides, failedAt)
+		if len(elsewhere) > 0 {
+			description += fmt.Sprintf("\n%s %s. Whoever takes either bug should see both.\n", foundOtherRigPrefix, strings.Join(elsewhere, ", "))
+		}
 		story := NewStory{
 			EpicID:      epicID,
 			Standalone:  standalone,
 			Title:       bug.title,
-			Description: foundDescription(c, bug, n.Host, overrides, failedAt),
+			Description: description,
 			Acceptance:  acceptance,
 			Priority:    foundBugPriority,
 			Overrides:   overrides,
@@ -1570,6 +1633,9 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 			break
 		}
 		report.Notes = append(report.Notes, fmt.Sprintf("filed %s, held: %s found it and did not fix it", id, c.id))
+		if len(elsewhere) > 0 {
+			n.keepJoin(ctx, c, report, fmt.Sprintf("filed %s for the finding %q of %s and did not join it to another rig's bead: the same fault is in %s", id, strings.Join(bug.said(), " "), c.id, strings.Join(elsewhere, ", ")))
+		}
 		if parentWhy != "" {
 			note := fmt.Sprintf("filed %s.", parentWhy)
 			report.Notes = append(report.Notes, fmt.Sprintf("%s %s", id, note))

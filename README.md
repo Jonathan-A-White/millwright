@@ -5551,8 +5551,11 @@ comment, so nothing is lost. The Landed mail says `Filed: <id>, held.` for each.
 At most five bugs are filed for a close-out; the lines after them go into one more
 bug that lists them. A title already filed, open or closed, files nothing, so a
 close-out run again files nothing; a bug the tracker refuses is a lost-write mail,
-never a refused landing. `mw land` takes the same for each story of a batch. See
-`features/found_not_fixed.feature`.
+never a refused landing. A finding is joined to a bead (by title or by fault) only
+when the bead is of the rig its bug would be filed in, or of no rig: two apps may
+carry the same code. A bead of another rig that would have matched is named in the
+new bug's description, `Same fault in another rig: <id> (rig <name>).` `mw land`
+takes the same for each story of a batch. See `features/found_not_fixed.feature`.
 
 ## Closing what is plainly finished
 
