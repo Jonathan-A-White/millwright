@@ -96,7 +96,9 @@ func newCheckCmd() *cobra.Command {
 			"\"reached\". The check says so in its first lines, mw check <story> --part 1 runs it, and mw next trusts its\n" +
 			"pass at the tip. --whole runs every part of the rig's gate instead (and in place of a data scope), and\n" +
 			"a rig that lands in batches trusts that as before. A branch that leaves no file for the line, or a rig with no line in force, is\n" +
-			"gated whole, and the check says why.\n\n" +
+			"gated whole, and the check says why. A step of an epic branch (its branch is epic/<epic id>) of a rig\n" +
+			"that names a [related_tests] line is gated that way with no key (mw-svhwiaj.10): the files are those changed\n" +
+			"since the epic branch, and the story that lands the epic on main runs the whole gate.\n\n" +
 			"A rig whose whole gate outruns a foreground tool call's 600 seconds (the default cap) is named as parts in the host's\n" +
 			"config file (the [test_parts.<rig>] tables, mw-gq6.567). mw check <story> --part N then runs part N\n" +
 			"alone, after the same wait for a calm host a whole check makes (up to nine minutes, ending in one line\n" +

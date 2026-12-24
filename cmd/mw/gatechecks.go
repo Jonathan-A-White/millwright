@@ -124,12 +124,13 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 		}
 		options = append(options, rig.WithDataScope(scopes))
 		// So is a story of a rig whose [builder_gate] key says related, by the tests its
-		// change reaches (mw-svhwiaj.3).
+		// change reaches (mw-svhwiaj.3), and a step of an epic branch of a rig that names
+		// a [related_tests] line, key or no key (mw-svhwiaj.10).
 		lines, gated, err := reachedLinesInForce(vaultDir)
 		if err != nil {
 			return nil, err
 		}
-		if len(gated) > 0 {
+		if len(gated) > 0 || len(lines) > 0 {
 			options = append(options, rig.WithReachedLines(lines, gated))
 			if !which.related {
 				always, err := config.AlwaysRun()

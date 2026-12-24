@@ -428,6 +428,25 @@ func SplitGateAdvice(turns, parts int, story string) string {
 // (reachedgate.go).
 type OnePartGates interface{ OnePart(rig string) bool }
 
+// StepGates is the optional part of a OnePartGates that says which rigs name a
+// [related_tests] line in force, key or no key, which is what a step of an epic
+// branch needs to be gated so (mw-svhwiaj.10).
+type StepGates interface{ NamesReachedLine(rig string) bool }
+
+// oneReachedPart says whether the boot tells the Builder of a story of rig, bound
+// for target, that its own check is one part.
+func oneReachedPart(namer GatePartNamer, rig, target string) bool {
+	one, ok := namer.(OnePartGates)
+	if !ok {
+		return false
+	}
+	// OnePart is the key and a line in force together, so a rig it names has both.
+	keyed := one.OnePart(rig)
+	lines, ok := namer.(StepGates)
+	lined := keyed || ok && lines.NamesReachedLine(rig)
+	return lined && CheckedByReached(keyed, target)
+}
+
 // OnePartGateAdvice is SplitGateAdvice for a Builder of such a rig.
 func OnePartGateAdvice(turns int, story string) string {
 	if turns <= 0 {
@@ -662,7 +681,7 @@ func (b SeatBoot) boot(ctx context.Context, detail StoryDetail, dir string, kick
 	if IsTesterStory(detail) {
 		advice = TesterTurnCapAdvice(turns)
 	} else if b.Gate != nil {
-		if one, ok := b.Gate.(OnePartGates); ok && one.OnePart(path.Rig) {
+		if oneReachedPart(b.Gate, path.Rig, path.Branch) {
 			advice += OnePartGateAdvice(turns, id)
 		} else {
 			advice += SplitGateAdvice(turns, len(b.Gate.Parts(path.Rig)), id)

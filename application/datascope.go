@@ -46,8 +46,10 @@ type dataGate struct {
 	rig   string
 	files int
 	// reached is set when the one part is not the data's check but the tests the
-	// story's change reaches (reachedgate.go).
+	// story's change reaches (reachedgate.go); step is then the epic branch the story
+	// is a step of, when that and not the rig's key is why.
 	reached *ReachedLine
+	step    string
 }
 
 // part is the one part of the story's gate.
