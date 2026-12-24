@@ -26,6 +26,7 @@ dispatch as, because the timer, the env files and the tokens are that user's.
   - [hosts/boost-config.toml](#hostsboost-configtoml)
 - [Where the secrets go](#where-the-secrets-go)
 - [A vault with empty git objects](#a-vault-with-empty-git-objects)
+- [A rig checkout with empty git objects](#a-rig-checkout-with-empty-git-objects)
 - [What it does NOT do](#what-it-does-not-do)
 - [After it](#after-it)
 
@@ -73,7 +74,7 @@ installs and starts nothing.
 4. **wireguard**: `/etc/wireguard/wg0.conf` (mode 600) with this host's address and the hub as the one peer, `wg-quick@wg0` enabled and up. An existing key in `wg0.conf` is kept.
 5. **rig**: clones millwright if the script is not inside it, then runs `scripts/install.sh`, which installs Go and bd at the versions in `scripts/pins.env`, builds `mw` and links it into `~/.local/bin`. It is skipped when `install.sh --dry-run` has nothing to do. A millwright clone that is already there is first brought level with `origin/main`: the step asks origin for main, and when the clone is behind it runs `git fetch` and `git merge --ff-only`, says `fast-forwarded <dir> from <old> to <new>`, and `install.sh` then builds `mw` from the new sources, all before the dispatch step starts the box's timer. A clone that is dirty, on a branch but `main`, or has commits origin's main lacks is never reset or merged: it is left as it is and a note says why, and so is one when origin cannot be reached. A box made from a snapshot runs this step again, which is how it gets an `mw` newer than the snapshot's: cloud1 was made after `mw check --part` landed and still had an `mw` without it, because an `mw` that old has no self-update to run (mw-gq6.632).
 6. **claude**: Claude Code through npm into `~/.local`; `~/.config/mw/claude.env` (`CLAUDE_CODE_OAUTH_TOKEN`).
-7. **vault**: a plain `git clone` of the vault. Not `mw init --join`, which would also bootstrap a beads database of its own; a Boost keeps none. Its `.beads` is then set to mode 700: a clone makes it at the umask's mode, and bd warns `recommended: 0700` on every call at any other (mw-gq6.451). The clone is given `core.fsync = committed` where it has none, so git flushes the objects it writes to disk and a power cut does not leave them empty (mw-gq6.2192, below).
+7. **vault**: a plain `git clone` of the vault. Not `mw init --join`, which would also bootstrap a beads database of its own; a Boost keeps none. Its `.beads` is then set to mode 700: a clone makes it at the umask's mode, and bd warns `recommended: 0700` on every call at any other (mw-gq6.451). The clone is given `core.fsync = committed` where it has none, so git flushes the objects it writes to disk and a power cut does not leave them empty (mw-gq6.2192, below). Steps 5 and 8 set it in each rig checkout likewise, so a Builder's unpushed commits there reach the disk (mw-gq6.2196).
 8. **rigs**: every rig in `BOOST_RIGS`.
 
    A checkout already there (5, 7 and 8; a box made from a snapshot has them all) is checked: for object files that are empty, then `git status` and `git fsck --connectivity-only`. A broken one is repaired: its empty objects removed, `git fetch`, `git reset --hard origin/<its branch>`. When that does not mend it, it is moved aside to `<dir>.broken-<time>` and cloned again, with its old `.git/config` copied in. The log says `repaired ...` or `re-cloned ...`. A snapshot of cloud1 once carried a vault whose HEAD was a zero-byte object, and every dispatch on the boxes made from it failed before claiming (mw-5gr3k0.8). The checkout the script is run from is only checked; what is wrong with it is a note.
@@ -176,6 +177,38 @@ and is not empty. Mend it by hand then: keep a copy of what origin lacks, move
 the empty files under `.git/objects` (and any lock) out of the vault, point the
 branch and `origin/<branch>` at the last commit origin has, `git fetch`,
 fast-forward, and put back what you kept.
+
+## A rig checkout with empty git objects
+
+A rig checkout needs `core.fsync = committed` more than the vault does: a
+Builder's commit is nowhere else until it is pushed, and a power cut soon after
+it can leave its objects empty. A worktree reads its checkout's config, so the
+setting covers every Builder's branch. `mw doctor rig-objects`, part of the
+table every host's doctor timer works, goes over every checkout `[rigs]` names
+that is a git clone here (mw-gq6.2196):
+
+- it sets `core.fsync = committed` in a checkout that has none of its own; a
+  value already there is left, and no worktree is written to;
+- it names a checkout with an empty object file, and the number of them, and
+  never mends it: no object, ref or file of a rig is touched, since a Builder's
+  unpushed work may be there.
+
+Mend a named checkout by hand, with no Builder running in it or its worktrees:
+
+1. Copy the whole checkout and its worktrees aside (`cp -a`). Work on the
+   originals only after that.
+2. List the empty files: `find <rig>/.git/objects -type f -size 0`.
+3. See what names them: `git -C <rig> fsck --connectivity-only`, and each
+   branch's tip in `.git/refs/heads` and `.git/packed-refs` against origin. A
+   commit origin lacks is unpushed work: its files may still be whole in the
+   worktree it was made in, to be committed again.
+4. Move the empty files out of `.git/objects` (do not delete them). Clone
+   origin anew beside the rig (`git clone <url> <rig>.fresh`) and copy its
+   objects in without overwriting any: `cp -Rn <rig>.fresh/.git/objects/.
+   <rig>/.git/objects/`. A plain `git fetch` can pass over an object a ref
+   already names.
+5. Point each branch that named a lost commit at the last commit that is whole,
+   commit the files from the worktree again, and check with `git fsck`.
 
 ## What it does NOT do
 

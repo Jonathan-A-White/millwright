@@ -472,6 +472,10 @@ done
 [ -d "$HOME_DIR/millwright-vault/.git" ] || fail "$NAME: the vault was not cloned"
 # n. the vault clone flushes its objects to disk, so a power cut does not empty them (mw-gq6.2192)
 [ "$(HOME=$HOME_DIR /usr/bin/git -C "$HOME_DIR/millwright-vault" config --local --get core.fsync)" = committed ] || fail "$NAME: the vault clone has no core.fsync = committed"
+# o. every rig clone flushes its objects to disk, so a power cut does not empty a Builder's unpushed commits (mw-gq6.2196)
+for r in millwright argus postern; do
+	[ "$(HOME=$HOME_DIR /usr/bin/git -C "$HOME_DIR/$r" config --local --get core.fsync)" = committed ] || fail "$NAME: the $r clone has no core.fsync = committed"
+done
 # j. the clone's .beads, made at the umask's mode, is 700: bd warns on every call otherwise
 [ "$(stat -c %a "$HOME_DIR/millwright-vault/.beads")" = 700 ] || fail "$NAME: the vault's .beads is mode $(stat -c %a "$HOME_DIR/millwright-vault/.beads"), not 700"
 CONF=$HOME_DIR/.config/mw/config.toml

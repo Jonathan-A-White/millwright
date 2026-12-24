@@ -665,6 +665,9 @@ func newDoctorCmd() *cobra.Command {
 				// there: an empty one stops every git call, so every sync and
 				// dispatch on this host (mw-gq6.2192).
 				doctor.NewVaultObjects(vault),
+				// The rig checkouts' core.fsync, which keeps a Builder's unpushed
+				// commits through a power cut (mw-gq6.2196).
+				doctor.NewRigObjects(rigsAt, rigsErr),
 				doctor.NewVaultDirty(vault, host, store),
 				doctor.NewVaultGitignore(vault, host, millwright.Template()),
 				formulasCheck,

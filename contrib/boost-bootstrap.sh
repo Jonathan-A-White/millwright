@@ -20,7 +20,8 @@
 #                 snapshot builds main's mw and not the snapshot's (mw-gq6.632)
 #   6  claude     Claude Code (npm, into ~/.local) and ~/.config/mw/claude.env (CLAUDE_CODE_OAUTH_TOKEN=...)
 #   7  vault      the vault cloned to BOOST_VAULT, its .beads made mode 700 (bd warns at any other),
-#                 and core.fsync = committed set in the clone where it has none (mw-gq6.2192)
+#                 and core.fsync = committed set in the clone where it has none (mw-gq6.2192); steps 5
+#                 and 8 set it in each rig checkout likewise (mw-gq6.2196)
 #   8  rigs       every rig in BOOST_RIGS cloned beside it, from its https url (a git@github.com: or ssh://
 #                 url is turned into the https one: a box has the token and no ssh key, mw-gq6.746)
 #                 A checkout already there (5, 7, 8: a box made from a snapshot has them all) is checked
@@ -631,6 +632,20 @@ mend() {
 	fi
 }
 
+# fsync_objects <dir>: core.fsync = committed in the checkout's own config, which
+# its worktrees read. git leaves loose objects out of what it flushes to disk, so
+# a power cut soon after a pull or a commit can leave them empty (mw-gq6.2192,
+# mw-gq6.2196). A value already set is the host's own.
+fsync_objects() {
+	if [ -e "$1/.git" ] && git_in "$1" config --local --get core.fsync >/dev/null 2>&1; then
+		skip "$1 has core.fsync set"
+	elif [ "$DRY" = 0 ] && [ ! -e "$1/.git" ]; then
+		skip "$1 is no git checkout"
+	elif act "git config core.fsync committed in $1 (git flushes its objects to disk)"; then
+		git_in "$1" config core.fsync committed
+	fi
+}
+
 # --- 5. the rig and its toolchain -------------------------------------------------
 # needs_toolchain: true when scripts/install.sh --dry-run has something to do.
 # (A bd that is already there writes its own telemetry under ~/.beads when
@@ -702,6 +717,7 @@ s_rig() {
 		fi
 		if act "git clone $REPO_URL $RIG"; then git clone "$REPO_URL" "$RIG"; fi
 	fi
+	fsync_objects "$RIG"
 	if [ -f "$RIG/scripts/install.sh" ] && ! needs_toolchain; then
 		skip "Go, bd and mw are in place (scripts/install.sh --dry-run has nothing to do)"
 	elif act "sh $RIG/scripts/install.sh"; then
@@ -747,14 +763,7 @@ s_vault() {
 	local beads=$BOOST_VAULT/.beads
 	step vault "$BOOST_VAULT"
 	clone_into "$BOOST_VAULT_REPO" "$BOOST_VAULT"
-	# git leaves loose objects out of what it flushes to disk, so a power cut
-	# soon after a pull can leave them empty (mw-gq6.2192). A value already set
-	# is the host's own.
-	if [ -d "$BOOST_VAULT/.git" ] && git_in "$BOOST_VAULT" config --local --get core.fsync >/dev/null 2>&1; then
-		skip "$BOOST_VAULT has core.fsync set"
-	elif act "git config core.fsync committed in $BOOST_VAULT (git flushes its objects to disk)"; then
-		git_in "$BOOST_VAULT" config core.fsync committed
-	fi
+	fsync_objects "$BOOST_VAULT"
 	if [ "$DRY" = 0 ] && [ ! -d "$beads" ]; then
 		skip "the vault has no .beads"
 	elif [ -d "$beads" ] && [ "$(stat -c %a "$beads")" = 700 ]; then
@@ -778,6 +787,7 @@ s_rigs() {
 			continue
 		fi
 		clone_into "${entry#*=}" "$BOOST_RIGS_DIR/${entry%%=*}"
+		fsync_objects "$BOOST_RIGS_DIR/${entry%%=*}"
 	done
 }
 
