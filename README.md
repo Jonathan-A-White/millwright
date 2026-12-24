@@ -2118,6 +2118,12 @@ the host, are gated whole, and the check says why. Set it with `mw config set
 builder_gate.lampas related`; the way back is to delete the key. See
 `features/builder_gate.feature` and docs/dispatch-gates.md.
 
+A step of an epic branch (its branch is `epic/<epic id>`) is checked the same way with no key
+(mw-svhwiaj.10), when the rig names a `[related_tests]` line: the line is given the files the step
+changed since the epic branch, since the story that lands the epic on main runs the whole gate.
+`--whole` runs every part for one step, and the way back is to delete the rig's `[related_tests]`
+line. See `features/epic_reached.feature`.
+
 Main's own red (mw-gq6.645). When the rig's tests fail on a story's merged result (or
 in its worktree, or on a batch), and the rig names a `[named_tests]` line, `mw next`
 and `mw land` first run just the tests that failed, by name, on the target branch
