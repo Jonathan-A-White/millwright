@@ -88,7 +88,7 @@ func (f *callFit) outrunsACall() bool { return f != nil && f.needs() >= f.budget
 // run again in a call would be cut off the same. `mw check --background` is kept to
 // no call (mw-gq6.1354).
 func (k Check) cannotDetachGateLine(c *closeOut, fit *callFit) string {
-	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s --background%s`",
+	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s%s --background`",
 		c.id, c.path.Rig, gateWaited(fit.expected), k.Host, c.id, c.wholeFlag())
 }
 
