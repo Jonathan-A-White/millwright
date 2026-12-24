@@ -72,7 +72,7 @@ installs and starts nothing.
 4. **wireguard**: `/etc/wireguard/wg0.conf` (mode 600) with this host's address and the hub as the one peer, `wg-quick@wg0` enabled and up. An existing key in `wg0.conf` is kept.
 5. **rig**: clones millwright if the script is not inside it, then runs `scripts/install.sh`, which installs Go and bd at the versions in `scripts/pins.env`, builds `mw` and links it into `~/.local/bin`. It is skipped when `install.sh --dry-run` has nothing to do. A millwright clone that is already there is first brought level with `origin/main`: the step asks origin for main, and when the clone is behind it runs `git fetch` and `git merge --ff-only`, says `fast-forwarded <dir> from <old> to <new>`, and `install.sh` then builds `mw` from the new sources, all before the dispatch step starts the box's timer. A clone that is dirty, on a branch but `main`, or has commits origin's main lacks is never reset or merged: it is left as it is and a note says why, and so is one when origin cannot be reached. A box made from a snapshot runs this step again, which is how it gets an `mw` newer than the snapshot's: cloud1 was made after `mw check --part` landed and still had an `mw` without it, because an `mw` that old has no self-update to run (mw-gq6.632).
 6. **claude**: Claude Code through npm into `~/.local`; `~/.config/mw/claude.env` (`CLAUDE_CODE_OAUTH_TOKEN`).
-7. **vault**: a plain `git clone` of the vault. Not `mw init --join`, which would also bootstrap a beads database of its own; a Boost keeps none. Its `.beads` is then set to mode 700: a clone makes it at the umask's mode, and bd warns `recommended: 0700` on every call at any other (mw-gq6.451).
+7. **vault**: a plain `git clone` of the vault. Not `mw init --join`, which would also bootstrap a beads database of its own; a Boost keeps none. Its `.beads` is then set to mode 700: a clone makes it at the umask's mode, and bd warns `recommended: 0700` on every call at any other (mw-gq6.451). The clone is given `core.fsync = committed` where it has none, so git flushes the objects it writes to disk and a power cut does not leave them empty (mw-gq6.2192, below).
 8. **rigs**: every rig in `BOOST_RIGS`.
 
    A checkout already there (5, 7 and 8; a box made from a snapshot has them all) is checked: for object files that are empty, then `git status` and `git fsck --connectivity-only`. A broken one is repaired: its empty objects removed, `git fetch`, `git reset --hard origin/<its branch>`. When that does not mend it, it is moved aside to `<dir>.broken-<time>` and cloned again, with its old `.git/config` copied in. The log says `repaired ...` or `re-cloned ...`. A snapshot of cloud1 once carried a vault whose HEAD was a zero-byte object, and every dispatch on the boxes made from it failed before claiming (mw-5gr3k0.8). The checkout the script is run from is only checked; what is wrong with it is a note.
@@ -151,6 +151,30 @@ into place. No secret is put in a command line, in git's config, in the unit
 drop-in, in `config.toml` or in anything the script prints, and nothing is
 written into the rig or the vault. `scripts/check-boost-bootstrap.sh` holds all
 of that, with fake tokens, in `make lint`.
+
+## A vault with empty git objects
+
+git does not flush loose objects to disk by default (`core.fsync`, git-config(1)),
+so a power cut soon after a pull can leave the newest objects of a vault clone as
+empty files. Every git call that reads one then fails (`object file ... is
+empty; fatal: bad object HEAD`), and so every `mw sync` and `mw dispatch` on the
+host. `mw doctor vault-objects`, part of the table every host's doctor timer
+works, deals with both halves (mw-gq6.2192):
+
+- it sets `core.fsync = committed` in the vault clone where the clone has none;
+- it mends empty objects when that loses nothing: it fetches origin's commits
+  into a scratch repository beside the vault, then moves the empty objects and
+  files to `<vault>.empty-objects-<time>` (nothing is deleted), links the good
+  objects in and brings the branch to origin's.
+
+It changes nothing, and says why, when the clone holds a commit origin does not
+have, when that cannot be told (origin cannot be asked, a `.git/index.lock` or
+a stopped rebase is there, a ref file is empty), when a change is staged that
+origin never had, or when a file differs from both its staged copy and origin's
+and is not empty. Mend it by hand then: keep a copy of what origin lacks, move
+the empty files under `.git/objects` (and any lock) out of the vault, point the
+branch and `origin/<branch>` at the last commit origin has, `git fetch`,
+fast-forward, and put back what you kept.
 
 ## What it does NOT do
 
