@@ -451,3 +451,42 @@ func TestAfterLandingAgreesPassesForTwoBoostsAndTheHomeMadeByTheBootstrap(t *tes
 		}
 	}
 }
+
+// TestBootstrapGivesABoostTheShadowParts: the vault file's [shadow_parts.<rig>]
+// tables of the rigs a Boost has are written into a new config after the gate's
+// parts, each table's lines in order, so a shadow run the home sends there
+// splits as it does on the home (mw-svhwiaj.31).
+func TestBootstrapGivesABoostTheShadowParts(t *testing.T) {
+	vault := filepath.Join(t.TempDir(), "boost-config.toml")
+	gate := "[test_parts.lampas]\n\"install\" = \"npm ci\"\n"
+	shadow := "[shadow_parts.lampas]\n\"install\" = \"npm ci\"\n\"vitest 2/2\" = \"npx vitest run --shard 2/2\"\n\"vitest 1/2\" = \"npx vitest run --shard 1/2\"\n"
+	if err := os.WriteFile(vault, []byte("# header\n\n"+gate+"\n"+shadow+"\n[shadow_parts.other]\n\"x\" = \"never cloned\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"TABLES_FILE=" + vault, "RIG_NAMES=lampas", "RIG=/rig"}
+
+	got := bootstrapRun(t, []string{"rig_list", "parts_table", "config_parts"}, "config_parts", env...)
+	if want := "\n" + gate + "\n" + shadow; got != want {
+		t.Errorf("a new Boost's parts = %q, want %q", got, want)
+	}
+
+	// A config made before the table was exported gets it on a re-run (s_config),
+	// every line it had kept.
+	dir := t.TempDir()
+	old := "host = \"cloud1\"\n\n[rigs]\nlampas = \"/r/lampas\"\n\n" + gate + "\n[after_landing]\nmillwright = \"make build\"\n"
+	existing := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(existing, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stubs := "step() { :; }; skip() { :; }; note() { :; }; act() { :; }; put() { printf '%s\\n' \"$3\" >\"$2\"; }\n"
+	functions := []string{"rig_list", "table_line", "config_table", "parts_table", "config_parts", "session_table", "config_session", "after_landing_line", "config_lines",
+		"has_table", "with_named_tests", "has_after_landing", "with_after_landing", "config_host", "with_host", "s_config"}
+	bootstrapRun(t, functions, stubs+"s_config", append(env, "MW_DIR="+dir, "BOOST_VAULT=/v", "BOOST_HOST=cloud1", "BOOST_CAP=2", "BOOST_BEADS_HOST=x", "BOOST_RIGS_DIR=/r")...)
+	written, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(written), old) || !strings.Contains(string(written), "\n"+shadow) || strings.Count(string(written), "[test_parts.lampas]") != 1 {
+		t.Errorf("an existing config did not get the [shadow_parts.lampas] table alone:\n%s", written)
+	}
+}

@@ -463,7 +463,9 @@ gaps between close-outs never ends. A rig may split its shadow run finer than it
 part's name, each value its command line, in order. The shadow run runs those parts in place
 of the gate's, all of them, so the table names every step the run needs (the install too); without the table it splits as the gate does, and `mw check`, the gate and the
 nightly suite never read it. A part that ended with its result is not run again. The table is
-read on the host that makes the run, so a host the home sends a shadow run to needs its own.
+read on the host that makes the run: another host gets the home's table as it gets its
+`[test_parts.<rig>]` one (`mw config export-boost`, then `mw sync` or a Boost's bootstrap
+appends it where the host has none; `docs/boost-bootstrap.md`).
 
 What it found is one line of `metrics/factory.jsonl`, `kind` `shadow`: `batch`, `commit`,
 `short_minutes` (one run of the short gate), `whole_minutes`, and the failing files under

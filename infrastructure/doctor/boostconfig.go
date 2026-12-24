@@ -33,7 +33,7 @@ const boostConfigNoCure = "no cure: a person runs mw config export-boost on the 
 const boostConfigNoCureOnABoost = "no cure: a person runs the mw config set the finding names on this host"
 
 // BoostConfig is the check, on the home, that the vault's
-// hosts/boost-config.toml holds the home's [tests], [changed_specs], [named_tests], [test_parts.<rig>] and [session] deny tables
+// hosts/boost-config.toml holds the home's [tests], [changed_specs], [named_tests], [test_parts.<rig>], [shadow_parts.<rig>] and [session] deny tables
 // alike (mw-gq6.456). contrib/boost-bootstrap.sh gives a new Boost its lines
 // from that file, so a rig's line the file lacks or holds differently gates
 // that rig on the next Boost with make test, or with the old command. On a host
@@ -72,8 +72,8 @@ type BoostConfig struct {
 	// where export-boost may run.
 	onHome bool
 	// settable and parts are the lines the last probe on a Boost found held
-	// differently: those mw config set can write, and the [test_parts.<rig>]
-	// tables it cannot, which stay a person's.
+	// differently: those mw config set can write, and the [test_parts.<rig>] and
+	// [shadow_parts.<rig>] tables it cannot, which stay a person's.
 	settable []domain.BoostHeld
 	parts    []string
 }
@@ -129,7 +129,7 @@ func (b *BoostConfig) probe(ctx context.Context) (application.Verdict, string) {
 	if err != nil {
 		return application.DoctorCannotTell, err.Error()
 	}
-	fix := fmt.Sprintf("run mw config export-boost (a Boost made now copies its [tests], [changed_specs], [named_tests], [test_parts] and [session] tables from %s)", application.BoostConfigFile)
+	fix := fmt.Sprintf("run mw config export-boost (a Boost made now copies its [tests], [changed_specs], [named_tests], [test_parts], [shadow_parts] and [session] tables from %s)", application.BoostConfigFile)
 	_, exists, err := b.Target.Read()
 	if err != nil {
 		return application.DoctorCannotTell, fmt.Sprintf("reading %s: %v", b.Target.Path(), err)
@@ -150,7 +150,7 @@ func (b *BoostConfig) probe(ctx context.Context) (application.Verdict, string) {
 }
 
 // probeBoost is the probe on a host that is not home (mw-gq6.704): faulty when a
-// [tests], [changed_specs], [named_tests], [after_landing] millwright or [test_parts.<rig>] line this host holds differs
+// [tests], [changed_specs], [named_tests], [after_landing] millwright, [test_parts.<rig>] or [shadow_parts.<rig>] line this host holds differs
 // from the vault's, naming each with both values and the fix. A line this host
 // lacks is not faulty (mw sync appends it, mw-gq6.593), nor is a vault with no
 // file yet: the home's check says that.
@@ -190,7 +190,7 @@ func (b *BoostConfig) probeBoost(ctx context.Context) (application.Verdict, stri
 	}
 	var held []string
 	for _, h := range domain.BoostTablesHeldDifferently(here, vault) {
-		if strings.HasPrefix(h.Key, domain.BoostPartsPrefix) {
+		if strings.HasPrefix(h.Key, domain.BoostPartsPrefix) || strings.HasPrefix(h.Key, domain.BoostShadowPartsPrefix) {
 			b.parts = append(b.parts, h.Key)
 			held = append(held, fmt.Sprintf("%s: here %s, vault %s (replace that table in %s with the vault's lines; mw config set cannot write a part name)",
 				h.Key, h.Here, h.Vault, b.Config.Path()))
@@ -249,7 +249,7 @@ func parseBoostTables(text, name string) (domain.BoostTables, error) {
 // On a Boost it is what the finding says: for each [tests], [changed_specs],
 // [named_tests], [session] deny or [after_landing] millwright line held differently, `mw config set <key>
 // '<vault line>'` (ConfigSet, with a backup of the config; mw-gq6.1274). A
-// [test_parts.<rig>] table cannot be set that way and stays a person's, named in
+// [test_parts.<rig>] or [shadow_parts.<rig>] table cannot be set that way and stays a person's, named in
 // the error. With no Vault on the home, or nothing to set, there is no cure, and
 // the error carries the probe's finding.
 func (b *BoostConfig) Cure(ctx context.Context) error {

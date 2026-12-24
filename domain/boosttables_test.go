@@ -545,3 +545,69 @@ func TestBoostTablesHeldDifferentlyNamesAfterLanding(t *testing.T) {
 		t.Errorf("a differing line: out %q, appended %v, differing %v, err %v", out, appended, differing, err)
 	}
 }
+
+// A shadow run the home sends to another host splits there as it does on the
+// home only when the host holds the rig's [shadow_parts.<rig>] table, so the
+// table is exported, compared and levelled as [test_parts.<rig>] is, its parts
+// in their order (mw-svhwiaj.31).
+func TestBoostTablesCarryShadowParts(t *testing.T) {
+	gate := "[test_parts.lampas]\n\"install\" = \"npm ci\"\n\"vitest\" = \"npx vitest run\"\n"
+	shadow := "[shadow_parts.lampas]\n\"install\" = \"npm ci\"\n\"vitest 2/2\" = \"npx vitest run --shard 2/2\"\n\"vitest 1/2\" = \"npx vitest run --shard 1/2\"\n"
+	home, err := BoostTablesOf(mustParse(t, gate+"\n"+shadow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := home.Text()
+	if !strings.Contains(text, "\n"+gate+"\n"+shadow) {
+		t.Fatalf("the exported text lacks the [shadow_parts.lampas] table after the gate's parts:\n%s", text)
+	}
+	if !strings.Contains(BoostTablesHeader, "[shadow_parts.<rig>]") {
+		t.Errorf("the header does not name [shadow_parts.<rig>]: %s", BoostTablesHeader)
+	}
+	vault, err := BoostTablesOf(mustParse(t, text))
+	if err != nil {
+		t.Fatalf("the text does not parse: %v\n%s", err, text)
+	}
+	if got := BoostTablesDrift(home, vault); len(got) != 0 {
+		t.Errorf("the text read back drifts from the home: %q", got)
+	}
+
+	without, _ := BoostTablesOf(mustParse(t, gate))
+	other, _ := BoostTablesOf(mustParse(t, gate+"\n[shadow_parts.lampas]\n\"vitest\" = \"npx vitest run\"\n"))
+	for _, c := range []struct {
+		home, vault BoostTables
+		want        string
+	}{
+		{home, without, "[shadow_parts.lampas]: missing"},
+		{home, other, "[shadow_parts.lampas]: differs"},
+		{without, home, "[shadow_parts.lampas]: not on the home"},
+	} {
+		if got := BoostTablesDrift(c.home, c.vault); !reflect.DeepEqual(got, []string{c.want}) {
+			t.Errorf("drift = %q, want %q", got, c.want)
+		}
+	}
+	held := BoostTablesHeldDifferently(other, vault)
+	if len(held) != 1 || held[0].Key != "shadow_parts.lampas" {
+		t.Errorf("a differing [shadow_parts.lampas] is held as %v", held)
+	}
+
+	config := "[rigs]\nlampas = \"/r/lampas\"\n\n" + gate
+	out, appended, differing, err := LevelBoostConfig(config, vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != config+"\n"+shadow || !reflect.DeepEqual(appended, []string{"[shadow_parts.lampas]"}) || len(differing) != 0 {
+		t.Errorf("levelling a config with no [shadow_parts.lampas]: appended %q, differing %q:\n%s", appended, differing, out)
+	}
+	mine := config + "\n[shadow_parts.lampas]\n\"vitest\" = \"mine\"\n"
+	out, appended, differing, err = LevelBoostConfig(mine, vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != mine || len(appended) != 0 || !reflect.DeepEqual(differing, []string{"[shadow_parts.lampas]: differs"}) {
+		t.Errorf("a [shadow_parts.lampas] the config holds: appended %q, differing %q:\n%s", appended, differing, out)
+	}
+	if _, err := BoostTablesOf(mustParse(t, "[shadow_parts.lampas]\n\"install\" = 5\n")); err == nil {
+		t.Errorf("a shadow part that is not a string is not refused")
+	}
+}
