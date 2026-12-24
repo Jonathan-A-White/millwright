@@ -178,3 +178,111 @@ func TestACheckOfAnEpicLandingIsRefusedWhileItLacksStepsOfTheEpicBranch(t *testi
 		})
 	}
 }
+
+// mw-svhwiaj.30: a step pushed to origin's epic branch after the landing story
+// was queued was left out of main in silence, the batch counting nothing.
+
+// aLandingThatLacksAStep is aBranchConflictLanding whose origin/epic/mw-e has a
+// commit that story lacking's branch at the origin does not.
+type aLandingThatLacksAStep struct {
+	*aBranchConflictLanding
+	lacking string
+}
+
+func (l aLandingThatLacksAStep) Ahead(ctx context.Context, rigDir, branch, base string) (int, error) {
+	if branch == "origin/epic/mw-e" {
+		if base == "origin/mw/"+l.lacking {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	return l.aBranchConflictLanding.Ahead(ctx, rigDir, branch, base)
+}
+
+// anEpicBatch is a batch of n stories queued on main, of which mw-e.2 is
+// labelled as given and lacks a step of its epic branch when lacking.
+func anEpicBatch(t *testing.T, n int, lacking bool, labels []string, conflicting ...string) aSetAsideBatch {
+	t.Helper()
+	a := aBatchOf(t, n, conflicting...)
+	// Before the queueing: SetLabels replaces the labels, the run state's too.
+	if len(labels) > 0 {
+		mustDo(t, a.tracker.SetLabels("mw-e.2", labels...))
+	}
+	aQueuedInTheTracker(t, a)
+	for i, s := range a.report.Queue {
+		detail, err := a.tracker.ShowStory(context.Background(), s.ID)
+		mustDo(t, err)
+		path, err := detail.Path()
+		mustDo(t, err)
+		a.report.Queue[i] = application.MergedStory(s.ID, "", detail, path)
+	}
+	landing := aLandingThatLacksAStep{aBranchConflictLanding: a.landing}
+	if lacking {
+		landing.lacking = "mw-e.2"
+	}
+	a.land.Next.Landing = landing
+	return a
+}
+
+func TestABatchSetsAsideAnEpicLandingThatLacksAStep(t *testing.T) {
+	a := anEpicBatch(t, 3, true, []string{domain.EpicLandingLabel})
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || r.Held != "" {
+		t.Fatalf("expected the rest of the batch landed, got landed %v, held %q", r.Landed, r.Held)
+	}
+	if got := strings.Join(landedIDs(r), ","); got != "mw-e.1,mw-e.3" {
+		t.Errorf("expected mw-e.1 and mw-e.3 landed, got %s", got)
+	}
+	for _, branch := range a.landing.merged {
+		if branch == "origin/mw/mw-e.2" {
+			t.Errorf("expected the branch that lacks a step never merged, merged %v", a.landing.merged)
+		}
+	}
+	if len(r.SetAside) != 1 || r.SetAside[0].ID != "mw-e.2" {
+		t.Fatalf("expected mw-e.2 set aside, got %+v", r.SetAside)
+	}
+	const why = "origin/epic/mw-e has 1 commit that origin/mw/mw-e.2 lacks"
+	if !strings.Contains(r.SetAside[0].Why, why) || r.SetAside[0].ConflictSetAsides != 1 {
+		t.Errorf("expected it set aside once with the refusal's words, got %d, %q", r.SetAside[0].ConflictSetAsides, r.SetAside[0].Why)
+	}
+	if comments := a.tracker.Comments("mw-e.2"); len(comments) != 1 || !strings.Contains(comments[0], why) {
+		t.Errorf("expected a note on mw-e.2 saying why, got %q", comments)
+	}
+}
+
+func TestABatchMergesAStoryThatHasItsEpicOrNoLabel(t *testing.T) {
+	for name, a := range map[string]aSetAsideBatch{
+		"labelled, lacking nothing": anEpicBatch(t, 3, false, []string{domain.EpicLandingLabel}),
+		"no label, lacking a step":  anEpicBatch(t, 3, true, nil),
+	} {
+		a.run(t)
+		if got := strings.Join(landedIDs(a.report), ","); !a.report.Landed || got != "mw-e.1,mw-e.2,mw-e.3" {
+			t.Errorf("%s: expected all three landed, got %s (held %q)", name, got, a.report.Held)
+		}
+	}
+}
+
+// The fixer of a batch of which nothing merged is not given the story to merge:
+// its branch still lacks the step.
+func TestABatchsFixerIsNotGivenTheEpicLandingThatLacksAStep(t *testing.T) {
+	a := anEpicBatch(t, 2, true, []string{domain.EpicLandingLabel}, "mw-e.1")
+	a.run(t)
+
+	if a.report.Fixer == nil || !a.report.Fixer.Started {
+		t.Fatalf("expected the fixer started for the conflict, got %+v (held %q)", a.report.Fixer, a.report.Held)
+	}
+	said := ""
+	for name, content := range a.land.Next.Vault.(*fakeVault).written {
+		if strings.HasPrefix(name, "batch-millwright-595/") {
+			said += content
+		}
+	}
+	if !strings.Contains(said, "origin/mw/mw-e.1") || strings.Contains(said, "mw-e.2") {
+		t.Errorf("expected the fixer told of mw-e.1 and not of mw-e.2, got:\n%s", said)
+	}
+	if _, mail := a.land.FixerReads(a.report); strings.Contains(mail, "it was to merge: mw-e.1, mw-e.2") {
+		t.Errorf("expected the story not named as one the fixer was to merge, got:\n%s", mail)
+	}
+}
