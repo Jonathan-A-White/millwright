@@ -583,7 +583,9 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 		report.Notes = append(report.Notes, n.noCommandLine(ctx, c.path.Rig))
 		return
 	}
-	if !report.Rig.Current() {
+	// A checkout left to a running after-landing run is brought up by this
+	// landing's own run, once it has the lock (mw-gq6.2168).
+	if !report.Rig.Current() && report.Rig.Busy == "" {
 		why := report.Rig.NotCurrent(c.target)
 		report.AfterLandingSkipped = afterLandingLine(command, "not run, "+why)
 		report.Notes = append(report.Notes, report.AfterLandingSkipped)
@@ -800,7 +802,11 @@ func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran 
 	claim := n.DeployClaim.WaitFor(ctx, c.path.Rig, Holders(n.Seat, n.Host, c.id))
 	report.Notes = append(report.Notes, claim.Said...)
 	defer func() { report.Notes = append(report.Notes, claim.release(ctx)...) }()
+	left := report.Rig.Busy != ""
 	n.lookAgainAtCheckout(ctx, c, report)
+	if report.Rig.Current() && left {
+		n.sayRanAt(ctx, c, report, n.AfterLanding.Command(c.path.Rig))
+	}
 	if report.Rig.Current() && n.deployedAlready(ctx, c.path.Rig, report.How.Commit) {
 		already = report.How.Commit
 	} else if report.Rig.Current() {

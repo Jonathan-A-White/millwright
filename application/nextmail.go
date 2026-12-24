@@ -389,6 +389,8 @@ func (r NextReport) text(forMail bool) string {
 		}
 	}
 	switch {
+	case r.Rig.Busy != "":
+		fmt.Fprintf(&b, "  rig     %s %s\n", r.RigDir, r.Rig.Busy)
 	case r.Rig.Moved:
 		fmt.Fprintf(&b, "  rig     %s fast-forwarded to %s on %s\n", r.RigDir, shortCommit(r.How.Commit), r.Target)
 	case r.Rig.Left != "":

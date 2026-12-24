@@ -183,7 +183,9 @@ func (w *Worktrees) Fetch(ctx context.Context, rigDir string) error {
 // nothing to advance. A local main that is ahead of the remote (a merge not yet
 // pushed) or has diverged is left as it is, and so is a checkout with
 // uncommitted files. The move is a convenience to whoever reads main by its
-// short name, so a fault in it never fails the Add.
+// short name, so a fault in it never fails the Add. A checkout the rig's
+// after-landing run holds is not moved (mw-gq6.2168): a later Add, or a landing's
+// own run, moves it.
 func (w *Worktrees) followRemoteMain(ctx context.Context, rigDir string) {
 	for _, branch := range []string{"main", "master"} {
 		remote := "refs/remotes/" + w.remote + "/" + branch
@@ -206,11 +208,25 @@ func (w *Worktrees) followRemoteMain(ctx context.Context, rigDir string) {
 			if dirty, err := w.git(ctx, dir, "status", "--porcelain"); err != nil || strings.TrimSpace(dirty) != "" {
 				continue
 			}
-			_, _ = w.git(ctx, dir, "merge", "--ff-only", "--quiet", remote)
+			w.mergeIdle(ctx, rigDir, dir, remote)
 			continue
 		}
 		_, _ = w.git(ctx, rigDir, "update-ref", local, strings.TrimSpace(theirs), strings.TrimSpace(ours))
 	}
+}
+
+// mergeIdle fast-forwards the worktree at dir onto remote while holding the
+// rig's after-landing slot, and leaves it where it is when a run holds that slot
+// or it cannot be taken. It is the infrastructure side of the one check before a
+// rig's checkout is moved (application's holdCheckout).
+func (w *Worktrees) mergeIdle(ctx context.Context, rigDir, dir, remote string) {
+	holding, err := NewSlots(WithSlotSuffix(AfterLandingSlotSuffix)).TryTake(ctx, rigDir,
+		"mw moving local main as a story's worktree is cut")
+	if err != nil {
+		return
+	}
+	defer func() { _ = holding.Release(ctx) }()
+	_, _ = w.git(ctx, dir, "merge", "--ff-only", "--quiet", remote)
 }
 
 // RaceRetries is how many times a grind refresh tries again a fetch that lost

@@ -210,6 +210,17 @@ func (s SelfUpdate) levelFactory(ctx context.Context, dir string, failed func(st
 	if err != nil {
 		return failed("read the checkout's commit", "reading the checkout's commit", err)
 	}
+	// The checkout is moved and built under one hold of the rig's after-landing
+	// slot, and left alone while a run holds it (mw-gq6.2168).
+	_, busy, heldBy, release := holdCheckout(ctx, s.Slot, s.Checkout, dir, afterLandingHolder(s.Host, FactoryRig))
+	defer release()
+	if busy != nil {
+		if built, _ := s.Built.Built(ctx, FactoryRig); tip == before && built == before {
+			return nil, nil
+		}
+		return []string{fmt.Sprintf("%s checkout %s (the slot is held by %s); the next tick tries again",
+			selfUpdateWords, busy.Busy, heldBy.Words())}, nil
+	}
 	advanced, err := s.Checkout.Advance(ctx, dir, FactoryBranch, tip)
 	if err != nil {
 		return failed("fast-forward", "fast-forwarding", err)
@@ -393,6 +404,21 @@ func (s SelfUpdate) deployRig(ctx context.Context, rig, dir string) []string {
 	if err != nil {
 		return failed("reading the checkout's commit", err)
 	}
+	// A rig whose after-landing slot a running deploy holds is passed over, not
+	// waited for: every rig after it would wait behind that deploy too, and the
+	// next tick, or the holder's own after-landing, deploys it (mw-gq6.1605). Its
+	// checkout is not moved under that deploy (mw-gq6.2168).
+	slot, busy, heldBy, giveBack := holdCheckout(ctx, s.Slot, s.Checkout, dir, afterLandingHolder(s.Host, rig))
+	defer giveBack()
+	if busy != nil {
+		deployed, _ := s.Built.Built(ctx, deployedMark(rig))
+		// Level and at its mark, with no mark yet, or given up on: nothing to say.
+		if tip == before && (deployed == "" || deployed == before || s.deployTries(ctx, rig, before) >= deployTriesAtACommit) {
+			return nil
+		}
+		return s.passedOver(ctx, rig, before, before, deployed, fmt.Sprintf("%s at %s, not yet deployed: its after-landing slot is held by %s, so the checkout is %s; the next tick tries again",
+			words, updatedRevision(before), heldBy.Words(), busy.Busy))
+	}
 	advanced, err := s.Checkout.Advance(ctx, dir, FactoryBranch, tip)
 	if err != nil {
 		return failed("fast-forwarding", err)
@@ -432,16 +458,6 @@ func (s SelfUpdate) deployRig(ctx context.Context, rig, dir string) []string {
 	}
 	if tries >= deployTriesAtACommit {
 		return nil
-	}
-
-	// A rig whose after-landing slot a running deploy holds is passed over, not
-	// waited for: every rig after it would wait behind that deploy too, and the
-	// next tick, or the holder's own after-landing, deploys it (mw-gq6.1605).
-	slot, heldBy, giveBack := tryAfterLandingSlot(ctx, s.Slot, dir, afterLandingHolder(s.Host, rig))
-	defer giveBack()
-	if heldBy != nil {
-		return s.passedOver(ctx, rig, head, before, deployed, fmt.Sprintf("%s at %s, not yet deployed: its after-landing slot is held by %s; the next tick tries again",
-			words, updatedRevision(head), heldBy.Words()))
 	}
 
 	// A landing's own run, or the level tick's, may have deployed this commit while
