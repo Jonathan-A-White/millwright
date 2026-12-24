@@ -175,7 +175,6 @@ for f in "$BIN"/*.new; do
 done
 
 before=$(state)
-sleep 1
 run
 [ "$status" = 0 ] || fail "the second run left with $status: $(cat "$T/out")"
 fetched 0 "the second run"
