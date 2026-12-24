@@ -703,6 +703,12 @@ part back (first failure not counted, nothing kept) with the command to run it a
 failure read between the cores and twice them counts at once. A part run by its own
 process (`PartWorker`) judges by the load after it only.
 
+A command line of `mw suite` that fails while the host is that busy is run once more the same
+way (mw-gq6.1069). A `[tests]` line run as parts, a shadow run's too, runs again only the
+parts that had not passed: the failed one, and in a suite, which stops at its first red part,
+those after it. The output of the passed parts is carried over, and the run's note names the
+parts run again (mw-svhwiaj.32).
+
 The nightly `mw timing` run does the same (`NightlyTiming.runRig`, mw-gq6.1063): its tests,
 failed with the host at twice its cores or more (read after the run), are run once more after
 the wait for a calm host that a part makes (`Next.waitToRunAgain`, the one function both

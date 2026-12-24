@@ -632,6 +632,13 @@ func (l *suiteLog) section(title, output string) {
 	l.b.WriteString("\n")
 }
 
+// suitePart is a part that passed in a run of the whole command, kept for its
+// run again: what it said and the seconds it ran.
+type suitePart struct {
+	Checked
+	seconds float64
+}
+
 // suiteAttempt is one command line as Suite.Run ran it: what the run that stands
 // said and its error, and whether the host was far over its cores and never
 // calmed, so that the line was not run again and its failure is skipped for the
@@ -839,29 +846,52 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	// that fails, or does not start, ends the run as a step of a line does; the
 	// Checked is the run as a whole, its command the parts that ran joined as a
 	// line joins its steps and its output theirs in turn (mw-gq6.1300). what names
-	// the line for the waits.
+	// the line for the waits. A part keptParts holds is not run: it passed in the run
+	// before, and its line and output are carried over; a part that passes is
+	// added to keptParts (mw-svhwiaj.32).
 	var parts []GatePart
 	if s.Parts != nil {
 		if named := s.Parts.Parts(rig); len(named) > 1 {
 			parts = named
 		}
 	}
-	runTests := func(dir, command, what string) (Checked, error) {
+	// wholeSeconds is what the run of the whole command that stands took, the parts
+	// carried over among it.
+	var wholeSeconds float64
+	runTests := func(dir, command, what string, keptParts map[int]suitePart) (Checked, error) {
+		wholeSeconds = 0
 		if parts == nil || command != tests {
-			return runLine(dir, command)
+			run, err := runLine(dir, command)
+			if err == nil {
+				wholeSeconds = lines[len(lines)-1].Seconds
+			}
+			return run, err
 		}
 		var commands []string
 		var output strings.Builder
-		passed := true
+		passed, begun := true, false
 		for i, part := range parts {
-			if i > 0 {
-				if err := turn(fmt.Sprintf("%s, part %d of %d (%s)", what, i+1, len(parts), part.Name), part.Command); err != nil {
-					return Checked{}, err
+			kept, done := keptParts[i]
+			run := kept.Checked
+			if done {
+				wholeSeconds += kept.seconds
+			} else {
+				// The turn of the first part run is the caller's.
+				if begun {
+					if err := turn(fmt.Sprintf("%s, part %d of %d (%s)", what, i+1, len(parts), part.Name), part.Command); err != nil {
+						return Checked{}, err
+					}
 				}
-			}
-			run, err := runLine(dir, part.Command)
-			if err != nil {
-				return Checked{}, fmt.Errorf("part %d of %d of the rig's gate (%s): %w", i+1, len(parts), part.Name, err)
+				begun = true
+				var err error
+				if run, err = runLine(dir, part.Command); err != nil {
+					return Checked{}, fmt.Errorf("part %d of %d of the rig's gate (%s): %w", i+1, len(parts), part.Name, err)
+				}
+				seconds := lines[len(lines)-1].Seconds
+				wholeSeconds += seconds
+				if run.Passed && !run.NotRun {
+					keptParts[i] = suitePart{Checked: run, seconds: seconds}
+				}
 			}
 			commands = append(commands, part.Command)
 			output.WriteString(run.Output)
@@ -911,27 +941,32 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	}
 
 	log := &suiteLog{}
-	// wholeFrom is the first of lines that the last run of the whole command made.
-	wholeFrom := 0
 	// attempt runs one command line, and runs it once more when it failed with the
 	// host far over its cores (mw-gq6.1069): the load read at once after the
 	// failure, or the one before the line, whichever is the busier, is the load it
 	// failed at. Far over, it waits for the host to calm by the suite's own rule
 	// and runs it again, and the second result stands; a host that never calms
 	// ends it skipped, filed as nothing. Busy but not far over, the failure counts
-	// at once and the note says the load. what names the line for the waits.
+	// at once and the note says the load. what names the line for the waits. A line
+	// run as parts is run again from the parts that had not passed (mw-svhwiaj.32).
 	attempt := func(dir, command, what string) (run suiteAttempt, err error) {
-		// The turn is for the first line runTests runs: the first part, when the
-		// command is run as parts.
-		first := command
-		if parts != nil && command == tests {
-			first = parts[0].Command
+		// The turn is for the first line runTests runs: when the command is run as
+		// parts, the first part that has not passed.
+		passed := map[int]suitePart{}
+		first := func() string {
+			if parts != nil && command == tests {
+				for i, part := range parts {
+					if _, done := passed[i]; !done {
+						return part.Command
+					}
+				}
+			}
+			return command
 		}
-		if err := turn(what, first); err != nil {
+		if err := turn(what, first()); err != nil {
 			return suiteAttempt{}, err
 		}
-		wholeFrom = len(lines)
-		run.Checked, run.Err = runTests(dir, command, what)
+		run.Checked, run.Err = runTests(dir, command, what, passed)
 		if run.Err != nil || run.NotRun || run.Passed || s.Load == nil {
 			return run, nil
 		}
@@ -959,12 +994,21 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			run.Skipped, run.Busy = true, busy
 			return run, nil
 		}
-		if err := turn(what+" again", first); err != nil {
+		if err := turn(what+" again", first()); err != nil {
 			return suiteAttempt{}, err
 		}
-		wholeFrom = len(lines)
-		run.Checked, run.Err = runTests(dir, command, what)
-		result.Notes = append(result.Notes, fmt.Sprintf("`%s` ran again after load %.1f of %d (%s was far over its cores when it failed): the second run stands", command, busy.Load, busy.Cores, s.Host))
+		note := fmt.Sprintf("`%s` ran again after load %.1f of %d (%s was far over its cores when it failed): the second run stands", command, busy.Load, busy.Cores, s.Host)
+		if len(passed) > 0 {
+			var rerun []string
+			for i, part := range parts {
+				if _, done := passed[i]; !done {
+					rerun = append(rerun, fmt.Sprintf("part %d of %d (%s)", i+1, len(parts), part.Name))
+				}
+			}
+			note += "; the parts that had passed are kept from the first run, run again: " + strings.Join(rerun, ", ")
+		}
+		run.Checked, run.Err = runTests(dir, command, what, passed)
+		result.Notes = append(result.Notes, note)
 		return run, nil
 	}
 	fmt.Fprintf(&log.b, "mw suite %s on %s at %s (%s), started %s\n\n", rig, s.Host, head.Commit, head.Branch, result.Started)
@@ -980,9 +1024,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			return SuiteReport{}, fmt.Errorf("running `%s` in %s: %w", phase.command, dir, whole.Err)
 		}
 		if s.Shadow != nil {
-			for _, line := range lines[wholeFrom:] {
-				result.WholeSeconds += line.Seconds
-			}
+			result.WholeSeconds += wholeSeconds
 		}
 		log.section(phase.command, checked.Output)
 		if checked.NotRun {
