@@ -454,6 +454,14 @@ run, which is tried again an hour later). It runs the whole `[tests]` line, or e
 of `[test_parts.<rig>]` even after one that failed, and no changed specs, which the landing
 ran; then each failing file once more alone, after a wait for a calm host.
 
+An ended line loses everything it had run, so a shadow run whose parts are longer than the
+gaps between close-outs never ends. A rig may split its shadow run finer than its gate with a
+`[shadow_parts.<rig>]` table (mw-svhwiaj.26), written as `[test_parts.<rig>]` is: each key a
+part's name, each value its command line, in order. The shadow run runs those parts in place
+of the gate's, all of them, so the table names every step the run needs (the install too); without the table it splits as the gate does, and `mw check`, the gate and the
+nightly suite never read it. A part that ended with its result is not run again. The table is
+read on the host that makes the run, so a host the home sends a shadow run to needs its own.
+
 What it found is one line of `metrics/factory.jsonl`, `kind` `shadow`: `batch`, `commit`,
 `short_minutes` (one run of the short gate), `whole_minutes`, and the failing files under
 `misses` (failed again alone: a real miss), `false_alarms` (passed alone), `known` (failed

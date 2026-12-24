@@ -143,3 +143,75 @@ func TestShadowClearKeepsTheClearCommittedInTheVault(t *testing.T) {
 		t.Error("the clear ran the suite")
 	}
 }
+
+// mw-svhwiaj.26: a shadow run that gives way to close-outs loses the whole part it
+// was in, so a rig may split the shadow run finer than its gate. The shadow run
+// runs [shadow_parts.<rig>]; mw check, mw next and the suite on main's head (the
+// nightly's) run [test_parts.<rig>] as before.
+func TestTheShadowRunAloneRunsTheShadowSplit(t *testing.T) {
+	vaultDir, _ := gitVaultWithRemote(t, true)
+	load := suiteLoad
+	suiteLoad = nil
+	t.Cleanup(func() { suiteLoad = load })
+	root := t.TempDir()
+	remote, rigDir, ran := filepath.Join(root, "lampas.git"), filepath.Join(root, "lampas"), filepath.Join(root, "ran")
+	gitIn(t, root, "init", "--bare", "-q", "-b", "main", remote)
+	gitIn(t, root, "clone", "-q", remote, rigDir)
+	gitIn(t, rigDir, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "base")
+	gitIn(t, rigDir, "push", "-q", "-u", "origin", "main")
+	part := func(name string) string { return "\"echo " + name + " >> " + ran + "\"" }
+	writeGateConfig(t, os.Getenv("HOME"), "[rigs]\nlampas = \""+rigDir+"\"\n[tests]\nlampas = "+part("whole")+"\n"+
+		"[test_parts.lampas]\na = "+part("gate-1")+"\nb = "+part("gate-2")+"\n"+
+		"[shadow_parts.lampas]\na = "+part("shadow-1")+"\nb = "+part("shadow-2")+"\nc = "+part("shadow-3")+"\n")
+
+	ranBy := func(args ...string) []string {
+		t.Helper()
+		if err := os.RemoveAll(ran); err != nil {
+			t.Fatal(err)
+		}
+		command := newRootCmd()
+		var out bytes.Buffer
+		command.SetOut(&out)
+		command.SetErr(&out)
+		command.SetArgs(append([]string{"suite", "lampas", "--calm-bound", "1ms"}, args...))
+		if err := command.Execute(); err != nil {
+			t.Fatalf("mw suite lampas %v: %v\n%s", args, err, out.String())
+		}
+		said, err := os.ReadFile(ran)
+		if err != nil {
+			t.Fatalf("mw suite lampas %v ran nothing: %v\n%s", args, err, out.String())
+		}
+		return strings.Fields(string(said))
+	}
+
+	line := `{"kind":"batch","rig":"lampas","batch":1,"commit":"` + gitIn(t, rigDir, "rev-parse", "HEAD") + `","outcome":"green"}`
+	if got, want := ranBy("--shadow", "1", "--shadow-line", line), []string{"shadow-1", "shadow-2", "shadow-3"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the shadow run ran %v, want its own parts %v", got, want)
+	}
+	if got, want := ranBy(), []string{"gate-1", "gate-2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the suite on main's head, the nightly's, ran %v, want the gate's parts %v", got, want)
+	}
+
+	checks, err := landingChecks(vaultDir, gateCommands{parts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := gateLinesNow(vaultDir, gateCommands{parts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, parts := range map[string][]application.GatePart{
+		"mw check's and mw next's Checks": checks.Parts("lampas"),
+		"the lines a gate reads again":    lines.Parts["lampas"],
+		"the boot's split gate":           splitGateOfHost().Parts("lampas"),
+	} {
+		for _, p := range parts {
+			if strings.Contains(p.Command, "shadow-") {
+				t.Errorf("%s read the shadow split: %+v", name, parts)
+			}
+		}
+		if len(parts) < 2 {
+			t.Errorf("%s: expected the gate's parts, got %+v", name, parts)
+		}
+	}
+}

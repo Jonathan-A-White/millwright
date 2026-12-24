@@ -2866,11 +2866,11 @@ func TestParts() (map[string][]TestPart, error) {
 	if err != nil {
 		return nil, fmt.Errorf("there is no home directory to read %s in: %w", File, err)
 	}
-	return partsIn(filepath.Join(home, File))
+	return partsIn(filepath.Join(home, File), TestPartsTablePrefix)
 }
 
-// partsIn reads the [test_parts.<rig>] tables of the config file at path.
-func partsIn(path string) (map[string][]TestPart, error) {
+// partsIn reads the [<prefix><rig>] tables of parts of the config file at path.
+func partsIn(path, prefix string) (map[string][]TestPart, error) {
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return map[string][]TestPart{}, nil
@@ -2889,7 +2889,7 @@ func partsIn(path string) (map[string][]TestPart, error) {
 		if strings.HasPrefix(line, "[") {
 			table := strings.TrimSpace(strings.Trim(line, "[]"))
 			rig = ""
-			if name, ok := strings.CutPrefix(table, TestPartsTablePrefix); ok {
+			if name, ok := strings.CutPrefix(table, prefix); ok {
 				rig = strings.Trim(strings.TrimSpace(name), `"'`)
 			}
 			continue

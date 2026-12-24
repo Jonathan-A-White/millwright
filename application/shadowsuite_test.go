@@ -574,3 +574,70 @@ func TestALandedBatchsLineNamesItsCommitAndAHeldOnesNone(t *testing.T) {
 		t.Errorf("a held batch's line names the commit %q", got)
 	}
 }
+
+// mw-svhwiaj.26: a shadow run gives way to every close-out and loses the part it
+// was in, so a rig may split it finer than its gate ([shadow_parts.<rig>]).
+func TestAShadowRunUsesItsOwnParts(t *testing.T) {
+	gate := partsOfTheRig{"lampas": {{Name: "one", Command: "gate one"}, {Name: "two", Command: "gate two"}}}
+	own := []application.GatePart{{Name: "one", Command: "shadow one"}, {Name: "two", Command: "shadow two"}, {Name: "three", Command: "shadow three"}}
+	for name, test := range map[string]struct {
+		split application.SuiteParts
+		want  []string
+	}{
+		"a shadow split":               {partsOfTheRig{"lampas": own}, []string{"shadow one", "shadow two", "shadow three"}},
+		"no shadow split":              {nil, []string{"gate one", "gate two"}},
+		"a split of another rig alone": {partsOfTheRig{"postern": own}, []string{"gate one", "gate two"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newShadowedHome(t)
+			batch := aShortLanding(556)
+			h.landed(batch)
+			var ran []string
+			h.runner = &apptest.FakeSuiteRunner{Respond: func(_, command string) (application.Checked, error) {
+				ran = append(ran, command)
+				return application.Checked{Passed: true, Output: "ok\n"}, nil
+			}}
+			shadow := h.shadow()
+			shadow.Suite.Parts, shadow.Parts = gate, test.split
+			_, err := shadow.Run(context.Background(), "lampas", batch)
+			mustDo(t, err)
+			if !reflect.DeepEqual(ran, test.want) {
+				t.Errorf("the shadow run ran %v, want %v", ran, test.want)
+			}
+		})
+	}
+}
+
+func TestAShadowPartThatPassedIsNotRunAgainAfterACut(t *testing.T) {
+	h := newShadowedHome(t)
+	batch := aShortLanding(556)
+	h.landed(batch)
+	runner := &aRunnerThatHangsOnce{hangs: "shadow two", started: make(chan struct{})}
+	h.runner = runner
+	gate := hostlock.NewGate(t.TempDir(), hostlock.WithGatePoll(5*time.Millisecond))
+	shadow := h.shadow()
+	shadow.Suite.GateLock, shadow.Suite.GateYieldPoll = gate, 5*time.Millisecond
+	shadow.Suite.Parts = partsOfTheRig{"lampas": {{Name: "one", Command: "gate one"}, {Name: "two", Command: "gate two"}}}
+	shadow.Parts = partsOfTheRig{"lampas": {{Name: "one", Command: "shadow one"}, {Name: "two", Command: "shadow two"}, {Name: "three", Command: "shadow three"}}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := shadow.Run(context.Background(), "lampas", batch)
+		done <- err
+	}()
+	hangguard.Wait(t, "the shadow run to begin its second part", runner.started)
+
+	// A close-out queues: the part in hand is cut for it, at once.
+	turn := hangguard.Call(t, "a close-out to take the lock from the shadow run", func() application.GateTurn {
+		turn, err := gate.Take(application.WithQueuePrecedence(context.Background()), "batch 557 of lampas", nil)
+		if err != nil {
+			t.Error(err)
+		}
+		return turn
+	})
+	turn.Holding.Release(context.Background())
+
+	mustDo(t, hangguard.Wait(t, "the shadow run to end after the close-out", done))
+	if want := []string{"shadow one", "shadow two", "shadow two", "shadow three"}; !reflect.DeepEqual(runner.ran, want) {
+		t.Errorf("expected only the cut part run again, ran %v, want %v", runner.ran, want)
+	}
+}

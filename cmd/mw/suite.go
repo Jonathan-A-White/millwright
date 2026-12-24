@@ -14,6 +14,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// suiteLoad is the host's load as mw suite reads it; a test that is not about the
+// wait for a calm host sets it nil, so that a busy host does not slow it.
+var suiteLoad application.HostLoad = hostload.Proc{}
+
 // newSuiteCmd builds `mw suite <rig>`: the rig's whole test suite, run on a
 // fresh worktree of its origin's main, with the result kept in the vault. It
 // spends no tokens.
@@ -65,7 +69,8 @@ func newSuiteCmd() *cobra.Command {
 			"nothing is filed and no mail is sent.\n\n" +
 			"With --shadow <batch> it is the shadow run of a landed batch, which the home's follower makes for the\n" +
 			"first landings of a rig in [shadow_suite] that ran its [related_tests] line: the whole [tests] line on\n" +
-			"the commit the batch landed at, and no changed specs. A gate queued for the lock ends the command line\n" +
+			"the commit the batch landed at, and no changed specs. A rig with a [shadow_parts.<rig>] table (written as [test_parts.<rig>]\n" +
+			"is) has those parts run in place of the gate's; nothing else reads it. A gate queued for the lock ends the command line\n" +
 			"in hand and goes first; a part that fails does not end the run; each failing file is run alone once\n" +
 			"the host is calm. A file that passes alone is a false alarm; one that fails again is a real miss,\n" +
 			"filed as a held bug and mailed. It keeps one line in metrics/factory.jsonl and exits 0 whatever failed:\n" +
@@ -138,7 +143,7 @@ func newSuiteCmd() *cobra.Command {
 				Records:      files,
 				Files:        files,
 				Filer:        filer,
-				Load:         hostload.Proc{},
+				Load:         suiteLoad,
 				Clock:        &doctor.RealClock{},
 				GateLock:     hostGateLock(),
 				Parts:        partTable(gateParts(configuredParts)),
@@ -155,7 +160,11 @@ func newSuiteCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				_, err = application.ShadowSuite{Suite: suite, Records: read, Tracker: gateway, Rules: read, Mailbox: gateway}.Run(cmd.Context(), args[0], batch)
+				shadowParts, err := config.ShadowParts()
+				if err != nil {
+					return err
+				}
+				_, err = application.ShadowSuite{Suite: suite, Parts: partTable(gateParts(shadowParts)), Records: read, Tracker: gateway, Rules: read, Mailbox: gateway}.Run(cmd.Context(), args[0], batch)
 				return err
 			}
 			report, err := suite.Run(cmd.Context(), args[0])

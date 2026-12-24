@@ -2021,6 +2021,10 @@ millwright = "go test -tags beads_integration -run \"^($(echo {tests} | tr ' ' '
 "lint"       = "npm run lint"      # each key is a part's name, each value its command line, run in the worktree, in the order written
 "vitest 1/2" = "TZ=UTC npx vitest run --shard 1/2"
 
+[shadow_parts.lampas]              # optional: parts for a shadow run only, in place of [test_parts.lampas], written the same way (default: the gate's split)
+"vitest 1/24" = "TZ=UTC npx vitest run --shard 1/24"
+"vitest 2/24" = "TZ=UTC npx vitest run --shard 2/24"  # and so on to 24/24, with every other step the gate's split has (install, lint): a part left out is not run
+
 [after_landing]
 millwright = "make build"          # run in this rig's checkout once a landing has moved it (default: nothing)
 
@@ -2554,7 +2558,8 @@ with a key it does not know. The way back is to delete the two lines. See
 **The shadow run** (mw-svhwiaj.5). A rig that lands on its `[related_tests]` line has its first
 landings checked: `[shadow_suite] lampas = 10` in the home's config makes the follower run
 `mw suite lampas --shadow <batch>` after each of the first ten, the whole `[tests]` line on the
-commit that landed. Nothing waits for it, and a gate that comes goes first. One line of
+commit that landed. Nothing waits for it, and a gate that comes goes first, losing the part in
+hand: `[shadow_parts.<rig>]` splits the shadow run finer than the gate. One line of
 `metrics/factory.jsonl` keeps the minutes of both and what failed only in the whole run; a file that
 fails again alone is a held `[bug]` and a mail. Two such real misses put the rig back on its whole
 gate, which `mw status` says as `SHORT GATE OFF`, until `mw suite lampas --shadow-clear`; after the
