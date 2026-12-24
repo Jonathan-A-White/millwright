@@ -178,6 +178,9 @@ func (n Next) unrunPartsSaid(ctx context.Context, c *closeOut) string {
 		parts, what = data.parts(), "The story changes only the rig's data files, so its gate is its data scope, "+fmt.Sprint(len(data.parts()))+" part"
 		if data.reached != nil {
 			what = "The rig's Builders are gated by the tests a change reaches ([builder_gate]), so the story's gate is 1 part"
+			if data.step != "" {
+				what = "A step of " + data.step + " is checked by the tests its change reaches, so the story's gate is 1 part"
+			}
 		}
 	}
 	if len(parts) == 0 {

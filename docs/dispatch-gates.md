@@ -540,6 +540,17 @@ A branch that leaves no file for the line (it only deleted some), a rig with no
 whole, and the check's first lines say why. The batch gate and the nightly suite do not read
 the key. The way back is to delete it.
 
+A step of an epic branch needs no key (mw-svhwiaj.10, docs/epic-branch.md). A story whose branch is
+`epic/<epic id>`, of a rig that names a `[related_tests]` line in force, is checked as above: the line
+runs on the files changed since the epic branch, which is the story's target, and the first lines say
+"a step of epic/<epic id>" where they would name the key. Its landing on main is preceded by a whole run,
+so a step need not wait for the week of batches the key waits for. `mw next` trusts its pass at the tip
+and runs no test again on a fast-forward; a branch that moved since is not trusted. The step's changed
+specs run as before, and `--whole` runs every part. A rig with no line, or a step that leaves no file for
+it, is gated whole. `CheckedByReached` (`application/reachedgate.go`) is the one answer to which stories
+are gated so: the gate and the boot both ask it. The way back is to delete the rig's `[related_tests]`
+line.
+
 The numbers behind the order and the rule, from the vault's `runs/suite/lampas` of the 21
 nights 2026-10-13 to 2026-11-02: the whole suite ran 16 to 131 minutes (median 36), from
 08:00 to 09:44 UTC. Taking the lock before the calm wait made a close-out wait for that and

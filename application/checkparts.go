@@ -218,8 +218,8 @@ func (k Check) partsOf(rig string) []GatePart {
 
 // partsFor is the parts of the gate of this story: the one part of its data scope
 // when every file it changes is inside the rig's data paths (datascope.go), or of the
-// tests its change reaches when the host gates the rig so (reachedgate.go), else the
-// rig's own, which --whole always takes.
+// tests its change reaches when the host gates the rig so or the story is a step of an
+// epic branch (reachedgate.go), else the rig's own, which --whole always takes.
 func (k Check) partsFor(c *closeOut) []GatePart {
 	if k.Records != nil {
 		if data := k.dataGate(context.Background(), c); data != nil {

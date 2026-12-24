@@ -555,8 +555,8 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	c.whole = k.Whole
 	// A story that changes only the rig's data files is gated by the data's own
 	// check, in one part, in place of the rig's gate (datascope.go), and one of a rig
-	// the host gates so by the tests its change reaches (reachedgate.go); the check
-	// says so at once, and its log keeps the line.
+	// the host gates so, or a step of an epic branch, by the tests its change reaches
+	// (reachedgate.go); the check says so at once, and its log keeps the line.
 	if k.Records != nil && k.Part == 0 && !k.SpecsWorker {
 		if data := k.dataGate(ctx, c); data != nil && k.Out != nil {
 			fmt.Fprintf(k.Out, "%s\n", data.line())
