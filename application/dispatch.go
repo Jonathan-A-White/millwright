@@ -132,6 +132,7 @@ type Dispatch struct {
 	Room      RoomLimits
 	CloseOuts CloseOutMarks // this host's close-out marks: one waiting for calm holds lower-priority stories back (calmwait.go)
 	JoinFolds bool          // as Next.JoinFolds, for the findings of a close-out finished late (closeoutrecord.go)
+	Paced     PacedReleaser // as Next.Paced, for the lists a late finish releases (closeoutrecord.go)
 
 	// Grist is what the mill is doing on this host, read once a pass (mw-t0z3fu.4):
 	// while a tutor is in use (a grind running or one answered lately) the host
