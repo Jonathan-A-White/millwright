@@ -1797,7 +1797,8 @@ type BatchLandings struct {
 	// follower before this one began is told once.
 	Pending func(ctx context.Context) ([]string, error)
 	// Notes and Host are where this host's hold after a harness stop is read
-	// (HarnessHoldKey); nil Notes reads none.
+	// (HarnessHoldKey), and Notes where a box's drained hold is (ReadDrainedHold):
+	// no new landing is begun on a drained box. Nil Notes reads none.
 	Notes SweepNotes
 	Host  string
 	// Now is the clock; nil is time.Now.

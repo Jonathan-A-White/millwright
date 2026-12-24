@@ -240,7 +240,10 @@ func (b *BatchLandings) nextPlace(ctx context.Context, d batchDue, from map[stri
 		}
 	}
 	if asked != nil && !from[*asked] {
-		return *asked
+		// The cloud may have been drained since the ask.
+		if _, drained := ReadDrainedHold(ctx, b.Notes, *asked); !drained {
+			return *asked
+		}
 	}
 	return theHome
 }

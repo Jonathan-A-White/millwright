@@ -58,6 +58,26 @@ func ReadHostHold(ctx context.Context, notes noteReader, host string, now time.T
 // drained says the hold is a drained cloud's, not a harness stop's.
 func (h HarnessHold) drained() bool { return h.Reason == ReasonDrained }
 
+// notDrained is the rooms of the hosts new work may be begun on: not those of a
+// box under a drained hold, whose landing counts it busy and would keep it up and
+// billed (mw-gq6.2167). The landing of a batch and a nightly run both choose a
+// host through it. passedOver is told of each drained box that had room, with the
+// hold's words. A run already on a drained box is not asked this: it finishes
+// there.
+func notDrained(ctx context.Context, notes noteReader, rooms []BatchRoom, passedOver func(host, why string)) []BatchRoom {
+	var kept []BatchRoom
+	for _, r := range rooms {
+		hold, drained := ReadDrainedHold(ctx, notes, r.Host)
+		switch {
+		case !drained:
+			kept = append(kept, r)
+		case r.Free():
+			passedOver(r.Host, hold.Said)
+		}
+	}
+	return kept
+}
+
 // CloudDrainFiles is where max_boxes is kept: the [cloud] table of the home's
 // ~/.config/mw/config.toml and its copy in the vault (hosts/vultr/cloud-table.toml).
 type CloudDrainFiles interface {

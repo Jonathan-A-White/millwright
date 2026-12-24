@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -656,5 +657,61 @@ func TestANightlyTimingRunHandedToALostHostRunsAtHome(t *testing.T) {
 	}
 	if ran := f.runner.Ran(); len(ran) != 1 {
 		t.Fatalf("expected the home to run the tests once, got %+v", ran)
+	}
+}
+
+// mw-gq6.2167: a drained box takes no nightly run either.
+func TestNoNightlyRunIsBegunOnADrainedBox(t *testing.T) {
+	const takesNone = "cloud1 takes no nightly suite of lampas: the cloud is drained by the Governor"
+	cases := []struct {
+		name        string
+		hosts       []application.BatchRoom
+		there, home []string
+	}{
+		{"another host has room", []application.BatchRoom{free("cloud1", 0.1), free("cloud9", 4)}, []string{"cloud9 suite lampas"}, nil},
+		{"none has", []application.BatchRoom{free("cloud1", 0.1)}, nil, []string{"lampas"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := newNightlySuite(t)
+			_, err := drainOfCloud1(a.tracker, cloud1Up()).Drain(context.Background())
+			mustDo(t, err)
+			a.load.Reading = busyHome()
+			a.elsewhere.Hosts = c.hosts
+			a.run()
+			if got := a.elsewhere.Ran(); !slices.Equal(got, c.there) {
+				t.Errorf("expected the runs elsewhere %v, got %v", c.there, got)
+			}
+			if !slices.Equal(a.local, c.home) {
+				t.Errorf("expected the runs at home %v, got %v", c.home, a.local)
+			}
+			if !strings.Contains(a.out.String(), takesNone) {
+				t.Errorf("expected the drain named, got %q", a.out.String())
+			}
+		})
+	}
+}
+
+// mw-gq6.2167: a run handed on does not go to the box that had room at the ask and
+// was drained before the hand-on.
+func TestANightlyRunHandedOnDoesNotGoToABoxDrainedSinceTheAsk(t *testing.T) {
+	a := newNightlySuite(t)
+	drain := drainOfCloud1(a.tracker, cloud1Up())
+	a.load.Reading = busyHome()
+	a.elsewhere.RoomsAt = takenAfterwards("cloud9", "cloud1")
+	waits := waitsThere(a.elsewhere, "cloud9")
+	a.elsewhere.Goes = func(ctx context.Context, host, kind, rig string) error {
+		err := waits(ctx, host, kind, rig)
+		if _, derr := drain.Drain(ctx); derr != nil {
+			return derr
+		}
+		return err
+	}
+	a.run()
+	if got, want := a.elsewhere.Ran(), []string{"cloud9 suite lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected nothing begun on the drained cloud1, got %v", got)
+	}
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the run taken back to the home, got %v", a.local)
 	}
 }

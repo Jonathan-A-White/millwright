@@ -52,7 +52,7 @@ type NightlyPlace struct {
 	// run handed only to one of them (mw-gq6.1910); nil reads none.
 	Rules EpicRules
 	// Notes is where the run's claim is written, so that mw status can say where
-	// it runs; nil writes none.
+	// it runs, and where a box's drained hold is read; nil writes and reads none.
 	Notes SlotNotes
 	// HandOnEvery is how often the room is looked at again while a run is on
 	// another host (zero: HandOnLook).
@@ -90,8 +90,8 @@ func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, boo
 }
 
 // freest is the freest host of rooms with room that the nightly kind of rig may
-// be run on, but the home and those in but. A rig whose file cannot be read has
-// none.
+// be run on, but the home, those in but and a drained box, which is said
+// (notDrained). A rig whose file cannot be read has none.
 func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []BatchRoom, but map[string]bool) (string, bool) {
 	if kind == NightlyTimingKind {
 		rooms = withMwTiming(rooms)
@@ -106,6 +106,9 @@ func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []Batc
 			left = append(left, r)
 		}
 	}
+	left = notDrained(ctx, p.Notes, left, func(host, why string) {
+		p.say("  %s takes no nightly %s of %s: %s\n", host, kind, rig, why)
+	})
 	return freestHost(left, p.Host)
 }
 
@@ -314,7 +317,10 @@ func (p NightlyPlace) nextPlace(ctx context.Context, kind, rig string, from map[
 		}
 	}
 	if asked != nil && !from[*asked] {
-		return *asked
+		// The cloud may have been drained since the ask.
+		if _, drained := ReadDrainedHold(ctx, p.Notes, *asked); !drained {
+			return *asked
+		}
 	}
 	return theHome
 }

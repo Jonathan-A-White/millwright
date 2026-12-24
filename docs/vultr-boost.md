@@ -389,7 +389,10 @@ path), keeps the old value beside it as `drained_max_boxes` in both, and puts ea
 drained hold of its own, the note `host.<box>.drained`. A held box claims nothing new, and `mw status`
 and the dispatch's passed-over line say `the cloud is drained by the Governor`, not that the harness
 stopped a session; the sessions it runs finish and an idle box is destroyed at `idle_minutes` as
-ever. A second drain keeps the first old value. `mw cloud undrain` puts `max_boxes` back at the
+ever. Nor is a drained box handed a new batch landing, nightly run or shadow run: it is passed over,
+and the follower says `takes no batch: the cloud is drained by the Governor`; a landing or run already
+on it finishes there. A second drain keeps the first old value.
+`mw cloud undrain` puts `max_boxes` back at the
 kept value in both files and clears the holds; on a cloud that is not drained it says so and changes
 nothing. `mw doctor boost-config` never reads `[cloud]`, so it does not alarm on a drained cloud.
 
