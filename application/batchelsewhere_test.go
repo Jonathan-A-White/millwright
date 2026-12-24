@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // mw-gq6.1616: a batch is due and the home is busy or holds its gate lock for
@@ -549,5 +551,185 @@ func TestABatchRoomWithAQueueOnItsGateLockIsNotFree(t *testing.T) {
 	a.run()
 	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected the batch landed on the host with no queue, got %v", got)
+	}
+}
+
+// mw-gq6.2167: mw cloud drain ran at 20:52Z, and eight hours later cloud1 was
+// still up and billed: the home went on beginning spell-forge batches on it, and
+// each landing counted it busy. His words: "Let the cloud machines finish, but
+// don't add to them."
+
+// drainOfCloud1 is mw cloud drain and undrain on the home desktop, with cloud1 up,
+// writing the drained hold in the tracker the batch job reads.
+func drainOfCloud1(tracker *apptest.FakeTracker, book *apptest.FakeCloudBook) application.CloudDrain {
+	return application.CloudDrain{
+		Files: &apptest.FakeCloudDrainFiles{MaxBoxes: 1},
+		Book:  book,
+		Notes: tracker,
+		Home:  &apptest.FakeHomeFile{Text: "desktop 2026-10-15T17:03:00Z mw@desktop"},
+		Host:  "desktop",
+	}
+}
+
+func cloud1Up() *apptest.FakeCloudBook {
+	return &apptest.FakeCloudBook{State: application.CloudState{Month: "2026-11", Boxes: []application.CloudBox{{Name: "cloud1"}}}}
+}
+
+const cloud1TakesNoBatch = "cloud1 takes no batch: the cloud is drained by the Governor"
+
+func TestADueBatchIsNotBegunOnADrainedBoxButOnAnotherHostWithRoom(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	var out bytes.Buffer
+	a.landings.Out = &out
+	_, err := drainOfCloud1(a.tracker, cloud1Up()).Drain(context.Background())
+	mustDo(t, err)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("cloud9", 4)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the batch landed on cloud9, not on the drained cloud1, got %v", got)
+	}
+	if !strings.Contains(out.String(), cloud1TakesNoBatch) {
+		t.Errorf("expected the drain named, got %q", out.String())
+	}
+}
+
+func TestADueBatchWithOnlyADrainedBoxWithRoomWaitsOnTheHome(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	var out bytes.Buffer
+	a.landings.Out = &out
+	_, err := drainOfCloud1(a.tracker, cloud1Up()).Drain(context.Background())
+	mustDo(t, err)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1)}
+	a.run()
+	if got := a.elsewhere.Landed(); len(got) != 0 {
+		t.Fatalf("expected nothing begun on the drained cloud1, got %v", got)
+	}
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the batch to wait on the home, got %v", a.local)
+	}
+	if !strings.Contains(out.String(), cloud1TakesNoBatch) {
+		t.Errorf("expected the drain named, got %q", out.String())
+	}
+}
+
+func TestABatchAlreadyLandingOnABoxFinishesThereWhenTheDrainIsSet(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	ctx := context.Background()
+	drain := drainOfCloud1(a.tracker, cloud1Up())
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1), free("cloud9", 4)}
+	finished := false
+	a.elsewhere.Run = func(ctx context.Context, _, _ string, _ application.LandScope) error {
+		if _, err := drain.Drain(ctx); err != nil {
+			return err
+		}
+		for _, id := range []string{"lp-1", "lp-2"} {
+			mustDo(t, a.tracker.CloseStory(ctx, id, "landed"))
+		}
+		finished = ctx.Err() == nil
+		return nil
+	}
+	a.run()
+	mustDo(t, a.job.Run(ctx))
+	if got, want := a.elsewhere.Landed(), []string{"cloud1 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the one landing on cloud1 and no other, got %v", got)
+	}
+	if !finished || len(a.local) != 0 {
+		t.Fatalf("expected it finished on cloud1 and begun nowhere again, finished %v, home %v", finished, a.local)
+	}
+}
+
+func TestADueBatchIsBegunOnTheBoxAgainAfterUndrain(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	ctx := context.Background()
+	drain := drainOfCloud1(a.tracker, cloud1Up())
+	_, err := drain.Drain(ctx)
+	mustDo(t, err)
+	_, err = drain.Undrain(ctx)
+	mustDo(t, err)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud1 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected cloud1 offered the batch again, got %v", got)
+	}
+}
+
+// A landing handed on by another host does not go to the box that had room at the
+// ask and was drained before the hand-on.
+func TestABatchHandedOnDoesNotGoToABoxDrainedSinceTheAsk(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	drain := drainOfCloud1(a.tracker, cloud1Up())
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	held := application.BatchRoom{Host: "cloud9", HasRig: true, GateHeldBy: "mw-x.1 check", Load: application.LoadReading{Load: 1, Cores: 8}}
+	a.elsewhere.RoomsAt = func(call int) []application.BatchRoom {
+		if call == 1 {
+			return []application.BatchRoom{free("cloud9", 1)}
+		}
+		return []application.BatchRoom{held, free("cloud1", 0.1)}
+	}
+	a.landings.HandOn = &apptest.FakeBatchHandOn{}
+	a.landings.HandOnEvery = time.Millisecond
+	a.elsewhere.Run = func(ctx context.Context, host, rig string, _ application.LandScope) error {
+		if host != "cloud9" {
+			return nil
+		}
+		for !a.elsewhere.HandOnAsked(host, rig) {
+			select {
+			case <-a.elsewhere.Changed():
+			case <-hangguard.After():
+				return errors.New("never asked to hand on")
+			}
+		}
+		if _, err := drain.Drain(ctx); err != nil {
+			return err
+		}
+		return application.ErrHandedOn
+	}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected nothing begun on the drained cloud1, got %v", got)
+	}
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the batch taken back to the home, got %v", a.local)
+	}
+}
+
+// The box is idle all along, though a batch falls due: it is destroyed.
+func TestADrainedIdleBoxIsDestroyedThoughABatchFallsDue(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	ctx := context.Background()
+	book := cloud1Up()
+	box := &book.State.Boxes[0]
+	box.Up, box.Dispatched, box.IdleSince, box.Cap = a.now.Add(-3*time.Hour), a.now.Add(-2*time.Hour), a.now, cloudPlan.BoxCap
+	_, err := drainOfCloud1(a.tracker, book).Drain(ctx)
+	mustDo(t, err)
+	at := a.now
+	check := func() {
+		t.Helper()
+		plan := cloudPlan
+		plan.MaxBoxes = 0
+		_, err := application.CloudCheck{
+			Work: a.tracker, Stories: a.tracker, Notes: a.tracker, Provider: &apptest.FakeCloud{}, Book: book,
+			Host: "desktop", Plan: plan, Now: func() time.Time { return at },
+		}.Run(ctx)
+		mustDo(t, err)
+	}
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud1", 0.1)}
+	// mw land on a box takes the rig's batch claim, which counts the box as busy.
+	a.elsewhere.OnLand = func(host, rig string, _ application.LandScope) {
+		lease := application.CrossSlotLease{Holder: "batch-land@" + host, Host: host, Token: "tok", Taken: at, Expires: at.Add(application.BatchClaimTTL)}
+		mustDo(t, a.tracker.SetNote(ctx, application.BatchClaimKey(rig), lease.Note()))
+	}
+	at = a.now.Add(cloudPlan.Idle - time.Minute)
+	a.run() // the batch falls due
+	check()
+	at = a.now.Add(cloudPlan.Idle)
+	check()
+	if len(book.State.Boxes) != 0 {
+		t.Fatalf("expected the drained idle cloud1 destroyed after %s, got %+v", cloudPlan.Idle, book.State.Boxes)
 	}
 }

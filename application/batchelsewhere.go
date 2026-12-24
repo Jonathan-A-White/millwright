@@ -218,8 +218,8 @@ func (b *BatchLandings) freeHostBut(ctx context.Context, d batchDue, from map[st
 }
 
 // freestBut is the freest host of rooms with room that the rig's batch may be
-// landed on, but the home, but (when it names one) and those in from. A rig whose
-// file cannot be read has none.
+// landed on, but the home, but (when it names one), those in from and a drained
+// box, which is said (notDrained). A rig whose file cannot be read has none.
 func (b *BatchLandings) freestBut(ctx context.Context, d batchDue, rooms []BatchRoom, from map[string]bool, but string) (string, bool) {
 	rooms, err := b.onDataHosts(ctx, d.rig, rooms)
 	if err != nil {
@@ -231,6 +231,9 @@ func (b *BatchLandings) freestBut(ctx context.Context, d batchDue, rooms []Batch
 			left = append(left, r)
 		}
 	}
+	left = notDrained(ctx, b.Notes, left, func(host, why string) {
+		b.say("%s: %s takes no batch: %s", d.rig, host, why)
+	})
 	return freestHost(left, b.Host)
 }
 
