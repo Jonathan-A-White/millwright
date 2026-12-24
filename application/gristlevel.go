@@ -166,9 +166,16 @@ func (g GristLevel) level(ctx context.Context, app, rigName, dir string) error {
 	if err != nil {
 		return fmt.Errorf("reading the checkout's commit: %w", err)
 	}
-	advanced, err := g.Checkout.Advance(ctx, dir, GristLevelBranch, tip)
+	// A checkout its after-landing run holds is not moved; the next pass looks
+	// again (mw-gq6.2168).
+	advanced, err := advanceIdleCheckout(ctx, g.After.Slot, g.Checkout, dir, GristLevelBranch, tip,
+		fmt.Sprintf("%s keeping the checkout of %s level", SeatIdentity(MwSeat, g.Host), rigName))
 	if err != nil {
 		return fmt.Errorf("fast-forwarding: %w", err)
+	}
+	if advanced.Busy != "" {
+		g.say("grist level: %s checkout %s %s; the next pass looks again", app, dir, advanced.Busy)
+		return nil
 	}
 	if advanced.Left != "" {
 		g.leftBehind(ctx, app, dir, advanced.Left)

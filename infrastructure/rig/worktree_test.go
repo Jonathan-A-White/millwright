@@ -825,3 +825,27 @@ func TestRebaseStillRebasesABranchOfPlainCommits(t *testing.T) {
 		t.Errorf("expected main's file under the rebased branch, got %q", got)
 	}
 }
+
+// A story's worktree cut while the rig's after-landing run holds its slot leaves
+// the checkout's files where they are (mw-gq6.2168).
+func TestACutWorktreeLeavesACheckoutItsAfterLandingRunHolds(t *testing.T) {
+	here, other := aRig(t)
+	was := run(t, here, "git", "rev-parse", "main")
+
+	write(t, other, "later.md", "pushed later\n")
+	run(t, other, "git", "add", "-A")
+	run(t, other, "git", "commit", "-qm", "A later commit")
+	run(t, other, "git", "push", "-q", "origin", "main")
+
+	ctx := context.Background()
+	holding, err := rig.NewSlots(rig.WithSlotSuffix(rig.AfterLandingSlotSuffix)).Take(ctx, here, "an after-landing run")
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	defer func() { _ = holding.Release(ctx) }()
+
+	cutAStoryWorktree(t, here)
+	if got := run(t, here, "git", "rev-parse", "main"); got != was {
+		t.Fatalf("local main = %s under a running after-landing run, want it left at %s", got, was)
+	}
+}

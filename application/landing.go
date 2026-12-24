@@ -355,12 +355,15 @@ type KeptOrigin struct {
 // the target branch, so there was nothing to move (something else brought it up
 // before mw looked); Held is then the reason it is still no place to build from
 // (it is on another branch, or has uncommitted work), empty when it is. Held is
-// also what a git that failed leaves, with Level false.
+// also what a git that failed leaves, with Level false. Busy is a checkout not
+// looked at at all, because the rig's after-landing run holds it (holdCheckout):
+// where it was left and why.
 type Advanced struct {
 	Moved bool
 	Level bool
 	Left  string
 	Held  string
+	Busy  string
 }
 
 // Current says the checkout holds the landed commit and may be built from: it
@@ -375,6 +378,8 @@ func (a Advanced) NotCurrent(target string) string {
 	switch {
 	case a.Current():
 		return ""
+	case a.Busy != "":
+		return "the rig checkout was " + a.Busy
 	case a.Left != "":
 		return "the rig checkout was left as it was: " + a.Left
 	case a.Held != "" && a.Level:

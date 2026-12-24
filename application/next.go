@@ -2071,7 +2071,7 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 // is not on the target branch or not clean is left alone and the report says so.
 // It changes nothing about the landing, so a git that fails is only a note.
 func (n Next) advanceRig(ctx context.Context, c *closeOut, report *NextReport) {
-	advanced, err := n.Landing.Advance(ctx, c.rigDir, c.target, report.How.Commit)
+	advanced, err := n.advanceUnlessDeploying(ctx, c, report)
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the rig checkout %s could not be brought up to %s: %v", c.rigDir, c.target, err))
 		report.Rig, report.RigDir = Advanced{Held: "git said: " + firstLine(err.Error())}, c.rigDir

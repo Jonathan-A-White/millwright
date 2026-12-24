@@ -1641,6 +1641,8 @@ func (r BatchReport) String() string {
 		fmt.Fprintf(&b, "          nothing was pushed; every story in the batch not handed back stays queued\n")
 	}
 	switch {
+	case r.Checkout.Busy != "":
+		fmt.Fprintf(&b, "  rig     %s %s\n", r.RigDir, r.Checkout.Busy)
 	case r.Checkout.Moved:
 		fmt.Fprintf(&b, "  rig     %s fast-forwarded to %s on %s\n", r.RigDir, shortCommit(r.Commit), r.Target)
 	case r.Checkout.Left != "":

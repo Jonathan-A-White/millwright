@@ -103,6 +103,7 @@ func InitializeSelfUpdateScenario(ctx *godog.ScenarioContext) {
 	ctx.Given(`^another process holds the after-landing slot of "([^"]*)"$`, c.anotherHoldsTheSlot)
 	ctx.Given(`^the other process gives the after-landing slot of "([^"]*)" back$`, c.theOtherGivesTheSlotBack)
 	ctx.Then(`^"([^"]*)" is at origin's main$`, func(name string) error { return c.rigIs(c.more[name], c.newHead) })
+	ctx.Then(`^"([^"]*)" is still at its old commit$`, func(name string) error { return c.rigIs(c.more[name], c.oldHead) })
 	ctx.Then(`^the build ran once, in "([^"]*)", at origin's main$`, func(name string) error { return c.theBuildRanIn(map[string]int{name: 1}) })
 	ctx.Then(`^the build ran in "([^"]*)" and in "([^"]*)", each once, at origin's main$`, func(a, b string) error { return c.theBuildRanIn(map[string]int{a: 1, b: 1}) })
 	ctx.Given(`^the host is home$`, func() error { c.homeIs = "laptop"; return nil })

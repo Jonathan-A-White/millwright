@@ -1537,6 +1537,11 @@ second failure is reported as any failure is. A command stopped at its limit is
 not run again. The command runs under the rig's after-landing lock (a file beside
 the rig's worktrees, `<rig>.after-landing-slot`; not the merge slot, which a
 landing has given back by then), so two runs of it never go side by side.
+While a run holds that lock nobody moves the rig's checkout: a landing, the
+home's self-update, the grist level and the cutting of a story's worktree leave
+it where it is rather than wait, a landing saying `left at <commit>: its
+after-landing run holds it`, and that landing's own run fast-forwards it once it
+has the lock, before its first step. A holder whose process died holds nothing.
 
 The whole of what the command printed, both runs when it was retried, is kept
 beside the story's run at `runs/<story>/after-landing.log` in the vault and
