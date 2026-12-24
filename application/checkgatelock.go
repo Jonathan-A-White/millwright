@@ -535,8 +535,13 @@ func (b bothHoldings) HeldBy() string {
 // and that the Builder hands back at once; it is not told to run the check
 // again, which would only queue again behind the same holder.
 func (k Check) limitReached(label string, waited time.Duration, still, holder string) string {
-	return fmt.Sprintf("%s did not start: the wait limit of %s was reached after %s and %s, and nothing was run; that is the holder's wait and not a failure of the check, so do not run it again: comment on the story naming %s and hand back at once",
-		label, gateWaited(k.partSlotWait()), gateWaited(waited), still, holder)
+	return limitSaid(label, k.reachedAfter(waited), still, holder)
+}
+
+// limitSaid is that line with what it says of the limit given (reached).
+func limitSaid(label, reached, still, holder string) string {
+	return fmt.Sprintf("%s did not start: %s and %s, and nothing was run; that is the holder's wait and not a failure of the check, so do not run it again: comment on the story naming %s and hand back at once",
+		label, reached, still, holder)
 }
 
 // clockPoll is how often a wait bounded by the check's clock reads it.

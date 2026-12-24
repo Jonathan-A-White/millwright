@@ -608,6 +608,11 @@ func (k Check) takeSlotFor(ctx context.Context, c *closeOut, try slotTry, within
 // end inside what is left of the call is not started, the slot is given back and
 // the place kept (mw-gq6.944).
 func (k Check) takeSlotFit(ctx context.Context, c *closeOut, fit *callFit, within time.Duration, try slotTry) (Holding, error) {
+	// A batch that will outlast the wait is not waited for (mw-gq6.2194).
+	if holder, since, why, ok := k.batchOutlasts(ctx, c, within); ok {
+		still := fmt.Sprintf("the merge slot of %s is still held by %s, since %s", c.slotName(), holder, k.sinceAgo(since))
+		return nil, errors.New(k.limitForeseenNoted(ctx, c, try.label, why, still, holder) + try.because())
+	}
 	waitCtx, cancel := k.boundByClock(ctx, within)
 	defer cancel()
 	waitCtx, ask := k.askToKeep(waitCtx, c)
@@ -656,7 +661,7 @@ func (k Check) slotRefusal(ctx context.Context, c *closeOut, try slotTry, err er
 	}
 	since := "a moment ago"
 	if !waited.Since.IsZero() {
-		since = fmt.Sprintf("%s (%s ago)", waited.Since.UTC().Format("15:04:05Z"), k.callNow().Sub(waited.Since).Round(time.Second))
+		since = k.sinceAgo(waited.Since)
 	}
 	if line, ok := k.placeKept(try, fmt.Sprintf("the merge slot of %s", c.slotName()), waited.Holder, since, ask); ok {
 		return errors.New(line)
@@ -675,6 +680,11 @@ func (k Check) slotRefusal(ctx context.Context, c *closeOut, try slotTry, err er
 	}
 	return fmt.Errorf("%s did not start: after %s the merge slot of %s is still held by %s, since %s, and nothing was run; that is the landing's wait and not a failure of the %s: %s%s",
 		try.label, waited.Waited.Round(time.Second), c.slotName(), waited.Holder, since, try.noun, try.again, try.because())
+}
+
+// sinceAgo is how a line says since when a slot has been held.
+func (k Check) sinceAgo(since time.Time) string {
+	return fmt.Sprintf("%s (%s ago)", since.UTC().Format("15:04:05Z"), k.callNow().Sub(since).Round(time.Second))
 }
 
 // noteSlotWait keeps what a check waited on in the attempt, once for the record

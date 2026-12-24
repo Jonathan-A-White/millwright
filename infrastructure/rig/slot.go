@@ -93,9 +93,34 @@ type Slots struct {
 
 // Slots satisfies the port.
 var (
-	_ application.SharedMergeSlot = (*Slots)(nil)
-	_ application.BranchMergeSlot = (*Slots)(nil)
+	_ application.SharedMergeSlot  = (*Slots)(nil)
+	_ application.BranchMergeSlot  = (*Slots)(nil)
+	_ application.SlotHolderReader = (*Slots)(nil)
 )
+
+// HeldAlone implements application.SlotHolderReader. It queues nothing: it asks
+// the kernel for a shared hold and gives it straight back, which is refused only
+// while somebody has the slot alone, and then reads what the slot says. So what a
+// holder that died left written is not taken for a holder.
+func (s *Slots) HeldAlone(rigDir string) (string, time.Time, bool) {
+	path := slotPath(rigDir, s.suffix)
+	file, err := os.Open(path)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	defer file.Close()
+	err = syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if err == nil {
+		_ = unlock(file)
+		return "", time.Time{}, false
+	}
+	said := readSlot(path)
+	holder := strings.TrimSpace(strings.SplitN(said, "\n", 2)[0])
+	if !errors.Is(err, syscall.EWOULDBLOCK) || holder == "" {
+		return "", time.Time{}, false
+	}
+	return holder, slotTaken(said), true
+}
 
 // OfBranch implements application.BranchMergeSlot: the same slots, with their
 // waits and notices, on a file of branch's own beside the rig's

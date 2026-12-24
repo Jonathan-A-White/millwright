@@ -42,6 +42,70 @@ func (k Check) limitReachedNoted(ctx context.Context, c *closeOut, label string,
 	return k.limitReached(label, waited, still, holder)
 }
 
+// batchSlotWords is what the holder of a rig's merge slot says of itself when it
+// is a batch landing, before the rig's name (batchSlotHolder).
+const batchSlotWords = ", landing a batch of "
+
+// batchSlotHolder is the name a batch landing on host takes rig's merge slot under.
+func batchSlotHolder(host, rig string) string { return "mw land on " + host + batchSlotWords + rig }
+
+// SlotHolderReader is what a MergeSlot may also say, without being queued for or
+// taken: who holds the rig's slot alone now and since when. held is false for a
+// slot that is free or only shared, a yielded batch's included.
+type SlotHolderReader interface {
+	HeldAlone(rigDir string) (holder string, since time.Time, held bool)
+}
+
+// batchOutlasts is whether the merge slot a check is about to wait within for is
+// held by a batch landing that is expected to hold it for longer than that
+// (mw-gq6.2194), and if so the line's parts: the holder, since when, and why the
+// wait is not made. The batch is expected to be done the rig's usual gate time on
+// this host after it took the slot. One that has run past that and a quarter more
+// (callFit.needs) has no end to expect, and is not waited for either.
+//
+// Only a wait that would end by telling the Builder to hand back (HandBackAtOnce)
+// is not made. False, and the check waits as it always has, when the slot cannot
+// say who holds it, the holder is no batch or says no time, or no usual gate time
+// is known.
+func (k Check) batchOutlasts(ctx context.Context, c *closeOut, within time.Duration) (holder string, since time.Time, why string, ok bool) {
+	if !k.HandBackAtOnce || k.GateExpected == nil || within <= 0 {
+		return "", time.Time{}, "", false
+	}
+	reader, can := slotOn(k.Slot, c.target).(SlotHolderReader)
+	if !can {
+		return "", time.Time{}, "", false
+	}
+	holder, since, held := reader.HeldAlone(c.rigDir)
+	if !held || since.IsZero() || !strings.Contains(holder, batchSlotWords) {
+		return "", time.Time{}, "", false
+	}
+	usual := k.GateExpected(ctx, c.path.Rig)
+	if usual <= 0 {
+		return "", time.Time{}, "", false
+	}
+	switch ran := k.callNow().Sub(since); {
+	case ran >= (&callFit{expected: usual}).needs():
+		why = fmt.Sprintf("that batch has already run %s, past a gate's usual %s and a quarter more, so when it ends is not known", gateWaited(ran), gateWaited(usual))
+	case usual-ran > within:
+		why = fmt.Sprintf("that batch is expected to hold the slot for about %s more, going by a gate's usual %s", gateWaited(usual-ran), gateWaited(usual))
+	default:
+		return "", time.Time{}, "", false
+	}
+	return holder, since, why, true
+}
+
+// limitForeseenNoted is limitReachedNoted for a wait that is not made because of
+// the batch it would be behind (batchOutlasts): the same record and the same words to
+// the Builder, after why nothing was waited for.
+func (k Check) limitForeseenNoted(ctx context.Context, c *closeOut, label, why, still, holder string) string {
+	k.noteLimit(ctx, c, still, holder)
+	reached := fmt.Sprintf("the wait limit of %s was not waited out, because %s", gateWaited(k.partSlotWait()), why)
+	if step, ok := k.gateStepLeft(ctx, c, label); ok {
+		return k.limitSaidLeavingTheGate(label, reached, still, holder, step, c)
+	}
+	return limitSaid(label, reached, still, holder)
+}
+
 // GateStepTitle is the title of the formula step that asks the Builder for the
 // rig's whole build, tests and vet.
 const GateStepTitle = "Run the full build, tests and vet"
@@ -73,8 +137,19 @@ func (k Check) gateStepLeft(ctx context.Context, c *closeOut, label string) (For
 // check's log as the reason, close the steps the Builder's own runs prove, write
 // the closing comment and end the turn, because mw next runs the gate itself.
 func (k Check) limitReachedLeavingTheGate(label string, waited time.Duration, still, holder string, step FormulaStep, c *closeOut) string {
-	return fmt.Sprintf("%s did not start: the wait limit of %s was reached after %s and %s, and nothing was run; that is the holder's (%s) wait and not a failure of the check, so do not run it again: %s",
-		label, gateWaited(k.partSlotWait()), gateWaited(waited), still, holder, k.leaveTheGate(step, c))
+	return k.limitSaidLeavingTheGate(label, k.reachedAfter(waited), still, holder, step, c)
+}
+
+// limitSaidLeavingTheGate is limitReachedLeavingTheGate with what it says of the
+// limit given (reached).
+func (k Check) limitSaidLeavingTheGate(label, reached, still, holder string, step FormulaStep, c *closeOut) string {
+	return fmt.Sprintf("%s did not start: %s and %s, and nothing was run; that is the holder's (%s) wait and not a failure of the check, so do not run it again: %s",
+		label, reached, still, holder, k.leaveTheGate(step, c))
+}
+
+// reachedAfter is what a line says of a wait limit that was waited out.
+func (k Check) reachedAfter(waited time.Duration) string {
+	return fmt.Sprintf("the wait limit of %s was reached after %s", gateWaited(k.partSlotWait()), gateWaited(waited))
 }
 
 // leaveTheGate is what a Builder whose gate cannot be run for another's wait is
