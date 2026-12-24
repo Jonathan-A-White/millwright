@@ -242,7 +242,7 @@ func waitsThere(e *apptest.FakeNightlyElsewhere, held string) func(context.Conte
 		select {
 		case <-e.HandOnAsk(host, kind, rig):
 			return application.ErrRunHandedOn
-		case <-time.After(10 * time.Second):
+		case <-time.After(hangGuard):
 			return nil
 		}
 	}
