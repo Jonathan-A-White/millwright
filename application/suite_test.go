@@ -1074,6 +1074,22 @@ func aShadowOfLampas(rigDir string, trees application.SuiteTrees, runner applica
 // mw-svhwiaj.36: the second run of a rig and kind took the first's tree for one a
 // killed run had left, removed it and cut its own at another commit.
 func TestASecondRunOfARigLeavesTheFirstRunsTreeUntilThatRunHasEnded(t *testing.T) {
+	for _, kind := range []struct {
+		name, holder  string
+		shadow        bool
+		first, second string
+	}{
+		{"shadow runs", "the shadow run of batch 1 of lampas", true, "commit1", "commit2"},
+		{"suites", "the suite of lampas", false, "mainshead", "mainshead"},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			aSecondRunLeavesTheFirstsTree(t, kind.shadow, kind.holder, kind.first, kind.second)
+		})
+	}
+}
+
+func aSecondRunLeavesTheFirstsTree(t *testing.T, shadow bool, holder, firstCommit, secondCommit string) {
+	t.Helper()
 	rigDir := filepath.Join(t.TempDir(), "lampas")
 	trees := &apptest.FakeSuiteTrees{}
 	held := heldTrees{FakeSuiteTrees: trees}
@@ -1082,6 +1098,9 @@ func TestASecondRunOfARigLeavesTheFirstRunsTreeUntilThatRunHasEnded(t *testing.T
 	said := &saidWaiting{seen: make(chan struct{})}
 	second := aShadowOfLampas(rigDir, held, &apptest.FakeSuiteRunner{}, 2)
 	second.Out = said
+	if !shadow {
+		first.Shadow, second.Shadow = nil, nil
+	}
 
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -1103,14 +1122,14 @@ func TestASecondRunOfARigLeavesTheFirstRunsTreeUntilThatRunHasEnded(t *testing.T
 	if removed, added := trees.Removed(), trees.Added(); len(removed) != 0 || len(added) != 1 {
 		t.Errorf("expected the first run's tree left alone, got removed %v and cut %+v", removed, added)
 	}
-	if !strings.Contains(said.String(), "the shadow run of batch 1 of lampas") {
+	if !strings.Contains(said.String(), holder) {
 		t.Errorf("expected the second run to say which run holds the tree, got %q", said.String())
 	}
 
 	close(firstRuns.release)
 	mustDo(t, hangguard.Wait(t, "the first run to end", firstDone))
 	mustDo(t, hangguard.Wait(t, "the second run to end", secondDone))
-	if added := trees.Added(); len(added) != 2 || added[0].Commit != "commit1" || added[1].Commit != "commit2" || trees.Live() != 0 {
+	if added := trees.Added(); len(added) != 2 || added[0].Commit != firstCommit || added[1].Commit != secondCommit || trees.Live() != 0 {
 		t.Errorf("expected each run to cut its own tree at its own commit, got %+v (%d left)", added, trees.Live())
 	}
 }
