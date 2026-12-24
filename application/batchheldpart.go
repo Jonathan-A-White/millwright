@@ -15,11 +15,13 @@ import (
 // partUnseen is how a landing in parts ends when it failed and the history has
 // no line of it: nothing says what held it, so it is neither split nor followed
 // by the next part. lines is how many lines the history had of the rig as the
-// landing began, which noteUnseen counts from: every held part of the rig then
-// rests until a line more arrives, or batch_every.
+// landing began, which noteUnseen counts from, and had how many of part's
+// stories alone (ids): every held story of the rig then rests until a line more
+// of them arrives, or batch_every.
 type partUnseen struct {
-	lines int
-	err   error
+	lines, had int
+	part       []string
+	err        error
 }
 
 func (e *partUnseen) Error() string { return e.err.Error() }
@@ -38,15 +40,20 @@ func (b *BatchLandings) landIDs(ctx context.Context, d batchDue, ids []string) e
 		return err
 	}
 	b.say("%s: the history has no line of the landing of %s yet, so nothing is judged by it: no other part is begun until it arrives (or batch_every)", d.rig, strings.Join(ids, ", "))
-	return &partUnseen{lines: lines, err: err}
+	return &partUnseen{lines: lines, had: had, part: ids, err: err}
 }
 
 // linesWithin is how many of the rig's batch lines are of stories of ids alone,
 // as the line of a landing of ids is. A count of all the rig's lines would take
 // another landing's line, arriving late, for this one's.
 func (b *BatchLandings) linesWithin(ctx context.Context, rig string, ids []string) int {
+	return countWithin(rigBatches(readBatches(ctx, b.History), rig), ids)
+}
+
+// countWithin is how many of lines are of stories of ids alone.
+func countWithin(lines []BatchMetric, ids []string) int {
 	count := 0
-	for _, line := range rigBatches(readBatches(ctx, b.History), rig) {
+	for _, line := range lines {
 		if len(line.IDs) > 0 && !slices.ContainsFunc(line.IDs, func(id string) bool { return !slices.Contains(ids, id) }) {
 			count++
 		}

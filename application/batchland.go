@@ -1741,9 +1741,11 @@ type QueuedStoryReader interface {
 // story landed that left the queue as it was) is not tried again until
 // BatchEvery has passed, so a red batch is not run again every pass, nor while
 // the harness holds this host for a limit of the factory's: a batch held for
-// its fixer's harness stop waits for the stop's time (mw-gq6.472). A rig whose
-// landing ended clean with its queue as it was (mw land took nothing from it)
-// waits BatchEvery the same way, unless its queue changes first (mw-gq6.824).
+// its fixer's harness stop waits for the stop's time (mw-gq6.472). Of a failed
+// landing in parts, below, only its held stories wait, unless the harness holds
+// this host (mw-gq6.2159). A rig whose landing ended clean with its queue as it
+// was (mw land took nothing from it) waits BatchEvery the same way, unless its
+// queue changes first (mw-gq6.824).
 //
 // A rig whose last batch was held red with more than one story in it (its
 // History) has those stories landed again in parts, at once the first time:
@@ -1753,7 +1755,7 @@ type QueuedStoryReader interface {
 // land as two halves, and only a half held red again goes one story at a time,
 // stopping at the first that fails (mw-6ww.119.11.1.2). The story held red
 // alone is left out of the batches after it until one lands. A part that took
-// nothing rests, and it alone (partsRest).
+// nothing or failed rests, and it alone (partsRest).
 type BatchLandings struct {
 	// Rigs are the rigs checked out on this host, by name, as the follower
 	// started; ReadRigs, when set, is asked on every pass for the rigs as they
@@ -1816,7 +1818,7 @@ type BatchLandings struct {
 	rigsMu sync.Mutex // guards Rigs once ReadRigs has replaced it
 
 	mu     sync.Mutex
-	failed map[string]time.Time // rig -> when its landing last failed
+	failed map[string]failedLanding // rig -> its last failed landing
 	// drained is, for each rig, the number of the batch held red together
 	// whose stories this follower began to land again in parts: it does so at
 	// once only once, and after that as any failed landing waits.
@@ -2056,12 +2058,15 @@ func (b *BatchLandings) due(ctx context.Context) ([]batchDue, error) {
 		// with none named it lands as two halves (mw-6ww.119.11.1.2).
 		together, heldTogether := HeldRedTogether(rigBatches(batches, name))
 		var heldIDs, rested []string
-		if heldTogether && settings.Mode == domain.LandingBatch {
-			heldIDs, rested = b.partsRested(name, together.Batch, q.among(together.IDs), len(rigBatches(batches, name)), settings.BatchEvery, now)
+		if !heldTogether {
+			together = BatchMetric{}
+		}
+		if settings.Mode == domain.LandingBatch {
+			heldIDs, rested = b.partsRested(name, together.Batch, q.among(together.IDs), q.ids, rigBatches(batches, name), settings.BatchEvery, now)
 		}
 		alone := len(heldIDs)
 		first := alone > 0 && b.drained[name] != together.Batch
-		if failed, was := b.failed[name]; was && (held || (!first && now.Sub(failed) < settings.BatchEvery)) {
+		if failed, was := b.failed[name]; was && (held || (!failed.inParts && !first && now.Sub(failed.at) < settings.BatchEvery)) {
 			continue
 		}
 		if found, was := b.nothing[name]; was {
