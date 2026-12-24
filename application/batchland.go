@@ -1231,6 +1231,10 @@ func (b BatchLand) batchCloseOut(report *BatchReport, rigDir string) *closeOut {
 		id: report.Label(), path: domain.Path{Rig: report.Rig, Branch: report.Target}, rigDir: rigDir,
 		target: report.Target, began: b.Next.now(), own: own,
 	}
+	// A batch that holds an epic's landing story runs everything too (epiclanding.go).
+	if slices.ContainsFunc(report.Merged, func(s BatchStory) bool { return domain.IsEpicLanding(s.detail.Labels, s.path.Branch) }) {
+		bc.detail.Labels = []string{domain.EpicLandingLabel}
+	}
 	if b.Records != nil {
 		bc.place = &batchPlace{records: b.Records, rig: report.Rig, number: report.Number}
 	}

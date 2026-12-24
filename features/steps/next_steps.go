@@ -295,6 +295,7 @@ func InitializeNextScenario(ctx *godog.ScenarioContext) {
 	registerNextBatchSteps(ctx, c)
 	registerEpicBranchSteps(ctx, c)
 	registerEpicReachedSteps(ctx, c)
+	registerEpicLandingSteps(ctx, c)
 	registerNextSlotCapSteps(ctx, c)
 	registerBatchLandSteps(ctx, c)
 	registerBatchLandTagSteps(ctx, c)

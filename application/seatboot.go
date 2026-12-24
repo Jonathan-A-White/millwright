@@ -681,7 +681,7 @@ func (b SeatBoot) boot(ctx context.Context, detail StoryDetail, dir string, kick
 	if IsTesterStory(detail) {
 		advice = TesterTurnCapAdvice(turns)
 	} else if b.Gate != nil {
-		if oneReachedPart(b.Gate, path.Rig, path.Branch) {
+		if oneReachedPart(b.Gate, path.Rig, path.Branch) && !domain.IsEpicLanding(detail.Labels, path.Branch) {
 			advice += OnePartGateAdvice(turns, id)
 		} else {
 			advice += SplitGateAdvice(turns, len(b.Gate.Parts(path.Rig)), id)

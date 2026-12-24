@@ -2438,7 +2438,7 @@ const ExpectedPermissionMode = "auto"
 // denied, so its formula steps stayed open or its work was never tested, and a
 // refusal that says only that sends the Mayor to look for a fault in the work.
 func (n Next) refusals(ctx context.Context, c *closeOut, report *NextReport, all bool) []Refusal {
-	found := n.refusalsRead(ctx, c, report, all)
+	found := n.epicLandingRefusals(ctx, c, report, all)
 	if len(found) == 0 {
 		return found
 	}

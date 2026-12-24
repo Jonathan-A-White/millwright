@@ -44,6 +44,7 @@ type RefusalCause struct {
 var refusalCauses = map[Reason]RefusalCause{
 	// Process: how the work was run.
 	ReasonOpenSteps:            {CauseProcess, true, false},
+	ReasonEpicLanding:          {CauseProcess, true, false},
 	ReasonNoCommits:            {CauseProcess, true, false},
 	ReasonTurnCap:              {CauseProcess, true, false},
 	ReasonNoClosingComment:     {CauseProcess, true, false},

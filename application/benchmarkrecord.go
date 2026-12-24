@@ -80,7 +80,8 @@ func (n Next) beginGate(ctx context.Context, c *closeOut, reading LoadReading) {
 // parts when the gate takes turns between them, else its tests line. A single
 // story's gate that takes turns runs its parts, whatever line the rig names; a
 // batch's, which goes ahead of others and takes no turns, runs the line
-// (mw-svhwiaj.2, gateturns.go).
+// (mw-svhwiaj.2, gateturns.go). An epic's landing story, and a batch that holds
+// one, run no line at all (epiclanding.go).
 func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, dir string, span RelatedSpan) (Checked, error) {
 	started, waitedBefore := n.now(), c.turnsWaited()
 	// The turns' waits for other gates are no time of this gate's (mw-gq6.1275).
@@ -90,7 +91,7 @@ func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, 
 		c.gate.ranGate(gateWhole)
 		return n.partsTakingTurns(ctx, c, report, dir, parts)
 	}
-	if n.RelatedChecks != nil && span.Base != "" {
+	if n.RelatedChecks != nil && span.Base != "" && !epicLanding(c) {
 		span.Also = n.failedInOwnChecks(ctx, c)
 		run, err := n.RelatedChecks.RunRelated(ctx, c.path.Rig, dir, span)
 		switch {

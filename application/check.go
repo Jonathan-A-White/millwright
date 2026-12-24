@@ -556,7 +556,12 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	// A story that changes only the rig's data files is gated by the data's own
 	// check, in one part, in place of the rig's gate (datascope.go), and one of a rig
 	// the host gates so, or a step of an epic branch, by the tests its change reaches
-	// (reachedgate.go); the check says so at once, and its log keeps the line.
+	// (reachedgate.go); the check says so at once, and its log keeps the line. An
+	// epic's landing story is gated by neither, and the check says why instead
+	// (epiclanding.go).
+	if epicLanding(c) && k.Out != nil && !k.SpecsWorker {
+		fmt.Fprintf(k.Out, "%s\n", epicLandingSaid(c))
+	}
 	if k.Records != nil && k.Part == 0 && !k.SpecsWorker {
 		if data := k.dataGate(ctx, c); data != nil && k.Out != nil {
 			fmt.Fprintf(k.Out, "%s\n", data.line())
@@ -566,6 +571,13 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	}
 	// A part prints its own report: none of the whole check's verdict.
 	if k.Part != 0 {
+		// A part of an epic's landing story that lacks a step is hours thrown away:
+		// every part runs again after the merge. The worker was asked by its call.
+		if epicLanding(c) && !k.PartWorker {
+			if refusal, refused := (Next{Landing: k.Landing, Remote: k.Remote}).lacksOfTheEpic(ctx, c, &NextReport{}); refused {
+				return report, fmt.Errorf("checking %s: %s", storyID, refusal.Why)
+			}
+		}
 		return k.checkPart(ctx, report, c)
 	}
 	// The process a call started for the changed specs runs them and nothing else.

@@ -118,7 +118,9 @@ func checkedOnePart(log, start string) (files int, ok bool) {
 // dataGateOf reads, once for a close-out or check, whether the story is gated by one
 // part in place of the rig's gate: its data scope, which goes first, or the tests its
 // change reaches (reachedGateOf). Nil is neither: the story is gated whole. base is
-// the commit the branch's files are counted from.
+// the commit the branch's files are counted from. An epic's landing story
+// (epiclanding.go) is always gated whole: what it would have had is put aside, so
+// that a pass of that one part is not read as a part of the rig's.
 func dataGateOf(ctx context.Context, parts GateParts, changes BranchChanges, base string, c *closeOut) *dataGate {
 	if c.dataRead {
 		return c.data
@@ -126,6 +128,9 @@ func dataGateOf(ctx context.Context, parts GateParts, changes BranchChanges, bas
 	c.dataRead = true
 	if c.data = dataScopeOf(ctx, parts, changes, base, c); c.data == nil {
 		c.data = reachedGateOf(ctx, parts, base, c)
+	}
+	if epicLanding(c) {
+		c.dataState = c.ofTheRigsParts()
 	}
 	return c.data
 }

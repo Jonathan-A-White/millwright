@@ -551,6 +551,20 @@ it, is gated whole. `CheckedByReached` (`application/reachedgate.go`) is the one
 are gated so: the gate and the boot both ask it. The way back is to delete the rig's `[related_tests]`
 line.
 
+The story that puts an epic branch on main is checked whole, whatever the host's keys say
+(`application/epiclanding.go`, mw-svhwiaj.11). It is a story on main labelled `epic-landing`, whose
+epic branch is `epic/<its epic's id>`. `mw check` of it runs every part of the gate and the changed
+specs, and says why in its first lines: the `[builder_gate]` key and a data scope are put aside, as
+`--whole` puts them. `mw next` trusts no shorter pass: with the reached or the data check alone passed
+at the tip it refuses, naming `mw check <story>`; with no pass at all it runs the whole gate itself,
+as for any story. No `[related_tests]` line runs for it in the gate of `mw next`, nor in the gate of a
+batch that holds it, and its boot does not tell it that its check is one part. `mw check`, its `--part`
+calls and `mw next` refuse it (`epic-landing`) while the epic branch at origin, as the rig last saw it,
+has commits the story's branch lacks, naming how many and the merge to make, and when there is no such
+branch. A check does not fetch, so it sees a step another host pushed only after a `git fetch`;
+`mw next` fetches first. From there it is a story like any other: queued, one version, one What's new
+line, one deploy. The way back is to take the label off.
+
 The numbers behind the order and the rule, from the vault's `runs/suite/lampas` of the 21
 nights 2026-10-13 to 2026-11-02: the whole suite ran 16 to 131 minutes (median 36), from
 08:00 to 09:44 UTC. Taking the lock before the calm wait made a close-out wait for that and
