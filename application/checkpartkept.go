@@ -67,15 +67,12 @@ func (k Check) keepLastProgress(ctx context.Context, c *closeOut, attempt int) {
 // apart; a run past it is kept over the last.
 const partFailuresKept = 50
 
-// partRecordOf is the record of a part's run: the commit it ran at (empty for none),
-// what it came to, for a failed run the tests its whole output says failed, and the
+// partRecordOf is the record of a part's run: head, its first line, the commit it ran
+// at and the word of its gate (dataState.recordHead), what it came to, for a failed run the tests its whole output says failed, and the
 // last CheckLines lines of its output.
-func partRecordOf(tip, result string, checked Checked) string {
-	if tip == "" {
-		tip = partNoTip
-	}
+func partRecordOf(head, result string, checked Checked) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s\n%s\n", partTipWord, tip, result)
+	fmt.Fprintf(&b, "%s\n%s\n", head, result)
 	if !checked.Passed {
 		if block := FailingTestsBlock(checked.Output); block != "" {
 			b.WriteString(block + "\n")
@@ -102,7 +99,7 @@ func (k Check) tipAfterRun(ctx context.Context, c *closeOut, tip string) string 
 // told to the call, and the note says it was not kept. It returns the path, empty
 // when it could not be kept.
 func (k Check) keepFailedRun(ctx context.Context, c *closeOut, attempt int, tip string, checked Checked) string {
-	record := partRecordOf(k.tipAfterRun(ctx, c, tip), partFailed, checked)
+	record := partRecordOf(c.recordHead(k.tipAfterRun(ctx, c, tip)), partFailed, checked)
 	return k.keepRun(ctx, c, attempt, record, checked.Output)
 }
 

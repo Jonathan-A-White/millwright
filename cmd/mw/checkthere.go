@@ -29,12 +29,15 @@ func (s sshChecks) CheckThere(ctx context.Context, host, storyID string, flags [
 }
 
 // checkThereFlags is the flags of this mw check that go with it to the host it is
-// run on instead: the part, the wait and the slot, and none of the flags of the
+// run on instead: the part, the whole, the wait and the slot, and none of the flags of the
 // processes a check starts for itself.
 func checkThereFlags(cmd *cobra.Command, part int, noSlot bool) []string {
 	var flags []string
 	if part > 0 {
 		flags = append(flags, "--part", strconv.Itoa(part))
+	}
+	if whole, _ := cmd.Flags().GetBool("whole"); whole {
+		flags = append(flags, "--whole")
 	}
 	if cmd.Flags().Changed("wait") {
 		wait, _ := cmd.Flags().GetDuration("wait")

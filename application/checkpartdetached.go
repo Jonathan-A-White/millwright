@@ -135,14 +135,14 @@ func (k Check) cannotHoldSlotPastCall(part GatePart, fit *callFit) bool {
 // tool with nothing said, with the slot held until the call's process is gone
 // (mw-gq6.1331).
 func (k Check) noFigurePartLine(c *closeOut, label string) string {
-	return fmt.Sprintf("there is no figure for %s on %s, so how long it takes is not known here: it is started in this call, which is cut off with nothing said if the part outlasts its %s; to run it so that it outlives the call, run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
-		label, k.Host, gateWaited(k.CallBudget), c.id, k.Part)
+	return fmt.Sprintf("there is no figure for %s on %s, so how long it takes is not known here: it is started in this call, which is cut off with nothing said if the part outlasts its %s; to run it so that it outlives the call, run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d%s`",
+		label, k.Host, gateWaited(k.CallBudget), c.id, k.Part, c.wholeFlag())
 }
 
 // cannotDetachLine is the one line such a call ends with.
 func (k Check) cannotDetachLine(c *closeOut, label string, fit *callFit, why string) string {
-	return slotTry{noun: "part", why: why}.because2(fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d`",
-		c.id, label, c.slotName(), gateWaited(fit.expected), c.id, k.Part))
+	return slotTry{noun: "part", why: why}.because2(fmt.Sprintf("checking %s: %s did not start: it takes the merge slot of %s and usually takes about %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to hold the slot until the part is done; nothing was run: run it without --log-is-stdout, as a foreground call from a Builder's session, with `mw check %s --part %d%s`",
+		c.id, label, c.slotName(), gateWaited(fit.expected), c.id, k.Part, c.wholeFlag()))
 }
 
 // takesSlotLine is the note a part that takes the rig's merge slot prints before
@@ -277,7 +277,7 @@ func (k Check) startOrJoinPart(ctx context.Context, report CheckReport, c *close
 		release, err := locker.LockStart(lockCtx, k.Logs.RunFile(c.id, CheckPartStartLockFileName(report.Attempt, k.Part)))
 		cancel()
 		if err != nil {
-			return partRun{}, fmt.Errorf("%s did not start: another call of the same part holds the start of its process and did not give it up: %w; run the same part again with `mw check %s --part %d`", label, err, c.id, k.Part)
+			return partRun{}, fmt.Errorf("%s did not start: another call of the same part holds the start of its process and did not give it up: %w; run the same part again with `mw check %s --part %d%s`", label, err, c.id, k.Part, c.wholeFlag())
 		}
 		defer release()
 		if run, outstanding := k.partRunOf(ctx, c.id, CheckPartRunFileName(report.Attempt, k.Part)); outstanding {
@@ -425,7 +425,7 @@ func (k Check) startPart(ctx context.Context, report CheckReport, c *closeOut, l
 		tip = partNoTip
 	}
 	k.keepLastProgress(ctx, c, report.Attempt)
-	marker := fmt.Sprintf("%s %s\n%s\n", partTipWord, partNoTip, partRunning)
+	marker := fmt.Sprintf("%s\n%s\n", c.recordHead(""), partRunning)
 	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), marker); err != nil {
 		return partRun{}, fmt.Errorf("%s could not be started: %w", label, err)
 	}
@@ -524,10 +524,10 @@ func (k Check) killHungPart(ctx context.Context, report CheckReport, c *closeOut
 	if err := k.PartStarter.Kill(run.pid); err != nil {
 		return fmt.Errorf("checking %s: %s wrote nothing for %s and could not be stopped: %w", c.id, label, gateWaited(idle), err)
 	}
-	said := fmt.Sprintf("checking %s: %s hung on %s: no output for %s (more than the %s a part like it is let go), so it was stopped; run the same part again with `mw check %s --part %d` to start it again",
-		c.id, label, k.Host, gateWaited(idle), gateWaited(ceiling), c.id, k.Part)
+	said := fmt.Sprintf("checking %s: %s hung on %s: no output for %s (more than the %s a part like it is let go), so it was stopped; run the same part again with `mw check %s --part %d%s` to start it again",
+		c.id, label, k.Host, gateWaited(idle), gateWaited(ceiling), c.id, k.Part, c.wholeFlag())
 	ctx = context.WithoutCancel(ctx)
-	record := fmt.Sprintf("%s %s\n%s\n%s\n", partTipWord, partNoTip, partHung, said)
+	record := fmt.Sprintf("%s\n%s\n%s\n", c.recordHead(""), partHung, said)
 	_, _ = k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), record)
 	k.tellRun(ctx, c, report.Attempt, run)
 	// What it printed before it went silent is kept with the run, as the next start
@@ -548,8 +548,8 @@ func (k Check) partStillRunningLine(ctx context.Context, c *closeOut, label stri
 	if expected := k.partUsual(ctx, c); expected > 0 {
 		usually = fmt.Sprintf(", usually about %s", gateWaited(expected))
 	}
-	return fmt.Sprintf("%s is still running on %s (started %s ago%s) and goes on without this call: wait for it with `mw check %s --part %d`, which does not start it again",
-		label, k.Host, k.callNow().Sub(run.started).Round(time.Second), usually, c.id, k.Part)
+	return fmt.Sprintf("%s is still running on %s (started %s ago%s) and goes on without this call: wait for it with `mw check %s --part %d%s`, which does not start it again",
+		label, k.Host, k.callNow().Sub(run.started).Round(time.Second), usually, c.id, k.Part, c.wholeFlag())
 }
 
 // partEnded tells how the part's process ended, from what it kept: what it said,
@@ -562,15 +562,22 @@ func (k Check) partStillRunningLine(ctx context.Context, c *closeOut, label stri
 func (k Check) partEnded(ctx context.Context, report CheckReport, c *closeOut, label, tip string, run partRun) error {
 	defer k.tellRun(ctx, c, report.Attempt, run)
 	record, err := k.Records.ReadRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part))
-	if earlier := earlierPassOf(record, tip); err == nil && earlier != "" {
-		return fmt.Errorf("checking %s: %s: run the same part again with `mw check %s --part %d` to run it at this commit", c.id, earlier.said(label), c.id, k.Part)
+	if head, _, _ := strings.Cut(record, "\n"); err == nil {
+		if _, word, ok := partHead(head); ok && !c.readsRecord(word) {
+			// The process waited for ran the part of that number of the story's other
+			// gate, which mw check with or without --whole is of (mw-svhwiaj.3).
+			return fmt.Errorf("checking %s: %s has not run: the process that was running ran the part of that number of the story's other gate, with or without --whole: run `mw check %s --part %d%s` again to start it", c.id, label, c.id, k.Part, c.wholeFlag())
+		}
+	}
+	if earlier := earlierPassOf(record, tip, c.dataState); err == nil && earlier != "" {
+		return fmt.Errorf("checking %s: %s: run the same part again with `mw check %s --part %d%s` to run it at this commit", c.id, earlier.said(label), c.id, k.Part, c.wholeFlag())
 	}
 	if said, err := k.Records.ReadRunFile(ctx, c.id, CheckPartOutFileName(report.Attempt, k.Part)); err == nil && k.Out != nil {
 		fmt.Fprint(k.Out, said)
 	}
 	lines := strings.Split(record, "\n")
 	if err != nil || len(lines) < 2 {
-		return fmt.Errorf("checking %s: %s ended without keeping a result (its process was stopped?): run the same part again with `mw check %s --part %d` to start it again", c.id, label, c.id, k.Part)
+		return fmt.Errorf("checking %s: %s ended without keeping a result (its process was stopped?): run the same part again with `mw check %s --part %d%s` to start it again", c.id, label, c.id, k.Part, c.wholeFlag())
 	}
 	switch strings.TrimSpace(lines[1]) {
 	case partHandedBack:
@@ -584,5 +591,5 @@ func (k Check) partEnded(ctx context.Context, report CheckReport, c *closeOut, l
 	case partFailed:
 		return fmt.Errorf("checking %s: %s did not pass, so mw next would not land it", c.id, label)
 	}
-	return fmt.Errorf("checking %s: %s ended without keeping a result (its process was stopped?): run the same part again with `mw check %s --part %d` to start it again", c.id, label, c.id, k.Part)
+	return fmt.Errorf("checking %s: %s ended without keeping a result (its process was stopped?): run the same part again with `mw check %s --part %d%s` to start it again", c.id, label, c.id, k.Part, c.wholeFlag())
 }

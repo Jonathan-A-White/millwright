@@ -14,8 +14,8 @@ import (
 // The steps of a rig's related-tests line (features/related_tests.feature): the
 // line is the rig's, given the files the story's branch changed, and it logs
 // what it was given so that a scenario can say which files it was run on, or
-// that it was not run at all. Only the landing gate is given the line; mw check
-// is built without it.
+// that it was not run at all. The landing gate is given the line; mw check has
+// it for a host whose [builder_gate] table says so (builder_gate_steps.go).
 
 // registerRelatedTestsSteps registers the related-tests steps.
 func registerRelatedTestsSteps(ctx *godog.ScenarioContext, c *nextContext) {

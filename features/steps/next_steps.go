@@ -110,6 +110,8 @@ type nextContext struct {
 	elsewhere    *apptest.FakeNamedElsewhere      // the other hosts' runs of the named tests (mw-gq6.1395)
 	gateParts    []application.GatePart           // the parts this scenario's host names the rig's gate as
 	dataScope    map[string]application.DataScope // the [data_parts.<rig>] key this scenario's host has (mw-gq6.1589)
+	builderGate  map[string]bool                  // the [builder_gate] table this scenario's host has (mw-svhwiaj.3)
+	checkWhole   bool                             // the check being run is given --whole
 	partToCheck  int                              // the --part of the check being run, 0 for none
 	callEnv      string                           // BASH_MAX_TIMEOUT_MS in the environment of the check being run
 	slotWait     time.Duration                    // how long a check waits for the merge slot, 0 for the default
@@ -271,6 +273,7 @@ func InitializeNextScenario(ctx *godog.ScenarioContext) {
 	registerNextMergeFixSteps(ctx, c)
 	registerNextSpecsSteps(ctx, c)
 	registerRelatedTestsSteps(ctx, c)
+	registerBuilderGateSteps(ctx, c)
 	registerNextReattemptSteps(ctx, c)
 	registerNextClosingOutSteps(ctx, c)
 	registerRetryFromBranchSteps(ctx, c)
@@ -1171,7 +1174,7 @@ func (c *nextContext) nextUseCase() application.Next {
 		RigFacts:      files,
 		Checks:        rig.NewChecks(rig.WithCommand(c.checkCommand), rig.WithSpecCommands(c.specCommands), rig.WithTimingTests(c.timingTests)),
 		SpecChecks:    rig.NewChecks(rig.WithCommand(c.checkCommand), rig.WithSpecCommands(c.specCommands), rig.WithTimingTests(c.timingTests)),
-		GateParts:     rig.NewChecks(rig.WithCommand(c.checkCommand), rig.WithParts(map[string][]application.GatePart{c.rigKey(): c.gateParts}), rig.WithDataScope(c.dataScope)),
+		GateParts:     rig.NewChecks(rig.WithCommand(c.checkCommand), rig.WithParts(map[string][]application.GatePart{c.rigKey(): c.gateParts}), rig.WithDataScope(c.dataScope), rig.WithReachedLines(c.related, c.builderGate)),
 		GateRecords:   files,
 		Slot:          c.mergeSlot(),
 		CrossSlot:     c.crossSlot(),

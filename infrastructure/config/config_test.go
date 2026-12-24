@@ -3598,3 +3598,18 @@ func TestDoctorSystemDriveMarginIsFifteenGigabytesUntilAHostSaysOtherwise(t *tes
 		t.Fatalf("expected a non-number to be refused, got %v", err)
 	}
 }
+
+func TestBuilderGateNamesTheRigsCheckedByTheTestsAChangeReaches(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if gated, err := config.BuilderGate(); err != nil || len(gated) != 0 {
+		t.Fatalf("BuilderGate = %+v, %v; want none on a host with no config file", gated, err)
+	}
+	writeConfig(t, "[related_tests]\npostern = \"true\"\n[builder_gate]\nlampas = \"related\" # after the week\n")
+	if gated, err := config.BuilderGate(); err != nil || !reflect.DeepEqual(gated, map[string]bool{"lampas": true}) {
+		t.Fatalf("BuilderGate = %+v, %v; want lampas alone", gated, err)
+	}
+	writeConfig(t, "[builder_gate]\nlampas = \"relatd\"\n")
+	if _, err := config.BuilderGate(); err == nil || !strings.Contains(err.Error(), `lampas = "related"`) {
+		t.Fatalf("expected a value mw does not know refused with what to write, got %v", err)
+	}
+}

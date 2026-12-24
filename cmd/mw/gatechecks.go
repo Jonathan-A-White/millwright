@@ -12,7 +12,8 @@ import (
 
 // gateCommands says which of the rig's gate commands a path runs. [tests] and
 // [changed_specs] belong to every landing gate; the related-tests line (the
-// landing gate of mw next and mw land, never mw check) and the parts (mw check
+// landing gate of mw next and mw land; mw check has it as a story's one part, where
+// the [builder_gate] table says so) and the parts (mw check
 // alone) are asked for.
 type gateCommands struct {
 	related bool
@@ -122,6 +123,22 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 			scopes[rigName] = application.DataScope{Paths: scope.Paths, Command: scope.Command}
 		}
 		options = append(options, rig.WithDataScope(scopes))
+		// So is a story of a rig whose [builder_gate] key says related, by the tests its
+		// change reaches (mw-svhwiaj.3).
+		lines, gated, err := reachedLinesInForce(vaultDir)
+		if err != nil {
+			return nil, err
+		}
+		if len(gated) > 0 {
+			options = append(options, rig.WithReachedLines(lines, gated))
+			if !which.related {
+				always, err := config.AlwaysRun()
+				if err != nil {
+					return nil, err
+				}
+				options = append(options, rig.WithAlwaysRun(always))
+			}
+		}
 	}
 	if which.reread {
 		options = append(options, rig.WithGateLinesFrom(func() (rig.GateLines, error) { return gateLinesNow(vaultDir, which) }, time.Now))

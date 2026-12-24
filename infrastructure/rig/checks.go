@@ -46,8 +46,11 @@ type Checks struct {
 	data    map[string]application.DataScope
 	specs   map[string]string
 	related map[string]string
-	always  map[string][]string
-	named   map[string]string
+	// reached and reachedGated are a Builder's own check's (WithReachedLines).
+	reached      map[string]string
+	reachedGated map[string]bool
+	always       map[string][]string
+	named        map[string]string
 	// namedLink is each rig's link line, run before its named tests (WithNamedLinks).
 	namedLink map[string]string
 	timing    map[string][]string

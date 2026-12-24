@@ -37,25 +37,54 @@ type DataScopes interface {
 // what a check prints and in the ledger line.
 const DataScopeName = "data scope"
 
-// dataGate is the gate of one story whose every changed file is inside its rig's
-// data paths: the command that is its one part, and how many files it changed.
+// dataGate is the gate of one story that is one part in place of the rig's gate: of
+// one whose every changed file is inside its rig's data paths, the command that checks
+// the data, or (reached) of any other on a host that says so, the tests its change
+// reaches; and how many files it changed.
 type dataGate struct {
 	scope DataScope
 	rig   string
 	files int
+	// reached is set when the one part is not the data's check but the tests the
+	// story's change reaches (reachedgate.go).
+	reached *ReachedLine
 }
 
 // part is the one part of the story's gate.
 func (d *dataGate) part() GatePart {
+	if d.reached != nil {
+		return reachedPart(d.reached)
+	}
 	return GatePart{Name: DataScopeName, Command: d.scope.Command}
 }
 
 // parts is the story's gate as a split gate of one part.
 func (d *dataGate) parts() []GatePart { return []GatePart{d.part()} }
 
-// words are what a check says of such a story, after dataScopeLineStart, and what
-// its log keeps.
+// name is the name of the one part, as a ledger line says it.
+func (d *dataGate) name() string { return d.part().Name }
+
+// line is the line a check says of such a story, and its log keeps.
+func (d *dataGate) line() string {
+	if d.reached != nil {
+		return reachedLineStart + d.words()
+	}
+	return dataScopeLineStart + d.words()
+}
+
+// passedSaid is what a last call that passed says the gate was.
+func (d *dataGate) passedSaid() string {
+	if d.reached != nil {
+		return fmt.Sprintf("the gate ran as the tests the change reaches (%d changed file(s)), not as the rig's parts, and it passed at the tip", d.files)
+	}
+	return fmt.Sprintf("the gate ran in its data scope (%d changed file(s)), not as the rig's parts, and it passed at the tip", d.files)
+}
+
+// words are what a check says of such a story, after its name.
 func (d *dataGate) words() string {
+	if d.reached != nil {
+		return d.reachedWords()
+	}
 	return fmt.Sprintf("%d changed file(s), every one inside the [data_parts.%s] paths, so the rig's data check runs in place of the rig's parts: `%s`",
 		d.files, d.rig, d.scope.Command)
 }
@@ -69,8 +98,13 @@ const dataScopeLineStart = "  " + DataScopeName + "  "
 // prints. It is how mw next tells a pass of the data's own checks from a pass of
 // the whole gate.
 func CheckedDataScope(log string) (files int, ok bool) {
+	return checkedOnePart(log, dataScopeLineStart)
+}
+
+// checkedOnePart reads the line that begins with start in the log of a check.
+func checkedOnePart(log, start string) (files int, ok bool) {
 	for _, line := range strings.Split(log, "\n") {
-		if rest, found := strings.CutPrefix(line, dataScopeLineStart); found {
+		if rest, found := strings.CutPrefix(line, start); found {
 			if _, err := fmt.Sscanf(rest, "%d changed file(s)", &files); err == nil {
 				return files, true
 			}
@@ -79,16 +113,26 @@ func CheckedDataScope(log string) (files int, ok bool) {
 	return 0, false
 }
 
-// dataGateOf reads whether the story's whole change is inside its rig's data
-// paths: nil when the host names none for the rig, when the branch changes no file
-// or one file outside them, or when its files cannot be read; the story is then
-// gated whole, as it was before the key. base is the commit the branch's files are
-// counted from.
+// dataGateOf reads, once for a close-out or check, whether the story is gated by one
+// part in place of the rig's gate: its data scope, which goes first, or the tests its
+// change reaches (reachedGateOf). Nil is neither: the story is gated whole. base is
+// the commit the branch's files are counted from.
 func dataGateOf(ctx context.Context, parts GateParts, changes BranchChanges, base string, c *closeOut) *dataGate {
 	if c.dataRead {
 		return c.data
 	}
 	c.dataRead = true
+	if c.data = dataScopeOf(ctx, parts, changes, base, c); c.data == nil {
+		c.data = reachedGateOf(ctx, parts, base, c)
+	}
+	return c.data
+}
+
+// dataScopeOf reads whether the story's whole change is inside its rig's data
+// paths: nil when the host names none for the rig, when the branch changes no file
+// or one file outside them, or when its files cannot be read; the story is then
+// not in its data scope.
+func dataScopeOf(ctx context.Context, parts GateParts, changes BranchChanges, base string, c *closeOut) *dataGate {
 	scopes, ok := parts.(DataScopes)
 	if !ok || changes == nil {
 		return nil
@@ -106,8 +150,7 @@ func dataGateOf(ctx context.Context, parts GateParts, changes BranchChanges, bas
 			return nil
 		}
 	}
-	c.data = &dataGate{scope: scope, rig: c.path.Rig, files: len(files)}
-	return c.data
+	return &dataGate{scope: scope, rig: c.path.Rig, files: len(files)}
 }
 
 func insideDataPaths(paths []string, file string) bool {
@@ -121,13 +164,21 @@ func insideDataPaths(paths []string, file string) bool {
 	return false
 }
 
-// dataState is what a close-out knows of the story's data scope: the gate it read
-// (nil is an answer once read says so), and whether the check mw next trusts is of
-// the data scope, not of the rig's whole gate.
+// dataState is what a close-out knows of the story's gate of one part, its data scope
+// or the tests its change reaches: the gate it read (nil is an answer once read says
+// so), and whether the check mw next trusts is of that part, not of the rig's whole
+// gate.
 type dataState struct {
 	data        *dataGate
 	dataRead    bool
 	trustedData bool
+	// whole is mw check --whole, and aside the gate of one part it put aside for the
+	// rig's own parts, nil when the story has none.
+	whole bool
+	aside *dataGate
+	// reachedNot says why a story of a rig gated by the tests its change reaches is
+	// gated whole all the same; empty for any other.
+	reachedNot string
 }
 
 // landedOutcome is the outcome of a story that landed by itself: that mw next

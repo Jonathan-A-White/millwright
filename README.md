@@ -2011,6 +2011,9 @@ lampas = 10  # on the home: the rig's first 10 landings on its related-tests lin
 [always_run]
 lampas = ["tests/unit/open-tutor-only.test.ts"]  # test files the related-tests line is given besides the changed ones, whatever changed (default: none)
 
+[builder_gate]
+lampas = "related"  # a Builder's own mw check runs the rig's [related_tests] line, on the files its branch changed, in place of the rig's parts; mw check --whole runs every part (default: the whole gate)
+
 [named_tests]
 millwright = "go test -tags beads_integration -run \"^($(echo {tests} | tr ' ' '|'))$\" ./..."  # run on the target branch alone, with {tests} the names of the tests a merged result failed (default: nothing, and a failure is always the story's)
 
@@ -2088,8 +2091,8 @@ after its fixer. A batch of a rig whose gate is also named as parts
 (`[test_parts.<rig>]`) runs this line and not the parts (mw-svhwiaj.2); a single
 story's close-out of such a rig runs the parts. A branch that only deleted files
 leaves nothing to name: the `[tests]` line is run (by a batch of a rig with parts,
-the parts), and `mw next` says so on stderr. `mw check`, `mw suite` and a
-rig the table does not name run the whole `[tests]` line, so the nightly suite
+the parts), and `mw next` says so on stderr. `mw check` (but for a rig `[builder_gate]`
+names, below), `mw suite` and a rig the table does not name run the whole `[tests]` line, so the nightly suite
 (`mw suite <rig>`) still runs everything once a day. For vitest, end the line's test
 command with `--passWithNoTests`, so a story whose files no test is related to does
 not fail the gate for it. A test that finds its files by scanning folders (`readdirSync`) is imported by none of
@@ -2100,6 +2103,20 @@ files, each once, and a failing one refuses the gate like any other. A branch th
 file still runs the whole `[tests]` line. The way back is to delete the line. A Boost does not copy
 `[related_tests]` from `hosts/boost-config.toml`: it gates with `[tests]` unless its own
 config.toml names the line.
+
+A rig `[builder_gate]` names with `"related"` has the same line in a Builder's own check
+(mw-svhwiaj.3): `mw check <story>` gates the story by it, on the files the branch changed, as
+one part named "reached", in place of the rig's parts. The check's first lines say so and how
+many files changed; `mw check <story> --part 1` runs the line, by a process of its own that
+outlives the call, `--part 2` is refused, and `mw check <story>` then gives the verdict. What
+the line runs besides the tests (a typecheck, lint, a build) runs with it. `mw next` trusts a
+pass at the branch's tip, in a queue or a landing. `mw check <story> --whole`, with `--part N`
+for each part, runs every part of the rig's gate instead, and a rig that lands in batches trusts it as
+before the key; neither's pass is read as the other's. A story inside the rig's `[data_parts]` paths keeps its data scope. A
+branch that leaves no file for the line, and a rig with no `[related_tests]` line in force on
+the host, are gated whole, and the check says why. Set it with `mw config set
+builder_gate.lampas related`; the way back is to delete the key. See
+`features/builder_gate.feature` and docs/dispatch-gates.md.
 
 Main's own red (mw-gq6.645). When the rig's tests fail on a story's merged result (or
 in its worktree, or on a batch), and the rig names a `[named_tests]` line, `mw next`

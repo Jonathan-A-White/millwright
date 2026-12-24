@@ -423,6 +423,22 @@ func SplitGateAdvice(turns, parts int, story string) string {
 		"(`mw check %s --part N`, one part to a call), then `mw check %s`; do not edit and run the parts again.", parts, stop, story, story)
 }
 
+// OnePartGates is the optional part of a GatePartNamer that says which rigs' stories
+// are gated by the tests their change reaches, as one part, in place of the rig's parts
+// (reachedgate.go).
+type OnePartGates interface{ OnePart(rig string) bool }
+
+// OnePartGateAdvice is SplitGateAdvice for a Builder of such a rig.
+func OnePartGateAdvice(turns int, story string) string {
+	if turns <= 0 {
+		return ""
+	}
+	stop := max(TurnCapWrapUp(turns)-3, 1)
+	return fmt.Sprintf(" On this rig your own check is one part, the tests your change reaches, and its pass counts only at the commit it ran at: "+
+		"a later commit, a doc or a wording too, makes it run again. So by turn %d stop editing, commit, and run it once "+
+		"(`mw check %s --part 1`), then `mw check %s`. When that says the rig's whole gate runs instead, it names the parts to run.", stop, story, story)
+}
+
 // TesterTurnCapAdvice is TurnCapAdvice for a Tester, who commits nothing: it
 // writes its FINDINGS instead.
 func TesterTurnCapAdvice(turns int) string {
@@ -646,7 +662,11 @@ func (b SeatBoot) boot(ctx context.Context, detail StoryDetail, dir string, kick
 	if IsTesterStory(detail) {
 		advice = TesterTurnCapAdvice(turns)
 	} else if b.Gate != nil {
-		advice += SplitGateAdvice(turns, len(b.Gate.Parts(path.Rig)), id)
+		if one, ok := b.Gate.(OnePartGates); ok && one.OnePart(path.Rig) {
+			advice += OnePartGateAdvice(turns, id)
+		} else {
+			advice += SplitGateAdvice(turns, len(b.Gate.Parts(path.Rig)), id)
+		}
 	}
 	bootFile, err := b.Vault.PutRunFile(ctx, id, BootFileNameForAttempt(attempt), BootPrompt(seat, detail))
 	if err != nil {
