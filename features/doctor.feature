@@ -765,6 +765,22 @@ Feature: mw doctor
     And the doctor log holds "boost-config cure-failed no cure"
     And mw doctor printed "test_parts.lampas"
 
+  Scenario: The real boost-config check on a host that is not home leaves a differing [shadow_parts.<rig>] table to a person
+    Given the home host's config.toml for boost-config holding:
+      """
+      [shadow_parts.lampas]
+      "install" = "npm ci"
+      """
+    And the vault's hosts/boost-config.toml for boost-config holding:
+      """
+      [shadow_parts.lampas]
+      "install" = "npm install"
+      """
+    When mw doctor's boost-config check runs on a host that is not home
+    Then mw doctor leaves with the status 6
+    And the doctor log holds "boost-config cure-failed no cure"
+    And mw doctor printed "shadow_parts.lampas"
+
   Scenario: The real boost-config check on a host that is not home is ok when every line it holds is level with the vault's
     Given the home host's config.toml for boost-config holding:
       """

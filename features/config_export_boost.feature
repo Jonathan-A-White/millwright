@@ -1,6 +1,7 @@
 Feature: mw config export-boost writes the vault's hosts/boost-config.toml from the home's config
   contrib/boost-bootstrap.sh gives a new Boost the [tests], [changed_specs] and [named_tests] lines and the
-  [test_parts.<rig>] tables (a rig's gate in parts, mw-gq6.592) of the rigs it clones from the
+  [test_parts.<rig>] tables (a rig's gate in parts, mw-gq6.592) and [shadow_parts.<rig>] tables
+  (a shadow run's own parts, mw-svhwiaj.31) of the rigs it clones from the
   vault's hosts/boost-config.toml (mw-gq6.453). That file was
   kept in step with the home's ~/.config/mw/config.toml by hand, and a line added on the
   home and not in the file made the next Boost gate that rig with make test. `mw config
