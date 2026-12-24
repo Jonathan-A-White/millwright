@@ -14,19 +14,25 @@ fail() {
 	exit 1
 }
 
-# var <name> [make args...]: the value make settles on for <name>. JOBS is unset
-# in make's environment, so a host that caps it (builder_jobs) still gets the
-# Makefile's own default here; only a JOBS=n argument overrides.
+# var <name> [make args...]: the value make settles on for <name>. JOBS and
+# MAKEFLAGS are unset for that make, so neither a host that caps JOBS
+# (builder_jobs) nor an outer `make test JOBS=n`, which hands n down in
+# MAKEFLAGS, replaces the Makefile's own default; only a JOBS=n argument does.
 var() {
 	name=$1
 	shift
-	env -u JOBS make -pn "$@" test 2>/dev/null | sed -n "s/^$name :\{0,1\}= *//p" | tail -n 1
+	env -u JOBS -u MAKEFLAGS make -pn "$@" test 2>/dev/null | sed -n "s/^$name :\{0,1\}= *//p" | tail -n 1
 }
 
 cores=$(nproc)
 
 [ "$(var GOFLAGS)" = "-p=$cores" ] || fail "GOFLAGS is '$(var GOFLAGS)', want -p=$cores (nproc)"
 [ "$(var GOMAXPROCS)" = "$cores" ] || fail "GOMAXPROCS is '$(var GOMAXPROCS)', want $cores (nproc)"
+# As under `make test JOBS=n`, which puts n in this script's JOBS and MAKEFLAGS:
+# neither may stand in for the default.
+other=$((cores + 1))
+under=$(export JOBS="$other" MAKEFLAGS=" -- JOBS=$other"; var GOFLAGS)
+[ "$under" = "-p=$cores" ] || fail "under make JOBS=$other the default GOFLAGS is '$under', want -p=$cores (nproc)"
 [ "$(var GOFLAGS JOBS=1)" = "-p=1" ] || fail "JOBS=1 does not give GOFLAGS -p=1"
 [ "$(var GOMAXPROCS JOBS=1)" = "1" ] || fail "JOBS=1 does not give GOMAXPROCS 1"
 [ "$(var GOFLAGS JOBS=3)" = "-p=3" ] || fail "JOBS=3 does not give GOFLAGS -p=3"
