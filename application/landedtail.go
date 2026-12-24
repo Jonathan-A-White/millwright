@@ -118,6 +118,10 @@ var landedTail = []tailStep{
 				return
 			}
 			b := t.batch
+			// A checkout left to another run is where the batch's own run left it.
+			if b.report.Checkout.Busy != "" {
+				b.report.Checkout = t.once.Rig
+			}
 			if record := runFilePath(t.last.id, t.last.afterLog); t.last.afterLog != "" && record != "" {
 				b.report.Records = append(b.report.Records, record)
 			}

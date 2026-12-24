@@ -171,4 +171,4 @@ Feature: a host keeps the mw it runs level with the factory rig's main
     And the other process gives the after-landing slot of "postern" back
     When the host's tick looks at its mw
     Then the build ran in "postern" and in "trade-tracker", each once, at origin's main
-    And the tick's line says: self-update: postern at <new>, not yet deployed, deployed by the home
+    And the tick's line says: self-update: postern <old> → <new>, deployed by the home
