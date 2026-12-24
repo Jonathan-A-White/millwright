@@ -176,7 +176,8 @@ func (d Dispatch) replayUnrecorded(ctx context.Context, detail StoryDetail, repo
 // (mw-gq6.2157, mw-gq6.2164); one that ended before its record was written is
 // given one by the dispatch that closes the story (oweFoundLanded,
 // mw-gq6.2162). It is this host's alone, as the mark is, since only here can it
-// be told that the process is gone.
+// be told that the process is gone. A batch landing keeps one for each story
+// before it closes it (mw-gq6.2176, batchowed.go).
 type owedMail struct {
 	Attempt int `json:"attempt"`
 	// Tested is the Tester story's verdict, empty for any other story.
@@ -187,6 +188,9 @@ type owedMail struct {
 	// Whoever finds the record closes the story's formula and runs its paced
 	// lists, and sends no second mail.
 	Sent bool `json:"sent,omitempty"`
+	// Batch names the mark of the batch landing that wrote the record, empty
+	// for a single close-out, which is told by the story's own mark.
+	Batch string `json:"batch,omitempty"`
 }
 
 // oweMail keeps the record of the mail c still owes. One that cannot be kept is
@@ -199,7 +203,11 @@ func (n Next) keepMailRecord(ctx context.Context, c *closeOut, report *NextRepor
 	if n.CloseOuts == nil || n.Mailbox == nil {
 		return
 	}
-	text, err := json.Marshal(owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report, Sent: sent})
+	record := owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report, Sent: sent}
+	if of, ok := n.CloseOuts.(batchMarks); ok {
+		record.Batch = of.mark
+	}
+	text, err := json.Marshal(record)
 	if err == nil {
 		err = n.CloseOuts.Owe(ctx, c.id, string(text))
 	}
@@ -284,7 +292,9 @@ func (d Dispatch) sendFoundLanded(ctx context.Context, id string, report *Dispat
 		return
 	}
 	if record, kept := owed[id]; kept {
-		d.sendOwedMail(ctx, id, record, report)
+		if _, running := d.batchOwing(ctx, record); !running {
+			d.sendOwedMail(ctx, id, record, report)
+		}
 	}
 }
 
@@ -318,9 +328,25 @@ func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
 			report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail its close-out owes could not be read: %v", id, err))
 			continue
 		}
-		if record, still := now[id]; still {
-			d.sendOwedMail(ctx, id, record, report)
+		record, still := now[id]
+		if !still {
+			continue
 		}
+		batch, running := d.batchOwing(ctx, record)
+		if running {
+			continue
+		}
+		if batch {
+			// Read again: a batch that ended as its mark was read has settled it.
+			if now, err = d.CloseOuts.Owed(ctx); err != nil {
+				report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail its batch owes could not be read: %v", id, err))
+				continue
+			}
+			if record, still = now[id]; !still {
+				continue
+			}
+		}
+		d.sendOwedMail(ctx, id, record, report)
 	}
 }
 

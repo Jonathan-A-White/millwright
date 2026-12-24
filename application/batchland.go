@@ -179,7 +179,8 @@ type BatchLand struct {
 	HandOnPoll time.Duration
 	LevelData  // the rig's level_data, brought level before the gate (mw-gq6.1957)
 	// slot is the merge slot Run holds, once it does.
-	slot *batchSlot
+	slot  *batchSlot
+	owing CloseOutMarks // Next.CloseOuts as Run was given it: the batch's owed records
 }
 
 // BatchStory is one queued story as a batch took it, in the order it was
@@ -392,9 +393,10 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 	// A batch goes ahead of single stories' checks and close-outs in every queue it
 	// waits in: the merge slot, the gate lock and the test-runner slots (mw-gq6.1450).
 	ctx = WithQueuePrecedence(ctx)
+	// A batch is not a story: no close-out mark is written for it. The marks
+	// keep only the records of the mails it owes (batchowed.go).
+	b.owing, b.Next.CloseOuts = b.Next.CloseOuts, nil
 	n := b.Next
-	// A batch is not a story: no close-out mark is written for it.
-	n.CloseOuts = nil
 	report := BatchReport{Rig: rig, Host: n.Host, DryRun: b.DryRun}
 	switch {
 	case n.Tracker == nil || n.Vault == nil || n.Worktrees == nil || n.Landing == nil || n.Checks == nil || n.Slot == nil || b.Records == nil:
@@ -1063,6 +1065,8 @@ func (b BatchLand) recordLanded(ctx context.Context, rigDir string, report *Batc
 	}
 	t.batch.together = mergedIDs(report.Merged)
 	t.walkBatch()
+	// Not deferred: a batch that ends early leaves its mark as a dead one does.
+	t.keeper().clearCloseOut(batchMarkName(report.Rig, report.Number))
 }
 
 // LandedSmoke is what the grist smoke of a landed batch needs of the landing

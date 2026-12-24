@@ -611,3 +611,202 @@ func (s *aLandedStory) expectOneBugAndOneMail(t *testing.T) {
 		t.Errorf("expected one bug and one mail, got bugs %+v and mails %+v", bugs, mails)
 	}
 }
+
+// mw-gq6.2176: a batch landing kept no owed record before it closed its stories,
+// so one that ended between the close and a story's mail lost that story's
+// findings and Landed mail.
+
+// aBatchThatLands is mw land of two queued stories, each with a finding in its
+// closing comment, and the dispatch of the same host.
+type aBatchThatLands struct {
+	batch   aSetAsideBatch
+	mailbox *apptest.FakeMailbox
+	marks   *apptest.FakeCloseOutMarks
+	tick    application.Dispatch
+	report  application.BatchReport
+}
+
+// numberedBatch is records whose next batch is number 7.
+type numberedBatch struct{ *batchFilesKept }
+
+func (numberedBatch) NewBatch(context.Context, string) (int, error) { return 7, nil }
+
+var batchFindings = map[string]string{"mw-e.1": "A is wrong (a.go:1)", "mw-e.2": "B is wrong (b.go:2)"}
+
+func newABatchThatLands(t *testing.T) *aBatchThatLands {
+	t.Helper()
+	a := aBatchOf(t, 2)
+	aQueuedInTheTracker(t, a)
+	for id, finding := range batchFindings {
+		mustDo(t, a.tracker.CommentOnStory(context.Background(), id, "Done.\nFound, not fixed:\n"+finding+". AC: go test ./a passes. Size: S. By design? no\nFor the rig memory: nothing"))
+	}
+	s := &aBatchThatLands{batch: a, mailbox: apptest.NewFakeMailbox(), marks: apptest.NewFakeCloseOutMarks()}
+	rigs := map[string]string{"millwright": "/rigs/millwright"}
+	n := &s.batch.land.Next
+	n.Mailbox, n.CloseOuts, n.Rigs = s.mailbox, s.marks, rigs
+	n.Worktrees, n.Slot = &fakeWorktrees{}, aSlot{}
+	s.batch.land.Fix = false
+	s.batch.land.Records = numberedBatch{&batchFilesKept{put: map[string]string{}}}
+	s.tick = application.Dispatch{
+		Tracker: a.tracker, Worktrees: &fakeWorktrees{}, Runner: apptest.NewFakeRunner(),
+		Boot:    application.SeatBoot{Vault: n.Vault, Seat: "builder", Host: "laptop"},
+		Mailbox: s.mailbox, CloseOuts: s.marks, Host: "laptop", Rigs: rigs,
+	}
+	return s
+}
+
+func (s *aBatchThatLands) land(t *testing.T) {
+	t.Helper()
+	report, err := s.batch.land.Run(context.Background(), "millwright")
+	if err != nil {
+		t.Fatalf("landing the batch: %v", err)
+	}
+	s.report = report
+}
+
+// endingBeforeTheMails lands the batch up to its first Landed mail, where mw
+// land's process ends: every story is closed and none is mailed.
+func (s *aBatchThatLands) endingBeforeTheMails(t *testing.T) {
+	t.Helper()
+	s.batch.land.Next = s.batch.land.Next.WithTailTrace(func(step string) {
+		if strings.HasPrefix(step, "mail the Mayor") {
+			panic(processGone)
+		}
+	})
+	func() {
+		defer func() {
+			if got := recover(); got != processGone {
+				panic(got)
+			}
+		}()
+		s.land(t)
+		t.Fatal("expected mw land to end before its mails")
+	}()
+	for id := range batchFindings {
+		detail, err := s.batch.tracker.ShowStory(context.Background(), id)
+		mustDo(t, err)
+		if !detail.Closed() {
+			t.Fatalf("expected %s closed, got %+v", id, detail)
+		}
+	}
+	if got := s.landedMails(t); len(got) != 0 {
+		t.Fatalf("expected no Landed mail yet, got %+v", got)
+	}
+}
+
+// processGoneNow takes the dead mw land's marks away, as this host's marks do
+// for a mark whose process has gone.
+func (s *aBatchThatLands) processGoneNow(t *testing.T) {
+	t.Helper()
+	marks, err := s.marks.Read(context.Background())
+	mustDo(t, err)
+	for _, mark := range marks {
+		mustDo(t, s.marks.Clear(context.Background(), mark.Story))
+	}
+}
+
+func (s *aBatchThatLands) dispatch(t *testing.T) {
+	t.Helper()
+	if _, err := s.tick.Run(context.Background()); err != nil {
+		t.Fatalf("dispatching: %v", err)
+	}
+}
+
+func (s *aBatchThatLands) landedMails(t *testing.T) []application.Message {
+	t.Helper()
+	return (&aLandedStory{mailbox: s.mailbox}).landedMails(t)
+}
+
+// expectEachFiledAndMailedOnce wants one bug and one Landed mail for each story.
+func (s *aBatchThatLands) expectEachFiledAndMailedOnce(t *testing.T) []application.Message {
+	t.Helper()
+	bugs := (&aLandedStory{tracker: s.batch.tracker}).findingBugs(t)
+	if len(bugs) != 2 {
+		t.Fatalf("expected a bug for each story's finding, got %+v", bugs)
+	}
+	for id, finding := range batchFindings {
+		seen := 0
+		for _, bug := range bugs {
+			if strings.Contains(bug.Description, finding) && strings.Contains(bug.Description, "Seen by: "+id) {
+				seen++
+			}
+		}
+		if seen != 1 {
+			t.Errorf("expected the finding of %s filed once, got %d in %+v", id, seen, bugs)
+		}
+	}
+	mails := s.landedMails(t)
+	if len(mails) != 2 {
+		t.Fatalf("expected one Landed mail for each story, got %+v", mails)
+	}
+	for id := range batchFindings {
+		if n := len(slices.DeleteFunc(slices.Clone(mails), func(m application.Message) bool {
+			return m.Subject != application.MailLanded+": The story "+id
+		})); n != 1 {
+			t.Errorf("expected one Landed mail for %s, got %d in %+v", id, n, mails)
+		}
+	}
+	return mails
+}
+
+func (s *aBatchThatLands) expectNothingLeftOwed(t *testing.T) {
+	t.Helper()
+	owed, err := s.marks.Owed(context.Background())
+	mustDo(t, err)
+	marks, err := s.marks.Read(context.Background())
+	mustDo(t, err)
+	if len(owed) != 0 || len(marks) != 0 {
+		t.Errorf("expected no record and no mark left, got records %v and marks %+v", owed, marks)
+	}
+}
+
+func TestABatchThatEndsAfterTheCloseHasItsFindingsFiledAndItsMailSent(t *testing.T) {
+	s := newABatchThatLands(t)
+	s.endingBeforeTheMails(t)
+	s.processGoneNow(t)
+
+	s.dispatch(t)
+	s.dispatch(t)
+
+	mails := s.expectEachFiledAndMailedOnce(t)
+	for _, mail := range mails {
+		for _, want := range []string{"landed by mw land in batch 7 of millwright (mw-e.1, mw-e.2), whose commit batchcommit1 is on main",
+			"sent late by mw dispatch on laptop", "Filed: "} {
+			if !strings.Contains(mail.Body, want) {
+				t.Errorf("expected the late mail to say %q, got:\n%s", want, mail.Body)
+			}
+		}
+	}
+	s.expectNothingLeftOwed(t)
+}
+
+func TestABatchThatEndsAsItShouldLeavesNoRecordAndATickSendsNothing(t *testing.T) {
+	s := newABatchThatLands(t)
+	s.land(t)
+
+	s.expectEachFiledAndMailedOnce(t)
+	s.expectNothingLeftOwed(t)
+
+	s.dispatch(t)
+	s.dispatch(t)
+
+	s.expectEachFiledAndMailedOnce(t)
+}
+
+func TestATickLeavesABatchStillRunningAlone(t *testing.T) {
+	s := newABatchThatLands(t)
+	// The mark is there: as far as this host knows mw land still runs.
+	s.endingBeforeTheMails(t)
+
+	s.dispatch(t)
+
+	bugs := (&aLandedStory{tracker: s.batch.tracker}).findingBugs(t)
+	if mails := s.landedMails(t); len(bugs) != 0 || len(mails) != 0 {
+		t.Fatalf("expected a running batch left alone, got bugs %+v and mails %+v", bugs, mails)
+	}
+	owed, err := s.marks.Owed(context.Background())
+	mustDo(t, err)
+	if len(owed) != 2 {
+		t.Errorf("expected both records kept, got %v", owed)
+	}
+}

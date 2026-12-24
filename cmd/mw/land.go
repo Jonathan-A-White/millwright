@@ -254,6 +254,7 @@ func newLandCmd() *cobra.Command {
 				Backend:      hostBackend(gateway, files, host, rigs, cmd.ErrOrStderr()), // staged as after a single landing (mw-gq6.963)
 				Units:        hostUnits(),
 				Stamps:       stamps,
+				CloseOuts:    hostCloseOuts(), // the owed records of a batch's mails (mw-gq6.2176)
 			}, room)
 			files.NumberBatchesBy(batchNumbersFor(next))
 			landing := batchLandFor(next, files, dryRun, application.LandScope{One: one, Only: only, Without: without}, cmd.ErrOrStderr())

@@ -3,8 +3,6 @@ package application
 import (
 	"context"
 	"fmt"
-	"path"
-	"strconv"
 	"strings"
 )
 
@@ -270,8 +268,12 @@ var landedTail = []tailStep{
 			c := s.c
 			// A run again writes none: the run that closed nothing has sent its mail,
 			// or left a record of owing it.
-			if t.batch == nil && !s.again {
+			switch {
+			case s.again:
+			case t.batch == nil:
 				t.n.oweMail(t.ctx, c, s.report)
+			default:
+				t.oweBatchMail(s)
 			}
 			if isDemo(c.detail) {
 				s.closeErr = t.n.holdDemo(t.ctx, c, s.report, s.outcome)
@@ -347,24 +349,13 @@ var landedTail = []tailStep{
 				return
 			}
 			b, report := t.batch, t.batch.report
-			mailed := NextReport{
-				StoryID: s.story.ID, Host: t.n.Host, Title: s.story.Title, Target: report.Target, Commits: s.story.Commits, Pushes: 1,
-				Tags:   report.tags.ForStory(s.story.detail.Acceptance),
-				Landed: true, How: Landed{Commit: s.story.Merge, FastForward: s.story.FastForward, Version: report.Version, Unioned: s.story.Unioned, Regenerated: s.story.Regenerated},
-				TesterFiled: s.testerFiled,
-				Ledger:      s.line, Closed: s.closed, DemoHeld: s.heldDemo, NotClosed: "see the batch's report",
-				Notes: append([]string{fmt.Sprintf("landed by mw land in %s (%s), whose commit %s is on %s", report.Label(), strings.Join(b.together, ", "),
-					shortCommit(report.Commit), report.Target)}, report.fixerNotes(s.story.ID)...),
-				AfterLandingSkipped: t.once.AfterLandingSkipped,
-				RunFolder:           path.Join(BatchDir, report.Rig, strconv.Itoa(report.Number)) + "/",
-			}
+			mailed := t.batchMail(s)
 			verdict, said := t.n.closingMail(t.ctx, s.c, &mailed, false)
-			if t.n.mailTheMayor(t.ctx, s.c, &mailed, verdict, said) == nil && s.closeErr != nil {
-				// A batch writes no marks, but a story left open is owed no second mail.
-				keeper := t.n
-				keeper.CloseOuts = b.land.Next.CloseOuts
-				keeper.keepMailRecord(t.ctx, s.c, s.report, true)
-			}
+			unsent := t.n.mailTheMayor(t.ctx, s.c, &mailed, verdict, said)
+			// As a single landing: a story closed, or mailed, is owed no second mail.
+			noted := len(mailed.Notes)
+			t.keeper().mailTried(t.ctx, s.c, &mailed, unsent, s.closeErr != nil)
+			s.report.Notes = append(s.report.Notes, mailed.Notes[noted:]...)
 			report.Mailed = append(report.Mailed, MailLanded+": "+s.c.id)
 			b.land.say("mailed %s: %s", MailLanded, s.c.id)
 		}},

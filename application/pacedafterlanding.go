@@ -70,7 +70,11 @@ func (p PacedAfterLanding) ReleaseAfter(ctx context.Context, landed []string) []
 // in the lists has them run by mw dispatch.
 func (n Next) releasePaced(t *tail, s *tailStory) {
 	n.runPacedLists(t, s)
-	if t.batch == nil && s != nil && s.closeErr == nil {
+	if t.batch != nil {
+		t.settleBatchMail()
+		return
+	}
+	if s != nil && s.closeErr == nil {
 		n.settleMail(t.ctx, s.c.id, t.once)
 	}
 }
