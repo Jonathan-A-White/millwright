@@ -8,9 +8,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/domain"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
+	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
 )
 
 // The key is set as any other is, and mw check then has the rig's related-tests line
@@ -102,4 +108,101 @@ func TestWholeGoesWithTheProcessesACheckStarts(t *testing.T) {
 	if got := strings.Join(checkThereFlags(cmd, 3, false), " "); got != "--part 3 --whole" {
 		t.Errorf("the flags that go to another host are %q", got)
 	}
+}
+
+// The Checks mw check builds (parts only) knows the rig names a [related_tests]
+// line, which a batch runs in place of the rig's parts, and still has no line of its
+// own to run (mw-svhwiaj.23).
+func TestLandingChecksOfMwCheckNamesTheRigsRelatedLine(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeGateConfig(t, home, "[tests]\nlampas = \"true\"\n[related_tests]\nlampas = \"echo {files}\"\n")
+	checks, err := landingChecks(t.TempDir(), gateCommands{parts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !checks.NamesRelated("lampas") || checks.NamesRelated("millwright") {
+		t.Errorf("lampas, which has a line, is named: %v; millwright, which has none: %v", checks.NamesRelated("lampas"), checks.NamesRelated("millwright"))
+	}
+	run, err := checks.RunRelated(context.Background(), "lampas", aRepoWithASpecAndASource(t), application.RelatedSpan{Base: "HEAD~1"})
+	if err != nil || run.Ran {
+		t.Errorf("mw check was given the line to run: %+v, %v", run, err)
+	}
+}
+
+// A check that waits behind a batch says the batch keeps the lock across the rig's
+// parts only where the batch runs them: not where the rig names a related-tests line
+// in force (mw-svhwiaj.23).
+func TestLandingChecksOfMwCheckSayTheBatchKeepsTheLockOnlyWhereItRunsTheParts(t *testing.T) {
+	const parts = "[tests]\nlampas = \"true\"\n[test_parts.lampas]\nlint = \"true\"\nunit = \"true\"\n"
+	const line = "[related_tests]\nlampas = \"echo {files}\"\n"
+	miss := func(batch int) application.ShadowRecord {
+		return missAt(batch, time.Date(2026, 12, 24, 9, batch, 0, 0, time.UTC))
+	}
+	for _, c := range []struct {
+		name    string
+		config  string
+		shadows []application.ShadowRecord
+		keeps   bool
+	}{
+		{name: "a line in force", config: parts + line},
+		{name: "no line", config: parts, keeps: true},
+		{name: "a line two real misses put out of force", config: parts + line, shadows: []application.ShadowRecord{miss(1), miss(2)}, keeps: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			writeGateConfig(t, home, c.config)
+			files := vault.New(t.TempDir())
+			for _, record := range c.shadows {
+				if err := files.AppendShadow(context.Background(), record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checks, err := landingChecks(filepath.Dir(filepath.Dir(files.SnapshotsPath())), gateCommands{parts: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := saidBehindAGateLockOf(t, "batch 552 of lampas", checks)
+			if !strings.Contains(said, "a batch goes ahead of single stories") {
+				t.Fatalf("no line said a batch holds the gate lock:\n%s", said)
+			}
+			if got := strings.Contains(said, "keeps the lock across its 2 parts"); got != c.keeps {
+				t.Errorf("says the batch keeps the lock across its parts: %v, want %v\n%s", got, c.keeps, said)
+			}
+		})
+	}
+}
+
+// saidBehindAGateLockOf is what mw check says on a story of millwright while holder
+// has the host's gate lock, with checks as its Checks and its Parts.
+func saidBehindAGateLockOf(t *testing.T, holder string, checks *rig.Checks) string {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "One"})
+	gate := hostlock.NewGate(t.TempDir(), hostlock.WithGatePoll(5*time.Millisecond))
+	held, err := gate.Take(context.Background(), holder, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { held.Holding.Release(context.Background()) })
+	rigDir := filepath.Join(t.TempDir(), "rigs", "millwright")
+	if err := os.MkdirAll(rigDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	records := &aRunRecord{}
+	var said strings.Builder
+	// The wait runs out, so the check ends in an error having run nothing.
+	_, err = application.Check{
+		Tracker: tracker, Landing: aBranchOneAhead{}, Checks: &testsThatMustNotRun{}, Parts: checks,
+		GateLock: gate, Slot: rig.NewSlots(rig.WithSlotPoll(5 * time.Millisecond)), Records: records, Logs: records,
+		PartSlotWait: 50 * time.Millisecond, Vault: "/home/mw/vault", Host: "laptop", Remote: "origin",
+		Rigs: map[string]string{"millwright": rigDir},
+		Out:  &said,
+	}.Run(context.Background(), "mw-x.1")
+	if err == nil {
+		t.Fatalf("expected the check to run nothing behind a held gate lock:\n%s", said.String())
+	}
+	return said.String()
 }

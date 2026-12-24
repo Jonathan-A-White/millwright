@@ -111,6 +111,15 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 			return nil, err
 		}
 		options = append(options, rig.WithParts(gateParts(configured)))
+		// mw check's Checks runs no related-tests line as a landing gate, and still
+		// says of a batch ahead of it whether that batch runs the rig's parts.
+		if !which.related {
+			named, err := relatedTestsInForce(vaultDir)
+			if err != nil {
+				return nil, err
+			}
+			options = append(options, rig.WithRelatedNamed(named))
+		}
 		// A story that changes only a rig's data files is gated by the data's own
 		// check, which only mw check and a story's close-out read (mw-gq6.1589); the
 		// batch gate runs the gate whole.
