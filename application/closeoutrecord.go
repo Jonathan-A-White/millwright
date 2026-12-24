@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -164,4 +166,170 @@ func (d Dispatch) replayUnrecorded(ctx context.Context, detail StoryDetail, repo
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: the %s of its unrecorded close-out (%s) was replayed", id, part, out.Reason))
 	}
 	return true
+}
+
+// owedMail is the record a close-out keeps (CloseOutMarks.Owe) before it closes
+// a landed story and settles after its mail to the Mayor: what the mail and the
+// findings filed with it need that the closed story no longer says. A record
+// still there when its close-out's mark is gone is a close-out that ended
+// between the two, and mw dispatch finishes it (mw-gq6.2157). It is this host's
+// alone, as the mark is, since only here can it be told that the process is gone.
+type owedMail struct {
+	Attempt int `json:"attempt"`
+	// Tested is the Tester story's verdict, empty for any other story.
+	Tested string `json:"tested,omitempty"`
+	// Report is the close-out's report as it stood before the close.
+	Report NextReport `json:"report"`
+}
+
+// oweMail keeps the record of the mail c still owes. One that cannot be kept is
+// a note: the close-out goes on as it did before there were records.
+func (n Next) oweMail(ctx context.Context, c *closeOut, report *NextReport) {
+	if n.CloseOuts == nil || n.Mailbox == nil {
+		return
+	}
+	text, err := json.Marshal(owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report})
+	if err == nil {
+		err = n.CloseOuts.Owe(ctx, c.id, string(text))
+	}
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("that the mail of %s is still to be sent could not be kept: %v", c.id, err))
+	}
+}
+
+// owesMail is whether an earlier close-out of id left its mail owed. Records
+// that cannot be read say no, so that a mail is never sent twice on a guess.
+func (n Next) owesMail(ctx context.Context, id string) bool {
+	if n.CloseOuts == nil {
+		return false
+	}
+	owed, err := n.CloseOuts.Owed(ctx)
+	if err != nil {
+		return false
+	}
+	_, ok := owed[id]
+	return ok
+}
+
+// settleMail takes the record of id's mail away, once the mail has gone.
+func (n Next) settleMail(ctx context.Context, id string, report *NextReport) {
+	if n.CloseOuts == nil {
+		return
+	}
+	if err := n.CloseOuts.Settle(ctx, id); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the record that the mail of %s was still to be sent could not be removed: %v", id, err))
+	}
+}
+
+// finishOwedMail does, for each story whose close-out on this host ended after
+// it closed the story and before its mail, what was left: the formula closed,
+// the findings of the closing comment filed and the mail sent to the Mayor. A
+// close-out still running is left alone. What cannot be done now is a note and
+// is tried again on the next tick.
+func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
+	if d.DryRun || d.CloseOuts == nil || d.Mailbox == nil || d.Boot.Vault == nil {
+		return
+	}
+	owed, err := d.CloseOuts.Owed(ctx)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the mails close-outs still owe could not be read: %v", err))
+		return
+	}
+	for _, id := range slices.Sorted(maps.Keys(owed)) {
+		marks, err := d.CloseOuts.Read(ctx)
+		if err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("which close-outs still run could not be read, so no mail one owes was sent: %v", err))
+			return
+		}
+		if slices.ContainsFunc(marks, func(m CloseOutMark) bool { return m.Story == id }) {
+			continue
+		}
+		// Read again: a close-out that ended since the first read has settled it.
+		now, err := d.CloseOuts.Owed(ctx)
+		if err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail its close-out owes could not be read: %v", id, err))
+			continue
+		}
+		if record, still := now[id]; still {
+			d.sendOwedMail(ctx, id, record, report)
+		}
+	}
+}
+
+// sendOwedMail is finishOwedMail for one story. A story not closed yet (nor a
+// demo left waiting for the Governor) keeps its record: whatever closes it, a
+// later tick finds it closed. A record of an earlier attempt is dropped.
+func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *DispatchReport) {
+	left := func(what string, err error) {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out ended before its mail, and %s, tried again next tick: %v", id, what, err))
+	}
+	var owed owedMail
+	if err := json.Unmarshal([]byte(record), &owed); err != nil {
+		left("its record could not be understood", err)
+		return
+	}
+	detail, err := d.Tracker.ShowStory(ctx, id)
+	if err != nil {
+		left("the story could not be read", err)
+		return
+	}
+	n := d.owedCloser()
+	said := owed.Report
+	if owed.Attempt != max(1, detail.Attempts) {
+		n.settleMail(ctx, id, &said)
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail owed by the close-out of attempt %d was dropped, since the story has been taken again", id, owed.Attempt))
+		return
+	}
+	demo := isDemo(detail) && demoWaits(detail)
+	if !detail.Closed() && !demo {
+		return
+	}
+	comments, err := d.Tracker.StoryComments(ctx, id)
+	if err != nil {
+		left("its comments could not be read", err)
+		return
+	}
+	path, err := detail.Path()
+	if err != nil {
+		left("its path could not be read", err)
+		return
+	}
+	rigDir := d.Rigs[path.Rig]
+	c := &closeOut{
+		id: id, detail: detail, path: path, comments: comments,
+		rigDir: rigDir, worktree: WorktreeDir(rigDir, id), branch: StoryBranch(id),
+		target: said.Target, tested: owed.Tested, findings: said.Findings,
+	}
+	said.Closed, said.DemoHeld = !demo, demo
+	noted := len(said.Notes)
+	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended after it closed the story and before this mail", d.Host))
+	what := "landed"
+	if c.tested != "" {
+		what = "was tested"
+	}
+	n.closeFormula(ctx, c, &said, what)
+	// As a close-out run again: what cannot be checked against the beads there are is not filed twice.
+	verdict, block := n.closingMail(ctx, c, &said, true)
+	if err := n.sendMayorMail(ctx, c, &said, n.mayorMail(c, &said, verdict, block), verdict); err != nil {
+		left("the mail could not be sent", err)
+		return
+	}
+	n.settleMail(ctx, id, &said)
+	report.Notes = append(report.Notes, said.Notes[noted:]...)
+	report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out ended before its mail, so its findings were filed and its %s mail sent now", id, verdict))
+}
+
+// owedCloser is what of a close-out sendOwedMail needs, made from the dispatch.
+// The vault's adapter is also the seat's facts, errors register and check
+// records, where it is asked for them. It reads no finding against main
+// (Next.FindingChecks): that waits on the gate lock, which a tick does not.
+func (d Dispatch) owedCloser() Next {
+	n := Next{
+		Tracker: d.Tracker, Vault: d.Boot.Vault, Mailbox: d.Mailbox, Events: d.Events, CloseOuts: d.CloseOuts,
+		Host: d.Host, Seat: d.Boot.Seat, Rigs: d.Rigs, Now: d.Now, PushWait: d.PushWait, JoinFolds: d.JoinFolds,
+	}
+	n.RigFacts, _ = d.Boot.Vault.(RigFactFiles)
+	n.Errors, _ = d.Boot.Vault.(ErrorFiles)
+	n.GateRecords, _ = d.Boot.Vault.(CheckRecords)
+	return n
 }

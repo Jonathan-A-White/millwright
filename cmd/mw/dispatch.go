@@ -518,6 +518,7 @@ func newDispatchCmd() *cobra.Command {
 				VaultDir:      dir,
 				Load:          hostload.Proc{},
 				CloseOuts:     hostCloseOuts(),
+				JoinFolds:     findingsJoinFolds(cmd.ErrOrStderr()),
 				Rigs:          rigs,
 				Changes:       worktrees,
 				Rules:         files,

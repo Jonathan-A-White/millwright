@@ -255,6 +255,7 @@ func newNextCmd() *cobra.Command {
 					PushWait:      closePushWait(),
 					Load:          hostload.Proc{},
 					CloseOuts:     hostCloseOuts(),
+					JoinFolds:     findingsJoinFolds(cmd.ErrOrStderr()),
 					Rigs:          rigs,
 					Changes:       worktrees,
 					Events:        homeEventLog(),

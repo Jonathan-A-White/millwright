@@ -131,6 +131,7 @@ type Dispatch struct {
 	Load      HostLoad
 	Room      RoomLimits
 	CloseOuts CloseOutMarks // this host's close-out marks: one waiting for calm holds lower-priority stories back (calmwait.go)
+	JoinFolds bool          // as Next.JoinFolds, for the findings of a close-out finished late (closeoutrecord.go)
 
 	// Grist is what the mill is doing on this host, read once a pass (mw-t0z3fu.4):
 	// while a tutor is in use (a grind running or one answered lately) the host
@@ -987,6 +988,9 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 			d.print(fmt.Sprintf("  synced  %s\n", synced))
 		}
 	}
+
+	// The mail and findings a dead close-out owes (closeoutrecord.go, mw-gq6.2157).
+	d.finishOwedMail(ctx, &report)
 
 	// What runs here and what runs elsewhere are one list of the tracker's
 	// in-progress stories, which a tracker that can say so reads once (mw-gq6.492).
