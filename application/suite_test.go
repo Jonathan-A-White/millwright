@@ -506,6 +506,65 @@ func TestAFileRerunThatFailsBusyButNotFarOverTheCoresIsRunOnceAndFiledAsToday(t 
 	}
 }
 
+// mw-svhwiaj.32: the run again of a command line made in parts ran every part
+// again, the passed ones too.
+func TestAFarOverFailureRunsAgainOnlyTheFailedPart(t *testing.T) {
+	parts := partsOfTheRig{"lampas": {{Name: "one", Command: "part one"}, {Name: "two", Command: "part two"}, {Name: "three", Command: "part three"}}}
+	passedPart := application.Checked{Passed: true, Output: "ok\n"}
+
+	t.Run("a suite runs the failed part and those after it", func(t *testing.T) {
+		suite, _, tracker, _ := loadedSuite(t, nil, calmHost, farOverHost, calmHost)
+		suite.Parts = parts
+		suiteAnswers(suite, map[string][]application.Checked{"part two": {failedAFile, passedPart}})
+
+		report, err := suite.Run(context.Background(), "lampas")
+		if err != nil {
+			t.Fatalf("running the suite: %v", err)
+		}
+		var ran []string
+		for _, one := range suite.Runner.(*apptest.FakeSuiteRunner).Ran() {
+			ran = append(ran, one.Command)
+		}
+		if want := []string{"part one", "part two", "part two", "part three"}; !reflect.DeepEqual(ran, want) {
+			t.Errorf("expected the passed part not run again, ran %v, want %v", ran, want)
+		}
+		if !report.Result.Passed || len(tracker.Stories()) != 0 {
+			t.Errorf("expected the second run to stand and nothing filed, got %+v and %v", report.Result, tracker.Stories())
+		}
+		if want := "run again: part 2 of 3 (two), part 3 of 3 (three)"; !strings.Contains(report.String(), want) {
+			t.Errorf("expected the note to say %q, got:\n%s", want, report.String())
+		}
+	})
+
+	t.Run("a shadow run runs the failed part alone", func(t *testing.T) {
+		h := newShadowedHome(t)
+		batch := aShortLanding(556)
+		h.landed(batch)
+		var ran []string
+		h.runner = &apptest.FakeSuiteRunner{Respond: func(_, command string) (application.Checked, error) {
+			h.now = h.now.Add(time.Minute)
+			ran = append(ran, command)
+			if command == "part two" && len(ran) == 2 {
+				return failedAFile, nil
+			}
+			return passedPart, nil
+		}}
+		shadow := h.shadow()
+		shadow.Suite.Parts = parts
+		shadow.Suite.Load = &apptest.FakeHostLoad{Readings: []application.LoadReading{calmHost, farOverHost, calmHost}}
+		shadow.Suite.LoadWait = func(context.Context, time.Duration) error { return nil }
+
+		record, err := shadow.Run(context.Background(), "lampas", batch)
+		mustDo(t, err)
+		if want := []string{"part one", "part two", "part three", "part two"}; !reflect.DeepEqual(ran, want) {
+			t.Errorf("expected only the failed part run again, ran %v, want %v", ran, want)
+		}
+		if len(record.NotTold)+len(record.Misses)+len(record.FalseAlarms) != 0 || record.WholeMinutes != 3 {
+			t.Errorf("expected all passed, over the 3 minutes of the three parts that stand, got %+v", record)
+		}
+	})
+}
+
 // A spec rechecked alone that fails while the host is far over its cores (mw-gq6.1070).
 
 // loadedRecheck is recheckSuite whose host reads readings in turn (the last
