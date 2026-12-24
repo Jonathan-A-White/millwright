@@ -1779,6 +1779,9 @@ type aForegroundCheckOnAGateLongerThanTheCall struct {
 	expected time.Duration
 	// noStarter takes the process away: the check cannot start one of its own.
 	noStarter bool
+	// tracker is the one tracker of every call and of the process, when a test
+	// says one; else each has its own aStoryOnTheLaptop.
+	tracker *apptest.FakeTracker
 }
 
 const cloud8sUsualGate = 12*time.Minute + 47*time.Second
@@ -1803,6 +1806,9 @@ func newForegroundCheckOnAGateLongerThanTheCall(t *testing.T, passed bool) *aFor
 			SpecsPoll: 5 * time.Millisecond, GateNoticeEvery: 10 * time.Millisecond,
 			Host: "laptop", Remote: "origin",
 			Rigs: map[string]string{"millwright": w.rigDir}, Out: out,
+		}
+		if f.tracker != nil {
+			k.Tracker = f.tracker
 		}
 		if worker {
 			// mw check <story> --gate-worker --wait 40m: not kept to a call.

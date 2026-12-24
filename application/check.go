@@ -612,6 +612,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	}
 	split := k.splitGate(c)
 	var kept, keptNote string
+	var keptByProcess bool
 	if split {
 		// A split gate runs nothing here: the parts were run, each in a call of
 		// its own, and this reads what they said at the tip. It takes no slot and
@@ -622,7 +623,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		// A whole check waits for a calm host no longer than for the slot, and is
 		// handed back in one line when it is still busy (mw-gq6.819).
 		loadBound = k.partSlotWait()
-		kept = k.keptTests(ctx, storyID, report.Attempt, tip)
+		kept, keptByProcess = k.keptTests(ctx, storyID, report.Attempt, tip)
 	}
 	var fit *callFit
 	if !split && kept == "" {
@@ -636,7 +637,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 				return wholeCheckVerdict(detached, err)
 			}
 			// The process passed the tests at this commit: they are not run again.
-			kept = k.keptTests(ctx, storyID, report.Attempt, tip)
+			kept, keptByProcess = k.keptTests(ctx, storyID, report.Attempt, tip)
 		} else if k.keptToCall() && fit.outrunsACall() {
 			// It cannot start a process, and the call would surely cut the gate off
 			// with the gate lock held: nothing is started (mw-gq6.1354). A worker
@@ -652,12 +653,17 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	var afterCalm func(held Holding) error
 	switch {
 	case kept != "":
-		// The tests passed at this very commit in an earlier call of this check, which
-		// was handed back on the changed specs' slot or gate lock: they are not run
-		// again, and so need no slot, gate lock or calm host (mw-gq6.918).
+		// The tests passed at this very commit, in the check's process or in an
+		// earlier call of this check that was handed back on the changed specs' slot
+		// or gate lock: they are not run again, and so need no slot, gate lock or calm
+		// host (mw-gq6.918).
 		checks = keptChecks{command: kept}
 		load, handBack = nil, nil
-		keptNote = fmt.Sprintf("the rig's tests passed at %s in an earlier call of this check, which the changed specs' slot or gate lock handed back, and were not run again", shortCommit(tip))
+		passedIn := "an earlier call of this check, which the changed specs' slot or gate lock handed back,"
+		if keptByProcess {
+			passedIn = "the check run as a process of its own,"
+		}
+		keptNote = fmt.Sprintf("the rig's tests passed at %s in %s and were not run again", shortCommit(tip), passedIn)
 	case !split && k.Slot != nil && k.GateLock != nil:
 		// Slot, then gate lock; the lock is given back for a wait for a calm host
 		// and taken again after it, as a close-out's is (gatecalm.go, mw-gq6.1420).

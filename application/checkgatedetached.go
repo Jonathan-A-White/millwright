@@ -151,7 +151,7 @@ func (k Check) detachedGate(ctx context.Context, report CheckReport, c *closeOut
 			run = later
 		}
 		k.gateRun(c, report.Attempt).tell(ctx, run)
-		if k.keptTests(ctx, c.id, report.Attempt, tip) != "" {
+		if command, _ := k.keptTests(ctx, c.id, report.Attempt, tip); command != "" {
 			return report, false, nil
 		}
 		rec, ok := k.gateRecordOf(ctx, c.id, report.Attempt)

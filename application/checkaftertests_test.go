@@ -176,7 +176,7 @@ func TestAWholeChecksChangedSpecsMeetingAHeldGateLockAfterTheTestsEndTheCallInOn
 	if specs.runs != 1 {
 		t.Errorf("expected the resumed check to run the changed specs, they ran %d times", specs.runs)
 	}
-	if !strings.Contains(report.String(), "not run again") {
+	if !strings.Contains(report.String(), "slot or gate lock handed back, and were not run again") {
 		t.Errorf("expected the report to say the tests were not run again, got\n%s", report)
 	}
 }

@@ -25,6 +25,10 @@ func CheckTestsKeptFileName(attempt int) string {
 // again is what the next call makes first, and only a failure on a calm host
 // counts), and a pass at another commit, or with the worktree holding
 // uncommitted work, says nothing of this one (mw-gq6.918).
+//
+// The process of a whole check (checkgatedetached.go) keeps its pass the same
+// way, and the record says it was that process's, so that the call that reads it
+// names no hand-back (mw-svhwiaj.25).
 
 // lastChecks remembers the rig's last tests that ran.
 type lastChecks struct {
@@ -50,6 +54,10 @@ func (l *lastChecks) last() Checked {
 // keptTestsTipWord begins the line of a kept record that names the commit.
 const keptTestsTipWord = "tip"
 
+// keptTestsByProcess is the third line of a kept record whose tests passed in
+// the process of a whole check.
+const keptTestsByProcess = "process"
+
 // keepTests keeps that the tests passed at tip, unless they did not, the tip is
 // not known, or the branch has moved since it was read.
 func (k Check) keepTests(ctx context.Context, c *closeOut, attempt int, tip string, ran Checked) {
@@ -59,32 +67,37 @@ func (k Check) keepTests(ctx context.Context, c *closeOut, attempt int, tip stri
 	if now, err := k.Landing.RefHead(ctx, c.rigDir, c.branch); err != nil || now != tip {
 		return
 	}
-	_, _ = k.Records.PutRunFile(ctx, c.id, CheckTestsKeptFileName(attempt),
-		fmt.Sprintf("%s %s\n%s\n", keptTestsTipWord, tip, strings.ReplaceAll(strings.TrimSpace(ran.Command), "\n", " ")))
+	record := fmt.Sprintf("%s %s\n%s\n", keptTestsTipWord, tip, strings.ReplaceAll(strings.TrimSpace(ran.Command), "\n", " "))
+	if k.GateWorker {
+		record += keptTestsByProcess + "\n"
+	}
+	_, _ = k.Records.PutRunFile(ctx, c.id, CheckTestsKeptFileName(attempt), record)
 }
 
-// keptTests is the command of the tests an earlier call of this attempt's check
-// passed at tip, or "" when none was kept for it.
-func (k Check) keptTests(ctx context.Context, storyID string, attempt int, tip string) string {
+// keptTests is the command of the tests an earlier call of this attempt's check,
+// or the process of it, passed at tip, or "" when none was kept for it, and
+// whether it was the process.
+func (k Check) keptTests(ctx context.Context, storyID string, attempt int, tip string) (command string, byProcess bool) {
 	if k.Records == nil || tip == "" {
-		return ""
+		return "", false
 	}
 	text, err := k.Records.ReadRunFile(ctx, storyID, CheckTestsKeptFileName(attempt))
 	if err != nil {
-		return ""
+		return "", false
 	}
 	lines := strings.Split(text, "\n")
 	if len(lines) < 2 {
-		return ""
+		return "", false
 	}
 	word, at, _ := strings.Cut(strings.TrimSpace(lines[0]), " ")
 	if word != keptTestsTipWord || at != tip {
-		return ""
+		return "", false
 	}
-	if command := strings.TrimSpace(lines[1]); command != "" {
-		return command
+	byProcess = len(lines) > 2 && strings.TrimSpace(lines[2]) == keptTestsByProcess
+	if command = strings.TrimSpace(lines[1]); command == "" {
+		command = "the rig's tests"
 	}
-	return "the rig's tests"
+	return command, byProcess
 }
 
 // keptChecks stands in for the rig's tests that an earlier call passed.
