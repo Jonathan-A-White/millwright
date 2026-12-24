@@ -764,7 +764,8 @@ and a story or fix the tracker does not know are refused with nothing written.
 Three things nudge for it, and none blocks: a Refused or Blocked mail from `mw
 next` ends with the ready line `mw cause <id> <class> "<why>"`; `mw status` lists
 under **CAUSES MISSING** each story refused in the last seven days that has no
-cause (the section is left out when there are none); and `mw retry` of a story
+cause, a harness stop (a usage limit, an overloaded API, an expired login) not
+counted as a refusal there (the section is left out when there are none); and `mw retry` of a story
 with no cause prints `no cause recorded yet: mw cause ...` and retries anyway.
 See `features/cause.feature`.
 
@@ -5346,7 +5347,8 @@ five parts, and two more when there is something to say.
   is blocked.
 - **READY** — what this host could take now.
 - **CAUSES MISSING** — the stories refused in the last seven days that no `mw
-  cause` has named, one line each; left out when there are none.
+  cause` has named, one line each; left out when there are none. A story only
+  the harness stopped is not among them: its attempt is not counted.
 - **WAITING FOR THE GOVERNOR** — the ready or claimed stories labelled `hitl`,
   worked with the Governor present. They are listed here and not under RUNNING
   or READY, and the heading is left out when there are none. A bead also

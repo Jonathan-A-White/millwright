@@ -35,6 +35,17 @@ const (
 	ReasonAPIBlocked Reason = "api-blocked"
 )
 
+// isHarnessStop reports whether reason is one of the harness's stops above,
+// whose attempt is not counted and has no cause to name.
+func isHarnessStop(reason Reason) bool {
+	switch reason {
+	case ReasonUsageLimit, ReasonRateLimit, ReasonOverloaded, ReasonServerError,
+		ReasonLoginExpired, ReasonUnreachable, ReasonAPIBlocked:
+		return true
+	}
+	return false
+}
+
 // LoginExpiredWait is how long a host holds its new claims on an expired login
 // before it tries one story again: the login is a person's step, so it is
 // neither tried every tick nor left for a day, and clearing the hold note

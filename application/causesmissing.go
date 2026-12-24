@@ -9,8 +9,9 @@ import (
 
 // causesMissing is the stories refused within CausesMissingWindow of now that
 // no cause is recorded for: a story whose comments hold a refusal (RefusedPhrase)
-// left in the window. Comments are read only for a story that carries some and
-// names no cause.
+// left in the window. A harness stop's refusal (isHarnessStop) is passed over:
+// its attempt is not counted, so there is nothing to name (mw-gq6.2160).
+// Comments are read only for a story that carries some and names no cause.
 func causesMissing(ctx context.Context, stories TesterStories, tracker WorkTracker, now time.Time) ([]StoryDetail, error) {
 	since := now.Add(-CausesMissingWindow)
 	touched, err := stories.StoriesSince(ctx, since)
@@ -36,7 +37,9 @@ func causesMissing(ctx context.Context, stories TesterStories, tracker WorkTrack
 	var missing []StoryDetail
 	for _, d := range unnamed {
 		for _, comment := range comments[d.Story.ID] {
-			if _, refused := refusalIn(comment.Text); refused && !comment.Created.Before(since) {
+			refusal, refused := refusalIn(comment.Text)
+			code, _, _ := strings.Cut(strings.TrimPrefix(refusal, "("), ")")
+			if refused && !isHarnessStop(Reason(code)) && !comment.Created.Before(since) {
 				missing = append(missing, d)
 				break
 			}

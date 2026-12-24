@@ -168,6 +168,42 @@ func TestRefusalCauseInferredForATurnCap(t *testing.T) {
 	}
 }
 
+// mw-gq6.2160: the comment on a usage-limit stop says the attempt is not
+// counted, so its sentence on the cause does not say it still counts; a turn
+// cap's still does.
+func TestRefusalCauseInferredSaysNothingOfTheCountForAUsageLimit(t *testing.T) {
+	const counts = "the attempt still counts"
+	const aUsageLimitedResult = `{"type":"result","subtype":"success","is_error":true,"num_turns":3,` +
+		`"duration_ms":600000,"result":"You've hit your weekly limit · resets Oct 25, 9am (Europe/London)"}`
+	for _, tc := range []struct {
+		result string
+		reason application.Reason
+		counts bool
+	}{
+		{aUsageLimitedResult, application.ReasonUsageLimit, false},
+		{aTurnCappedResult, application.ReasonTurnCap, true},
+	} {
+		next, tracker, _ := aNextWithNothingToLand(t)
+		vault := newFakeVault()
+		if _, err := vault.PutRunFile(context.Background(), "mw-x.1", "result.json", tc.result); err != nil {
+			t.Fatal(err)
+		}
+		next.Vault = vault
+
+		report, _ := next.Run(context.Background(), "mw-x.1")
+		if report.Reason != tc.reason {
+			t.Fatalf("expected a refusal for %s, got %q: %s", tc.reason, report.Reason, report.Why)
+		}
+		comment := strings.Join(tracker.Comments("mw-x.1"), "\n")
+		if !strings.Contains(comment, "from the refusal kind ("+string(tc.reason)+")") {
+			t.Errorf("%s: expected the comment to say the cause named, got %q", tc.reason, comment)
+		}
+		if got := strings.Contains(comment, counts); got != tc.counts {
+			t.Errorf("%s: expected %q in the comment to be %v, got %q", tc.reason, counts, tc.counts, comment)
+		}
+	}
+}
+
 // A cause already named for the attempt is kept.
 func TestRefusalCauseInferredKeepsACauseAlreadyNamed(t *testing.T) {
 	next, tracker, _ := aNextWithNothingToLand(t)
