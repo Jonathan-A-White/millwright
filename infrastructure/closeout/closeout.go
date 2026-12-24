@@ -100,6 +100,54 @@ func (m *Marks) Read(_ context.Context) ([]application.CloseOutMark, error) {
 	return marks, nil
 }
 
+// owedDir is the directory inside Dir of the records of mail still owed, one
+// file per story; Read passes over it, as over any directory.
+const owedDir = "owed"
+
+// Owe implements application.CloseOutMarks. Unlike a mark, the record names no
+// process and stays until it is settled.
+func (m *Marks) Owe(_ context.Context, story, record string) error {
+	dir := filepath.Join(m.Dir, owedDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("making %s: %w", dir, err)
+	}
+	return atomicfile.Write(filepath.Join(dir, story), []byte(record), 0o644)
+}
+
+// Owed implements application.CloseOutMarks.
+func (m *Marks) Owed(_ context.Context) (map[string]string, error) {
+	dir := filepath.Join(m.Dir, owedDir)
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", dir, err)
+	}
+	owed := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".new") {
+			continue
+		}
+		record, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", filepath.Join(dir, e.Name()), err)
+		}
+		owed[e.Name()] = string(record)
+	}
+	return owed, nil
+}
+
+// Settle implements application.CloseOutMarks.
+func (m *Marks) Settle(_ context.Context, story string) error {
+	path := filepath.Join(m.Dir, owedDir, story)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("removing %s: %w", path, err)
+	}
+	return nil
+}
+
 // Clear implements application.CloseOutMarks.
 func (m *Marks) Clear(_ context.Context, story string) error {
 	if err := os.Remove(m.path(story)); err != nil && !os.IsNotExist(err) {

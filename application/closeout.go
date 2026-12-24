@@ -43,6 +43,18 @@ type CloseOutMarks interface {
 	// Clear removes the story's mark. One that is not there is already what was
 	// asked for, and is not an error.
 	Clear(ctx context.Context, story string) error
+
+	// Owe keeps record, replacing any the story had: what a close-out writes
+	// before it closes a landed story, so that the findings and the mail that
+	// come after the close are not lost with its process (closeoutrecord.go). It
+	// outlives the process that wrote it, unlike a mark.
+	Owe(ctx context.Context, story, record string) error
+
+	// Owed is every record kept, by story, whether or not its close-out runs.
+	Owed(ctx context.Context) (map[string]string, error)
+
+	// Settle removes the story's record. One that is not there is not an error.
+	Settle(ctx context.Context, story string) error
 }
 
 // closingOut reads the close-outs running on this host by story. A nil

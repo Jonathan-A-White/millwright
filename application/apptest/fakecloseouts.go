@@ -2,6 +2,7 @@ package apptest
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"sync"
 
@@ -20,6 +21,8 @@ type FakeCloseOutMarks struct {
 
 	// ReadErr, when set, is returned instead of reading.
 	ReadErr error
+
+	owed map[string]string
 }
 
 // FakeCloseOutMarks satisfies the port.
@@ -27,7 +30,7 @@ var _ application.CloseOutMarks = (*FakeCloseOutMarks)(nil)
 
 // NewFakeCloseOutMarks is a marker holding nothing.
 func NewFakeCloseOutMarks() *FakeCloseOutMarks {
-	return &FakeCloseOutMarks{marks: map[string]application.CloseOutMark{}}
+	return &FakeCloseOutMarks{marks: map[string]application.CloseOutMark{}, owed: map[string]string{}}
 }
 
 // Write implements application.CloseOutMarks.
@@ -59,5 +62,28 @@ func (f *FakeCloseOutMarks) Clear(_ context.Context, story string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.marks, story)
+	return nil
+}
+
+// Owe implements application.CloseOutMarks.
+func (f *FakeCloseOutMarks) Owe(_ context.Context, story, record string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owed[story] = record
+	return nil
+}
+
+// Owed implements application.CloseOutMarks.
+func (f *FakeCloseOutMarks) Owed(_ context.Context) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.owed), nil
+}
+
+// Settle implements application.CloseOutMarks.
+func (f *FakeCloseOutMarks) Settle(_ context.Context, story string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.owed, story)
 	return nil
 }
