@@ -316,3 +316,68 @@ func TestAFailedLandingNotInPartsStillRestsTheWholeRig(t *testing.T) {
 		t.Fatalf("expected the whole rig left be before batch_every, got %v", j.asked)
 	}
 }
+
+// mw-gq6.2165: a clean landing that left no line was waited for by the count of
+// the rig's lines, so the line of the landing of the rest ended the wait, and the
+// held story went back into the queue with the history still lacking its line.
+
+func TestALandingOfTheRestDoesNotEndTheWaitForAnotherLandingsLine(t *testing.T) {
+	for name, restLeavesALine := range map[string]bool{
+		"the line of the rest in the history":     true,
+		"the line of the rest not yet in it, too": false,
+	} {
+		t.Run(name, func(t *testing.T) { aWaitOutlivesTheRestsLanding(t, restLeavesALine) })
+	}
+}
+
+func aWaitOutlivesTheRestsLanding(t *testing.T, restLeavesALine bool) {
+	t.Helper()
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	for _, id := range []string{"lp-1", "lp-2", "lp-3", "lp-4", "lp-5", "lp-6"} {
+		j.queued("lampas", id, 600)
+	}
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2", "lp-3", "lp-4")))
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		if len(scope.Only) > 0 {
+			// Both halves run clean on another host, the second taking nothing,
+			// and neither line is here yet.
+			j.landScopedOf(ctx, scope, "lp-3", "lp-4")
+			return nil
+		}
+		taken := j.stillQueued("lp-5", "lp-6", "lp-7", "lp-8", "lp-9")
+		j.landScopedOf(ctx, scope)
+		if restLeavesALine {
+			mustDo(t, history.AppendBatch(ctx, application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
+				Batch: 1080, Stories: len(taken), IDs: taken, Outcome: application.BatchGreen}))
+		}
+		return nil
+	}
+	job := landings.Job()
+
+	mustDo(t, job.Run(ctx)) // lands the held batch in parts
+	mustDo(t, job.Run(ctx)) // lands the rest, which leaves its own line
+	for _, id := range []string{"lp-7", "lp-8", "lp-9"} {
+		j.queued("lampas", id, 600)
+	}
+	mustDo(t, job.Run(ctx))
+	if left := j.stillQueued("lp-3", "lp-4"); len(left) != 2 {
+		t.Fatalf("expected lp-3 and lp-4 left queued while its landing's line is not here, asked %v", j.asked)
+	}
+	if left := j.stillQueued("lp-7", "lp-8", "lp-9"); len(left) != 0 {
+		t.Fatalf("expected the rest landed meanwhile, still queued: %v (asked %v)", left, j.asked)
+	}
+
+	// The line of the first half's landing arrives: the wait is over.
+	mustDo(t, history.AppendBatch(ctx, application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
+		Host: "laptop", Batch: 1079, Stories: 2, IDs: []string{"lp-1", "lp-2"}, Outcome: application.BatchGreen}))
+	j.queued("lampas", "lp-10", 600)
+	mustDo(t, job.Run(ctx))
+	if left := j.stillQueued("lp-3", "lp-4", "lp-10"); len(left) != 0 {
+		t.Fatalf("expected lp-3 and lp-4 landed with the queue once the line arrived, still queued: %v (asked %v)", left, j.asked)
+	}
+}

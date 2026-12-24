@@ -62,7 +62,7 @@ func (b *BatchLandings) noteFailed(d batchDue, unseen *partUnseen) {
 			b.rest.unseen = map[string]unseenLanding{}
 		}
 		delete(b.rest.parts, d.rig)
-		b.rest.unseen[d.rig] = unseenLanding{lines: unseen.lines, at: b.now(), ids: d.held, part: unseen.part, had: unseen.had}
+		b.rest.unseen[d.rig] = unseenLanding{at: b.now(), ids: d.held, part: unseen.part, had: unseen.had}
 		return
 	}
 	b.restParts(d.rig, restedParts{batch: d.heldRed, ids: d.held, at: b.now(), failed: true})
@@ -76,50 +76,91 @@ func (b *BatchLandings) restParts(rig string, e restedParts) {
 	b.rest.parts[rig] = e
 }
 
-// unseenLanding is how many lines the rig had before a landing, which ended at
-// at with no line more. Of a part that failed, ids are the held stories of its
-// landing, those of the parts it did not begin too, and the line waited for is
-// one of part's stories beyond the had there were: the line of a landing of the
-// rest of the queue, which goes on meanwhile, is not it.
+// unseenLanding is a landing which ended at at with no line in the history. The
+// line waited for is one of its stories beyond the had there were: the line of a
+// landing of the rest of the queue, which goes on meanwhile, is not it. Of a part
+// that failed it is a line of part's stories alone, of any other landing a line
+// naming any of took (a whole queue's line may name a story queued since). With
+// neither known, of an adopted landing, begun by a follower before this one, it
+// is any line beyond the lines the rig had, another landing's too. ids are the
+// held stories of the landing, which rest meanwhile, of a failed part those of
+// the parts it did not begin too.
 type unseenLanding struct {
 	lines int
 	at    time.Time
 	ids   []string
 	part  []string
+	took  []string
 	had   int
 }
 
 // arrived says the line u waits for is among lines, the rig's.
 func (u unseenLanding) arrived(lines []BatchMetric) bool {
-	if len(u.part) > 0 {
+	switch {
+	case len(u.part) > 0:
 		return countWithin(lines, u.part) > u.had
+	case len(u.took) > 0:
+		return countNaming(lines, u.took) > u.had
 	}
 	return len(lines) > u.lines
 }
 
-// rigLineCount is how many batch lines the history has of rig. A count, not the
-// newest time: a line's time is the clock of the host that wrote it.
-func (b *BatchLandings) rigLineCount(ctx context.Context, rig string) int {
-	return len(rigBatches(readBatches(ctx, b.History), rig))
+// countNaming is how many of lines name a story of ids.
+func countNaming(lines []BatchMetric, ids []string) int {
+	count := 0
+	for _, line := range lines {
+		if slices.ContainsFunc(line.IDs, func(id string) bool { return slices.Contains(ids, id) }) {
+			count++
+		}
+	}
+	return count
 }
 
-// noteUnseen remembers a rig whose landing, which the history had before lines
-// of as it began, has ended with no line more.
-func (b *BatchLandings) noteUnseen(ctx context.Context, rig string, before int) {
-	after := b.rigLineCount(ctx, rig)
+// took is the stories the landing d takes; nil of an adopted one, not known.
+func (d batchDue) took() []string {
+	switch {
+	case d.adopted:
+		return nil
+	case d.carrier != "":
+		return []string{d.carrier}
+	case d.heldRed > 0:
+		return d.held
+	}
+	return slices.DeleteFunc(slices.Clone(d.queue.ids), func(id string) bool { return slices.Contains(d.without, id) })
+}
+
+// rigLines is the batch lines the history has of rig. A landing's line is told
+// by counting them, not by the newest time: a line's time is the clock of the
+// host that wrote it.
+func (b *BatchLandings) rigLines(ctx context.Context, rig string) []BatchMetric {
+	return rigBatches(readBatches(ctx, b.History), rig)
+}
+
+// noteUnseen remembers the landing d, as whose beginning the history had the
+// lines before of its rig, when it has ended with no line of its own. A wait for
+// the line of another landing's stories, not yet here, is kept (partsRested).
+func (b *BatchLandings) noteUnseen(ctx context.Context, d batchDue, before []BatchMetric) {
+	after := b.rigLines(ctx, d.rig)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.rest.unseen[rig].part) > 0 {
-		return // a failed part's line is still waited for (partsRested)
-	}
-	if after > before {
-		delete(b.rest.unseen, rig)
+	if u, was := b.rest.unseen[d.rig]; was && len(u.part)+len(u.took) > 0 && !u.arrived(after) {
 		return
+	}
+	u := unseenLanding{lines: len(before), at: b.now(), took: d.took()}
+	u.had = countNaming(before, u.took)
+	if u.arrived(after) {
+		delete(b.rest.unseen, d.rig)
+		return
+	}
+	// The held stories rest though a later line leaves the history with no batch
+	// held red together.
+	if d.heldRed > 0 && !d.adopted {
+		u.ids = d.held
 	}
 	if b.rest.unseen == nil {
 		b.rest.unseen = map[string]unseenLanding{}
 	}
-	b.rest.unseen[rig] = unseenLanding{lines: before, at: b.now()}
+	b.rest.unseen[d.rig] = u
 }
 
 // noteTookNothing is what a clean landing left queued: of a landing in parts,
