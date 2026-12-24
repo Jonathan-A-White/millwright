@@ -268,6 +268,11 @@ var landedTail = []tailStep{
 			"A batch lists on its report what it closed and held.",
 		run: func(t *tail, s *tailStory) {
 			c := s.c
+			// A run again writes none: the run that closed nothing has sent its mail,
+			// or left a record of owing it.
+			if t.batch == nil && !s.again {
+				t.n.oweMail(t.ctx, c, s.report)
+			}
 			if isDemo(c.detail) {
 				s.closeErr = t.n.holdDemo(t.ctx, c, s.report, s.outcome)
 				s.heldDemo = s.closeErr == nil
@@ -327,13 +332,17 @@ var landedTail = []tailStep{
 			}
 		}},
 	{name: stepLandedMail, scope: perStory,
-		why: "Told once: a single landing run again only to close the story has nothing new for the Mayor. A batch's mail " +
+		why: "Told once: a single landing run again only to close the story has nothing new for the Mayor, unless an " +
+			"earlier run ended before it sent its mail (closeoutrecord.go). A batch's mail " +
 			"names the batch, and says first that the after-landing command did not run when it did not.",
 		run: func(t *tail, s *tailStory) {
 			if t.batch == nil {
+				// A run again sends the mail only when an earlier one ended owing it.
+				send := !s.again || t.n.owesMail(t.ctx, s.c.id)
 				verdict, said := t.n.closingMail(t.ctx, s.c, s.report, s.again)
-				if !s.again {
+				if send {
 					t.n.mailTheMayor(t.ctx, s.c, s.report, verdict, said)
+					t.n.settleMail(t.ctx, s.c.id, s.report)
 				}
 				return
 			}

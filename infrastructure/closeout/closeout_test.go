@@ -109,3 +109,31 @@ func TestAWriterKilledHalfWayLeavesNoMarkToRead(t *testing.T) {
 		t.Fatalf("expected a leftover temp file to read as no mark, got %+v, %v", got, err)
 	}
 }
+
+// mw-gq6.2157: unlike a mark, the record of a mail still owed outlives the
+// process that wrote it, and stays until it is settled.
+func TestARecordOfAnOwedMailOutlivesItsProcessAndIsNoMark(t *testing.T) {
+	ctx := context.Background()
+	marks := &Marks{Dir: filepath.Join(t.TempDir(), "closing-out"), Proc: aHostWithProcesses(t), Pid: 4242}
+	if owed, err := marks.Owed(ctx); err != nil || len(owed) != 0 {
+		t.Fatalf("expected nothing owed, got %v and %v", owed, err)
+	}
+	if err := marks.Owe(ctx, "mw-x.1", "the record"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := marks.Read(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("expected the record read as no mark, got %v and %v", list, err)
+	}
+	if owed, err := marks.Owed(ctx); err != nil || len(owed) != 1 || owed["mw-x.1"] != "the record" {
+		t.Fatalf("expected the record kept, got %v and %v", owed, err)
+	}
+	if err := marks.Settle(ctx, "mw-x.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := marks.Settle(ctx, "mw-x.1"); err != nil {
+		t.Fatalf("settling what is not owed: %v", err)
+	}
+	if owed, err := marks.Owed(ctx); err != nil || len(owed) != 0 {
+		t.Fatalf("expected nothing owed once settled, got %v and %v", owed, err)
+	}
+}
