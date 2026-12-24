@@ -148,15 +148,39 @@ func (r Remote) LandArgv(host, rig string, scope application.LandScope) ([]strin
 	return r.argv(host, command)
 }
 
+// NightlyHandOn runs mw suite <rig> --hand-on <word> on host (mw timing <rig>
+// --hand-on for the timing run, mw suite <rig> --shadow-hand-on for a shadow
+// run), which writes or removes there the ask that the run of that kind hand
+// itself on (mw-gq6.2153).
+func (r Remote) NightlyHandOn(ctx context.Context, host, kind, rig, word string) error {
+	var command string
+	switch kind {
+	case application.NightlySuiteKind:
+		command = "mw suite " + quote(rig) + " --hand-on "
+	case application.NightlyTimingKind:
+		command = "mw timing " + quote(rig) + " --hand-on "
+	case application.NightlyShadowKind:
+		command = "mw suite " + quote(rig) + " --shadow-hand-on "
+	default:
+		return fmt.Errorf("no nightly run of the kind %q to hand on from %s", kind, host)
+	}
+	_, err := r.run(ctx, host, command+quote(word))
+	return err
+}
+
+// readsHandOn is put before a run's command so that the run reads an ask to hand
+// it on (application.HandOnEnv).
+const readsHandOn = application.HandOnEnv + "=" + application.HandOnRead + " "
+
 // NightlyArgv is the command that runs the nightly kind of rig on host over its
 // ssh line ("suite": mw suite <rig> --file; "timing": mw timing <rig>), for a run
 // begun apart from the follower (apartproc.Processes.BeginOn).
 func (r Remote) NightlyArgv(host, kind, rig string) ([]string, error) {
 	switch kind {
 	case application.NightlySuiteKind:
-		return r.argv(host, "mw suite "+quote(rig)+" --file")
+		return r.argv(host, readsHandOn+"mw suite "+quote(rig)+" --file")
 	case application.NightlyTimingKind:
-		return r.argv(host, "mw timing "+quote(rig))
+		return r.argv(host, readsHandOn+"mw timing "+quote(rig))
 	}
 	return nil, fmt.Errorf("no nightly run of the kind %q to run on %s", kind, host)
 }

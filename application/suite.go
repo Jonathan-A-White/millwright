@@ -108,6 +108,12 @@ type Suite struct {
 	// that has RunSlots it never waits for a test-runner slot with the lock held
 	// either (mw-gq6.2138).
 	GateLock GateLock
+	// HandOn, when it is set, is the follower's ask that this run, handed to this
+	// host, be handed on (mw-gq6.2153): read every HandOnPoll (zero: the const)
+	// while the run waits for its first turn at the gate lock, it ends the run with
+	// ErrRunHandedOn, nothing run and nothing kept.
+	HandOn     BatchHandOn
+	HandOnPoll time.Duration
 	// GateNoticeEvery is how often a suite that waits for the gate lock says
 	// again that it is waiting; zero reads CheckGateNoticeEvery.
 	GateNoticeEvery time.Duration
@@ -481,11 +487,24 @@ func (s Suite) givenWayTo(ctx context.Context, before string) {
 // GateNoticeEvery, and returns what gives it back (safe to call twice). A lock
 // that cannot be taken ends the suite: before anything ran when ran is empty,
 // else after the command lines it names.
-func (s Suite) takeGateLock(ctx context.Context, rig, before string, ran []string) (func(), error) {
+//
+// first says the suite has not had the lock yet: with a HandOn that wait, the
+// give way to close-outs too, ends when the follower asks the run handed on
+// (ErrRunHandedOn).
+func (s Suite) takeGateLock(ctx context.Context, rig, before string, ran []string, first bool) (func(), error) {
 	if s.GateLock == nil {
 		return func() {}, nil
 	}
-	s.givenWayTo(ctx, before)
+	wait := ctx
+	if first && s.HandOn != nil {
+		var stopAsking func()
+		wait, stopAsking = untilAsked(ctx, s.HandOnPoll, func() bool { return s.HandOn.Asked(ctx, rig) })
+		defer stopAsking()
+	}
+	s.givenWayTo(wait, before)
+	if handedOnBy(ctx, wait) {
+		return nil, fmt.Errorf("the suite of %s did not start: asked while it gave way to close-outs on %s: %w", rig, s.Host, ErrRunHandedOn)
+	}
 	every := s.GateNoticeEvery
 	if every <= 0 {
 		every = CheckGateNoticeEvery
@@ -502,7 +521,7 @@ func (s Suite) takeGateLock(ctx context.Context, rig, before string, ran []strin
 		}
 	}
 	defer stop()
-	turn, err := s.GateLock.Take(ctx, "suite "+rig, func(who string) {
+	turn, err := s.GateLock.Take(wait, "suite "+rig, func(who string) {
 		by = who
 		s.say("  wait    %s's gate lock is held by %s: waiting for it before %s\n", s.Host, who, before)
 		noticing = true
@@ -529,6 +548,9 @@ func (s Suite) takeGateLock(ctx context.Context, rig, before string, ran []strin
 		}()
 	})
 	stop()
+	if err != nil && handedOnBy(ctx, wait) {
+		return nil, fmt.Errorf("the suite of %s did not start: asked while it waited for %s's gate lock: %w", rig, s.Host, ErrRunHandedOn)
+	}
 	if err != nil {
 		var why, ended string
 		if len(ran) == 0 {
@@ -720,16 +742,16 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	// result unkept, saying what it had run.
 	var ran []string
 	var gateWaited time.Duration
-	giveBack, held := func() {}, false
+	giveBack, held, had := func() {}, false, false
 	defer func() { giveBack() }()
 	take := func(before string) error {
 		asked := s.now()
-		given, err := s.takeGateLock(ctx, rig, before, ran)
+		given, err := s.takeGateLock(ctx, rig, before, ran, !had)
 		gateWaited += s.now().Sub(asked)
 		if err != nil {
 			return err
 		}
-		giveBack, held = given, true
+		giveBack, held, had = given, true, true
 		return nil
 	}
 	// turn is the lock for the command line that follows, unless the one taken
@@ -1199,7 +1221,7 @@ func (s Suite) Alone(ctx context.Context, rig, file string) (SpecRecheck, error)
 		return s.Recheck(ctx, rig, file)
 	}
 	what := "the re-run of " + file + " at main"
-	give, err := s.takeGateLock(ctx, rig, what, []string{"the suite"})
+	give, err := s.takeGateLock(ctx, rig, what, []string{"the suite"}, false)
 	if err != nil {
 		return SpecRecheck{}, err
 	}
@@ -1228,7 +1250,7 @@ func (g *suiteRecheckGate) Free() { g.give() }
 // slot is runSlot under the lock this gate holds.
 func (g *suiteRecheckGate) slot(ctx context.Context) (context.Context, func(), error) {
 	return g.s.runSlot(ctx, g.rig, g.what, g.Free, func() error {
-		give, err := g.s.takeGateLock(ctx, g.rig, g.what, []string{"the suite"})
+		give, err := g.s.takeGateLock(ctx, g.rig, g.what, []string{"the suite"}, false)
 		if err != nil {
 			return err
 		}
@@ -1238,7 +1260,7 @@ func (g *suiteRecheckGate) slot(ctx context.Context) (context.Context, func(), e
 }
 
 func (g *suiteRecheckGate) Retake(ctx context.Context) error {
-	give, err := g.s.takeGateLock(ctx, g.rig, g.what+" again", []string{"the suite"})
+	give, err := g.s.takeGateLock(ctx, g.rig, g.what+" again", []string{"the suite"}, false)
 	if err != nil {
 		return err
 	}

@@ -25,6 +25,7 @@ func newSuiteCmd() *cobra.Command {
 	var calmBound time.Duration
 	var file bool
 	var shadow shadowFlags
+	var handOn, shadowHandOn string
 	cmd := &cobra.Command{
 		Use:   "suite <rig>",
 		Short: "Run a rig's whole test suite on its main and keep the result in the vault",
@@ -77,6 +78,10 @@ func newSuiteCmd() *cobra.Command {
 			"1 says no comparison was kept. --shadow-line gives the batch's line of that file, for a vault that has\n" +
 			"not synced it. The second real miss puts the rig back on its whole gate until --shadow-clear, which\n" +
 			"runs nothing and starts the rig's count again (docs/dispatch-gates.md).\n\n" +
+			"A run the follower began on another host (" + application.HandOnEnv + "=" + application.HandOnRead + ") reads, while it waits for its\n" +
+			"first turn at the gate lock, the ask the follower writes there with --hand-on ask (--shadow-hand-on\n" +
+			"for a shadow run) once another host has room: it then ends with nothing run, exit 9, and the run is\n" +
+			"made on that host. --hand-on drop removes the ask.\n\n" +
 			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run, except\n" +
 			"that a run whose every failing file is flaky (passed alone) and named, with --file, on a bead\n" +
 			"already open exits 0: its mail and summary say it failed, and a unit that failed too would\n" +
@@ -85,6 +90,12 @@ func newSuiteCmd() *cobra.Command {
 			"the follower tells it as a suite that did not run and not as a failure of main.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if handOn != "" {
+				return runHandOnAsk(cmd.Context(), "suite", application.NightlySuiteKind, args[0], handOn)
+			}
+			if shadowHandOn != "" {
+				return runHandOnAsk(cmd.Context(), "suite", shadowStateKind, args[0], shadowHandOn)
+			}
 			dir, err := config.Vault()
 			if err != nil {
 				return err
@@ -154,6 +165,11 @@ func newSuiteCmd() *cobra.Command {
 				ChangedSpecs: changedSpecs,
 				Out:          cmd.OutOrStdout(),
 			}
+			kind := application.NightlySuiteKind
+			if cmd.Flags().Changed("shadow") {
+				kind = shadowStateKind
+			}
+			suite.HandOn = askedHandOn(kind)
 			if cmd.Flags().Changed("shadow") {
 				read, gateway := vault.New(dir), mwGateway(dir, host)
 				batch, err := shadow.theBatch(cmd.Context(), read, args[0])
@@ -182,6 +198,8 @@ func newSuiteCmd() *cobra.Command {
 	cmd.Flags().IntVar(&shadow.batch, "shadow", 0, "run the whole tests on the commit this landed batch landed at, and keep the comparison with its short gate")
 	cmd.Flags().StringVar(&shadow.line, "shadow-line", "", "with --shadow, the batch's line of metrics/factory.jsonl, for a vault that has not got it yet")
 	cmd.Flags().BoolVar(&shadow.clear, "shadow-clear", false, "put the rig back on its short gate after two real misses, its next short landings checked afresh")
-	cmd.MarkFlagsMutuallyExclusive("file", "shadow", "shadow-clear")
+	cmd.Flags().StringVar(&handOn, "hand-on", "", "ask (ask) or drop (drop) the ask that this host's suite of the rig, waiting for the gate lock, hand itself on; runs nothing")
+	cmd.Flags().StringVar(&shadowHandOn, "shadow-hand-on", "", "--hand-on for this host's shadow run of the rig")
+	cmd.MarkFlagsMutuallyExclusive("file", "shadow", "shadow-clear", "hand-on", "shadow-hand-on")
 	return cmd
 }

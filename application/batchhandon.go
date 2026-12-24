@@ -16,7 +16,8 @@ import (
 // wait behind them for hours while another host sits idle (lampas waited 1h37m
 // behind mw-u2w5klk.713, 2026-12-10). Ask is the follower's, when a host has room;
 // Asked is what mw land reads while it waits for its first turn at the gate lock,
-// and ends there with nothing landed (ErrHandedOn); Drop is the follower's, once
+// and ends there with nothing landed (ErrHandedOn), as a nightly or shadow run
+// handed to another host reads its own (Suite.HandOn, mw-gq6.2153); Drop is the follower's, once
 // the landing has ended, and before it begins one. The adapter is
 // infrastructure/apartproc's HandOns, a file per rig beside the landings' state;
 // the fake is apptest.FakeBatchHandOn.
@@ -34,6 +35,29 @@ var ErrHandedOn = errors.New("the batch was handed on to a host with room before
 // BatchHandedOnExit is mw land's exit status for ErrHandedOn, which is how the
 // follower, waiting on the landing apart from it, tells it from a failure.
 const BatchHandedOnExit = 9
+
+// HandOnEnv set to HandOnRead is how the follower tells the nightly or shadow
+// run it begins on another host to read an ask to hand on (mw-gq6.2153). Only
+// that run reads one: an ask left behind ends no suite a host runs for itself,
+// and an older mw there ignores the variable.
+const (
+	HandOnEnv  = "MW_HAND_ON"
+	HandOnRead = "read"
+)
+
+// ErrRunHandedOn is how a nightly or shadow run on another host ended that was
+// asked to hand itself on while it still waited for the gate lock: no test ran
+// and nothing was kept. It is ErrHandedOn to errors.Is, and so exits
+// BatchHandedOnExit as a landing does (mw-gq6.2153).
+var ErrRunHandedOn error = runHandedOn{}
+
+type runHandedOn struct{}
+
+func (runHandedOn) Error() string {
+	return "the run was handed on to a host with room before it took the gate lock: no test ran and nothing was kept"
+}
+
+func (runHandedOn) Is(target error) bool { return target == ErrHandedOn }
 
 // The follower's looks at the room while a landing runs, at home or on another
 // host: every HandOnLook, and at most HandOnLooks of them (two hours), so that a
@@ -146,9 +170,14 @@ func (b *BatchLandings) landOnHost(ctx context.Context, d batchDue, scope LandSc
 // watched runs land and returns how it ended, and while it runs calls look every
 // HandOnEvery, at most HandOnLooks times and no more once look says it has asked.
 func (b *BatchLandings) watched(ctx context.Context, land func(context.Context) error, look func() bool) error {
+	return watchedEvery(ctx, b.HandOnEvery, land, look)
+}
+
+// watchedEvery is watched at every (zero: HandOnLook), which a nightly run on
+// another host is watched by too (NightlyPlace.watchedOn).
+func watchedEvery(ctx context.Context, every time.Duration, run func(context.Context) error, look func() bool) error {
 	done := make(chan error, 1)
-	go func() { done <- land(ctx) }()
-	every := b.HandOnEvery
+	go func() { done <- run(ctx) }()
 	if every <= 0 {
 		every = HandOnLook
 	}
@@ -244,12 +273,38 @@ func (b BatchLand) handOnFirstTurn(ctx context.Context, report *BatchReport, loc
 	if b.HandOn == nil || lock == nil || report.GateRuns > 0 || report.Fixer != nil {
 		return lock
 	}
-	poll := b.HandOnPoll
+	rig := report.Rig
+	return &handOnGateLock{lock: lock, poll: b.HandOnPoll, asked: func() bool { return b.HandOn.Asked(ctx, rig) }}
+}
+
+// untilAsked is ctx that ends, with the cause ErrHandedOn, once asked says the
+// follower asked for a hand-on, read every poll (zero: HandOnPoll). stop ends the
+// reading.
+func untilAsked(ctx context.Context, poll time.Duration, asked func() bool) (wait context.Context, stop func()) {
 	if poll <= 0 {
 		poll = HandOnPoll
 	}
-	rig := report.Rig
-	return &handOnGateLock{lock: lock, poll: poll, asked: func() bool { return b.HandOn.Asked(ctx, rig) }}
+	wait, cancel := context.WithCancelCause(ctx)
+	go func() {
+		for {
+			select {
+			case <-wait.Done():
+				return
+			case <-time.After(poll):
+				if asked() {
+					cancel(ErrHandedOn)
+					return
+				}
+			}
+		}
+	}()
+	return wait, func() { cancel(nil) }
+}
+
+// handedOnBy says whether wait, made of ctx by untilAsked, ended for the ask and
+// not for anything that ended ctx.
+func handedOnBy(ctx, wait context.Context) bool {
+	return ctx.Err() == nil && errors.Is(context.Cause(wait), ErrHandedOn)
 }
 
 // handOnGateLock is a gate lock whose first Take, while it waits, reads every
@@ -277,23 +332,10 @@ func (h *handOnGateLock) Take(ctx context.Context, holder string, held func(by s
 	if !first {
 		return h.lock.Take(ctx, holder, held)
 	}
-	wait, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	go func() {
-		for {
-			select {
-			case <-wait.Done():
-				return
-			case <-time.After(h.poll):
-				if h.asked() {
-					cancel(ErrHandedOn)
-					return
-				}
-			}
-		}
-	}()
+	wait, stop := untilAsked(ctx, h.poll, h.asked)
+	defer stop()
 	turn, err := h.lock.Take(wait, holder, held)
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(wait), ErrHandedOn) {
+	if err != nil && handedOnBy(ctx, wait) {
 		return GateTurn{}, fmt.Errorf("%s asked while it waited for the gate lock: %w", holder, ErrHandedOn)
 	}
 	return turn, err

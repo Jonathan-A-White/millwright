@@ -15,5 +15,5 @@ func (r Remote) ShadowArgv(host, rig string, batch application.BatchMetric) ([]s
 	if err != nil {
 		return nil, err
 	}
-	return r.argv(host, "mw suite "+quote(rig)+" --shadow "+strconv.Itoa(batch.Batch)+" --shadow-line "+quote(string(line)))
+	return r.argv(host, readsHandOn+"mw suite "+quote(rig)+" --shadow "+strconv.Itoa(batch.Batch)+" --shadow-line "+quote(string(line)))
 }

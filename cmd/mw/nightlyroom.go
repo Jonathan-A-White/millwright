@@ -74,6 +74,65 @@ func (h sshNightlyHosts) Run(ctx context.Context, host, kind, rig string) error 
 	return application.LeftRunning(ctx, processes.WaitOn(ctx, rig))
 }
 
+// AskHandOn implements application.NightlyElsewhere.
+func (h sshNightlyHosts) AskHandOn(ctx context.Context, host, kind, rig string) error {
+	return h.handOn(ctx, host, kind, rig, handOnAsk)
+}
+
+// DropHandOn implements application.NightlyElsewhere.
+func (h sshNightlyHosts) DropHandOn(ctx context.Context, host, kind, rig string) error {
+	return h.handOn(ctx, host, kind, rig, handOnDrop)
+}
+
+func (h sshNightlyHosts) handOn(ctx context.Context, host, kind, rig, word string) error {
+	bounded, cancel := context.WithTimeout(ctx, landRoomLimit)
+	defer cancel()
+	reach, gaps, err := h.hosts.reach(bounded)
+	if err != nil {
+		return fmt.Errorf("reading where %s is reached: %w", host, err)
+	}
+	return peekremote.Remote{Reach: reach, Gaps: gaps}.NightlyHandOn(bounded, host, kind, rig, word)
+}
+
+// The kinds of run an ask to hand on is kept for, each the name of its state
+// directory (nightlyStateDir): a shadow run's asks are apart from a suite's.
+const shadowStateKind = "shadow"
+
+// runHandOns is where the asks to hand on a run of kind are kept on this host.
+func runHandOns(home, kind string) apartproc.HandOns {
+	return apartproc.HandOns{Dir: nightlyStateDir(home, kind)}
+}
+
+// runHandOnAsk is mw suite <rig> --hand-on ask|drop (--shadow-hand-on for a shadow
+// run) and mw timing <rig> --hand-on: it writes or removes, on this host, the ask
+// that the run of kind of rig here hand itself on, and runs nothing.
+func runHandOnAsk(ctx context.Context, command, kind, rig, word string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("finding the home directory the runs' state is kept in: %w", err)
+	}
+	switch word {
+	case handOnAsk:
+		return runHandOns(home, kind).Ask(ctx, rig)
+	case handOnDrop:
+		return runHandOns(home, kind).Drop(ctx, rig)
+	}
+	return fmt.Errorf("%s %s: --hand-on takes %s or %s, not %q", command, rig, handOnAsk, handOnDrop, word)
+}
+
+// askedHandOn is what a run of kind reads an ask to hand on from: nil unless the
+// follower that began it on this host said it should (application.HandOnEnv). The
+// variable is taken out of the environment, so that no test the run starts has it.
+func askedHandOn(kind string) application.BatchHandOn {
+	said := os.Getenv(application.HandOnEnv)
+	os.Unsetenv(application.HandOnEnv)
+	home, err := os.UserHomeDir()
+	if said != application.HandOnRead || err != nil {
+		return nil
+	}
+	return runHandOns(home, kind)
+}
+
 // nightlyPlace is where the home's nightly kind of run is made: on the home, or,
 // while the home is busy (its load at its cores, its gate lock held, or gates queued for it)
 // and another host has room, on that host (mw-gq6.1617).

@@ -379,6 +379,10 @@ type NightlyTiming struct {
 	// GateLock keeps the run to one rig's tests on this host at a time; nil
 	// takes none.
 	GateLock GateLock
+	// HandOn and HandOnPoll are Suite's (mw-gq6.2153): the follower's ask that a
+	// run handed to this host be handed on while it waits for the gate lock.
+	HandOn     BatchHandOn
+	HandOnPoll time.Duration
 	// Home says whether this host is the home: only the home runs it.
 	Home func(ctx context.Context) (bool, error)
 	Host string
@@ -721,13 +725,21 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 			held.Release(context.WithoutCancel(ctx))
 		}
 	}()
-	take := func(before string) {
-		if n.GateLock == nil {
-			return
+	// The first wait for the lock is the one an ask to hand the run on ends.
+	lock := n.GateLock
+	if lock != nil && n.HandOn != nil {
+		lock = &handOnGateLock{lock: lock, poll: n.HandOnPoll, asked: func() bool { return n.HandOn.Asked(ctx, rig) }}
+	}
+	take := func(before string) error {
+		if lock == nil {
+			return nil
 		}
-		turn, err := n.GateLock.Take(ctx, "timing "+rig, func(by string) {
+		turn, err := lock.Take(ctx, "timing "+rig, func(by string) {
 			n.say("  wait    %s's gate lock is held by %s: waiting for it before %s\n", n.Host, by, before)
 		})
+		if errors.Is(err, ErrHandedOn) {
+			return fmt.Errorf("the timing run of %s did not start: asked while it waited for %s's gate lock: %w", rig, n.Host, ErrRunHandedOn)
+		}
 		if err != nil {
 			// Left as it is (mw-gq6.917): the run is 81 to 388 s against the suite's 16 to
 			// 131 minutes, it waits for the suite's result of the day first, and the
@@ -735,11 +747,14 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 			// is reached only by gates that queue for hours; a night skipped is not
 			// tried again that day.
 			n.say("  wait    %s's gate lock could not be taken (%v), so %s is made without it\n", n.Host, err, before)
-			return
+			return nil
 		}
 		held = turn.Holding
+		return nil
 	}
-	take("the timing run")
+	if err := take("the timing run"); err != nil {
+		return "", err
+	}
 
 	dir, head, release, err := suite.cutTree(ctx, rig, due.RigDir, TimingTreePrefix)
 	if err != nil {
@@ -772,7 +787,7 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 		}
 		busy, again, err := n.timingWait().waitToRunAgain(ctx, &closeOut{id: "timing " + rig}, &NextReport{}, "the timing tests", "them", reading, false)
 		if err == nil && again {
-			take("the timing tests again")
+			err = take("the timing tests again")
 		}
 		var stillBusy HostBusyError
 		switch {

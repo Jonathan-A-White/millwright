@@ -69,7 +69,10 @@ func (p *Processes) BeginOn(ctx context.Context, rig, host string, remote []stri
 	return p.apart().begin(ctx, rig, p.label(rig)+" on "+host, remote...)
 }
 
-// Wait implements application.SuiteProcesses.
+// Wait implements application.SuiteProcesses. A run that exited
+// application.BatchHandedOnExit is application.ErrRunHandedOn: it gave up its
+// wait for the gate lock at the follower's ask, and the follower makes it
+// elsewhere (mw-gq6.2153).
 func (p *Processes) Wait(ctx context.Context, rig string) error {
 	failed := "failed on its main"
 	if p.Label != "" {
@@ -80,7 +83,7 @@ func (p *Processes) Wait(ctx context.Context, rig string) error {
 	if err != nil && ctx.Err() == nil && a.exited(rig) == strconv.Itoa(application.SuiteNotRunExit) {
 		return a.notRun(rig, p.label(rig), err)
 	}
-	return err
+	return a.handedOn(ctx, rig, err)
 }
 
 // WaitOn is Wait for a run begun on another host over ssh (BeginOn): one that
@@ -343,6 +346,15 @@ func (a apart) pending() ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// handedOn is err, how the run name ended, told as application.ErrRunHandedOn
+// too when it exited application.BatchHandedOnExit.
+func (a apart) handedOn(ctx context.Context, name string, err error) error {
+	if err != nil && ctx.Err() == nil && a.exited(name) == strconv.Itoa(application.BatchHandedOnExit) {
+		return fmt.Errorf("%w: %w", err, application.ErrRunHandedOn)
+	}
+	return err
 }
 
 // notRun is the error of a suite that exited application.SuiteNotRunExit: it gave

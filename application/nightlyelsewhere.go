@@ -21,11 +21,15 @@ const (
 // NightlyElsewhere is the host book of the nightly runs and how one runs on
 // another host: the far end of an ssh. Rooms is BatchElsewhere's ask (mw land
 // <rig> --room); Run runs the nightly kind of rig on host, apart from the
-// follower, and waits for it. The adapter is cmd/mw's sshNightlyHosts; the fake is
-// apptest.FakeNightlyElsewhere.
+// follower, and waits for it. AskHandOn asks that run to hand itself on, as
+// BatchElsewhere.AskHandOn asks a landing (mw-gq6.2153), and DropHandOn removes
+// the ask; the kind may be NightlyShadowKind too. The adapter is cmd/mw's
+// sshNightlyHosts; the fake is apptest.FakeNightlyElsewhere.
 type NightlyElsewhere interface {
 	Rooms(ctx context.Context, rig string) ([]BatchRoom, error)
 	Run(ctx context.Context, host, kind, rig string) error
+	AskHandOn(ctx context.Context, host, kind, rig string) error
+	DropHandOn(ctx context.Context, host, kind, rig string) error
 }
 
 // NightlyPlace is where the home's nightly runs are made (mw-gq6.1617): on the
@@ -50,6 +54,9 @@ type NightlyPlace struct {
 	// Notes is where the run's claim is written, so that mw status can say where
 	// it runs; nil writes none.
 	Notes SlotNotes
+	// HandOnEvery is how often the room is looked at again while a run is on
+	// another host (zero: HandOnLook).
+	HandOnEvery time.Duration
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// Out is where the lines are said.
@@ -67,7 +74,7 @@ func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, boo
 	if p.Elsewhere == nil {
 		return "", false
 	}
-	busy := homeBusyWithQueue(ctx, p.Load, p.GateHolder, p.GateQueue)
+	busy := p.homeBusy(ctx)
 	if busy == "" {
 		return "", false
 	}
@@ -75,18 +82,31 @@ func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, boo
 	if err != nil {
 		return "", false
 	}
-	if kind == NightlyTimingKind {
-		rooms = withMwTiming(rooms)
-	}
-	rooms, err = p.onDataHosts(ctx, rig, rooms)
-	if err != nil {
-		return "", false
-	}
-	host, ok := freestHost(rooms, p.Host)
+	host, ok := p.freest(ctx, kind, rig, rooms, nil)
 	if ok {
 		p.say("  nightly %s of %s: %s is busy (%s), so it runs on %s, which has room\n", kind, rig, p.Host, busy, host)
 	}
 	return host, ok
+}
+
+// freest is the freest host of rooms with room that the nightly kind of rig may
+// be run on, but the home and those in but. A rig whose file cannot be read has
+// none.
+func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []BatchRoom, but map[string]bool) (string, bool) {
+	if kind == NightlyTimingKind {
+		rooms = withMwTiming(rooms)
+	}
+	rooms, err := p.onDataHosts(ctx, rig, rooms)
+	if err != nil {
+		return "", false
+	}
+	var left []BatchRoom
+	for _, r := range rooms {
+		if !but[r.Host] {
+			left = append(left, r)
+		}
+	}
+	return freestHost(left, p.Host)
 }
 
 // onDataHosts is the rooms of the hosts the rig's nightly run may be handed to:
@@ -174,17 +194,149 @@ func (p NightlyPlace) claim(ctx context.Context, host, kind, rig string) *CrossH
 	return holding
 }
 
-// RunOnOrHere is RunOn, except that a host lost (the error is ErrHostLost: its
-// ssh failed, so nothing ran there) is said in one line and the run is made at
-// home with here, whose result is the result. Any other error from the host is
-// returned as RunOn gives it, and here is not called (mw-2c5x09g).
+// RunOnOrHere is RunOn, watched and moved on while the run waits at a gate lock
+// (handedRound, mw-gq6.2153), except that a host lost (the error is ErrHostLost:
+// its ssh failed, so nothing ran there) is said in one line and the run is made
+// at home with here, whose result is the result, as it is when the place it was
+// moved to is the home. Any other error from the host is returned as RunOn gives
+// it, and here is not called (mw-2c5x09g).
 func (p NightlyPlace) RunOnOrHere(ctx context.Context, host, kind, rig string, here func(context.Context) error) error {
-	err := p.RunOn(ctx, host, kind, rig)
+	at, err := p.handedRound(ctx, host, kind, rig, func(ctx context.Context, on string) error {
+		return p.RunOn(ctx, on, kind, rig)
+	})
+	if at == theHome {
+		return here(ctx)
+	}
 	if err == nil || !errors.Is(err, ErrHostLost) || ctx.Err() != nil {
 		return err
 	}
-	p.say("  nightly %s of %s: %s was lost, running it here\n", kind, rig, host)
+	p.say("  nightly %s of %s: %s was lost, running it here\n", kind, rig, at)
 	return here(ctx)
+}
+
+// handedRound makes the run of kind of rig on host with there, and each time it
+// ends handed on (ErrHandedOn: it gave up its wait for the gate lock, so no test
+// ran) makes it again on the next place with room (nextPlace), as landAt does a
+// batch's landing (mw-gq6.2153). A host that handed the run on is not asked for
+// room for it again. at is the host of the last run and err how it ended; at is
+// theHome, with no error, when the run is the home's to make, which the caller
+// does.
+func (p NightlyPlace) handedRound(ctx context.Context, host, kind, rig string, there func(ctx context.Context, host string) error) (at string, err error) {
+	from := map[string]bool{}
+	for {
+		asked, err := p.watchedOn(ctx, host, kind, rig, from, there)
+		if !errors.Is(err, ErrHandedOn) || ctx.Err() != nil || (asked == nil && from[host]) {
+			return host, err
+		}
+		from[host] = true
+		next := p.nextPlace(ctx, kind, rig, from, asked)
+		p.say("  nightly %s of %s: %s handed it on, so it runs on %s\n", kind, rig, host, p.placeName(next))
+		if next == theHome {
+			return theHome, nil
+		}
+		host = next
+	}
+}
+
+// watchedOn is there on host, and while it runs looks at the room again every
+// HandOnEvery, as landOnHost does (mw-gq6.2153): once host's gate lock is held or
+// queued for by another than the run itself, so that the run there may be waiting
+// for it, and the home or another host has room (roomBeside), the run is asked,
+// on host, to hand itself on. Whether it had the lock is its own to say: an ask
+// that comes too late is not read. The ask is removed on host before the run
+// begins and once it has ended; one the follower leaves running keeps it. asked
+// is the place that had room at the ask.
+func (p NightlyPlace) watchedOn(ctx context.Context, host, kind, rig string, from map[string]bool, there func(ctx context.Context, host string) error) (asked *string, err error) {
+	// An ask left there before would end this run unasked. A host that cannot be
+	// reached to remove it cannot begin the run either, which says so.
+	_ = p.Elsewhere.DropHandOn(ctx, host, kind, rig)
+	err = watchedEvery(ctx, p.HandOnEvery, func(ctx context.Context) error { return there(ctx, host) }, func() bool {
+		place, ok := p.roomBeside(ctx, host, kind, rig, from)
+		if !ok {
+			return false
+		}
+		if err := p.Elsewhere.AskHandOn(ctx, host, kind, rig); err != nil {
+			p.say("  nightly %s of %s: %s could not be asked to hand it on, so it waits there: %v\n", kind, rig, host, err)
+			return false
+		}
+		asked = &place
+		p.say("  nightly %s of %s: the run on %s may be waiting for its gate lock and %s has room: asked to hand it on\n", kind, rig, host, p.placeName(place))
+		return true
+	})
+	if ctx.Err() == nil {
+		if dropErr := p.Elsewhere.DropHandOn(ctx, host, kind, rig); dropErr != nil && asked != nil {
+			p.say("  nightly %s of %s: the ask to hand on could not be removed on %s (the next run there removes it first): %v\n", kind, rig, host, dropErr)
+		}
+	}
+	return asked, err
+}
+
+// roomBeside is where the run of kind of rig, now on at, could be made instead,
+// when it may be waiting for at's gate lock: the home, when it is not busy, else
+// the freest host of the book with room, but at and those in from. A lock held by
+// the run itself is no wait.
+func (p NightlyPlace) roomBeside(ctx context.Context, at, kind, rig string, from map[string]bool) (string, bool) {
+	rooms, err := p.Elsewhere.Rooms(ctx, rig)
+	if err != nil {
+		p.say("  nightly %s of %s: the other hosts could not be asked for room, so it waits on %s: %v\n", kind, rig, at, err)
+		return "", false
+	}
+	i := slices.IndexFunc(rooms, func(r BatchRoom) bool { return r.Host == at })
+	switch {
+	case i < 0:
+		return "", false
+	case rooms[i].Trouble != "":
+		p.say("  nightly %s of %s: %s could not be reached, so its run is not asked to hand on and the wait goes on: %s\n", kind, rig, at, rooms[i].Trouble)
+		return "", false
+	case rooms[i].GateHeldBy == "" && rooms[i].GateQueue == 0, rooms[i].GateHeldBy == runHolder(kind, rig):
+		return "", false
+	}
+	if p.homeBusy(ctx) == "" {
+		return theHome, true
+	}
+	but := map[string]bool{at: true}
+	for host := range from {
+		but[host] = true
+	}
+	return p.freest(ctx, kind, rig, rooms, but)
+}
+
+// nextPlace is where a run that was just handed on is made again: the home, when
+// it is not busy; else the freest host with room now; else asked, the one that had
+// room at the ask; else the home.
+func (p NightlyPlace) nextPlace(ctx context.Context, kind, rig string, from map[string]bool, asked *string) string {
+	if p.homeBusy(ctx) == "" {
+		return theHome
+	}
+	if rooms, err := p.Elsewhere.Rooms(ctx, rig); err == nil {
+		if host, ok := p.freest(ctx, kind, rig, rooms, from); ok {
+			return host
+		}
+	}
+	if asked != nil && !from[*asked] {
+		return *asked
+	}
+	return theHome
+}
+
+// runHolder is the name the run of kind of rig takes its host's gate lock under:
+// Suite.takeGateLock's, a shadow run's too, and NightlyTiming.runRig's.
+func runHolder(kind, rig string) string {
+	if kind == NightlyTimingKind {
+		return NightlyTimingKind + " " + rig
+	}
+	return NightlySuiteKind + " " + rig
+}
+
+func (p NightlyPlace) homeBusy(ctx context.Context) string {
+	return homeBusyWithQueue(ctx, p.Load, p.GateHolder, p.GateQueue)
+}
+
+func (p NightlyPlace) placeName(place string) string {
+	if place == theHome {
+		return p.Host
+	}
+	return place
 }
 
 func (p NightlyPlace) say(format string, args ...any) {

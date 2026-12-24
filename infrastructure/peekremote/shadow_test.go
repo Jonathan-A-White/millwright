@@ -14,7 +14,7 @@ func TestShadowArgvCarriesTheBatchsLineToTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.ReplaceAll(argv[len(argv)-1], `'\''`, `'`)
-	if !strings.HasPrefix(got, "bash -lc 'mw suite 'lampas' --shadow 556 --shadow-line '{") || !strings.Contains(got, `"commit":"abc"`) {
+	if !strings.HasPrefix(got, "bash -lc 'MW_HAND_ON=read mw suite 'lampas' --shadow 556 --shadow-line '{") || !strings.Contains(got, `"commit":"abc"`) {
 		t.Errorf("got %q", got)
 	}
 }

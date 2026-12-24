@@ -211,7 +211,9 @@ func (j *ShadowSuites) run(ctx context.Context) error {
 }
 
 // check makes the run of one batch: on another host while the home is busy and one
-// has room, else here, and here too when the other host could not make it.
+// has room, else here, and here too when the other host could not make it. A run
+// that waits at that host's gate lock is moved on as a nightly run is
+// (NightlyPlace.handedRound, mw-gq6.2153).
 func (j *ShadowSuites) check(ctx context.Context, rig string, batch BatchMetric) error {
 	var err error
 	host, elsewhere := "", false
@@ -219,12 +221,17 @@ func (j *ShadowSuites) check(ctx context.Context, rig string, batch BatchMetric)
 		host, elsewhere = j.Where.Choose(ctx, NightlyShadowKind, rig)
 	}
 	if elsewhere {
-		if err = j.There(ctx, host, rig, batch); err == nil {
+		var at string
+		at, err = j.Where.handedRound(ctx, host, NightlyShadowKind, rig, func(ctx context.Context, on string) error {
+			return j.There(ctx, on, rig, batch)
+		})
+		switch {
+		case at == theHome:
+		case err == nil:
 			j.waitFor(batch.Commit, ShadowRecordWait)
 			return nil
-		}
-		if ctx.Err() == nil {
-			j.Where.say("  shadow run of batch %d of %s: %s did not make it, so it runs here: %v\n", batch.Batch, rig, host, err)
+		case ctx.Err() == nil:
+			j.Where.say("  shadow run of batch %d of %s: %s did not make it, so it runs here: %v\n", batch.Batch, rig, at, err)
 		}
 	}
 	if ctx.Err() == nil {
