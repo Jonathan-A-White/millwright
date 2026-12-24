@@ -482,8 +482,10 @@ unchanged "$(cat "$T/before")"
 ok
 
 NAME="a run when a source is newer than bin/mw builds again"
-sleep 1
-touch "$W/rig/cmd/mw/main.go"
+# bin/mw two seconds ahead of the clock, as after a clock that stepped back; the
+# source's time is taken from bin/mw, never from the clock (mw-gq6.2161)
+touch -d '+2 seconds' "$W/rig/bin/mw"
+touch -r "$W/rig/bin/mw" -d '+1 minute' "$W/rig/cmd/mw/main.go"
 run
 rc_is 0
 called '^make build'
