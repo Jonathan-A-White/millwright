@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -874,5 +876,125 @@ func TestASecondShadowRunOfTheSameBatchWaitsAndTakesTheFirstsRecord(t *testing.T
 
 	if runs, trees := h.runs(), h.trees.Added(); len(runs) != 1 || len(trees) != 1 {
 		t.Errorf("expected one record and one tree, got %+v and %+v", runs, trees)
+	}
+}
+
+// mw-svhwiaj.38: a test part was ended for every gate that came, so a busy host's
+// shadow run gave up after 8 with no verdict.
+
+// aRunnerWithAGateAtEveryRun queues a gate for gate's lock during every run of a
+// line. The first three runs of a line last until they are ended; a later one
+// ends by itself, with the gate still queued. log has the runs and the gates'
+// turns in the order they came.
+type aRunnerWithAGateAtEveryRun struct {
+	t    *testing.T
+	gate *hostlock.Gate
+	// fails are the lines whose run to the end says tests/unit/missed.test.ts
+	// failed.
+	fails map[string]bool
+	runs  map[string]int
+	gates sync.WaitGroup
+	mu    sync.Mutex
+	log   []string
+}
+
+func (r *aRunnerWithAGateAtEveryRun) add(line string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.log = append(r.log, line)
+}
+
+func (r *aRunnerWithAGateAtEveryRun) RunLine(ctx context.Context, _, _, command string) (application.Checked, error) {
+	r.runs[command]++
+	run := r.runs[command]
+	r.add(command)
+	who := fmt.Sprintf("batch of lampas at run %d of %s", run, command)
+	r.gates.Add(1)
+	go func() {
+		defer r.gates.Done()
+		turn, err := r.gate.Take(application.WithQueuePrecedence(context.Background()), who, nil)
+		if err != nil {
+			r.t.Error(err)
+			return
+		}
+		r.add("gate")
+		turn.Holding.Release(context.Background())
+	}()
+	ended := application.Checked{Command: command, Output: "signal: terminated\n"}
+	hung := hangguard.After()
+	for queued := false; !queued; queued = slices.ContainsFunc(r.gate.Queued(), func(one string) bool { return strings.Contains(one, who) }) {
+		select {
+		case <-hung:
+			r.t.Errorf("%s never queued", who)
+			return ended, nil
+		case <-time.After(time.Millisecond): // a real-time wait: a poll of the queue's files
+		}
+	}
+	if run <= 3 {
+		select {
+		case <-ctx.Done():
+		case <-hung:
+			r.t.Errorf("run %d of %s was not ended for the gate", run, command)
+		}
+		return ended, nil
+	}
+	select {
+	case <-ctx.Done():
+		return ended, nil
+	case <-time.After(100 * time.Millisecond): // a real-time wait: nothing must happen, over many polls of a watch that must not be there
+	}
+	if r.fails[command] {
+		return failing("tests/unit/missed.test.ts"), nil
+	}
+	return application.Checked{Command: command, Passed: true, Output: "ok\n"}, nil
+}
+
+func TestAShadowLineThatGaveWayThreeTimesIsLetFinish(t *testing.T) {
+	const alone = "npm test -- tests/unit/missed.test.ts"
+	h := newShadowedHome(t)
+	batch := aShortLanding(556)
+	h.landed(batch)
+	gate := hostlock.NewGate(t.TempDir(), hostlock.WithGatePoll(5*time.Millisecond))
+	runner := &aRunnerWithAGateAtEveryRun{t: t, gate: gate, runs: map[string]int{}, fails: map[string]bool{"part two": true, alone: true}}
+	h.runner = runner
+	var out strings.Builder
+	shadow := h.shadow()
+	shadow.Suite.GateLock, shadow.Suite.GateYieldPoll, shadow.Suite.Out = gate, 5*time.Millisecond, &out
+	shadow.Suite.Parts = partsOfTheRig{"lampas": {{Name: "one", Command: "part one"}, {Name: "two", Command: "part two"}}}
+	type ended struct {
+		record application.ShadowRecord
+		err    error
+	}
+	done := make(chan ended, 1)
+	go func() {
+		record, err := shadow.Run(context.Background(), "lampas", batch)
+		done <- ended{record, err}
+	}()
+	end := hangguard.Wait(t, "the shadow run to end with a gate at every run", done)
+	runner.gates.Wait()
+	mustDo(t, end.err)
+	if len(end.record.Misses) != 1 {
+		t.Errorf("expected the verdict of the runs let finish, one miss, got %+v", end.record)
+	}
+	// Each line, the run of the failing file alone among them, gives way three
+	// times of its own; the gate queued during its fourth run takes the lock
+	// before the next line begins.
+	var want []string
+	for _, line := range []string{"part one", "part two", alone} {
+		for range 4 {
+			want = append(want, line, "gate")
+		}
+	}
+	if !reflect.DeepEqual(runner.log, want) {
+		t.Errorf("ran %q, want %q", runner.log, want)
+	}
+	said := out.String()
+	for _, line := range []string{"part one", "part two", alone} {
+		if got := strings.Count(said, "`"+line+"` was ended for it"); got != 3 {
+			t.Errorf("expected %q said ended 3 times, got %d:\n%s", line, got, said)
+		}
+		if got := strings.Count(said, "`"+line+"` is let finish after it was ended 3 times"); got != 1 {
+			t.Errorf("expected one line saying %q was let finish, got %d:\n%s", line, got, said)
+		}
 	}
 }

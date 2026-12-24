@@ -821,7 +821,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	var lines []SuiteLine
 	var clockSteps []ClockStep
 	runLine := func(dir, command string) (Checked, error) {
-		return s.untilNotEnded(command, func() (Checked, bool, error) {
+		return s.untilNotEnded(command, func(letFinish bool) (Checked, bool, error) {
 			held = false
 			defer giveBack()
 			defer slotDone() // before the lock, so a gate that takes it finds the slot free
@@ -829,9 +829,17 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			began := s.now()
 			// The watch ends with the line, and is over before runLine returns.
 			stopWatch := WatchClockSteps(ctx, s.Clock)
-			checked, ended, err := s.endedForAGate(runCtx, command, func(ctx context.Context) (Checked, error) {
+			run := func(ctx context.Context) (Checked, error) {
 				return runTestsLine(ctx, s.Runner, rig, dir, command)
-			})
+			}
+			var checked Checked
+			var ended bool
+			var err error
+			if letFinish {
+				checked, err = run(runCtx)
+			} else {
+				checked, ended, err = s.endedForAGate(runCtx, command, run)
+			}
 			clockSteps = append(clockSteps, stopWatch()...)
 			if !ended {
 				lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})

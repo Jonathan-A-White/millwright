@@ -450,10 +450,14 @@ config.toml says how many. A landed batch's line in `metrics/factory.jsonl` name
 `gate_kind` `related` and no record yet, whichever host landed it, and runs `mw suite <rig>
 --shadow <batch>` in a process of its own, one at a time, on another host with room while
 the home is busy. No landing knows of it, so none waits for it: the batch is over before
-the run starts. A gate never waits for it either. The shadow run lets every gate in the
-queue go first, as the suite does, and a gate that comes while it runs ends its command
-line, takes the lock, and the line is run again after it (a line ended 8 times ends the
-run, which is tried again an hour later). It runs the whole `[tests]` line, or every part
+the run starts. The shadow run lets every gate in the queue go first, as the suite does,
+and a gate that comes while it runs ends its command line, takes the lock, and the line is
+run again after it. A line ended 3 times (`application.ShadowYields`) is not ended again: its
+next run goes to its end while the gate waits, once, for as long as that one line takes
+(about 2 minutes for a part of a split run), and the gate takes the lock before the next line
+begins (mw-svhwiaj.38). Each line, the run of a failing file alone too, counts its own 3.
+That is the only time a gate waits for a shadow run. The run's output says which line was let
+finish. It runs the whole `[tests]` line, or every part
 of `[test_parts.<rig>]` even after one that failed, and no changed specs, which the landing
 ran; then each failing file once more alone, after a wait for a calm host. A line that only
 installs (`npm ci ...`, a part of its own) takes no gate lock in a shadow run (mw-svhwiaj.34):
@@ -492,7 +496,7 @@ Who starts a suite run (`application.Suite`), and whether it can run beside a ga
 |-|-|-|
 | `mw suite <rig>` by hand (cmd/mw/suite.go) | the tests, changed specs, failing files alone | No: the gate lock, one command line at a time |
 | the nightly suite, here or on another host (cmd/mw/suitenightly.go, cmd/mw/nightlyroom.go): `mw suite <rig> --file` | the same, and `Suite.Alone` before a new bug | No: the gate lock, for `Suite.Alone` too |
-| the shadow run (cmd/mw/shadowsuite.go): `mw suite <rig> --shadow <batch>` | the whole tests, failing files alone | No: the lock, and a gate that comes ends its line; a part that only installs takes no lock |
+| the shadow run (cmd/mw/shadowsuite.go): `mw suite <rig> --shadow <batch>` | the whole tests, failing files alone | No: the lock, and a gate that comes ends its line, but not one already ended 3 times: the gate waits for that run; a part that only installs takes no lock |
 | the nightly timing run (application/timingnightly.go) | the rig's timing tests only; of `Suite` just its worktree and its calm wait | No: the gate lock, as `timing <rig>` |
 | `mw dispatch`, a suite bug's recheck (`Suite.Recheck`, `Suite.RecheckBetween`) | one spec | No: the caller holds the lock (`rerunUnderGate`) |
 | `mw next`, a handed-back bug's check (application/nexthandback.go) | one spec | No: `rerunUnderGate` |

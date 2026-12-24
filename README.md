@@ -2563,8 +2563,9 @@ with a key it does not know. The way back is to delete the two lines. See
 **The shadow run** (mw-svhwiaj.5). A rig that lands on its `[related_tests]` line has its first
 landings checked: `[shadow_suite] lampas = 10` in the home's config makes the follower run
 `mw suite lampas --shadow <batch>` after each of the first ten, the whole `[tests]` line on the
-commit that landed. Nothing waits for it, and a gate that comes goes first, losing the part in
-hand: `[shadow_parts.<rig>]` splits the shadow run finer than the gate. One line of
+commit that landed. No landing waits for it, and a gate that comes goes first, losing the part in
+hand, up to 3 times a part: then the part is let finish while the gate waits.
+`[shadow_parts.<rig>]` splits the shadow run finer than the gate. One line of
 `metrics/factory.jsonl` keeps the minutes of both and what failed only in the whole run; a file that
 fails again alone is a held `[bug]` and a mail. Two such real misses put the rig back on its whole
 gate, which `mw status` says as `SHORT GATE OFF`, until `mw suite lampas --shadow-clear`; after the

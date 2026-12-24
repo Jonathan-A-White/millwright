@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -12,22 +11,21 @@ import (
 // the suite's own, which a nightly run may be using.
 const ShadowTreePrefix = "shadow-"
 
-// ShadowYields is how often one command line of a shadow run is ended for a gate
-// before the run gives up, to be made again later: a host with that many gates
-// has no room for it.
-const ShadowYields = 8
+// ShadowYields is how often one command line of a shadow run is ended for a gate:
+// the next run of it is let finish while a gate waits, since an ended line loses
+// all it had run and a busy host's run would have no verdict (mw-svhwiaj.38).
+const ShadowYields = 3
 
 // aloneFailed is what SuiteFile.Alone says of a file that failed again alone.
 const aloneFailed = "failed"
-
-var errShadowYields = errors.New("gates kept coming")
 
 // SuiteShadow makes Suite.Run the shadow run of a landed batch (mw-svhwiaj.5):
 // the whole tests on the commit it landed at, not on main's head, and no changed
 // specs, which the landing ran. It differs from a suite in what it may cost and
 // what it must find out:
-//   - a gate never waits for it: a gate queued for the lock ends the command line
-//     in hand, takes the lock, and the line is run again after it;
+//   - a gate queued for the lock ends the command line in hand, takes the lock,
+//     and the line is run again after it; a line ended ShadowYields times runs to
+//     its end, and the gate waits for it;
 //   - an install line runs without the lock, so that no gate ends it: started
 //     again from the beginning after every gate, it may never end;
 //   - a part that fails does not end the run, so that what the later parts would
@@ -91,19 +89,21 @@ func (s Suite) endedForAGate(ctx context.Context, command string, run func(ctx c
 }
 
 // untilNotEnded runs a command line of the suite, once, or for a shadow run until
-// no gate ends it, taking the turn again after each gate that did.
-func (s Suite) untilNotEnded(command string, once func() (Checked, bool, error), turn func(before string) error) (Checked, error) {
-	for tries := 1; ; tries++ {
-		checked, ended, err := once()
+// no gate ends it, taking the turn again after each gate that did. once is told
+// to let the line finish when gates have ended it ShadowYields times.
+func (s Suite) untilNotEnded(command string, once func(letFinish bool) (Checked, bool, error), turn func(before string) error) (Checked, error) {
+	for ends := 0; ; {
+		checked, ended, err := once(ends >= ShadowYields)
 		if !ended {
 			return checked, err
 		}
-		if tries >= ShadowYields {
-			return Checked{}, SuiteNotRunError(fmt.Sprintf("the shadow run gave up: `%s` was ended %d times for a gate queued on %s", command, tries, s.Host), errShadowYields)
-		}
+		ends++
 		s.say("  turn    a gate is queued on %s: `%s` was ended for it, and is run again after it\n", s.Host, command)
 		if err := turn("`" + command + "` again"); err != nil {
 			return Checked{}, err
+		}
+		if ends == ShadowYields {
+			s.say("  turn    `%s` is let finish after it was ended %d times: a gate queued on %s waits for it\n", command, ends, s.Host)
 		}
 	}
 }

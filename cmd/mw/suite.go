@@ -72,8 +72,9 @@ func newSuiteCmd() *cobra.Command {
 			"first landings of a rig in [shadow_suite] that ran its [related_tests] line: the whole [tests] line on\n" +
 			"the commit the batch landed at, and no changed specs. A rig with a [shadow_parts.<rig>] table (written as [test_parts.<rig>]\n" +
 			"is) has those parts run in place of the gate's; nothing else reads it. A gate queued for the lock ends the command line\n" +
-			"in hand and goes first; a part that fails does not end the run; each failing file is run alone once\n" +
-			"the host is calm. A file that passes alone is a false alarm; one that fails again is a real miss,\n" +
+			"in hand and goes first, up to 3 times a line, after which the line is let finish while the gate waits; a part\n" +
+			"that fails does not end the run; each failing file is run alone once the host is calm. A file that passes\n" +
+			"alone is a false alarm; one that fails again is a real miss,\n" +
 			"filed as a held bug and mailed. It keeps one line in metrics/factory.jsonl and exits 0 whatever failed:\n" +
 			"1 says no comparison was kept. --shadow-line gives the batch's line of that file, for a vault that has\n" +
 			"not synced it. The second real miss puts the rig back on its whole gate until --shadow-clear, which\n" +
