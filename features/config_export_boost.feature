@@ -1,7 +1,7 @@
 Feature: mw config export-boost writes the vault's hosts/boost-config.toml from the home's config
-  contrib/boost-bootstrap.sh gives a new Boost the [tests], [changed_specs] and [named_tests] lines and the
-  [test_parts.<rig>] tables (a rig's gate in parts, mw-gq6.592) and [shadow_parts.<rig>] tables
-  (a shadow run's own parts, mw-svhwiaj.31) of the rigs it clones from the
+  contrib/boost-bootstrap.sh gives a new Boost the [tests], [changed_specs], [named_tests], [related_tests]
+  and [always_run] lines and the [test_parts.<rig>] tables (a rig's gate in parts, mw-gq6.592), [shadow_parts.<rig>]
+  tables (a shadow run's own parts, mw-svhwiaj.31) and [data_parts.<rig>] tables (mw-svhwiaj.39) of the rigs it clones from the
   vault's hosts/boost-config.toml (mw-gq6.453). That file was
   kept in step with the home's ~/.config/mw/config.toml by hand, and a line added on the
   home and not in the file made the next Boost gate that rig with make test. `mw config
@@ -60,6 +60,8 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
       argus = "npm test -- --grep \"{tests}\""
       millwright = "go test -run \"^({tests})$\" ./..."
 
+      [related_tests]
+
       [test_parts.lampas]
       "install" = "npm ci --no-audit --no-fund"
       "vitest 2/2" = "TZ=UTC npx vitest run --shard 2/2"
@@ -78,6 +80,57 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
     And mw config export-boost printed "[test_parts.lampas]: missing"
     And mw config export-boost printed "[session] deny: missing"
     And mw config export-boost printed "[after_landing] millwright: missing"
+
+  Scenario: the tables a story's and a batch's short gate reads go with the rest, and [builder_gate], a switch set host by host, does not (mw-svhwiaj.39)
+    Given the export runs on the home
+    And the home's config file for the export holding:
+      """
+      [rigs]
+      lampas = "/home/jwhite/lampas"
+
+      [tests]
+      lampas = "npm test"
+
+      [related_tests]
+      lampas = "npm run test:reached -- {files}"
+
+      [always_run]
+      lampas = [
+        "tests/unit/open-tutor-only.test.ts",
+        "tests/unit/guard.test.ts",
+      ]
+
+      [data_parts.lampas]
+      paths = ["data/lxx/**", "docs/lxx-*.md"]
+      command = "npm ci && npx vitest run tests/unit/lxx.test.ts"
+
+      [builder_gate]
+      lampas = "related"
+      """
+    When mw config export-boost runs
+    Then mw config export-boost succeeded
+    And the vault's hosts/boost-config.toml holds, after its header:
+      """
+      [tests]
+      lampas = "npm test"
+
+      [changed_specs]
+
+      [named_tests]
+
+      [related_tests]
+      lampas = "npm run test:reached -- {files}"
+
+      [always_run]
+      lampas = ["tests/unit/open-tutor-only.test.ts", "tests/unit/guard.test.ts"]
+
+      [data_parts.lampas]
+      paths = ["data/lxx/**", "docs/lxx-*.md"]
+      command = "npm ci && npx vitest run tests/unit/lxx.test.ts"
+      """
+    And mw config export-boost printed "[related_tests] lampas: missing"
+    And mw config export-boost printed "[always_run] lampas: missing"
+    And mw config export-boost printed "[data_parts.lampas]: missing"
 
   Scenario: it names each line it brings level: missing, different and gone from the home
     Given the export runs on the home
@@ -136,6 +189,8 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
       argus = "npm test -- --grep \"{tests}\""
       millwright = "go test -run \"^({tests})$\" ./..."
 
+      [related_tests]
+
       [test_parts.lampas]
       "install" = "npm ci --no-audit --no-fund"
       "vitest 2/2" = "TZ=UTC npx vitest run --shard 2/2"
@@ -174,6 +229,8 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
       [changed_specs]
 
       [named_tests]
+
+      [related_tests]
       """
 
   Scenario: a second export finds the file level, writes nothing and commits nothing

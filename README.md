@@ -2105,9 +2105,11 @@ them, so a line that follows imports never selects it, and a story that breaks t
 guards lands green. `[always_run]` names such tests, a list or one string with commas, by rig
 (mw-gq6.871): the gate gives the line those that the checked-out tree holds after the changed
 files, each once, and a failing one refuses the gate like any other. A branch that changed no
-file still runs the whole `[tests]` line. The way back is to delete the line. A Boost does not copy
-`[related_tests]` from `hosts/boost-config.toml`: it gates with `[tests]` unless its own
-config.toml names the line.
+file still runs the whole `[tests]` line. A Boost copies `[related_tests]`, `[always_run]` and
+`[data_parts.<rig>]` from `hosts/boost-config.toml` (mw-svhwiaj.39), so it gates as the home does;
+write `[always_run]` there as a list, since `mw config export-boost` refuses a string. The way back
+is to delete the line, on each host: deleting it on the home does not delete it on a Boost
+(docs/boost-bootstrap.md).
 
 A rig `[builder_gate]` names with `"related"` has the same line in a Builder's own check
 (mw-svhwiaj.3): `mw check <story>` gates the story by it, on the files the branch changed, as
@@ -2127,7 +2129,7 @@ A step of an epic branch (its branch is `epic/<epic id>`) is checked the same wa
 (mw-svhwiaj.10), when the rig names a `[related_tests]` line: the line is given the files the step
 changed since the epic branch, since the story that lands the epic on main runs the whole gate.
 `--whole` runs every part for one step, and the way back is to delete the rig's `[related_tests]`
-line. See `features/epic_reached.feature`.
+line on each host. See `features/epic_reached.feature`.
 
 Main's own red (mw-gq6.645). When the rig's tests fail on a story's merged result (or
 in its worktree, or on a batch), and the rig names a `[named_tests]` line, `mw next`

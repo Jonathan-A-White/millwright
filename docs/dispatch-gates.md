@@ -438,7 +438,10 @@ files, which leaves nothing to give the line. A single story's close-out runs th
 whatever line the rig names. The run after a batch's fixer is the line again. `gate.log`'s
 first line names the command that ran, and the batch's line in `metrics/factory.jsonl`
 has `gate_kind` beside `gate_minutes`: `related`, or `whole` when any of its runs was the
-rig's whole tests. The way back is to delete the rig's `[related_tests]` line.
+rig's whole tests. The way back is to delete the rig's `[related_tests]` line, on each host: a
+Boost copies the line (docs/boost-bootstrap.md), and deleting it on the home does not delete it
+there. Delete it on the home, run `mw config export-boost`, then delete it on each Boost (in the
+other order `mw sync` appends it again).
 
 The first of those short landings are each checked by the whole suite, on the same commit
 (`application/shadowsuite.go`, mw-svhwiaj.5). `[shadow_suite] <rig> = 10` in the home's
@@ -524,7 +527,8 @@ with nothing said). What still runs everything: the batch gate (`mw land`), whic
 the merged result whole, and the nightly suite (`mw suite`); neither reads the key, and the
 paths are the files whose own tests are the data's, so a data story's failure that only the
 whole gate would find is found at the batch. The way back is to delete the table: the next
-check and close-out gate the story whole.
+check and close-out gate the story whole. A Boost copies the table, so it is deleted on each
+host: on the home, then `mw config export-boost`, then on each Boost.
 
 A Builder's own check can be gated by the tests its change reaches, in place of the rig's
 parts (`application/reachedgate.go`, mw-svhwiaj.3). Over the 145 Lampas stories queued since
@@ -562,7 +566,7 @@ and runs no test again on a fast-forward; a branch that moved since is not trust
 specs run as before, and `--whole` runs every part. A rig with no line, or a step that leaves no file for
 it, is gated whole. `CheckedByReached` (`application/reachedgate.go`) is the one answer to which stories
 are gated so: the gate and the boot both ask it. The way back is to delete the rig's `[related_tests]`
-line.
+line, on each host as above.
 
 The story that puts an epic branch on main is checked whole, whatever the host's keys say
 (`application/epiclanding.go`, mw-svhwiaj.11). It is a story on main labelled `epic-landing`, whose
