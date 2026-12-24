@@ -557,4 +557,11 @@ func TestBootstrapGivesABoostTheShortGateTables(t *testing.T) {
 	if got := rerun(mine); got != mine {
 		t.Errorf("a config that has the three tables was edited:\n%s", got)
 	}
+
+	// A header with a comment, or a quoted rig, is that table's header: a second
+	// one would leave a config that does not parse.
+	spelled := old + "\n[related_tests] # mine\nlampas = \"mine\"\n\n[always_run]\nlampas = [\"mine\"]\n\n[data_parts.\"lampas\"]  # mine\npaths = [\"mine\"]\ncommand = \"mine\"\n"
+	if got := rerun(spelled); got != spelled {
+		t.Errorf("a config whose headers are spelled another way was edited:\n%s", got)
+	}
 }

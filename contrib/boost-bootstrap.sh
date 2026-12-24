@@ -944,7 +944,7 @@ s_config() {
 			for rn in $(rig_list); do
 				table=$(parts_table "$rn" "$prefix")
 				[ -n "$table" ] || continue
-				grep -Fxq -- "$(printf '%s\n' "$table" | head -n 1)" "$MW_DIR/config.toml" || missing_parts="$missing_parts
+				has_table "$MW_DIR/config.toml" "$prefix\\.[\"']?$rn[\"']?" || missing_parts="$missing_parts
 $table
 "
 			done

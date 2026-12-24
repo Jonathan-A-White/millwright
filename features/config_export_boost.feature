@@ -95,10 +95,7 @@ Feature: mw config export-boost writes the vault's hosts/boost-config.toml from 
       lampas = "npm run test:reached -- {files}"
 
       [always_run]
-      lampas = [
-        "tests/unit/open-tutor-only.test.ts",
-        "tests/unit/guard.test.ts",
-      ]
+      lampas = ["tests/unit/open-tutor-only.test.ts", 'tests/unit/guard.test.ts']
 
       [data_parts.lampas]
       paths = ["data/lxx/**", "docs/lxx-*.md"]
