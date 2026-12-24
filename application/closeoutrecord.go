@@ -292,8 +292,8 @@ func (d Dispatch) sendFoundLanded(ctx context.Context, id string, report *Dispat
 		return
 	}
 	if record, kept := owed[id]; kept {
-		if _, running := d.batchOwing(ctx, record); !running {
-			d.sendOwedMail(ctx, id, record, report)
+		if _, running := d.batchOwing(ctx, record); !running && d.sendOwedMail(ctx, id, record, report) {
+			d.releaseOwedPaced(ctx, []string{id}, report)
 		}
 	}
 }
@@ -303,7 +303,9 @@ func (d Dispatch) sendFoundLanded(ctx context.Context, id string, report *Dispat
 // dispatch then made, what was left: the formula closed,
 // the findings of the closing comment filed and the mail sent to the Mayor. A
 // close-out still running is left alone. What cannot be done now is a note and
-// is tried again on the next tick.
+// is tried again on the next tick. The paced lists are run once, after the last
+// mail, naming all the stories finished, as a batch names all it closed
+// (mw-gq6.2163).
 func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
 	if !d.sendsOwedMail() {
 		return
@@ -313,11 +315,12 @@ func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
 		report.Notes = append(report.Notes, fmt.Sprintf("the mails close-outs still owe could not be read: %v", err))
 		return
 	}
+	var finished []string
 	for _, id := range slices.Sorted(maps.Keys(owed)) {
 		marks, err := d.CloseOuts.Read(ctx)
 		if err != nil {
-			report.Notes = append(report.Notes, fmt.Sprintf("which close-outs still run could not be read, so no mail one owes was sent: %v", err))
-			return
+			report.Notes = append(report.Notes, fmt.Sprintf("which close-outs still run could not be read, so no more mail one owes was sent: %v", err))
+			break
 		}
 		if slices.ContainsFunc(marks, func(m CloseOutMark) bool { return m.Story == id }) {
 			continue
@@ -346,47 +349,52 @@ func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
 				continue
 			}
 		}
-		d.sendOwedMail(ctx, id, record, report)
+		if d.sendOwedMail(ctx, id, record, report) {
+			finished = append(finished, id)
+		}
 	}
+	d.releaseOwedPaced(ctx, finished, report)
 }
 
 // sendOwedMail is finishOwedMail for one story. A story not closed yet (nor a
 // demo left waiting for the Governor) keeps its record: whatever closes it, a
-// later tick finds it closed. A record of an earlier attempt is dropped.
-func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *DispatchReport) {
+// later tick finds it closed. A record of an earlier attempt is dropped. It
+// returns whether the story is closed and mailed, so that all that is left is
+// releaseOwedPaced, which its record waits for.
+func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *DispatchReport) (listsLeft bool) {
 	left := func(what string, err error) {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out ended before its mail, and %s, tried again next tick: %v", id, what, err))
 	}
 	var owed owedMail
 	if err := json.Unmarshal([]byte(record), &owed); err != nil {
 		left("its record could not be understood", err)
-		return
+		return false
 	}
 	detail, err := d.Tracker.ShowStory(ctx, id)
 	if err != nil {
 		left("the story could not be read", err)
-		return
+		return false
 	}
 	n := d.owedCloser()
 	said := owed.Report
 	if owed.Attempt != max(1, detail.Attempts) {
 		n.settleMail(ctx, id, &said)
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail owed by the close-out of attempt %d was dropped, since the story has been taken again", id, owed.Attempt))
-		return
+		return false
 	}
 	demo := isDemo(detail) && demoWaits(detail)
 	if !detail.Closed() && !demo {
-		return
+		return false
 	}
 	comments, err := d.Tracker.StoryComments(ctx, id)
 	if err != nil {
 		left("its comments could not be read", err)
-		return
+		return false
 	}
 	path, err := detail.Path()
 	if err != nil {
 		left("its path could not be read", err)
-		return
+		return false
 	}
 	rigDir := d.Rigs[path.Rig]
 	c := &closeOut{
@@ -402,34 +410,47 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		what = "was tested"
 	}
 	n.closeFormula(ctx, c, &said, what)
+	// A demo left waiting is not closed, so it names no paced list and is done.
+	done := func(from int) (listsLeft bool) {
+		if demo {
+			n.settleMail(ctx, id, &said)
+		}
+		report.Notes = append(report.Notes, said.Notes[from:]...)
+		return !demo
+	}
 	if owed.Sent {
-		paced := d.releaseOwedPaced(ctx, id, demo)
-		n.settleMail(ctx, id, &said)
-		report.Notes = append(append(report.Notes, said.Notes[noted+1:]...), paced...)
-		return
+		return done(noted + 1)
 	}
 	// As a close-out run again: what cannot be checked against the beads there are is not filed twice.
 	verdict, block := n.closingMail(ctx, c, &said, true)
 	if err := n.sendMayorMail(ctx, c, &said, n.mayorMail(c, &said, verdict, block), verdict); err != nil {
 		left("the mail could not be sent", err)
-		return
+		return false
 	}
 	// Kept as sent until the lists are run, should this tick end before then.
 	n.keepMailRecord(ctx, c, &said, true)
-	paced := d.releaseOwedPaced(ctx, id, demo)
-	n.settleMail(ctx, id, &said)
-	report.Notes = append(append(report.Notes, said.Notes[noted:]...), paced...)
+	listsLeft = done(noted)
 	report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out ended before its mail, so its findings were filed and its %s mail sent now", id, verdict))
+	return listsLeft
 }
 
 // releaseOwedPaced is the landed tail's step stepPacedLists for a late finish:
-// it runs the paced lists the story just found closed is on. A demo left waiting
-// is not closed, so it names nothing.
-func (d Dispatch) releaseOwedPaced(ctx context.Context, id string, demo bool) []string {
-	if d.Paced == nil || demo {
-		return nil
+// it runs, once, the paced lists the stories just found closed are on, and then
+// settles their records, not before, so that a tick ending in the lists leaves
+// them to the next.
+func (d Dispatch) releaseOwedPaced(ctx context.Context, closed []string, report *DispatchReport) {
+	if len(closed) == 0 {
+		return
 	}
-	return d.Paced.ReleaseAfter(ctx, []string{id})
+	if d.Paced != nil {
+		report.Notes = append(report.Notes, d.Paced.ReleaseAfter(ctx, closed)...)
+	}
+	n := d.owedCloser()
+	for _, id := range closed {
+		var said NextReport
+		n.settleMail(ctx, id, &said)
+		report.Notes = append(report.Notes, said.Notes...)
+	}
 }
 
 // owedCloser is what of a close-out sendOwedMail needs, made from the dispatch.

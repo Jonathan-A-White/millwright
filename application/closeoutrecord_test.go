@@ -668,8 +668,16 @@ func (s *aBatchThatLands) land(t *testing.T) {
 // land's process ends: every story is closed and none is mailed.
 func (s *aBatchThatLands) endingBeforeTheMails(t *testing.T) {
 	t.Helper()
+	s.endingAt(t, "mail the Mayor")
+}
+
+// endingAt lands the batch up to the first step of the landed tail whose name
+// begins with at, one after its closes and no later than its first mail, where
+// mw land's process ends.
+func (s *aBatchThatLands) endingAt(t *testing.T, at string) {
+	t.Helper()
 	s.batch.land.Next = s.batch.land.Next.WithTailTrace(func(step string) {
-		if strings.HasPrefix(step, "mail the Mayor") {
+		if strings.HasPrefix(step, at) {
 			panic(processGone)
 		}
 	})
@@ -809,4 +817,82 @@ func TestATickLeavesABatchStillRunningAlone(t *testing.T) {
 	if len(owed) != 2 {
 		t.Errorf("expected both records kept, got %v", owed)
 	}
+}
+
+// mw-gq6.2163: a batch closes its stories well before it mails them, so mw land
+// ending in between, at its after-landing command say, must lose no mail.
+func TestABatchThatEndsAfterItsClosesHasItsMailSentByTheNextTick(t *testing.T) {
+	s := newABatchThatLands(t)
+	s.endingAt(t, "advance the rig's checkout")
+	s.processGoneNow(t)
+
+	s.dispatch(t)
+
+	s.expectEachFiledAndMailedOnce(t)
+	s.expectNothingLeftOwed(t)
+}
+
+// mw-gq6.2163: the late finish of a dead batch ran the paced lists once for
+// each of its stories, so a list naming two of them was run twice, where the
+// batch itself runs it once, naming all it closed.
+func TestADeadBatchLandingHasItsPacedListsRun(t *testing.T) {
+	setUp := func(t *testing.T) (*aBatchThatLands, *pacedAsked) {
+		s, paced := newABatchThatLands(t), &pacedAsked{}
+		s.batch.land.Next.Paced, s.tick.Paced = paced, paced
+		return s, paced
+	}
+	// endingAtTheLists is mw land, or a tick, ending as it goes to run the lists.
+	endingAtTheLists := func(t *testing.T, paced *pacedAsked, run func()) {
+		t.Helper()
+		paced.dies = true
+		defer func() {
+			if got := recover(); got != processGone {
+				panic(got)
+			}
+		}()
+		run()
+		t.Fatal("expected to end at the paced lists")
+	}
+	expectRunOnce := func(t *testing.T, s *aBatchThatLands, paced *pacedAsked) {
+		t.Helper()
+		if len(paced.asked) != 1 || strings.Join(paced.asked[0], ",") != "mw-e.1,mw-e.2" {
+			t.Errorf("expected the paced lists run once for mw-e.1 and mw-e.2, got %v", paced.asked)
+		}
+		s.expectEachFiledAndMailedOnce(t)
+		s.expectNothingLeftOwed(t)
+	}
+
+	t.Run("a batch that ended after its closes", func(t *testing.T) {
+		s, paced := setUp(t)
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectRunOnce(t, s, paced)
+	})
+
+	t.Run("a batch that ended after its mails", func(t *testing.T) {
+		s, paced := setUp(t)
+		endingAtTheLists(t, paced, func() { s.land(t) })
+		s.processGoneNow(t)
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectRunOnce(t, s, paced)
+	})
+
+	t.Run("a tick that ended at the lists runs them on the next", func(t *testing.T) {
+		s, paced := setUp(t)
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+		endingAtTheLists(t, paced, func() { s.dispatch(t) })
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectRunOnce(t, s, paced)
+	})
 }
