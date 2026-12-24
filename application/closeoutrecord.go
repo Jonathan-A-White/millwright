@@ -172,28 +172,50 @@ func (d Dispatch) replayUnrecorded(ctx context.Context, detail StoryDetail, repo
 // a landed story and settles after its mail to the Mayor: what the mail and the
 // findings filed with it need that the closed story no longer says. A record
 // still there when its close-out's mark is gone is a close-out that ended
-// between the two, and mw dispatch finishes it (mw-gq6.2157). It is this host's
-// alone, as the mark is, since only here can it be told that the process is gone.
+// between the two, and mw dispatch finishes it (mw-gq6.2157); one that ended
+// before its record was written is given one by the dispatch that closes the
+// story (oweFoundLanded, mw-gq6.2162). It is this host's alone, as the mark is,
+// since only here can it be told that the process is gone.
 type owedMail struct {
 	Attempt int `json:"attempt"`
 	// Tested is the Tester story's verdict, empty for any other story.
 	Tested string `json:"tested,omitempty"`
 	// Report is the close-out's report as it stood before the close.
 	Report NextReport `json:"report"`
+	// Sent is that the mail has gone, but the close failed and left the story
+	// open: whoever closes it sends no second one, and only closes its formula.
+	Sent bool `json:"sent,omitempty"`
 }
 
 // oweMail keeps the record of the mail c still owes. One that cannot be kept is
 // a note: the close-out goes on as it did before there were records.
 func (n Next) oweMail(ctx context.Context, c *closeOut, report *NextReport) {
+	n.keepMailRecord(ctx, c, report, false)
+}
+
+func (n Next) keepMailRecord(ctx context.Context, c *closeOut, report *NextReport, sent bool) {
 	if n.CloseOuts == nil || n.Mailbox == nil {
 		return
 	}
-	text, err := json.Marshal(owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report})
+	text, err := json.Marshal(owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report, Sent: sent})
 	if err == nil {
 		err = n.CloseOuts.Owe(ctx, c.id, string(text))
 	}
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("that the mail of %s is still to be sent could not be kept: %v", c.id, err))
+		report.Notes = append(report.Notes, fmt.Sprintf("that the mail of %s is still to be sent, or has gone, could not be kept: %v", c.id, err))
+	}
+}
+
+// mailTried is what becomes of the record once the closing mail has been tried
+// (unsent is why it did not go). A story left open by a failed close keeps it
+// for whoever closes the story: marked sent when the mail went, and still owed
+// when it did not.
+func (n Next) mailTried(ctx context.Context, c *closeOut, report *NextReport, unsent error, open bool) {
+	switch {
+	case !open:
+		n.settleMail(ctx, c.id, report)
+	case unsent == nil:
+		n.keepMailRecord(ctx, c, report, true)
 	}
 }
 
@@ -207,8 +229,9 @@ func (n Next) owesMail(ctx context.Context, id string) bool {
 	if err != nil {
 		return false
 	}
-	_, ok := owed[id]
-	return ok
+	record, ok := owed[id]
+	var kept owedMail
+	return ok && (json.Unmarshal([]byte(record), &kept) != nil || !kept.Sent)
 }
 
 // settleMail takes the record of id's mail away, once the mail has gone.
@@ -221,13 +244,58 @@ func (n Next) settleMail(ctx context.Context, id string, report *NextReport) {
 	}
 }
 
+// sendsOwedMail is whether this dispatch has what a late finish needs.
+func (d Dispatch) sendsOwedMail() bool {
+	return !d.DryRun && d.CloseOuts != nil && d.Mailbox != nil && d.Boot.Vault != nil
+}
+
+// oweFoundLanded keeps, before mw dispatch closes a story it found landed
+// already, the record of the findings and mail its close-out never got to
+// (mw-gq6.2162), for sendFoundLanded and, failing that, a later tick. A record
+// the close-out left says more, and is kept. A Tester story lands nothing and
+// its verdict is its own to mail, so it is given none.
+func (d Dispatch) oweFoundLanded(ctx context.Context, detail StoryDetail, found LandedAlready, report *DispatchReport) {
+	if !d.sendsOwedMail() || IsTesterStory(detail) {
+		return
+	}
+	id := detail.Story.ID
+	owed, err := d.CloseOuts.Owed(ctx)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: whether its close-out left its mail owed could not be read, so none is added: %v", id, err))
+		return
+	}
+	if _, kept := owed[id]; kept {
+		return
+	}
+	said := NextReport{StoryID: id, Host: d.Host, Title: detail.Story.Title, Target: found.Target, LandedEarlier: true}
+	d.owedCloser().oweMail(ctx, &closeOut{id: id, detail: detail}, &said)
+	report.Notes = append(report.Notes, said.Notes...)
+}
+
+// sendFoundLanded finishes, in the same tick, the story mw dispatch has just
+// closed as landed already. What it cannot do, finishOwedMail tries again.
+func (d Dispatch) sendFoundLanded(ctx context.Context, id string, report *DispatchReport) {
+	if !d.sendsOwedMail() {
+		return
+	}
+	owed, err := d.CloseOuts.Owed(ctx)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail its close-out owes could not be read, tried again next tick: %v", id, err))
+		return
+	}
+	if record, kept := owed[id]; kept {
+		d.sendOwedMail(ctx, id, record, report)
+	}
+}
+
 // finishOwedMail does, for each story whose close-out on this host ended after
-// it closed the story and before its mail, what was left: the formula closed,
+// it closed the story and before its mail, or before the close of a story mw
+// dispatch then made, what was left: the formula closed,
 // the findings of the closing comment filed and the mail sent to the Mayor. A
 // close-out still running is left alone. What cannot be done now is a note and
 // is tried again on the next tick.
 func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
-	if d.DryRun || d.CloseOuts == nil || d.Mailbox == nil || d.Boot.Vault == nil {
+	if !d.sendsOwedMail() {
 		return
 	}
 	owed, err := d.CloseOuts.Owed(ctx)
@@ -302,12 +370,17 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	}
 	said.Closed, said.DemoHeld = !demo, demo
 	noted := len(said.Notes)
-	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended after it closed the story and before this mail", d.Host))
+	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended before this mail", d.Host))
 	what := "landed"
 	if c.tested != "" {
 		what = "was tested"
 	}
 	n.closeFormula(ctx, c, &said, what)
+	if owed.Sent {
+		n.settleMail(ctx, id, &said)
+		report.Notes = append(report.Notes, said.Notes[noted+1:]...)
+		return
+	}
 	// As a close-out run again: what cannot be checked against the beads there are is not filed twice.
 	verdict, block := n.closingMail(ctx, c, &said, true)
 	if err := n.sendMayorMail(ctx, c, &said, n.mayorMail(c, &said, verdict, block), verdict); err != nil {
