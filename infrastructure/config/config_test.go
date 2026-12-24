@@ -3613,3 +3613,38 @@ func TestBuilderGateNamesTheRigsCheckedByTheTestsAChangeReaches(t *testing.T) {
 		t.Fatalf("expected a value mw does not know refused with what to write, got %v", err)
 	}
 }
+
+// mw-svhwiaj.26: [shadow_parts.<rig>] is written as [test_parts.<rig>] is, and
+// neither table is read as the other.
+func TestShadowParts(t *testing.T) {
+	writeConfig(t, "[test_parts.lampas]\nlint = \"npm run lint\"\n\n"+
+		"[shadow_parts.lampas]\n"+
+		"\"vitest 2/2\" = \"npx vitest run --shard 2/2\" # written first\n"+
+		"# a comment\n"+
+		"\"vitest 1/2\" = 'npx vitest run --shard 1/2'\n\n"+
+		"[after_landing]\nlampas = \"make build\"\n")
+	parts, err := config.ShadowParts()
+	if err != nil {
+		t.Fatalf("ShadowParts: %v", err)
+	}
+	want := map[string][]config.TestPart{"lampas": {
+		{Name: "vitest 2/2", Command: "npx vitest run --shard 2/2"},
+		{Name: "vitest 1/2", Command: "npx vitest run --shard 1/2"},
+	}}
+	if !reflect.DeepEqual(parts, want) {
+		t.Fatalf("ShadowParts = %+v, want %+v", parts, want)
+	}
+	gate, err := config.TestParts()
+	if err != nil || !reflect.DeepEqual(gate, map[string][]config.TestPart{"lampas": {{Name: "lint", Command: "npm run lint"}}}) {
+		t.Fatalf("TestParts = %+v, %v; want the gate's part alone", gate, err)
+	}
+
+	writeConfig(t, "[test_parts.lampas]\nlint = \"npm run lint\"\n")
+	if parts, err := config.ShadowParts(); err != nil || len(parts) != 0 {
+		t.Fatalf("ShadowParts with no table = %+v, %v; want none", parts, err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	if parts, err := config.ShadowParts(); err != nil || len(parts) != 0 {
+		t.Fatalf("ShadowParts with no config file = %+v, %v; want none", parts, err)
+	}
+}

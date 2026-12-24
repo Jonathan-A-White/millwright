@@ -220,7 +220,12 @@ func (s Status) shortGatesOff(ctx context.Context) []ShortGateOff {
 // ShadowSuite is one shadow run: mw suite <rig> --shadow <batch>.
 type ShadowSuite struct {
 	// Suite is the rig's whole suite as this host runs it. Its Filer is not used.
-	Suite   Suite
+	Suite Suite
+	// Parts, when it is set, is the split a shadow run has of its own
+	// ([shadow_parts.<rig>], mw-svhwiaj.26): a rig it names parts for runs those in
+	// place of Suite.Parts, the gate's, and any other rig runs as Suite would. As
+	// with the gate's parts, a split of one part runs the [tests] line whole.
+	Parts   SuiteParts
 	Records ShadowRecords
 	Tracker WorkTracker
 	Rules   EpicRules
@@ -251,6 +256,9 @@ func (s ShadowSuite) Run(ctx context.Context, rig string, batch BatchMetric) (Sh
 	suite := s.Suite
 	suite.Filer = nil
 	suite.Shadow = &SuiteShadow{Batch: batch.Batch, Commit: batch.Commit}
+	if s.Parts != nil && len(s.Parts.Parts(rig)) > 0 {
+		suite.Parts = s.Parts
+	}
 	report, err := suite.Run(ctx, rig)
 	if err != nil {
 		return ShadowRecord{}, fmt.Errorf("the shadow run of batch %d of %s: %w", batch.Batch, rig, err)
