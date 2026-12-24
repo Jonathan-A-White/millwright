@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -161,5 +162,157 @@ func TestABatchLandedElsewhereIsKnownBeforeItsPartsAreAskedAgain(t *testing.T) {
 	mustDo(t, job.Run(ctx))
 	if left := j.stillQueued("lp-3", "lp-7"); len(left) != 0 {
 		t.Fatalf("expected lp-3 landed with the queue once the line arrived, still queued: %v (asked %v)", left, j.asked)
+	}
+}
+
+// mw-gq6.2159: a landing in parts that failed rested the whole rig for
+// batch_every, not only the stories of the held batch.
+
+// aFailedPart is a follower on lampas with lp-1 and lp-2 of batch 1078, held red,
+// queued with lp-5 and lp-6. Every part of the held batch fails, and leaves in
+// the history what line makes of its stories; a nil line leaves none. A landing
+// of the rest of the queue leaves its own green line, as mw land does. Its first
+// pass has been run.
+type aFailedPart struct {
+	j       *aLandingJob
+	history *apptest.FakeBatchMetrics
+	job     application.SpringJob
+}
+
+func newAFailedPart(t *testing.T, line func(at time.Time, ids []string) application.BatchMetric) aFailedPart {
+	t.Helper()
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	for _, id := range []string{"lp-1", "lp-2", "lp-5", "lp-6"} {
+		j.queued("lampas", id, 600)
+	}
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2")))
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		if len(scope.Only) == 0 {
+			j.landScopedOf(ctx, scope)
+			mustDo(t, history.AppendBatch(ctx, application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
+				Batch: 1080, Stories: 2, IDs: []string{"lp-5", "lp-6"}, Outcome: application.BatchGreen}))
+			return nil
+		}
+		j.asked = append(j.asked, "only="+strings.Join(scope.Only, ",")+" without=")
+		if line != nil {
+			mustDo(t, history.AppendBatch(ctx, line(j.now, scope.Only)))
+		}
+		return errors.New("held: the rig's tests on the batch failed")
+	}
+	f := aFailedPart{j: j, history: history, job: landings.Job()}
+	if err := f.job.Run(ctx); err == nil {
+		t.Fatal("expected the pass to fail with the held part")
+	}
+	return f
+}
+
+func redLine(at time.Time, ids []string) application.BatchMetric { return heldBatch(at, 1079, ids...) }
+
+// heldLine is a part held with no red of its own, which leaves batch 1078 the
+// rig's last batch held red together.
+func heldLine(at time.Time, ids []string) application.BatchMetric {
+	line := heldBatch(at, 1079, ids...)
+	line.Red = false
+	return line
+}
+
+func TestAFailedPartDoesNotRestTheRestOfTheQueue(t *testing.T) {
+	for name, line := range map[string]func(time.Time, []string) application.BatchMetric{
+		"its line in the history":           redLine,
+		"a line that leaves the batch held": heldLine,
+		"its line not yet in the history":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAFailedPart(t, line)
+			mustDo(t, f.job.Run(context.Background())) // the next pass, at once
+			if left := f.j.stillQueued("lp-5", "lp-6"); len(left) != 0 {
+				t.Fatalf("expected the other stories landed by the next pass, still queued: %v (asked %v)", left, f.j.asked)
+			}
+			if want := "only= without=lp-1,lp-2"; f.j.asked[len(f.j.asked)-1] != want {
+				t.Fatalf("expected the rest landed without the held stories, got %v", f.j.asked)
+			}
+		})
+	}
+}
+
+func TestTheHeldStoriesOfAFailedPartAreNotBegunBeforeTheirRestEnds(t *testing.T) {
+	for name, line := range map[string]func(time.Time, []string) application.BatchMetric{
+		"a line that leaves the batch held": heldLine,
+		"its line not yet in the history":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newAFailedPart(t, line)
+			mustDo(t, f.job.Run(ctx)) // lands the rest
+			asked := len(f.j.asked)
+			mustDo(t, f.job.Run(ctx))
+			f.j.now = f.j.now.Add(domain.DefaultBatchEvery - time.Minute)
+			mustDo(t, f.job.Run(ctx))
+			if len(f.j.asked) != asked {
+				t.Fatalf("expected the held stories left be before batch_every, got %v", f.j.asked)
+			}
+			f.j.now = f.j.now.Add(2 * time.Minute)
+			mustDo(t, f.job.Run(ctx))
+			if left := f.j.stillQueued("lp-1", "lp-2"); len(left) != 0 {
+				t.Fatalf("expected the held stories begun again after batch_every, still queued: %v (asked %v)", left, f.j.asked)
+			}
+		})
+	}
+}
+
+func TestTheHeldStoriesOfAPartWithNoLineAreBegunAgainOnceItArrives(t *testing.T) {
+	ctx := context.Background()
+	f := newAFailedPart(t, nil)
+	mustDo(t, f.job.Run(ctx)) // lands the rest
+	asked := len(f.j.asked)
+	mustDo(t, f.job.Run(ctx))
+	if len(f.j.asked) != asked {
+		t.Fatalf("expected the held stories left be while the line is not here, got %v", f.j.asked)
+	}
+	mustDo(t, f.history.AppendBatch(ctx, redLine(f.j.now, []string{"lp-1"})))
+	mustDo(t, f.job.Run(ctx))
+	if left := f.j.stillQueued("lp-1", "lp-2"); len(left) != 0 {
+		t.Fatalf("expected the held stories begun again once the line arrived, still queued: %v (asked %v)", left, f.j.asked)
+	}
+}
+
+func TestAFailedPartUnderAHarnessHoldRestsTheWholeRig(t *testing.T) {
+	ctx := context.Background()
+	f := newAFailedPart(t, redLine)
+	reset := f.j.now.Add(2 * time.Hour)
+	mustDo(t, f.j.tracker.SetNote(ctx, application.HarnessHoldKey("desktop"),
+		reset.Format(time.RFC3339)+" usage-limit You've hit your weekly limit"))
+	asked := len(f.j.asked)
+	f.j.now = f.j.now.Add(domain.DefaultBatchEvery)
+	mustDo(t, f.job.Run(ctx))
+	if len(f.j.asked) != asked {
+		t.Fatalf("expected the rig left be until the reset at %s, got %v", reset, f.j.asked)
+	}
+}
+
+func TestAFailedLandingNotInPartsStillRestsTheWholeRig(t *testing.T) {
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	j.queued("lampas", "lp-1", 600)
+	j.queued("lampas", "lp-2", 600)
+	j.failing["lampas"] = errors.New("batch 1 of lampas was held")
+	landings := j.landingsOn(j.tracker)
+	landings.History = &apptest.FakeBatchMetrics{}
+	landings.LandScoped = j.landScoped
+	job := landings.Job()
+	if err := job.Run(ctx); err == nil {
+		t.Fatal("expected the failure named")
+	}
+	j.queued("lampas", "lp-5", 600)
+	j.now = j.now.Add(domain.DefaultBatchEvery - time.Minute)
+	mustDo(t, job.Run(ctx))
+	if len(j.asked) != 1 {
+		t.Fatalf("expected the whole rig left be before batch_every, got %v", j.asked)
 	}
 }

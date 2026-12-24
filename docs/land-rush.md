@@ -279,8 +279,11 @@ The follower rests no more than it must (mw-gq6.2141):
   the pass: it is never taken for the landing of a part asked for after it.
 - A landing that ends with no new batch line in `metrics/factory.jsonl` (another
   host's line reaches the home minutes later) is followed by no landing in parts
-  of the old batch until a line arrives, or `batch_every` has passed.
-- A part that took nothing rests for `batch_every`, and it alone.
+  of the old batch until a line arrives (for a part that failed, a line of its
+  own stories), or `batch_every` has passed.
+- A part that took nothing or failed rests for `batch_every`, and it alone: the
+  rest of the queue lands meanwhile (but under a harness hold the whole rig
+  waits).
 
 In each case the rest of the queue lands without the resting stories when it is
 due (`mw land <rig> --without <ids>`).
