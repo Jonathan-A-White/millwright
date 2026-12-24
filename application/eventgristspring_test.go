@@ -129,7 +129,8 @@ func TestGristWatchCostsNoMoreThanItsPollRateInAnIdleHour(t *testing.T) {
 }
 
 // openStream runs a watch over a fake backend that offers its event stream and
-// waits until the stream is open.
+// waits until the watch has taken in the stream's hello, so the read the hello
+// asks for is the caller's next one.
 func openStream(t *testing.T, postern *apptest.FakePostern, now *time.Time) *application.GristWatch {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -139,21 +140,42 @@ func openStream(t *testing.T, postern *apptest.FakePostern, now *time.Time) *app
 		Backstop: 30 * time.Second, Retry: time.Millisecond,
 	}
 	watch.Waiting(ctx) // the first read opens the stream
-	for i := 0; postern.Streams() == 0; i++ {
-		if i > 2000 {
-			t.Fatal("the event stream was not opened")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForHello(t, postern)
 	return watch
 }
 
+// waitForHello waits until the watch has taken in the stream's hello, which
+// comes some time after the stream counts in FakePostern.Streams.
+func waitForHello(t *testing.T, postern *apptest.FakePostern) {
+	t.Helper()
+	for deadline := time.Now().Add(hangguard.Bound); postern.Hellos() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the event stream's hello was not taken in within %s", hangguard.Bound)
+		}
+	}
+}
+
 func TestGristWatchReadsAtOnceWhenTheStreamSaysARecordCameAndNotOtherwise(t *testing.T) {
+	readsAtOnceOnlyWhenSaid(t, apptest.NewFakePostern())
+}
+
+// mw-gq6.2155: on a loaded host the hello came after the read the test counted
+// from, so the read it asks for fell where none was expected.
+func TestGristWatchReadsAtOnceOnlyWhenSaidThoughTheStreamsHelloComesLate(t *testing.T) {
 	postern := apptest.NewFakePostern()
+	postern.BeforeHello = func() { time.Sleep(50 * time.Millisecond) }
+	readsAtOnceOnlyWhenSaid(t, postern)
+}
+
+func readsAtOnceOnlyWhenSaid(t *testing.T, postern *apptest.FakePostern) {
+	t.Helper()
 	now := time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC)
 	watch := openStream(t, postern, &now)
 	watch.Waiting(context.Background()) // the read the hello asks for
 	before := postern.Reads()
+	// openStream has waited for this: without that wait, a hello still on its
+	// way comes here, and the read it asks for breaks the count below.
+	waitForHello(t, postern)
 
 	now = now.Add(200 * time.Millisecond)
 	if _, ok := watch.Waiting(context.Background()); ok || postern.Reads() != before {
@@ -416,12 +438,7 @@ func TestGristWatchLoopReadsAtOnceWhenTheStreamSaysARecordCameWithTheBackstopAMi
 	r.watch.Stream, r.watch.Backstop, r.watch.Retry = r.postern, time.Minute, time.Millisecond
 	r.job.Watch = r.watch.Watch
 	r.start(t)
-	for i := 0; r.postern.Streams() == 0; i++ {
-		if i > 2000 {
-			t.Fatal("the event stream was not opened")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForHello(t, r.postern)
 	time.Sleep(50 * time.Millisecond) // the read the hello asks for
 	r.postern.AddRecord(application.PosternRecord{Txid: "direct:pushed", Class: application.GristClass, To: "02aa"})
 	r.waitForAPass(t)

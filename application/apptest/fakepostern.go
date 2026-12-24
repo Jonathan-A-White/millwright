@@ -36,10 +36,14 @@ type FakePostern struct {
 	onDeliver  []application.PosternRecord
 	sentAt     map[string]int64
 	streams    []*fakeStream
+	hellos     int
 
 	// StreamErr, when set, is what Events fails with at once: a backend that
 	// refuses the event stream.
 	StreamErr error
+	// BeforeHello, when set, runs in Events once the stream counts as open and
+	// before it says hello: a host slow to deliver it.
+	BeforeHello func()
 
 	// NextTxid is the txid Broadcast and Deliver report. When empty,
 	// Broadcast reports "fake-txid-<n>" and Deliver "direct:fake-<n>".
@@ -146,7 +150,14 @@ func (f *FakePostern) Events(ctx context.Context, onEvent func(application.Poste
 			}
 		}
 	}()
-	if err := onEvent(application.PosternEvent{Kind: application.PosternEventHello, Seq: head}); err != nil {
+	if f.BeforeHello != nil {
+		f.BeforeHello()
+	}
+	err := onEvent(application.PosternEvent{Kind: application.PosternEventHello, Seq: head})
+	f.mu.Lock()
+	f.hellos++
+	f.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	for {
@@ -163,11 +174,20 @@ func (f *FakePostern) Events(ctx context.Context, onEvent func(application.Poste
 	}
 }
 
-// Streams is how many Events calls are open.
+// Streams is how many Events calls are open. Their hellos may not be taken in
+// yet: a test that needs that waits on Hellos.
 func (f *FakePostern) Streams() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.streams)
+}
+
+// Hellos is how many hellos have been taken in: said, and onEvent returned. A
+// stream counts in Streams before its hello is taken in.
+func (f *FakePostern) Hellos() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hellos
 }
 
 // Reads is how many times Messages, RecordSeq or Head was called, failed or not:
