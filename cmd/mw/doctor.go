@@ -661,6 +661,10 @@ func newDoctorCmd() *cobra.Command {
 				doctor.NewWifi(reach, powershell, store),
 				doctor.NewTunnel(tunnelHost, reach, tunnelUnit, tunnelProbe),
 				wg,
+				// The vault clone's own objects, before the checks that commit
+				// there: an empty one stops every git call, so every sync and
+				// dispatch on this host (mw-gq6.2192).
+				doctor.NewVaultObjects(vault),
 				doctor.NewVaultDirty(vault, host, store),
 				doctor.NewVaultGitignore(vault, host, millwright.Template()),
 				formulasCheck,
