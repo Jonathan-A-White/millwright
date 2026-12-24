@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,10 +25,14 @@ const theBatch = "mw land on laptop, landing a batch of millwright"
 type slotsTakenByChecks struct {
 	*rig.Slots
 	takes atomic.Int32
+	// queued is closed when a check first queues for the slot.
+	queued chan struct{}
+	once   sync.Once
 }
 
 func (s *slotsTakenByChecks) TakeShared(ctx context.Context, rigDir, holder string) (application.Holding, error) {
 	s.takes.Add(1)
+	s.once.Do(func() { close(s.queued) })
 	return s.Slots.TakeShared(ctx, rigDir, holder)
 }
 
@@ -63,7 +68,7 @@ func aCheckWhoseSpecsMeetAHeldSlot(t *testing.T, holder string) *aCheckBehindThe
 	w := newWholeCheckBesideTheGateLock(t, nil)
 	f := &aCheckBehindTheSlot{
 		w:       w,
-		slots:   &slotsTakenByChecks{Slots: w.slots},
+		slots:   &slotsTakenByChecks{Slots: w.slots, queued: make(chan struct{})},
 		specs:   newHeldSpecs(true),
 		records: &logRecords{dir: t.TempDir()},
 		starter: &specsStarter{},
@@ -176,9 +181,7 @@ func TestChangedSpecsLongHolder(t *testing.T) {
 		f := aCheckWhoseSpecsMeetAHeldSlot(t, theBatch)
 		f.usual, f.wait = 10*time.Minute, 40*time.Minute
 		go func() {
-			for f.slots.takes.Load() == 0 {
-				time.Sleep(time.Millisecond)
-			}
+			<-f.slots.queued
 			_ = f.held.Release(context.Background())
 		}()
 		report, err := f.check()
