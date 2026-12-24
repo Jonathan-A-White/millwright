@@ -155,6 +155,17 @@ func waitForHello(t *testing.T, postern *apptest.FakePostern) {
 	}
 }
 
+// waitForCount waits until count is at least want: what the watch's goroutines
+// do comes when the host lets them run, so no fixed sleep stands for it.
+func waitForCount(t *testing.T, what string, count func() int, want int) {
+	t.Helper()
+	for deadline := time.Now().Add(hangguard.Bound); count() < want; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("there were %d %s in %s, want %d", count(), what, hangguard.Bound, want)
+		}
+	}
+}
+
 func TestGristWatchReadsAtOnceWhenTheStreamSaysARecordCameAndNotOtherwise(t *testing.T) {
 	readsAtOnceOnlyWhenSaid(t, apptest.NewFakePostern())
 }
@@ -204,6 +215,17 @@ func TestGristWatchWithTheStreamOpenReadsOnlyAsABackstopInAnIdleHour(t *testing.
 	}
 }
 
+// countedStream counts the times its event stream was asked for.
+type countedStream struct {
+	application.PosternStream
+	attempts atomic.Int64
+}
+
+func (c *countedStream) Events(ctx context.Context, onEvent func(application.PosternEvent) error) error {
+	c.attempts.Add(1)
+	return c.PosternStream.Events(ctx, onEvent)
+}
+
 func TestGristWatchPollsEverySecondWhileTheStreamIsRefusedAndSaysSoOnce(t *testing.T) {
 	postern := apptest.NewFakePostern()
 	postern.StreamErr = errors.New("403 forbidden")
@@ -211,10 +233,12 @@ func TestGristWatchPollsEverySecondWhileTheStreamIsRefusedAndSaysSoOnce(t *testi
 	now := time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	watch := &application.GristWatch{Postern: postern, Stream: postern, Keys: watchKey{}, Now: func() time.Time { return now }, Retry: time.Millisecond, Err: &said}
+	stream := &countedStream{PosternStream: postern}
+	watch := &application.GristWatch{Postern: postern, Stream: stream, Keys: watchKey{}, Now: func() time.Time { return now }, Retry: time.Millisecond, Err: &said}
 	watch.Waiting(ctx)
 	said.waitFor(t, "403 forbidden")
-	time.Sleep(50 * time.Millisecond) // several more refused attempts, to be said no more
+	// Several more refused attempts, to be said no more.
+	waitForCount(t, "attempts at the stream", func() int { return int(stream.attempts.Load()) }, 4)
 	for range 3 {
 		now = now.Add(time.Second)
 		watch.Waiting(ctx)
@@ -421,11 +445,17 @@ func TestAGristSpringsTheMillWithoutWaitingForTheFollowersNextCycle(t *testing.T
 func TestGristWatchLoopReadsOnlyWhileItsGateIsOpen(t *testing.T) {
 	r := newGristSpringRig(t)
 	var open atomic.Bool
-	r.watch.Gate = func(context.Context) bool { return open.Load() }
+	var asked atomic.Int64
+	r.watch.Gate = func(context.Context) bool {
+		asked.Add(1)
+		return open.Load()
+	}
 	r.job.Watch = r.watch.Watch
 	r.postern.AddRecord(application.PosternRecord{Txid: "direct:waiting", Class: application.GristClass, To: "02aa"})
 	r.start(t)
-	time.Sleep(100 * time.Millisecond)
+	// The first look asks the gate once; the third ask is the loop's second, so
+	// its first turn is over.
+	waitForCount(t, "asks of the gate", func() int { return int(asked.Load()) }, 3)
 	if reads := r.postern.Reads(); reads != 0 {
 		t.Fatalf("the backend was read %d times with the gate shut", reads)
 	}
@@ -433,13 +463,48 @@ func TestGristWatchLoopReadsOnlyWhileItsGateIsOpen(t *testing.T) {
 	r.waitForAPass(t)
 }
 
-func TestGristWatchLoopReadsAtOnceWhenTheStreamSaysARecordCameWithTheBackstopAMinute(t *testing.T) {
+// lateReads is a backend whose reads after the first two, the first look's and
+// the loop's own, take late: a loaded host slow with the read the hello asks for.
+type lateReads struct {
+	*apptest.FakePostern
+	late  time.Duration
+	asked atomic.Int64
+}
+
+func (l *lateReads) Messages(ctx context.Context, since int64) ([]application.PosternRecord, error) {
+	if l.asked.Add(1) > 2 {
+		time.Sleep(l.late)
+	}
+	return l.FakePostern.Messages(ctx, since)
+}
+
+// mw-gq6.2169: a sleep stood for the hello's read, so a read later than it took
+// the record itself, and the test passed with the message event waking nothing.
+func TestGristWatchLoopReadsAtOnceWhenSaidThoughTheHellosReadComesLate(t *testing.T) {
 	r := newGristSpringRig(t)
-	r.watch.Stream, r.watch.Backstop, r.watch.Retry = r.postern, time.Minute, time.Millisecond
+	r.watch.Postern = &lateReads{FakePostern: r.postern, late: 200 * time.Millisecond}
+	loopReadsAtOnceWhenSaid(t, r)
+}
+
+func TestGristWatchLoopReadsAtOnceWhenTheStreamSaysARecordCameWithTheBackstopAnHour(t *testing.T) {
+	loopReadsAtOnceWhenSaid(t, newGristSpringRig(t))
+}
+
+func loopReadsAtOnceWhenSaid(t *testing.T, r *gristSpringRig) {
+	t.Helper()
+	hello := make(chan struct{})
+	sayHello := sync.OnceFunc(func() { close(hello) })
+	t.Cleanup(sayHello)
+	r.postern.BeforeHello = func() { <-hello }
+	// The pace before the hello and the backstop after it are each far past the
+	// hang guard, so only what the stream says can wake the loop in time.
+	r.watch.Stream, r.watch.Retry = r.postern, time.Millisecond
+	r.watch.Every, r.watch.Backstop = time.Hour, time.Hour
 	r.job.Watch = r.watch.Watch
 	r.start(t)
-	waitForHello(t, r.postern)
-	time.Sleep(50 * time.Millisecond) // the read the hello asks for
+	waitForCount(t, "reads of the backend", r.postern.Reads, 2) // the first look's and the loop's own
+	sayHello()
+	waitForCount(t, "reads of the backend", r.postern.Reads, 3) // the read the hello asks for
 	r.postern.AddRecord(application.PosternRecord{Txid: "direct:pushed", Class: application.GristClass, To: "02aa"})
 	r.waitForAPass(t)
 }
