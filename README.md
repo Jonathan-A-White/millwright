@@ -2364,7 +2364,9 @@ that only main did, under the host's gate lock and once a busy host has calmed; 
 tests. Green is pushed, never forced, under the branch's own merge slot. A push refused because a step
 landed meanwhile is tried once more from the new tip. A conflict or a red run pushes nothing, exits
 non-zero and mails the Mayor the files or the tests, once a UTC day for each branch; the epic's steps go on.
-A branch that already holds main, or whose epic is closed, is left alone.
+A branch that already holds main, or whose epic is closed, is left alone. So is one whose landing story
+(labelled `epic-landing`) is claimed or queued for a batch, which merges main itself: the command says so in
+one line naming the story, and the next look tries again.
 
 The home's follower does it by itself, once a UTC day for each branch that lacks commits of main (the job
 `epic-level@<host>`; it looks every hour). `mw config set events.epic_level false` turns that off, from

@@ -104,6 +104,7 @@ retry's rebase (`application/dispatch.go:2270`). main takes about 14 Lampas stor
 The change (`level`): once a day, and by the landing story at the end, main is merged in, the tests the epic's own changes
 reach are run, and it is pushed only when they pass. A conflict or a red pushes nothing and mails the Mayor; the steps go on.
 Not at every step: each merge makes the next landing test again. Built: `mw epic level` (mw-svhwiaj.12).
+While the landing story is claimed or queued for a batch, the level leaves the branch to it (mw-svhwiaj.29).
 A step that waits on a story landed on main needs it first.
 
 ## 5. What he sees before the piece lands

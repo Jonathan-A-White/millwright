@@ -39,7 +39,8 @@ func newEpicLevelCmd() *cobra.Command {
 			"more from the new tip.\n\n" +
 			"A conflict or a red run pushes nothing, mails the Mayor the files or the tests, once a UTC day for\n" +
 			"each branch, and exits non-zero. A branch that already holds main, or whose epic is closed, is\n" +
-			"left alone.\n\n" +
+			"left alone, and so is one whose landing story (labelled epic-landing) is claimed or queued for\n" +
+			"a batch: it merges main itself.\n\n" +
 			"The home's follower runs it once a UTC day for each open epic's branch that lacks commits of main\n" +
 			"(the job epic-level@<host>). `mw config set events.epic_level false` turns that off; this command\n" +
 			"works all the same.",

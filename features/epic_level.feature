@@ -4,7 +4,9 @@ Feature: Once a day mw merges main into each open epic branch
   main into that branch, runs the rig's related-tests line on the result, given the
   files the epic changed and none that only main did, and pushes it when they
   pass. A conflict or a red run pushes nothing and mails the Mayor. The home's
-  follower does it once a UTC day for each branch that lacks commits of main.
+  follower does it once a UTC day for each branch that lacks commits of main. A
+  branch is left alone while the epic's landing story, the one labelled
+  epic-landing, is claimed or queued for a batch (mw-svhwiaj.29).
 
   Background:
     Given the rig "lampas" has the epic branch "epic/mw-x", for the open epic "mw-x", with a step that added "history.ts"
@@ -63,6 +65,28 @@ Feature: Once a day mw merges main into each open epic branch
     Then "epic/mw-x" at the origin of the epic's rig was not moved by the level
     And the epic's related-tests line was run 0 times
     And the level mailed the Mayor nothing
+
+  Scenario: A branch whose epic-landing story is claimed is not levelled
+    Given main of the epic's rig has since added "psalter.ts"
+    And the epic's landing story "mw-x.9" is claimed
+    When mw epic level is run for "mw-x"
+    Then "epic/mw-x" at the origin of the epic's rig was not moved by the level
+    And the epic's related-tests line was run 0 times
+    And the level said it left the branch to "mw-x.9"
+    And the level mailed the Mayor nothing
+
+  Scenario: A branch whose epic-landing story is queued for its batch is not levelled
+    Given main of the epic's rig has since added "psalter.ts"
+    And the epic's landing story "mw-x.9" is queued for its batch
+    When mw epic level is run for "mw-x"
+    Then "epic/mw-x" at the origin of the epic's rig was not moved by the level
+    And the level said it left the branch to "mw-x.9"
+
+  Scenario: A branch whose epic-landing story still waits is levelled
+    Given main of the epic's rig has since added "psalter.ts"
+    And the epic's landing story "mw-x.9" is waiting
+    When mw epic level is run for "mw-x"
+    Then "epic/mw-x" at the origin of the epic's rig holds "history.ts" and "psalter.ts"
 
   Scenario: A step that lands while the level's tests run is not lost
     Given main of the epic's rig has since added "psalter.ts"

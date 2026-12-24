@@ -18,7 +18,8 @@ import (
 // are run on the result, and it is pushed only when they pass (mw-svhwiaj.12), so
 // that a branch open for days does not meet all of main at its end. A conflict or
 // a red run pushes nothing and mails the Mayor; the epic's steps go on, and its
-// landing story meets what is left.
+// landing story meets what is left. While that story is at work nothing is pushed
+// under it: it merges main itself, through the gate (mw-svhwiaj.29).
 
 const (
 	// EpicLevelTries is how many times a level merges, tests and pushes: a push
@@ -54,12 +55,13 @@ const (
 	EpicLevelClosed   = "epic closed"
 	EpicLevelConflict = "conflict"
 	EpicLevelRed      = "red"
+	EpicLevelLanding  = "landing story at work"
 )
 
 // EpicLevelDay is what is kept of the last level of a branch: its UTC day
 // (YYYY-MM-DD), how it ended, and whether the Mayor was mailed of the branch that
-// day. A level that ended without a verdict (a host too busy, a fetch that failed)
-// is not kept, so that it is tried again.
+// day. A level that ended without a verdict (a host too busy, a fetch that failed,
+// a branch left to its landing story) is not kept, so that it is tried again.
 type EpicLevelDay struct {
 	Day     string `json:"day"`
 	Outcome string `json:"outcome"`
@@ -104,6 +106,8 @@ type EpicLevelReport struct {
 	Behind       int
 	// Commit is what was pushed to the branch; empty when nothing was.
 	Commit string
+	// LandingStory is the epic's landing story the branch was left to.
+	LandingStory string
 	// Command is the line that was run on the merged result; empty when none was.
 	Command string
 	// Files are what the merge conflicted in, Failing the tests that failed and
@@ -133,6 +137,8 @@ func (r EpicLevelReport) said() string {
 		return fmt.Sprintf("%s was left alone: its epic is closed", of)
 	case EpicLevelAlready:
 		return fmt.Sprintf("%s was left alone: it already holds %s", of, r.Main)
+	case EpicLevelLanding:
+		return fmt.Sprintf("%s was left alone: %s, which puts it on %s, is at work and merges %s itself", of, r.LandingStory, r.Main, r.Main)
 	case EpicLevelConflict:
 		return fmt.Sprintf("%s (%s, %s the branch lacks) does not merge into %s, so nothing was pushed", r.Main, at, r.behind(), of)
 	case EpicLevelRed:
@@ -247,7 +253,7 @@ func (l EpicLevel) level(ctx context.Context, rig, main, branch string, epic Sto
 		nr.Notes = append(nr.Notes, fmt.Sprintf("a step landed on %s while main was merged and tested, so it is done once more from the new tip", branch))
 	}
 	r.Notes = nr.Notes
-	if r.Outcome == EpicLevelAlready {
+	if r.Outcome == EpicLevelAlready || r.Outcome == EpicLevelLanding {
 		return r, nil
 	}
 	return r, l.keep(ctx, r, day)
@@ -258,9 +264,14 @@ func (l EpicLevel) level(ctx context.Context, rig, main, branch string, epic Sto
 // (mw-gq6.872), and given back before the branch's merge slot is asked for: a step
 // takes the slot and then the lock (gateslotlock.go), and the two orders at once
 // would stop both. The slot is held for the push alone, so no step waits on these
-// tests; one that lands meanwhile makes the push refused, and never forced.
+// tests; one that lands meanwhile makes the push refused, and never forced. The
+// epic's landing story is looked for before the lock is asked for, and again before
+// the push, since it may be claimed while the level waits or tests.
 func (l EpicLevel) once(ctx context.Context, c *closeOut, nr *NextReport, r *EpicLevelReport) error {
 	n := l.Next
+	if left, err := l.leftToLanding(ctx, r); left || err != nil {
+		return err
+	}
 	what := fmt.Sprintf("the tests on %s with %s merged in", c.target, r.Main)
 	lock, err := n.takeTheGateLock(ctx, c, nr, what)
 	if err != nil {
@@ -323,11 +334,34 @@ func (l EpicLevel) once(ctx context.Context, c *closeOut, nr *NextReport, r *Epi
 		}
 	}
 	unlock()
+	if left, err := l.leftToLanding(ctx, r); left || err != nil {
+		return err
+	}
 	if err := l.push(ctx, c, nr, dir); err != nil {
 		return err
 	}
 	r.Outcome, r.Commit = EpicLevelled, landed.Commit
 	return nil
+}
+
+// leftToLanding says whether the branch is its landing story's to bring level: an
+// open story of the epic that puts it on main (domain.IsEpicLanding) is claimed, as
+// one closing out still is, or is queued for a batch. r then says so.
+func (l EpicLevel) leftToLanding(ctx context.Context, r *EpicLevelReport) (bool, error) {
+	epic, err := l.Next.Tracker.ShowEpicUnfinished(ctx, r.Epic)
+	if err != nil {
+		return false, fmt.Errorf("looking for the story that puts it on %s: %w", r.Main, err)
+	}
+	for _, story := range epic.Stories {
+		if !domain.IsEpicLanding(story.Labels, story.Merged().Branch) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(story.Status), StatusInProgress) || QueuedForBatch(story) {
+			r.Outcome, r.LandingStory = EpicLevelLanding, story.Story.ID
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // mergeRules is how a landing of the rig settles a conflict in the files it lists.

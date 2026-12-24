@@ -70,6 +70,9 @@ func InitializeEpicLevelScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the epic's rig is on a host that is not the home$`, func() error { c.notHome = true; return nil })
 	ctx.Step(`^the config says epic_level is off$`, func() error { c.off = true; return nil })
 
+	ctx.Step(`^the epic's landing story "([^"]*)" is (claimed|queued for its batch|waiting)$`, c.theLandingStory)
+	ctx.Step(`^the level said it left the branch to "([^"]*)"$`, c.saidItWasLeftTo)
+
 	ctx.Step(`^mw epic level is run for "([^"]*)"$`, func(epic string) error { return c.level(context.Background(), "", epic) })
 	ctx.Step(`^the follower's epic-level job is asked at "([^"]*)"$`, c.theJobIsAsked)
 
@@ -156,6 +159,36 @@ func (c *epicLevelContext) bothChanged(file string) error {
 		return err
 	}
 	return c.land("main", map[string]string{file: "main's line\n"})
+}
+
+// theLandingStory files the epic's last story, the one that puts its branch on
+// main, in the state given.
+func (c *epicLevelContext) theLandingStory(id, state string) error {
+	epic := strings.TrimPrefix(c.branch, domain.EpicBranchPrefix)
+	c.tracker.AddStory(epic, domain.Story{ID: id, Title: "The history lands", Overrides: domain.Path{Rig: c.rigName, Branch: "main"}})
+	ctx := context.Background()
+	if err := c.tracker.AddLabel(ctx, id, domain.EpicLandingLabel); err != nil {
+		return err
+	}
+	if state == "waiting" {
+		return nil
+	}
+	if err := c.tracker.ClaimStory(ctx, id); err != nil {
+		return err
+	}
+	if state == "claimed" {
+		return nil
+	}
+	return c.tracker.SetStoryState(ctx, id, application.RunState, application.RunQueued, "its close-out passed")
+}
+
+func (c *epicLevelContext) saidItWasLeftTo(id string) error {
+	for _, line := range strings.Split(c.out.String(), "\n") {
+		if strings.HasPrefix(line, "level   ") && strings.Contains(line, "left alone") && strings.Contains(line, id) {
+			return nil
+		}
+	}
+	return fmt.Errorf("expected the level to say in one line it left the branch alone for %s", id)
 }
 
 // aStepLandsMeanwhile makes the rig's line land the step the first time it runs, as a

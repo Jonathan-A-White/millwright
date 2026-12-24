@@ -231,6 +231,62 @@ func TestALevelFindsTheBranchLevelAfterItsWaitForTheLock(t *testing.T) {
 	}
 }
 
+// The landing story of the epic merges main itself through its gate, so a level
+// does not push under it: not one claimed before the level, and not one claimed
+// while the level waited for the gate lock or ran its tests. Nothing is kept, so
+// the next look tries again.
+func TestALevelLeavesABranchToItsLandingStory(t *testing.T) {
+	land := func(tracker *apptest.FakeTracker) {
+		tracker.AddStory("mw-x", domain.Story{ID: "mw-x.9", Overrides: domain.Path{Rig: "lampas", Branch: "main"}})
+		ctx := context.Background()
+		if err := errors.Join(tracker.AddLabel(ctx, "mw-x.9", domain.EpicLandingLabel), tracker.ClaimStory(ctx, "mw-x.9")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		during bool
+		want   []string
+	}{
+		"claimed before the level": {false, nil},
+		"claimed while the tests run": {true, []string{"lock", "open origin/epic/mw-x", "merge origin/main",
+			"test since aaaaaaaaaaaaaaaa", "unlock", "close"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, log, tracker, box := aLevel(&levelLanding{}, levelRelated{passes: true})
+			if c.during {
+				l.Next.RelatedChecks = claimsMeanwhile{l.Next.RelatedChecks, func() { land(tracker) }}
+			} else {
+				land(tracker)
+			}
+			reports, err := l.Run(context.Background(), "mw-x", "")
+			if err != nil || len(reports) != 1 {
+				t.Fatalf("got %+v, %v", reports, err)
+			}
+			if got := log.seen(); !slices.Equal(got, c.want) {
+				t.Errorf("got %q\nwant %q", got, c.want)
+			}
+			want := "level   epic/mw-x of lampas was left alone: mw-x.9, which puts it on main, is at work and merges main itself\n"
+			if said := reports[0].String(); said != want {
+				t.Errorf("the report says %q", said)
+			}
+			if kept, _ := tracker.Note(context.Background(), application.EpicLevelKey("lampas", "mw-x")); kept != "" || box.Writes() != 0 {
+				t.Errorf("expected nothing kept and no mail, got %q and %d mails", kept, box.Writes())
+			}
+		})
+	}
+}
+
+// claimsMeanwhile is the related-tests line, with something else done while it runs.
+type claimsMeanwhile struct {
+	application.RelatedChecks
+	meanwhile func()
+}
+
+func (c claimsMeanwhile) RunRelated(ctx context.Context, rig, dir string, span application.RelatedSpan) (application.RelatedRun, error) {
+	c.meanwhile()
+	return c.RelatedChecks.RunRelated(ctx, rig, dir, span)
+}
+
 func TestALevelOfABranchNoRigHasIsRefused(t *testing.T) {
 	l, _, _, _ := aLevel(&levelLanding{}, levelRelated{})
 	l.Branches = levelBranches{}
