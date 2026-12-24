@@ -80,8 +80,8 @@ func TestBootstrapGivesABoostTheNamedTestsLines(t *testing.T) {
 	if err := os.WriteFile(existing, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	functions := []string{"rig_list", "table_line", "config_table", "has_table", "with_named_tests"}
-	got := bootstrapRun(t, functions, "with_named_tests "+existing, env...)
+	functions := []string{"rig_list", "table_line", "config_table", "has_table", "with_table"}
+	got := bootstrapRun(t, functions, "with_table "+existing+" named_tests", env...)
 	if !strings.HasPrefix(got, old) {
 		t.Errorf("a line of the existing config was changed:\n%s", got)
 	}
@@ -93,7 +93,7 @@ func TestBootstrapGivesABoostTheNamedTestsLines(t *testing.T) {
 	if err := os.WriteFile(existing, []byte(old+"\n[named_tests]\npostern = \"mine\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := bootstrapRun(t, functions, "with_named_tests "+existing, env...); got != old+"\n[named_tests]\npostern = \"mine\"\n" {
+	if got := bootstrapRun(t, functions, "with_table "+existing+" named_tests", env...); got != old+"\n[named_tests]\npostern = \"mine\"\n" {
 		t.Errorf("a config with a [named_tests] table was edited:\n%s", got)
 	}
 }
@@ -480,7 +480,7 @@ func TestBootstrapGivesABoostTheShadowParts(t *testing.T) {
 	}
 	stubs := "step() { :; }; skip() { :; }; note() { :; }; act() { :; }; put() { printf '%s\\n' \"$3\" >\"$2\"; }\n"
 	functions := []string{"rig_list", "table_line", "config_table", "parts_table", "config_parts", "session_table", "config_session", "after_landing_line", "config_lines",
-		"has_table", "with_named_tests", "has_after_landing", "with_after_landing", "config_host", "with_host", "s_config"}
+		"has_table", "with_table", "has_after_landing", "with_after_landing", "config_host", "with_host", "s_config"}
 	bootstrapRun(t, functions, stubs+"s_config", append(env, "MW_DIR="+dir, "BOOST_VAULT=/v", "BOOST_HOST=cloud1", "BOOST_CAP=2", "BOOST_BEADS_HOST=x", "BOOST_RIGS_DIR=/r")...)
 	written, err := os.ReadFile(existing)
 	if err != nil {
@@ -488,5 +488,80 @@ func TestBootstrapGivesABoostTheShadowParts(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(written), old) || !strings.Contains(string(written), "\n"+shadow) || strings.Count(string(written), "[test_parts.lampas]") != 1 {
 		t.Errorf("an existing config did not get the [shadow_parts.lampas] table alone:\n%s", written)
+	}
+}
+
+// TestBootstrapGivesABoostTheShortGateTables: a new Boost's config holds the
+// home's [related_tests], [always_run] and [data_parts.<rig>] of the rigs it
+// has and of no other, as the export writes them; an existing one gets the
+// tables it lacks, every line it had kept, and one that has them is left as it
+// is (mw-svhwiaj.39).
+func TestBootstrapGivesABoostTheShortGateTables(t *testing.T) {
+	home, err := domain.BoostTablesOf(mustParseTOML(t, "[related_tests]\nlampas = \"npm run test:reached -- {files}\"\nother = \"never cloned\"\n\n"+
+		"[always_run]\nlampas = [\"tests/a.test.ts\", \"tests/b.test.ts\"]\nother = [\"never-cloned\"]\n\n"+
+		"[data_parts.lampas]\npaths = [\"data/**\"]\ncommand = \"npx vitest run data\"\n\n"+
+		"[data_parts.other]\npaths = [\"never-cloned\"]\ncommand = \"c\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Join(t.TempDir(), "boost-config.toml")
+	if err := os.WriteFile(vault, []byte(home.Text()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"TABLES_FILE=" + vault, "RIG_NAMES=lampas", "RIG=/rig", "BOOST_VAULT=/v", "BOOST_HOST=cloud1", "BOOST_CAP=2", "BOOST_BEADS_HOST=x", "BOOST_RIGS_DIR=/r"}
+	related := "[related_tests]\nlampas = \"npm run test:reached -- {files}\"\n"
+	always := "[always_run]\nlampas = [\"tests/a.test.ts\", \"tests/b.test.ts\"]\n"
+	data := "[data_parts.lampas]\npaths = [\"data/**\"]\ncommand = \"npx vitest run data\"\n"
+	check := func(what, got string) {
+		t.Helper()
+		for _, want := range []string{"\n" + related, "\n" + always, "\n" + data} {
+			if strings.Count(got, want) != 1 {
+				t.Errorf("%s does not hold %q once:\n%s", what, want, got)
+			}
+		}
+		if strings.Contains(got, "never") {
+			t.Errorf("%s holds a table of a rig the Boost has not:\n%s", what, got)
+		}
+		if _, err := domain.ParseConfigTOML(got); err != nil {
+			t.Errorf("%s does not parse: %v\n%s", what, err, got)
+		}
+	}
+
+	functions := []string{"rig_list", "table_line", "config_table", "parts_table", "config_parts", "session_table", "config_session", "after_landing_line", "config_lines"}
+	check("a new Boost's config", bootstrapRun(t, functions, "config_lines", env...))
+
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "config.toml")
+	functions = append(functions, "has_table", "with_table", "has_after_landing", "with_after_landing", "config_host", "with_host", "s_config")
+	stubs := "step() { :; }; skip() { :; }; note() { :; }; act() { :; }; put() { printf '%s\\n' \"$3\" >\"$2\"; }\n"
+	rerun := func(config string) string {
+		t.Helper()
+		if err := os.WriteFile(existing, []byte(config), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		bootstrapRun(t, functions, stubs+"s_config", append(env, "MW_DIR="+dir)...)
+		written, err := os.ReadFile(existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(written)
+	}
+	old := "host = \"cloud1\"\n\n[rigs]\nlampas = \"/r/lampas\"\n\n[after_landing]\nmillwright = \"make build\"\n"
+	got := rerun(old)
+	if !strings.HasPrefix(got, old) {
+		t.Errorf("a line of the existing config was changed:\n%s", got)
+	}
+	check("an existing config that had none", got)
+
+	mine := old + "\n[related_tests]\nlampas = \"mine\"\n\n[always_run]\nlampas = [\"mine\"]\n\n[data_parts.lampas]\npaths = [\"mine\"]\ncommand = \"mine\"\n"
+	if got := rerun(mine); got != mine {
+		t.Errorf("a config that has the three tables was edited:\n%s", got)
+	}
+
+	// A header with a comment, or a quoted rig, is that table's header: a second
+	// one would leave a config that does not parse.
+	spelled := old + "\n[related_tests] # mine\nlampas = \"mine\"\n\n[always_run]\nlampas = [\"mine\"]\n\n[data_parts.\"lampas\"]  # mine\npaths = [\"mine\"]\ncommand = \"mine\"\n"
+	if got := rerun(spelled); got != spelled {
+		t.Errorf("a config whose headers are spelled another way was edited:\n%s", got)
 	}
 }

@@ -80,9 +80,15 @@ func SessionDenyRules(literal string) ([]string, error) {
 // the way `mw config export-boost` writes them and the cloud pass sets them on a
 // box: ["a", "b"]. The same rules in the same order are the same text.
 func SessionDenyLiteral(rules []string) string {
-	items := make([]string, len(rules))
-	for i, rule := range rules {
-		items[i] = tomlBasicString(rule)
+	return TOMLStringArrayLiteral(rules)
+}
+
+// TOMLStringArrayLiteral is the strings as a one-line TOML array of basic
+// strings: ["a", "b"].
+func TOMLStringArrayLiteral(strs []string) string {
+	items := make([]string, len(strs))
+	for i, s := range strs {
+		items[i] = tomlBasicString(s)
 	}
 	return "[" + strings.Join(items, ", ") + "]"
 }

@@ -40,6 +40,7 @@ millwright = "make build"
 		"tests":         {"argus": "npm test", "lampas": "npm ci && TZ=UTC npm test"},
 		"changed_specs": {"lampas": "npm run build && npx playwright test {specs}"},
 		"named_tests":   {},
+		"related_tests": {},
 	}, Parts: map[string][]BoostPart{}, AfterLandingMillwright: "make build"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -113,7 +114,8 @@ func TestBoostTablesTextIsOneLinePerRigInEachTable(t *testing.T) {
 		`millwright = "make test"` + "\n" +
 		`weird = "true"` + "\n" +
 		"\n[changed_specs]\n" +
-		"\n[named_tests]\n"
+		"\n[named_tests]\n" +
+		"\n[related_tests]\n"
 	if body != want {
 		t.Fatalf("got\n%s\nwant\n%s", body, want)
 	}
@@ -609,5 +611,146 @@ func TestBoostTablesCarryShadowParts(t *testing.T) {
 	}
 	if _, err := BoostTablesOf(mustParse(t, "[shadow_parts.lampas]\n\"install\" = 5\n")); err == nil {
 		t.Errorf("a shadow part that is not a string is not refused")
+	}
+}
+
+// A host gates a rig differently from the home, and nothing says so, unless the
+// home's [related_tests], [always_run] and [data_parts.<rig>] are exported,
+// compared and levelled as the other tables a Boost copies are (mw-svhwiaj.39):
+// a desktop with [related_tests] and no [always_run] landed four batches that
+// ran none of the always-run tests.
+func TestBoostTablesCarryShortGateTables(t *testing.T) {
+	relatedLine := "lampas = \"npm run test:reached -- {files}\"\n"
+	alwaysLine := "lampas = [\"tests/unit/a.test.ts\", \"tests/unit/b.test.ts\"]\n"
+	dataLines := "paths = [\"data/lxx/**\", \"docs/lxx-*.md\"]\ncommand = \"npx vitest run tests/unit/lxx.test.ts\"\n"
+	homeText := "[related_tests]\n" + relatedLine + "other = \"make related\"\n\n" +
+		"[always_run]\n" + alwaysLine + "other = [\"t\"]\n\n" +
+		"[data_parts.lampas]\npaths = [\n  \"data/lxx/**\", # the data\n  \"docs/lxx-*.md\",\n]\ncommand = \"npx vitest run tests/unit/lxx.test.ts\"\n\n" +
+		"[data_parts.other]\npaths = [\"d\"]\ncommand = \"c\"\n\n" +
+		"[builder_gate]\nlampas = \"related\"\n"
+	home, err := BoostTablesOf(mustParse(t, homeText))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := home.Text()
+	for _, want := range []string{
+		"\n[related_tests]\n" + relatedLine + "other = \"make related\"\n",
+		"\n[always_run]\n" + alwaysLine + "other = [\"t\"]\n",
+		"\n[data_parts.lampas]\n" + dataLines,
+		"\n[data_parts.other]\npaths = [\"d\"]\ncommand = \"c\"\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the exported text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "[builder_gate]") {
+		t.Errorf("[builder_gate] is a switch set host by host, and is exported:\n%s", text)
+	}
+	for _, name := range []string{"[related_tests]", "[always_run]", "[data_parts.<rig>]"} {
+		if !strings.Contains(BoostTablesHeader, name) {
+			t.Errorf("the header does not name %s: %s", name, BoostTablesHeader)
+		}
+	}
+	vault, err := BoostTablesOf(mustParse(t, text))
+	if err != nil {
+		t.Fatalf("the text does not parse: %v\n%s", err, text)
+	}
+	if got := BoostTablesDrift(home, vault); len(got) != 0 || vault.Text() != text {
+		t.Errorf("the text read back drifts from the home: %q\n%s", got, vault.Text())
+	}
+
+	lampas := func(text string) BoostTables {
+		tables, err := BoostTablesOf(mustParse(t, text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tables
+	}
+	one := lampas("[related_tests]\n" + relatedLine + "\n[always_run]\n" + alwaysLine + "\n[data_parts.lampas]\n" + dataLines)
+	other := lampas("[related_tests]\nlampas = \"mine\"\n\n[always_run]\nlampas = [\"tests/unit/a.test.ts\"]\n\n[data_parts.lampas]\npaths = [\"data/**\"]\ncommand = \"mine\"\n")
+	none := lampas("")
+	named := func(how string) []string {
+		return []string{"[related_tests] lampas: " + how, "[always_run] lampas: " + how, "[data_parts.lampas]: " + how}
+	}
+	for how, c := range map[string]struct{ home, vault BoostTables }{
+		"missing":         {one, none},
+		"differs":         {one, other},
+		"not on the home": {none, one},
+	} {
+		if got := BoostTablesDrift(c.home, c.vault); !reflect.DeepEqual(got, named(how)) {
+			t.Errorf("drift = %q, want %q", got, named(how))
+		}
+	}
+	var keys []string
+	for _, held := range BoostTablesHeldDifferently(other, one) {
+		keys = append(keys, held.Key)
+	}
+	if want := []string{"related_tests.lampas", "always_run.lampas", "data_parts.lampas"}; !reflect.DeepEqual(keys, want) {
+		t.Errorf("held differently = %q, want %q", keys, want)
+	}
+	if got := BoostTablesHeldDifferently(one, vault); len(got) != 0 {
+		t.Errorf("the same lines are held differently: %+v", got)
+	}
+
+	config := "host = \"desktop\" # mine\n\n[rigs]\nlampas = \"/r/lampas\"\n"
+	out, appended, differing, err := LevelBoostConfig(config, vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOut := config + "\n[related_tests]\n" + relatedLine + "\n[always_run]\n" + alwaysLine + "\n[data_parts.lampas]\n" + dataLines
+	wantAppended := []string{"[related_tests] lampas", "[always_run] lampas", "[data_parts.lampas]"}
+	if out != wantOut || !reflect.DeepEqual(appended, wantAppended) || len(differing) != 0 {
+		t.Errorf("levelling a config with none: appended %q, differing %q:\n%s\nwant:\n%s", appended, differing, out, wantOut)
+	}
+	again, appended, differing, err := LevelBoostConfig(out, vault)
+	if err != nil || again != out || len(appended) != 0 || len(differing) != 0 {
+		t.Errorf("a second run changed %q (appended %q, differing %q, err %v)", again, appended, differing, err)
+	}
+
+	// A Boost that was given the same lines by hand, spelled its own way, is level.
+	same := config + "\n[related_tests]\nlampas = 'npm run test:reached -- {files}'\n\n[always_run]\nlampas = [ 'tests/unit/a.test.ts','tests/unit/b.test.ts', ]\n\n[data_parts.lampas]\ncommand = \"npx vitest run tests/unit/lxx.test.ts\"\npaths = ['data/lxx/**', 'docs/lxx-*.md']\n"
+	out, appended, differing, err = LevelBoostConfig(same, vault)
+	if err != nil || out != same || len(appended) != 0 || len(differing) != 0 {
+		t.Errorf("the same lines: appended %q, differing %q, err %v:\n%s", appended, differing, err, out)
+	}
+	mine := config + "\n" + other.Text()[len(BoostTablesHeader):]
+	out, appended, differing, err = LevelBoostConfig(mine, vault)
+	if err != nil || out != mine || len(appended) != 0 || !reflect.DeepEqual(differing, named("differs")) {
+		t.Errorf("lines the config holds: appended %q, differing %q, err %v:\n%s", appended, differing, err, out)
+	}
+
+	// A table the Boost has in part, or with nothing in it, is not given again:
+	// a second header would leave a file that does not parse.
+	for _, table := range []string{"[data_parts.lampas]\ncommand = \"mine\"\n", "[data_parts.lampas]\n", "[test_parts.lampas]\n"} {
+		have := config + "\n" + table
+		parts := vault
+		if strings.HasPrefix(table, "[test_parts.") {
+			parts = lampas("[test_parts.lampas]\n\"install\" = \"npm ci\"\n")
+		}
+		out, _, differing, err := LevelBoostConfig(have, parts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseConfigTOML(out); err != nil {
+			t.Errorf("a config holding %q is left unparseable: %v\n%s", table, err, out)
+		}
+		name := strings.SplitN(table, "\n", 2)[0]
+		if !slices.Contains(differing, name+": differs") {
+			t.Errorf("a config holding %q: differing %q lacks %s", table, differing, name)
+		}
+	}
+
+	for text, line := range map[string]string{
+		"[related_tests]\nlampas = 5\n":                   "[related_tests] lampas",
+		"[related_tests]\nlampas = [\"a\"]\n":             "[related_tests] lampas",
+		"[always_run]\nlampas = \"a,b\"\n":                "[always_run] lampas",
+		"[always_run]\nlampas = [1]\n":                    "[always_run] lampas",
+		"[data_parts.lampas]\npaths = \"data/**\"\n":      "[data_parts.lampas] paths",
+		"[data_parts.lampas]\ncommand = [\"npm test\"]\n": "[data_parts.lampas] command",
+	} {
+		if _, err := BoostTablesOf(mustParse(t, text)); err == nil || !strings.Contains(err.Error(), line) {
+			t.Errorf("%q: the error %v does not refuse it naming %s", text, err, line)
+		}
 	}
 }

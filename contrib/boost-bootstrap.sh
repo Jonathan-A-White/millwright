@@ -30,10 +30,10 @@
 #   9  config     ~/.config/mw/config.toml, if there is none: host, vault, cap, beads_sync = "auto",
 #                 beads_server_host, the [rigs] table, and a [tests] line for each rig (a [changed_specs] line,
 #                 a [named_tests] line (the command that runs the failing tests by name) and a [test_parts.<rig>] table, which splits its gate into parts for mw check --part,
-#                 where there is one; a [shadow_parts.<rig>] table, a shadow run's own parts, likewise) copied from the vault's hosts/boost-config.toml, so mw next gates a
+#                 where there is one; a [shadow_parts.<rig>] table, a shadow run's own parts, likewise; a [related_tests] line, an [always_run] line and a [data_parts.<rig>] table too) copied from the vault's hosts/boost-config.toml, so mw next gates a
 #                 rig with its own tests and not with `make test`. In an existing one only the host line is
 #                 ever edited, set to BOOST_HOST (a snapshot carries the box it was made from's), a
-#                 [test_parts.<rig>] or [shadow_parts.<rig>] table it lacks altogether is added at its end, and an [after_landing]
+#                 [test_parts.<rig>], [shadow_parts.<rig>] or [data_parts.<rig>] table, or a [named_tests], [related_tests] or [always_run] table it lacks altogether is added at its end, and an [after_landing]
 #                 millwright line it lacks is added; what else it lacks is said. A config made here has
 #                 that line too, the home's own (the vault file's [after_landing] millwright, written by
 #                 mw config export-boost; make build when it has none), so a landing of a millwright story
@@ -776,7 +776,9 @@ s_rigs() {
 # What a rig's tests are is not the Boost's to know: the home's config.toml holds
 # a [tests] line per rig, and a Boost without them gates every rig with `make test`
 # (mw-gq6.453). The factory keeps those tables in the vault, in hosts/boost-config.toml
-# (a [tests], a [changed_specs] and a [named_tests] table of one-line `rig = "command"` entries, and a
+# (a [tests], a [changed_specs], a [named_tests] and a [related_tests] table of one-line `rig = "command"` entries,
+# an [always_run] table of one-line `rig = ["file", ...]` entries, a [data_parts.<rig>] table of a `paths` array and a
+# `command` for a rig whose data files have a check of their own, and a
 # [test_parts.<rig>] table of one-line `"part" = "command"` entries for a rig whose gate
 # is run in parts, a [shadow_parts.<rig>] table written the same way for a rig whose shadow
 # run is split finer (mw-svhwiaj.31), and the home's one [after_landing] millwright line, written from the home's config.toml by `mw config export-boost`,
@@ -808,16 +810,16 @@ config_table() { # <table>: a blank line, [table] and the lines of the rigs this
 	done
 	[ -z "$lines" ] || printf '\n[%s]\n%s' "$1" "$lines"
 }
-parts_table() { # <rig> [test_parts|shadow_parts]: the vault file's [<prefix>.<rig>] table as written, header first; empty if none
+parts_table() { # <rig> [test_parts|shadow_parts|data_parts]: the vault file's [<prefix>.<rig>] table as written, header first; empty if none
 	[ -f "$TABLES_FILE" ] || return 0
 	awk -v r="$1" -v p="${2:-test_parts}" '
 		/^[[:space:]]*\[/ { if (on) exit; on = ($0 == "[" p "." r "]" || $0 == "[" p ".\"" r "\"]"); if (on) print; next }
 		on && !/^[[:space:]]*(#.*)?$/ { print }
 	' "$TABLES_FILE"
 }
-config_parts() { # the [test_parts.<rig>] then [shadow_parts.<rig>] tables of the rigs this Boost has, each after a blank line
+config_parts() { # the [test_parts.<rig>], [shadow_parts.<rig>] then [data_parts.<rig>] tables of the rigs this Boost has, each after a blank line
 	local prefix rn table
-	for prefix in test_parts shadow_parts; do
+	for prefix in test_parts shadow_parts data_parts; do
 		for rn in $(rig_list); do
 			table=$(parts_table "$rn" "$prefix")
 			[ -z "$table" ] || printf '\n%s\n' "$table"
@@ -835,13 +837,13 @@ session_table() { # the vault file's [session] table as written (header, then it
 has_table() {
 	grep -Eq "^[[:space:]]*\\[$2\\][[:space:]]*(#.*)?\$" "$1"
 }
-# with_named_tests <file>: the config as it is, and the vault file's [named_tests] lines of the
-# rigs this Boost has appended as a table when it has no such table (mw-gq6.1223); every line
-# as it was. A table it has is never edited: `mw sync` appends the lines it lacks.
-with_named_tests() {
+# with_table <file> <table>: the config as it is, and the vault file's lines of that table for the
+# rigs this Boost has appended as a table when it has no such table (mw-gq6.1223, mw-svhwiaj.39);
+# every line as it was. A table it has is never edited: `mw sync` appends the lines it lacks.
+with_table() {
 	local table
-	table=$(config_table named_tests)
-	if has_table "$1" named_tests || [ -z "$table" ]; then
+	table=$(config_table "$2")
+	if has_table "$1" "$2" || [ -z "$table" ]; then
 		cat "$1"
 	else
 		printf '%s\n%s\n' "$(cat "$1")" "$table"
@@ -866,6 +868,8 @@ config_lines() { # the lines a config for this Boost holds, one per line: [rigs]
 	config_table tests
 	config_table changed_specs
 	config_table named_tests
+	config_table related_tests
+	config_table always_run
 	config_parts
 	config_session
 	printf '\n[after_landing]\n%s\n' "$(after_landing_line)"
@@ -910,7 +914,7 @@ with_host() {
 	' "$1"
 }
 s_config() {
-	local want line prefix rn now table missing_parts
+	local want line prefix rn now table name missing_parts
 	step config "$MW_DIR/config.toml"
 	want=$(config_lines)
 	# A rig the vault's file does not name is said, not guessed. millwright's own
@@ -918,7 +922,7 @@ s_config() {
 	# vault is not cloned yet (a dry run on a fresh machine).
 	if [ -d "$BOOST_VAULT/.git" ]; then
 		if [ ! -f "$TABLES_FILE" ]; then
-			note "the vault has no hosts/boost-config.toml: no [tests], [changed_specs] or [named_tests] line was written, so mw next gates every rig with make test"
+			note "the vault has no hosts/boost-config.toml: no [tests], [changed_specs], [named_tests], [related_tests] or [always_run] line was written, so mw next gates every rig with make test"
 		else
 			for rn in $(rig_list); do
 				[ "$rn" = millwright ] || [ -n "$(table_line tests "$rn")" ] || note "no [tests] line for $rn in hosts/boost-config.toml: mw next gates it with make test (on the home, mw config export-boost writes its line there)"
@@ -932,28 +936,31 @@ s_config() {
 		elif act "set host = \"$BOOST_HOST\" in $MW_DIR/config.toml (it says ${now:-no host}; a snapshot carries the box it was made from's), every other line kept"; then
 			put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(with_host "$MW_DIR/config.toml")"
 		fi
-		# A [test_parts.<rig>] or [shadow_parts.<rig>] table the config lacks altogether is added at
-		# its end, so a Boost made before a rig's gate or shadow run was split into parts runs it in
-		# parts too; a table it has is never edited.
+		# A [test_parts.<rig>], [shadow_parts.<rig>] or [data_parts.<rig>] table the config lacks
+		# altogether is added at its end, so a Boost made before a rig's gate or shadow run was split
+		# into parts, or its data given a check, does the same; a table it has is never edited.
 		missing_parts=""
-		for prefix in test_parts shadow_parts; do
+		for prefix in test_parts shadow_parts data_parts; do
 			for rn in $(rig_list); do
 				table=$(parts_table "$rn" "$prefix")
 				[ -n "$table" ] || continue
-				grep -Fxq -- "$(printf '%s\n' "$table" | head -n 1)" "$MW_DIR/config.toml" || missing_parts="$missing_parts
+				has_table "$MW_DIR/config.toml" "$prefix\\.[\"']?$rn[\"']?" || missing_parts="$missing_parts
 $table
 "
 			done
 		done
-		if [ -n "$missing_parts" ] && act "append the [test_parts.<rig>] and [shadow_parts.<rig>] tables the config lacks to $MW_DIR/config.toml, copied from $TABLES_FILE; no line in it is edited"; then
+		if [ -n "$missing_parts" ] && act "append the [test_parts.<rig>], [shadow_parts.<rig>] and [data_parts.<rig>] tables the config lacks to $MW_DIR/config.toml, copied from $TABLES_FILE; no line in it is edited"; then
 			put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(cat "$MW_DIR/config.toml")
 $missing_parts"
 		fi
-		# Likewise a [named_tests] table, which runs a failing test alone on main: a Boost made before
-		# the table was exported gets it after a re-run (mw-gq6.1223).
-		if ! has_table "$MW_DIR/config.toml" named_tests && [ -n "$(config_table named_tests)" ] && act "append the [named_tests] table to $MW_DIR/config.toml, copied from $TABLES_FILE; no line in it is edited"; then
-			put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(with_named_tests "$MW_DIR/config.toml")"
-		fi
+		# Likewise a [named_tests] table, which runs a failing test alone on main, and the
+		# [related_tests] and [always_run] tables of a short gate: a Boost made before a table was
+		# exported gets it after a re-run (mw-gq6.1223, mw-svhwiaj.39).
+		for name in named_tests related_tests always_run; do
+			if ! has_table "$MW_DIR/config.toml" "$name" && [ -n "$(config_table "$name")" ] && act "append the [$name] table to $MW_DIR/config.toml, copied from $TABLES_FILE; no line in it is edited"; then
+				put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(with_table "$MW_DIR/config.toml" "$name")"
+			fi
+		done
 		if ! has_after_landing "$MW_DIR/config.toml" && act "set $(after_landing_line) in the [after_landing] table of $MW_DIR/config.toml, so a landing of a millwright story rebuilds this box's mw; no line in it is edited"; then
 			put "$(stat -c %a "$MW_DIR/config.toml")" "$MW_DIR/config.toml" "$(with_after_landing "$MW_DIR/config.toml")"
 		fi
@@ -963,7 +970,7 @@ $missing_parts"
 		done <<EOF
 $want
 EOF
-	elif act "write $MW_DIR/config.toml (host $BOOST_HOST, cap $BOOST_CAP, beads_sync auto, $(echo "$want" | grep -c ' = "' || true) settings, [tests], [changed_specs] and [named_tests] lines, [test_parts.<rig>] and [shadow_parts.<rig>] tables and the [session] deny table from $TABLES_FILE, [after_landing] $(after_landing_line))"; then
+	elif act "write $MW_DIR/config.toml (host $BOOST_HOST, cap $BOOST_CAP, beads_sync auto, $(echo "$want" | grep -c ' = "' || true) settings, [tests], [changed_specs], [named_tests], [related_tests] and [always_run] lines, [test_parts.<rig>], [shadow_parts.<rig>] and [data_parts.<rig>] tables and the [session] deny table from $TABLES_FILE, [after_landing] $(after_landing_line))"; then
 		ensure_mw_dir
 		put 644 "$MW_DIR/config.toml" "$want"
 	fi
