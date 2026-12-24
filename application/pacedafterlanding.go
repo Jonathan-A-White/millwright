@@ -65,8 +65,17 @@ func (p PacedAfterLanding) ReleaseAfter(ctx context.Context, landed []string) []
 // not be closed, and a demo left for the Governor, are not closed, so they still
 // count against the list's 3 and name nothing; a batch names every story it
 // closed. What the lists said is a note on the landing's report, and, for a
-// batch, a line of its log.
+// batch, a line of its log. Then the record a single landing keeps for a late
+// finish (closeoutrecord.go) is settled: not before, so that a close-out ending
+// in the lists has them run by mw dispatch.
 func (n Next) releasePaced(t *tail, s *tailStory) {
+	n.runPacedLists(t, s)
+	if t.batch == nil && s != nil && s.closeErr == nil {
+		n.settleMail(t.ctx, s.c.id, t.once)
+	}
+}
+
+func (n Next) runPacedLists(t *tail, s *tailStory) {
 	if n.Paced == nil {
 		return
 	}

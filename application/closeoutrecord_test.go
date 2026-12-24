@@ -439,3 +439,175 @@ func TestABatchStoryThatWasMailedButNotClosedIsKeptAsMailed(t *testing.T) {
 		t.Fatalf("expected the story kept as mailed, got %v", owed)
 	}
 }
+
+// pacedAsked is a PacedReleaser that keeps what it was asked. dies has the
+// close-out's process end as it goes to run the lists, after its mail.
+type pacedAsked struct {
+	pacedRecorder
+	dies bool
+}
+
+func (p *pacedAsked) ReleaseAfter(ctx context.Context, landed []string) []string {
+	if p.dies {
+		p.dies = false
+		panic(processGone)
+	}
+	if len(landed) == 0 {
+		return nil
+	}
+	return p.pacedRecorder.ReleaseAfter(ctx, landed)
+}
+
+func (p *pacedAsked) expectAskedOnceFor(t *testing.T, id string, report application.DispatchReport) {
+	t.Helper()
+	if len(p.asked) != 1 || strings.Join(p.asked[0], ",") != id {
+		t.Fatalf("expected the paced lists run once for %s, got %v", id, p.asked)
+	}
+	if !strings.Contains(strings.Join(report.Notes, "\n"), "released 1: p-2") {
+		t.Errorf("expected the dispatch's report to say what the list did, got %v", report.Notes)
+	}
+}
+
+// mw-gq6.2164: a close-out that ends after its close never ran the paced lists
+// naming the story, and neither did the late finish.
+func TestALateFinishReleasesThePacedLists(t *testing.T) {
+	setUp := func(t *testing.T) (*aLandedStory, *pacedAsked) {
+		s, paced := newALandedStory(t), &pacedAsked{}
+		s.next.Paced, s.tick.Paced = paced, paced
+		return s, paced
+	}
+
+	t.Run("a close-out that ended at the close", func(t *testing.T) {
+		s, paced := setUp(t)
+		s.closeOutEndingOnClose(t)
+		s.processGoneNow(t)
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+	})
+
+	t.Run("a tick that ended at the lists sends no second mail", func(t *testing.T) {
+		s, paced := setUp(t)
+		s.closeOutEndingOnClose(t)
+		s.processGoneNow(t)
+		paced.dies = true
+		func() {
+			defer func() {
+				if got := recover(); got != processGone {
+					panic(got)
+				}
+			}()
+			_, _ = s.tick.Run(context.Background())
+			t.Fatal("expected the tick to end at the paced lists")
+		}()
+
+		report := s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+		s.expectOneBugAndOneMail(t)
+	})
+
+	t.Run("a close-out that ended after its mail, before the lists", func(t *testing.T) {
+		s, paced := setUp(t)
+		paced.dies = true
+		func() {
+			defer func() {
+				if got := recover(); got != processGone {
+					panic(got)
+				}
+			}()
+			report, err := s.next.Run(context.Background(), "mw-x.1")
+			t.Fatalf("expected the close-out to end at the paced lists, got %v and %+v", err, report)
+		}()
+		s.processGoneNow(t)
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+		s.expectOneBugAndOneMail(t)
+	})
+
+	t.Run("a close-out that mailed and could not close", func(t *testing.T) {
+		s, paced := setUp(t)
+		next := s.next
+		next.Tracker = refusesClose{s.tracker}
+		if _, err := next.Run(context.Background(), "mw-x.1"); err == nil {
+			t.Fatal("expected the close-out to say the story could not be closed")
+		}
+		s.processGoneNow(t)
+		s.leaseLapsed(t)
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+		s.expectOneBugAndOneMail(t)
+	})
+
+	t.Run("a close-out that reached its lists owes nothing more", func(t *testing.T) {
+		s, paced := setUp(t)
+		if _, err := s.next.Run(context.Background(), "mw-x.1"); err != nil {
+			t.Fatalf("closing out: %v", err)
+		}
+
+		s.dispatch(t)
+
+		if len(paced.asked) != 1 {
+			t.Errorf("expected the close-out alone to run the lists, got %v", paced.asked)
+		}
+		owed, err := s.marks.Owed(context.Background())
+		mustDo(t, err)
+		if len(owed) != 0 {
+			t.Errorf("expected nothing left owed, got %v", owed)
+		}
+	})
+
+	t.Run("not for a demo left waiting", func(t *testing.T) {
+		s, paced := setUp(t)
+		mustDo(t, s.tracker.SetLabels("mw-x.1", application.LabelDemo))
+		next := s.next
+		next.Tracker = diesAsDemoHeld{s.tracker}
+		func() {
+			defer func() {
+				if got := recover(); got != processGone {
+					panic(got)
+				}
+			}()
+			report, err := next.Run(context.Background(), "mw-x.1")
+			t.Fatalf("expected the close-out to end as the demo is held, got %v and %+v", err, report)
+		}()
+		s.processGoneNow(t)
+
+		s.dispatch(t)
+
+		if len(paced.asked) != 0 {
+			t.Errorf("expected no list run for a demo left open, got %v", paced.asked)
+		}
+		if mails := s.landedMails(t); len(mails) != 1 {
+			t.Errorf("expected the demo's owed mail sent, got %+v", mails)
+		}
+	})
+}
+
+// diesAsDemoHeld is a close-out whose process ends once it has given a demo's
+// claim back, the last write of leaving it waiting for the Governor.
+type diesAsDemoHeld struct{ *apptest.FakeTracker }
+
+func (d diesAsDemoHeld) ReleaseClaimHeldBy(ctx context.Context, id, holder string, claimedAt time.Time) error {
+	if err := d.FakeTracker.ReleaseClaimHeldBy(ctx, id, holder, claimedAt); err != nil {
+		return err
+	}
+	panic(processGone)
+}
+
+// expectOneBugAndOneMail is for a mail the close-out sent itself: the late
+// finish sends no second one.
+func (s *aLandedStory) expectOneBugAndOneMail(t *testing.T) {
+	t.Helper()
+	if bugs, mails := s.findingBugs(t), s.landedMails(t); len(bugs) != 1 || len(mails) != 1 {
+		t.Errorf("expected one bug and one mail, got bugs %+v and mails %+v", bugs, mails)
+	}
+}
