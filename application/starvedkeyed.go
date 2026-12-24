@@ -19,7 +19,7 @@ func holdIsAHostsOwnLack(r StarvedRig) bool {
 }
 
 // hostKinds sorts the hosts that hold a rig by what each one's holds come to.
-// waiting are the room notes (no room or the cap) of the hosts held by nothing
+// waiting are the room notes (holdIsAWait) of the hosts held by nothing
 // but that wait and stepping aside. aside says a host steps aside for another
 // one, alone or beside its wait. lacking says one has a lack of its own (and
 // nothing else but stepping aside), and faulty that one is held by anything

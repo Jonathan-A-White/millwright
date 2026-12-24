@@ -1379,3 +1379,36 @@ func TestAStarvedRigNotCheckedOutIsAFaultWhenNoHostCanOnlyBeWaitedFor(t *testing
 		})
 	}
 }
+
+// calmHold is host's note of millwright held because a close-out of its own waits
+// for calm (mw-gq6.2158), held for held.
+func calmHold(host string, held time.Duration) application.StarvedRig {
+	return application.StarvedRig{Rig: "millwright", Since: statusNow.Add(-held), Hold: application.StarvedHolds[application.CalmWaitGate],
+		Reason: "a P1 close-out waits for calm: mw-gq6.9, so a P2 story is not started on " + host + " to load it further"}
+}
+
+// mw-gq6.2158: a close-out waiting for calm holds its host's stories back because
+// of the host's load, and the hold passes by itself: a wait, still named.
+func TestAStarvedRigHeldForACalmCloseOutIsAWait(t *testing.T) {
+	tracker := starvedFixture(t, 4*time.Hour)
+	note := calmHold("vps", 4*time.Hour)
+	holdRigBy(t, tracker, "millwright", note.Hold, note.Reason)
+	wantWaitNaming(t, oneStarvedAlarm(t, tracker), "held by a close-out waits for calm", "mw-gq6.9")
+}
+
+// mw-gq6.2158: the calm hold on the oldest note's host, beside a host with a
+// fault of its own, is judged as no room there is.
+func TestAStarvedRigHeldForACalmCloseOutBesideAFaultIsJudgedAsNoRoom(t *testing.T) {
+	exhausted := application.StarvedRig{Rig: "millwright", Since: statusNow.Add(-2 * time.Hour), Hold: application.StarvedHolds["attempts-exhausted"], Reason: "it has used 3 of 3 attempts"}
+	noRoom := application.StarvedRig{Rig: "millwright", Since: statusNow.Add(-4 * time.Hour), Hold: application.StarvedHolds["no-room"], Reason: "desktop has no room: load 28.2 of 16 cores"}
+	judge := func(oldest application.StarvedRig) bool {
+		t.Helper()
+		tracker := threeHostsWithOneStarved(t, 0, map[string]application.StarvedRig{
+			"desktop": oldest, "yoga": exhausted, "laptop": exhausted,
+		})
+		return oneStarvedAlarm(t, tracker).Wait
+	}
+	if calm, room := judge(calmHold("desktop", 4*time.Hour)), judge(noRoom); calm != room {
+		t.Errorf("expected the calm hold to be judged as no room is (wait=%v), got wait=%v", room, calm)
+	}
+}

@@ -438,13 +438,14 @@ func holdWords(r StarvedRig) string {
 const GristFirstWords = " while a tutor is in use (grist first)"
 
 // holdIsAWait says a rig's hold is the host's room and nothing else: no room (the
-// load is over the cores) or the cap on its sessions, which eases by itself when a
+// load is over the cores), a close-out of its own waiting for that load to calm
+// (mw-gq6.2158), or the cap on its sessions, which eases by itself when a
 // running session ends. A cap is a wait while the host may run some sessions at
 // all (a limit over 0, read from the reason's "of the N sessions") or a tutor in
 // use cut them; a drained host (cap 0) is held by "drained", not the cap, and stays
 // a fault as every other hold does (mw-gq6.984, mw-gq6.1050).
 func holdIsAWait(r StarvedRig) bool {
-	if r.Hold == StarvedHolds["no-room"] {
+	if r.Hold == StarvedHolds["no-room"] || r.Hold == StarvedHolds[CalmWaitGate] {
 		return true
 	}
 	if r.Hold != StarvedHolds["cap"] {
