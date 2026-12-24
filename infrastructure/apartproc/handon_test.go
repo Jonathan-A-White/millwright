@@ -64,3 +64,21 @@ func TestALandingThatFailedIsNotHandedOn(t *testing.T) {
 		t.Fatalf("expected a failure, got %v", err)
 	}
 }
+
+// mw-gq6.2153: a nightly or shadow run on another host that handed itself on
+// exits BatchHandedOnExit too.
+func TestARunThatHandedItselfOnIsToldAsHandedOn(t *testing.T) {
+	ctx := context.Background()
+	exits := standIn(t, "0.1", application.BatchHandedOnExit)
+	suites := &apartproc.Processes{Dir: t.TempDir(), Program: exits, Scope: noScope(t), Poll: 20 * time.Millisecond}
+	if err := suites.BeginOn(ctx, "lampas", "cloud9", []string{exits}); err != nil {
+		t.Fatal(err)
+	}
+	if err := suites.WaitOn(ctx, "lampas"); !errors.Is(err, application.ErrRunHandedOn) {
+		t.Fatalf("expected the suite told as handed on, got %v", err)
+	}
+	shadows := &apartproc.Shadows{Dir: t.TempDir(), Program: exits, Scope: noScope(t), Poll: 20 * time.Millisecond}
+	if err := shadows.RunOn(ctx, "lampas", 3, "cloud9", []string{exits}); !errors.Is(err, application.ErrRunHandedOn) {
+		t.Fatalf("expected the shadow run told as handed on, got %v", err)
+	}
+}

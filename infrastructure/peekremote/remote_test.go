@@ -194,8 +194,8 @@ func TestLandArgvCarriesTheScopeOfTheLanding(t *testing.T) {
 func TestNightlyArgvIsTheSshCommandThatRunsTheNightlyRunOnTheHost(t *testing.T) {
 	r := Remote{Reach: map[string]string{"cloud9": "ssh mw@10.0.0.9"}}
 	for _, c := range []struct{ kind, want string }{
-		{application.NightlySuiteKind, "bash -lc 'mw suite '\\''lampas'\\'' --file'"},
-		{application.NightlyTimingKind, "bash -lc 'mw timing '\\''lampas'\\'''"},
+		{application.NightlySuiteKind, "bash -lc 'MW_HAND_ON=read mw suite '\\''lampas'\\'' --file'"},
+		{application.NightlyTimingKind, "bash -lc 'MW_HAND_ON=read mw timing '\\''lampas'\\'''"},
 	} {
 		argv, err := r.NightlyArgv("cloud9", c.kind, "lampas")
 		if err != nil {

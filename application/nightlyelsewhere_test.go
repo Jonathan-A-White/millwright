@@ -66,6 +66,7 @@ func newNightlySuite(t *testing.T) *aNightlySuite {
 			Elsewhere: a.elsewhere, Load: a.load, GateHolder: func() string { return a.holder },
 			GateQueue: func() []string { return a.queue },
 			Host:      "desktop", Notes: a.tracker, Now: func() time.Time { return a.now }, Out: &a.out,
+			HandOnEvery: time.Millisecond,
 		},
 	}
 	a.job = suite.Job()
@@ -228,12 +229,88 @@ func TestAStatusReportSaysWhereTheNightlyRunsAre(t *testing.T) {
 	}
 }
 
+// mw-gq6.2153: a run handed to another host may find that host's gate lock held
+// by the time it gets there, and waited there while a third host sat idle.
+
+// waitsThere makes a run on held wait at its gate lock until it is asked to hand
+// itself on; unasked, it waits the gate out and runs there.
+func waitsThere(e *apptest.FakeNightlyElsewhere, held string) func(context.Context, string, string, string) error {
+	return func(_ context.Context, host, kind, rig string) error {
+		if host != held {
+			return nil
+		}
+		select {
+		case <-e.HandOnAsk(host, kind, rig):
+			return application.ErrRunHandedOn
+		case <-time.After(10 * time.Second):
+			return nil
+		}
+	}
+}
+
+// takenAfterwards is the rooms of a host book where held is free when the run is
+// handed to it and its gate lock is held at every later look, while third has
+// room all along.
+func takenAfterwards(held, third string) func(int) []application.BatchRoom {
+	return func(call int) []application.BatchRoom {
+		first := free(held, 0.5)
+		if call > 1 {
+			first.GateHeldBy = "mw-6ww.185.18 check"
+		}
+		return []application.BatchRoom{first, free(third, 2)}
+	}
+}
+
+func TestANightlyRunWaitingOnAnotherHostMovesWhenAThirdHasRoom(t *testing.T) {
+	t.Run("suite", func(t *testing.T) {
+		a := newNightlySuite(t)
+		a.load.Reading = busyHome()
+		a.elsewhere.RoomsAt = takenAfterwards("cloud9", "cloud14")
+		a.elsewhere.Goes = waitsThere(a.elsewhere, "cloud9")
+		var claimed []string
+		a.elsewhere.OnRun = func(_, kind, rig string) {
+			on, _ := application.NightlyRunsOn(context.Background(), a.tracker, kind, rig, a.now)
+			claimed = append(claimed, on)
+		}
+		a.run()
+		if got, want := a.elsewhere.Ran(), []string{"cloud9 suite lampas", "cloud14 suite lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected the suite moved from cloud9 to cloud14, got %v", got)
+		}
+		if got, want := a.elsewhere.HandOnAsks(), []string{"cloud9 suite lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected cloud9 asked once to hand on, got %v", got)
+		}
+		if a.elsewhere.HandOnAsked("cloud9", "suite", "lampas") {
+			t.Fatal("expected the ask removed from cloud9 once its run had ended")
+		}
+		if want := []string{"cloud9", "cloud14"}; !reflect.DeepEqual(claimed, want) {
+			t.Fatalf("expected the claim to name the host of each run, got %v", claimed)
+		}
+		if len(a.local) != 0 {
+			t.Fatalf("expected the busy home to run nothing, got %v", a.local)
+		}
+	})
+	t.Run("timing", func(t *testing.T) {
+		f := newTimingNight(t)
+		elsewhere := &apptest.FakeNightlyElsewhere{RoomsAt: takenAfterwards("cloud9", "cloud14")}
+		elsewhere.Goes = waitsThere(elsewhere, "cloud9")
+		f.load.Reading = busyHome()
+		f.place(elsewhere, func() string { return "" })
+		mustDo(t, f.night.Job().Run(context.Background()))
+		if got, want := elsewhere.Ran(), []string{"cloud9 timing lampas", "cloud14 timing lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected the timing run moved from cloud9 to cloud14, got %v", got)
+		}
+		if ran := f.runner.Ran(); len(ran) != 0 {
+			t.Fatalf("expected the home to run no tests, got %+v", ran)
+		}
+	})
+}
+
 // the nightly timing run
 
 func (f *timingNight) place(elsewhere *apptest.FakeNightlyElsewhere, holder func() string) {
 	f.night.Where = application.NightlyPlace{
 		Elsewhere: elsewhere, Load: f.load, GateHolder: holder, Host: "desktop",
-		Notes: f.tracker, Now: f.night.Now, Out: f.out,
+		Notes: f.tracker, Now: f.night.Now, Out: f.out, HandOnEvery: time.Millisecond,
 	}
 }
 

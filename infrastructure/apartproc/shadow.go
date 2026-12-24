@@ -35,5 +35,6 @@ func (s *Shadows) run(ctx context.Context, rig string, batch int, where string, 
 	if err := a.begin(ctx, name, what+where, args...); err != nil {
 		return application.LeftRunning(ctx, fmt.Errorf("beginning %s: %w", what+where, err))
 	}
-	return application.LeftRunning(ctx, a.wait(ctx, name, what+where, "kept no comparison"))
+	err := a.wait(ctx, name, what+where, "kept no comparison")
+	return application.LeftRunning(ctx, a.handedOn(ctx, name, err))
 }

@@ -485,6 +485,24 @@ func TestABusyHomesShadowRunGoesToAHostWithRoomAndComesBackWhenThatHostCannot(t 
 	}
 }
 
+func TestAShadowRunWaitingOnAnotherHostMovesWhenAThirdHasRoom(t *testing.T) {
+	h := newShadowedHome(t)
+	h.landed(aShortLanding(1))
+	elsewhere := &apptest.FakeNightlyElsewhere{RoomsAt: takenAfterwards("cloud9", "cloud14")}
+	waits := waitsThere(elsewhere, "cloud9")
+	var there []string
+	h.jobs.Where = application.NightlyPlace{Host: "laptop", Load: &apptest.FakeHostLoad{Reading: busyHome()},
+		Elsewhere: elsewhere, HandOnEvery: time.Millisecond}
+	h.jobs.There = func(ctx context.Context, host, rig string, batch application.BatchMetric) error {
+		there = append(there, fmt.Sprintf("%s %s %d", host, rig, batch.Batch))
+		return waits(ctx, host, application.NightlyShadowKind, rig)
+	}
+	h.passes(1)
+	if want := []string{"cloud9 lampas 1", "cloud14 lampas 1"}; !reflect.DeepEqual(there, want) || len(h.ran) != 0 {
+		t.Fatalf("expected the run moved from cloud9 to cloud14, got %v there and %v here", there, h.ran)
+	}
+}
+
 // aRunnerThatHangsOnce hangs on the first run of the line hangs until its context
 // ends, as an endless test run would, and passes everything after.
 type aRunnerThatHangsOnce struct {
