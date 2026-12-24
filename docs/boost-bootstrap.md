@@ -25,6 +25,7 @@ dispatch as, because the timer, the env files and the tokens are that user's.
 - [The thirteen steps](#the-thirteen-steps)
   - [hosts/boost-config.toml](#hostsboost-configtoml)
 - [Where the secrets go](#where-the-secrets-go)
+- [A vault with empty git objects](#a-vault-with-empty-git-objects)
 - [What it does NOT do](#what-it-does-not-do)
 - [After it](#after-it)
 
