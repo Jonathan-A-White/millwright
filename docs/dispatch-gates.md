@@ -319,6 +319,14 @@ call, which is cut off at 600 seconds with no words (mw-gq6.939); that is the ha
   limit was reached, naming the holder, and that the Builder hands back at once and
   does not run it again (`Check.HandBackAtOnce`): no place is kept. `--background`
   detaches the check with `--wait` 40m (the log is the story's `check-N.log`).
+  A wait for the merge slot that such a check can tell will reach its limit is not made
+  (mw-gq6.2194, `Check.batchOutlasts`; the changed specs' own process is one such check):
+  the slot is held alone by a batch landing (`SlotHolderReader.HeldAlone`) that is expected
+  to be done the rig's usual gate time on this host after it took it, and that is later
+  than the wait would last, or has already run past that time and a quarter more, so that
+  when it ends is not known. The check ends at once in the same words to hand back and
+  leaves the same limit record, and the close-out runs what it did not run. With no usual
+  gate time, or a holder that is no batch, it waits as above.
 - **`mw check --part N`** is run one call per part to fit the 600 seconds and keeps
   `CheckPartSlotWait` and the kept place whether or not `--wait` is given; its line is
   that part's name, *did not start*, and the same words. A part that passed keeps how

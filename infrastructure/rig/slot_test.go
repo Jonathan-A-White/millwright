@@ -1351,3 +1351,43 @@ func TestAnEpicBranchHasAMergeSlotOfItsOwnBesideTheRigs(t *testing.T) {
 		t.Errorf("giving the branch's slot back: %v", err)
 	}
 }
+
+// HeldAlone says who has the slot alone without queueing for it (mw-gq6.2194):
+// not a slot that is free, shared or yielded, and not what a holder left written.
+func TestHeldAloneNamesOnlyAHolderThatHasTheSlotAlone(t *testing.T) {
+	ctx, dir := context.Background(), aRigDir(t)
+	slots := rig.NewSlots()
+	notHeld := func(when string) {
+		t.Helper()
+		if holder, _, held := slots.HeldAlone(dir); held {
+			t.Errorf("%s: expected no holder, got %q", when, holder)
+		}
+	}
+	notHeld("before the slot was ever taken")
+
+	landing := yielding(t, dir)
+	defer landing.Release(ctx)
+	holder, since, held := slots.HeldAlone(dir)
+	if !held || !strings.Contains(holder, "landing a batch of millwright") || since.IsZero() {
+		t.Errorf("expected the batch and since when, got %q %v %t", holder, since, held)
+	}
+	if err := landing.Yield(ctx); err != nil {
+		t.Fatalf("yielding: %v", err)
+	}
+	notHeld("while the batch yields")
+	if err := landing.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A holder that died left its words behind, and the kernel its lock.
+	if err := os.WriteFile(rig.SlotPath(dir), []byte("mw land on laptop, landing a batch of millwright\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notHeld("after a holder that died")
+	shared, err := slots.TakeShared(ctx, dir, "builder@laptop checking mw-a.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shared.Release(ctx)
+	notHeld("while a check shares the slot")
+}

@@ -464,7 +464,7 @@ func (b BatchLand) Run(ctx context.Context, rig string) (BatchReport, error) {
 
 	// The rig's merge slot on this host, as a close-out takes it: no other
 	// landing of the rig here while the batch is made, tested and pushed.
-	holding, err := n.Slot.Take(ctx, rigDir, fmt.Sprintf("mw land on %s, landing a batch of %s", n.Host, rig))
+	holding, err := n.Slot.Take(ctx, rigDir, batchSlotHolder(n.Host, rig))
 	if err != nil {
 		gather()
 		return report, fmt.Errorf("landing %s: the merge slot could not be taken: %w", rig, err)
