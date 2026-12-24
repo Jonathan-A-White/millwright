@@ -2755,7 +2755,8 @@ func (d Dispatch) target(detail StoryDetail) string {
 // (mw-gq6.345). Otherwise the claim is never given back. A close that fails leaves the claim exactly as it was, counted
 // running, for the next tick to try again; nothing else is written until it
 // has gone through, so a server that stays unreachable is not written to over
-// and over.
+// and over. A story closed here has its findings filed and its Landed mail sent,
+// if its close-out never did (closeoutrecord.go, mw-gq6.2162).
 func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session string, found LandedAlready, report *DispatchReport) bool {
 	id := detail.Story.ID
 	found.StoryID, found.Session = id, session
@@ -2775,11 +2776,14 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 				"%s: the demo landed already (%s), but it could not be held: %v", id, found.By, err))
 			return false
 		}
-	} else if err := d.closeStory(ctx, "closing a story found landed already", id, outcome); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf(
-			"%s: it landed already (%s), but the story could not be closed, so its claim was kept: %v",
-			id, found.By, err))
-		return false
+	} else {
+		d.oweFoundLanded(ctx, detail, found, report)
+		if err := d.closeStory(ctx, "closing a story found landed already", id, outcome); err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf(
+				"%s: it landed already (%s), but the story could not be closed, so its claim was kept: %v",
+				id, found.By, err))
+			return false
+		}
 	}
 	if err := d.Runner.Close(ctx, session); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: its session %s had a dead pane, but the window could not be closed: %v", id, session, err))
@@ -2794,6 +2798,9 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 		if err := d.Tracker.CommentOnStory(ctx, id, said); err != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf("%s: the landed close could not be commented on: %v", id, err))
 		}
+	}
+	if !demo {
+		d.sendFoundLanded(ctx, id, report)
 	}
 	report.LandedAlready = append(report.LandedAlready, found)
 	return true

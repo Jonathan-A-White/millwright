@@ -341,8 +341,8 @@ var landedTail = []tailStep{
 				send := !s.again || t.n.owesMail(t.ctx, s.c.id)
 				verdict, said := t.n.closingMail(t.ctx, s.c, s.report, s.again)
 				if send {
-					t.n.mailTheMayor(t.ctx, s.c, s.report, verdict, said)
-					t.n.settleMail(t.ctx, s.c.id, s.report)
+					unsent := t.n.mailTheMayor(t.ctx, s.c, s.report, verdict, said)
+					t.n.mailTried(t.ctx, s.c, s.report, unsent, s.closeErr != nil)
 				}
 				return
 			}
@@ -359,7 +359,12 @@ var landedTail = []tailStep{
 				RunFolder:           path.Join(BatchDir, report.Rig, strconv.Itoa(report.Number)) + "/",
 			}
 			verdict, said := t.n.closingMail(t.ctx, s.c, &mailed, false)
-			t.n.mailTheMayor(t.ctx, s.c, &mailed, verdict, said)
+			if t.n.mailTheMayor(t.ctx, s.c, &mailed, verdict, said) == nil && s.closeErr != nil {
+				// A batch writes no marks, but a story left open is owed no second mail.
+				keeper := t.n
+				keeper.CloseOuts = b.land.Next.CloseOuts
+				keeper.keepMailRecord(t.ctx, s.c, s.report, true)
+			}
 			report.Mailed = append(report.Mailed, MailLanded+": "+s.c.id)
 			b.land.say("mailed %s: %s", MailLanded, s.c.id)
 		}},

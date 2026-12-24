@@ -2,10 +2,12 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -39,6 +41,7 @@ const processGone = "the close-out's process is gone"
 // vault, mailbox and marks.
 type aLandedStory struct {
 	tracker *apptest.FakeTracker
+	vault   *fakeVault
 	mailbox *apptest.FakeMailbox
 	marks   *apptest.FakeCloseOutMarks
 	next    application.Next
@@ -56,7 +59,7 @@ func newALandedStory(t *testing.T) *aLandedStory {
 	vault := newFakeVault()
 	vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`
 	lands := &aLandingLanding{fakeRetryLanding{AheadCount: 1}}
-	s := &aLandedStory{tracker: tracker, mailbox: apptest.NewFakeMailbox(), marks: apptest.NewFakeCloseOutMarks()}
+	s := &aLandedStory{tracker: tracker, vault: vault, mailbox: apptest.NewFakeMailbox(), marks: apptest.NewFakeCloseOutMarks()}
 	rigs := map[string]string{"millwright": "/rigs/millwright"}
 	s.next = application.Next{
 		Tracker: tracker, Vault: vault, Worktrees: lands, Landing: lands,
@@ -235,5 +238,204 @@ func TestACloseOutRunAgainSendsTheMailOneThatEndedBeforeTheCloseStillOwes(t *tes
 
 	if bugs, mails := s.findingBugs(t), s.landedMails(t); len(bugs) != 1 || len(mails) != 1 {
 		t.Fatalf("expected one bug and one mail, got bugs %+v and mails %+v", bugs, mails)
+	}
+}
+
+// diesAfterPush is a close-out whose process ends once it has recorded
+// run=landed, as one killed during the rig's after-landing command does: the
+// push is done, the story is still open and no mail is recorded as owed.
+type diesAfterPush struct{ *apptest.FakeTracker }
+
+func (d diesAfterPush) SetStoryState(ctx context.Context, id, dimension, value, reason string) error {
+	err := d.FakeTracker.SetStoryState(ctx, id, dimension, value, reason)
+	if err == nil && value == application.RunLanded {
+		panic(processGone)
+	}
+	return err
+}
+
+func (s *aLandedStory) closeOutEndingAfterThePush(t *testing.T) {
+	t.Helper()
+	next := s.next
+	next.Tracker = diesAfterPush{s.tracker}
+	func() {
+		defer func() {
+			if got := recover(); got != processGone {
+				panic(got)
+			}
+		}()
+		report, err := next.Run(context.Background(), "mw-x.1")
+		t.Fatalf("expected the close-out to end after the push, got %v and %+v", err, report)
+	}()
+	detail, err := s.tracker.ShowStory(context.Background(), "mw-x.1")
+	mustDo(t, err)
+	if detail.Closed() {
+		t.Fatalf("expected the story still open, got %+v", detail)
+	}
+	owed, err := s.marks.Owed(context.Background())
+	mustDo(t, err)
+	if len(owed) != 0 {
+		t.Fatalf("expected no mail recorded as owed, got %v", owed)
+	}
+	s.processGoneNow(t)
+}
+
+// leaseLapsed makes the next tick find the claim's session gone and its lease
+// run out.
+func (s *aLandedStory) leaseLapsed(t *testing.T) {
+	t.Helper()
+	now := time.Now().Add(time.Hour) // past the close-out mark on the tracker
+	s.tick.Now = func() time.Time { return now }
+	mustDo(t, s.tracker.SetLeaseExpires("mw-x.1", now.Add(-30*time.Minute)))
+}
+
+func (s *aLandedStory) expectFiledAndMailedOnce(t *testing.T) {
+	t.Helper()
+	bugs := s.findingBugs(t)
+	if len(bugs) != 1 || !strings.Contains(bugs[0].Description, "A is wrong (a.go:1)") {
+		t.Fatalf("expected the finding filed once, got %+v", bugs)
+	}
+	mails := s.landedMails(t)
+	if len(mails) != 1 || mails[0].Subject != application.MailLanded+": A story" {
+		t.Fatalf("expected one Landed mail to the Mayor, got %+v", mails)
+	}
+	if !strings.Contains(mails[0].Body, "sent late by mw dispatch on laptop") || !strings.Contains(mails[0].Body, bugs[0].Story.ID) {
+		t.Errorf("expected the mail to say it was sent late and to name the bug filed, got:\n%s", mails[0].Body)
+	}
+}
+
+// mw-gq6.2162: a close-out that ends after its push and before its close is
+// closed by mw dispatch, which filed no findings and sent no Landed mail. The
+// story is found landed in three ways, and each does both.
+func TestAStoryFoundLandedAlreadyHasItsFindingsFiledAndItsMailSent(t *testing.T) {
+	ways := map[string]func(*testing.T, *aLandedStory){
+		"recorded run=landed": func(t *testing.T, s *aLandedStory) {},
+		"its branch on the target": func(t *testing.T, s *aLandedStory) {
+			s.tick.Landing = &fakeRetryLanding{MergedTip: landedTip}
+		},
+		"the ledger says landed": func(t *testing.T, s *aLandedStory) {
+			mustDo(t, s.tracker.SetStoryState(context.Background(), "mw-x.1", application.RunState, "running", "the run state was swept over"))
+			mustDo(t, s.vault.AppendToLedger(context.Background(), "builder", "| 2026-12-24 | mw-x.1 | landed on main | |"))
+		},
+	}
+	for name, way := range ways {
+		t.Run(name, func(t *testing.T) {
+			s := newALandedStory(t)
+			s.closeOutEndingAfterThePush(t)
+			s.leaseLapsed(t)
+			way(t, s)
+
+			report := s.dispatch(t)
+			if len(report.LandedAlready) != 1 {
+				t.Fatalf("expected the story found landed already, got %+v", report)
+			}
+			s.expectFiledAndMailedOnce(t)
+
+			s.dispatch(t)
+			s.expectFiledAndMailedOnce(t)
+		})
+	}
+}
+
+func TestTheMailOfAStoryFoundLandedAlreadyIsTriedAgainOnTheNextTick(t *testing.T) {
+	s := newALandedStory(t)
+	s.closeOutEndingAfterThePush(t)
+	s.leaseLapsed(t)
+	s.mailbox.Err = errors.New("the mailbox is out of reach")
+
+	s.dispatch(t)
+	if detail, err := s.tracker.ShowStory(context.Background(), "mw-x.1"); err != nil || !detail.Closed() {
+		t.Fatalf("expected the story closed all the same, got %+v (%v)", detail, err)
+	}
+
+	s.mailbox.Err = nil
+	s.dispatch(t)
+	s.dispatch(t)
+
+	s.expectFiledAndMailedOnce(t)
+}
+
+// refusesClose is a close-out whose close of the story fails, the rest of it
+// running on: it mails the Mayor and leaves the story open.
+type refusesClose struct{ *apptest.FakeTracker }
+
+func (refusesClose) CloseStory(context.Context, string, string) error {
+	return errors.New("the close is refused")
+}
+
+// A close-out that lost only the close has mailed the Mayor already, so the
+// dispatch that closes the story sends no second mail.
+func TestAStoryWhoseCloseOutSentItsMailButCouldNotCloseItIsMailedOnce(t *testing.T) {
+	s := newALandedStory(t)
+	next := s.next
+	next.Tracker = refusesClose{s.tracker}
+	if _, err := next.Run(context.Background(), "mw-x.1"); err == nil {
+		t.Fatal("expected the close-out to say the story could not be closed")
+	}
+	s.processGoneNow(t)
+	if got := s.landedMails(t); len(got) != 1 {
+		t.Fatalf("expected the close-out to have mailed once, got %+v", got)
+	}
+	s.leaseLapsed(t)
+
+	report := s.dispatch(t)
+	s.dispatch(t)
+
+	if len(report.LandedAlready) != 1 {
+		t.Fatalf("expected the story found landed already, got %+v", report)
+	}
+	if bugs, mails := s.findingBugs(t), s.landedMails(t); len(bugs) != 1 || len(mails) != 1 {
+		t.Fatalf("expected one bug and one mail, got bugs %+v and mails %+v", bugs, mails)
+	}
+	owed, err := s.marks.Owed(context.Background())
+	mustDo(t, err)
+	if len(owed) != 0 {
+		t.Fatalf("expected nothing left owed, got %v", owed)
+	}
+}
+
+// A close-out whose close and mail both failed leaves the mail owed to the
+// dispatch that closes the story.
+func TestAStoryWhoseCloseOutCouldNeitherCloseNorMailIsMailedByDispatch(t *testing.T) {
+	s := newALandedStory(t)
+	next := s.next
+	next.Tracker = refusesClose{s.tracker}
+	s.mailbox.Err = errors.New("the mailbox is out of reach")
+	if _, err := next.Run(context.Background(), "mw-x.1"); err == nil {
+		t.Fatal("expected the close-out to say the story could not be closed")
+	}
+	s.processGoneNow(t)
+	s.mailbox.Err = nil
+	s.leaseLapsed(t)
+
+	s.dispatch(t)
+	s.dispatch(t)
+
+	s.expectFiledAndMailedOnce(t)
+}
+
+// A batch writes no close-out marks, but a story it mailed and could not close is
+// kept as mailed, so that whoever closes it sends no second mail.
+func TestABatchStoryThatWasMailedButNotClosedIsKeptAsMailed(t *testing.T) {
+	a := aBatchOf(t, 1)
+	aQueuedInTheTracker(t, a)
+	mailbox, marks := apptest.NewFakeMailbox(), apptest.NewFakeCloseOutMarks()
+	a.land.Next.Worktrees = &fakeWorktrees{}
+	a.land.Next.Mailbox, a.land.Next.CloseOuts = mailbox, marks
+	a.land.Next.Tracker = refusesClose{a.tracker}
+
+	a.run(t)
+	var nr application.NextReport
+	a.land.RecordLanded(context.Background(), "/rigs/millwright", a.report, &nr, func() {})
+
+	mails, err := mailbox.Inbox(context.Background(), application.MayorMailbox)
+	mustDo(t, err)
+	if !slices.ContainsFunc(mails, func(m application.Message) bool { return strings.HasPrefix(m.Subject, application.MailLanded+":") }) {
+		t.Fatalf("expected the batch to mail the story as landed, got %+v", mails)
+	}
+	owed, err := marks.Owed(context.Background())
+	mustDo(t, err)
+	if !strings.Contains(owed["mw-e.1"], `"sent":true`) {
+		t.Fatalf("expected the story kept as mailed, got %v", owed)
 	}
 }

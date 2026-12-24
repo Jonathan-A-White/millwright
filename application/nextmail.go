@@ -180,14 +180,17 @@ func (n Next) mailLostWriteVia(ctx context.Context, send func(context.Context, N
 //
 // A mail that cannot be sent is said on stderr and changes nothing: the story
 // is landed, or stopped, exactly as it was, and the Mayor still has the rig log
-// and the ledger to read.
-func (n Next) mailTheMayor(ctx context.Context, c *closeOut, report *NextReport, verdict, said string) {
+// and the ledger to read. Its error is the caller's, who may keep what a later
+// send needs.
+func (n Next) mailTheMayor(ctx context.Context, c *closeOut, report *NextReport, verdict, said string) error {
 	if n.Mailbox == nil {
-		return
+		return nil
 	}
-	if err := n.sendMayorMail(ctx, c, report, n.mayorMail(c, report, verdict, said), verdict); err != nil {
+	err := n.sendMayorMail(ctx, c, report, n.mayorMail(c, report, verdict, said), verdict)
+	if err != nil {
 		n.saidInEvents(ctx, report, c, fmt.Sprintf("the mail to %s about %s (%s) could not be sent: %v", MayorMailbox, c.id, strings.ToLower(verdict), err))
 	}
+	return err
 }
 
 // mayorMail is the mail mailTheMayor sends: what it says is settled by the
