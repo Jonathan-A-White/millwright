@@ -46,6 +46,8 @@ type Checks struct {
 	data    map[string]application.DataScope
 	specs   map[string]string
 	related map[string]string
+	// relatedNamed is the rigs said to name such a line (WithRelatedNamed).
+	relatedNamed map[string]bool
 	// reached and reachedGated are a Builder's own check's (WithReachedLines).
 	reached      map[string]string
 	reachedGated map[string]bool
@@ -159,7 +161,7 @@ func WithTimingTests(timing map[string][]string) CheckOption {
 // NewChecks returns the checks of a rig whose tests are DefaultCommand, unless
 // an option says otherwise.
 func NewChecks(opts ...CheckOption) *Checks {
-	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now}
+	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now}
 	for _, opt := range opts {
 		opt(c)
 	}

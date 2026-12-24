@@ -120,11 +120,24 @@ func WithAlwaysRun(files map[string][]string) CheckOption {
 	}
 }
 
+// WithRelatedNamed tells the Checks which rigs name a related-tests line,
+// without giving it the lines to run (mw-svhwiaj.23): mw check's, whose Checks
+// runs none as a landing gate and still says what a batch of the rig does.
+func WithRelatedNamed(commands map[string]string) CheckOption {
+	return func(c *Checks) {
+		for rig, command := range commands {
+			if strings.TrimSpace(command) != "" {
+				c.relatedNamed[rig] = true
+			}
+		}
+	}
+}
+
 // NamesRelated says whether rig names a related-tests line, which a batch's gate
 // runs in place of the rig's parts (mw-svhwiaj.2).
 func (c *Checks) NamesRelated(rig string) bool {
 	_, named := c.view().related[rig]
-	return named
+	return named || c.relatedNamed[rig]
 }
 
 // RunRelated implements application.RelatedChecks: the files dir has added,
