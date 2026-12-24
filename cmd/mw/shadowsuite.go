@@ -95,6 +95,7 @@ func shadowSuiteSpringJob(host string, out io.Writer) (application.SpringJob, er
 			}
 			return runs.RunOn(ctx, rig, batch.Batch, on, argv)
 		},
+		Running: runs.Running, Await: runs.Await,
 		Where: where, Host: host,
 	}
 	return job.Job(), nil

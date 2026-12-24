@@ -3,7 +3,9 @@ package apartproc
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
+	"strings"
 
 	"github.com/Jonathan-A-White/millwright/application"
 )
@@ -29,12 +31,49 @@ func (s *Shadows) RunOn(ctx context.Context, rig string, batch int, host string,
 	return s.run(ctx, rig, batch, " on "+host, remote...)
 }
 
+// Running says which batch of rig has a run still going here, begun by this
+// follower or an earlier one: the lowest of them, if there are more than one. A
+// run whose process is gone does not count (mw-svhwiaj.36).
+func (s *Shadows) Running(_ context.Context, rig string) (batch int, running bool, err error) {
+	a := (*Processes)(s).apart()
+	entries, err := os.ReadDir(a.Dir)
+	if os.IsNotExist(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	for _, e := range entries {
+		number, mine := strings.CutPrefix(e.Name(), rig+"-")
+		n, err := strconv.Atoi(number)
+		if !mine || err != nil || running && n >= batch {
+			continue
+		}
+		if going, _ := a.running(a.dir(e.Name())); going {
+			batch, running = n, true
+		}
+	}
+	return batch, running, nil
+}
+
+// Await waits for the run of batch begun earlier, on this host or another, and
+// begins none. A ctx that ends stops the wait and not the run.
+func (s *Shadows) Await(ctx context.Context, rig string, batch int) error {
+	name, what := s.names(rig, batch)
+	return s.told(ctx, name, what)
+}
+
+func (s *Shadows) told(ctx context.Context, name, what string) error {
+	a := (*Processes)(s).apart()
+	err := a.wait(ctx, name, what, "kept no comparison")
+	return application.LeftRunning(ctx, a.handedOn(ctx, name, err))
+}
+
 func (s *Shadows) run(ctx context.Context, rig string, batch int, where string, args ...string) error {
 	name, what := s.names(rig, batch)
 	a := (*Processes)(s).apart()
 	if err := a.begin(ctx, name, what+where, args...); err != nil {
 		return application.LeftRunning(ctx, fmt.Errorf("beginning %s: %w", what+where, err))
 	}
-	err := a.wait(ctx, name, what+where, "kept no comparison")
-	return application.LeftRunning(ctx, a.handedOn(ctx, name, err))
+	return s.told(ctx, name, what+where)
 }

@@ -49,6 +49,11 @@ type ShadowSuites struct {
 	// follower and waited for: mw suite <rig> --shadow <batch>.
 	Here  func(ctx context.Context, rig string, batch BatchMetric) error
 	There func(ctx context.Context, host, rig string, batch BatchMetric) error
+	// Running says which batch of a rig has a shadow run still going on this
+	// host, begun by this follower or an earlier one, and Await waits for that run
+	// and begins none (mw-svhwiaj.36). nil Running knows of none.
+	Running func(ctx context.Context, rig string) (batch int, running bool, err error)
+	Await   func(ctx context.Context, rig string, batch int) error
 	// Where chooses the other host, while the home is busy and one has room.
 	Where NightlyPlace
 	Host  string
@@ -68,6 +73,9 @@ type shadowWork struct {
 	series shadowSeries
 	tell   string
 	batch  *BatchMetric
+	// going says batch's run is under way here already, begun by an earlier
+	// follower, and is only waited for.
+	going bool
 }
 
 func (j *ShadowSuites) now() time.Time {
@@ -123,7 +131,13 @@ func (j *ShadowSuites) work(ctx context.Context) ([]shadowWork, error) {
 	slices.Sort(rigs)
 	var work []shadowWork
 	for _, rig := range rigs {
-		if w, any := j.workOf(shadowWork{rig: rig, first: first[rig], series: shadowSeriesOf(lines, rig)}, batches); any {
+		w, any := j.workOf(shadowWork{rig: rig, first: first[rig], series: shadowSeriesOf(lines, rig)}, batches)
+		if going, is, err := j.going(ctx, w, batches); err != nil {
+			return nil, err
+		} else if is {
+			w, any = going, true
+		}
+		if any {
 			work = append(work, w)
 		}
 	}
@@ -156,6 +170,31 @@ func (j *ShadowSuites) workOf(w shadowWork, batches []BatchMetric) (shadowWork, 
 	}
 	w.tell = shadowToldTable
 	return w, !left && w.first > 0 && len(short) >= w.first && !w.series.told[shadowToldTable]
+}
+
+// going is w as the wait for the shadow run of its rig still under way here,
+// whatever batch it is of: no other of the rig is begun beside it, for the two
+// would share one worktree. A rig whose runs are held has its mail to be sent
+// first (mw-svhwiaj.36).
+func (j *ShadowSuites) going(ctx context.Context, w shadowWork, batches []BatchMetric) (shadowWork, bool, error) {
+	if j.Running == nil || j.Await == nil || (w.series.held() && !w.series.told[shadowToldHeld]) {
+		return w, false, nil
+	}
+	number, running, err := j.Running(ctx, w.rig)
+	if err != nil {
+		return w, false, fmt.Errorf("looking for a shadow run of %s still going: %w", w.rig, err)
+	}
+	if !running {
+		return w, false, nil
+	}
+	found := BatchMetric{Rig: w.rig, Batch: number}
+	for _, batch := range batches {
+		if batch.Rig == w.rig && batch.Batch == number && batch.Outcome != BatchHeld && !batch.At.Before(found.At) {
+			found = batch
+		}
+	}
+	w.batch, w.going, w.tell = &found, true, ""
+	return w, true, nil
 }
 
 func (j *ShadowSuites) mayRun(commit string) bool {
@@ -194,7 +233,11 @@ func (j *ShadowSuites) run(ctx context.Context) error {
 			continue
 		}
 		ran = true
-		if err := j.check(ctx, w.rig, *w.batch); err != nil {
+		made := j.check
+		if w.going {
+			made = j.await
+		}
+		if err := made(ctx, w.rig, *w.batch); err != nil {
 			problems = append(problems, fmt.Errorf("the shadow run of batch %d of %s: %w", w.batch.Batch, w.rig, err))
 		}
 	}
@@ -241,6 +284,31 @@ func (j *ShadowSuites) check(ctx context.Context, rig string, batch BatchMetric)
 		// A follower that stops leaves the run going; the next one finds it.
 		return err
 	}
+	return j.kept(ctx, rig, batch, err)
+}
+
+// await waits for the run of batch that an earlier follower began.
+func (j *ShadowSuites) await(ctx context.Context, rig string, batch BatchMetric) error {
+	err := j.Await(ctx, rig, batch.Batch)
+	switch {
+	case errors.Is(err, ErrRunHandedOn):
+		return nil // nothing was run: a later pass begins it where there is room
+	case ctx.Err() != nil:
+		return err
+	case err == nil:
+		// It may have been made on another host, its record not yet here.
+		j.waitFor(batch.Commit, ShadowRecordWait)
+		return nil
+	case batch.Commit == "":
+		return err // no line of the batch is here to record it by
+	}
+	return j.kept(ctx, rig, batch, err)
+}
+
+// kept is what follows a run that failed with err and kept no record: it is
+// left for a while, and a batch long enough landed is given up, recorded as not
+// run.
+func (j *ShadowSuites) kept(ctx context.Context, rig string, batch BatchMetric, err error) error {
 	j.waitFor(batch.Commit, ShadowRetryAfter)
 	if j.now().Sub(batch.At) < ShadowGiveUpAfter {
 		return err
