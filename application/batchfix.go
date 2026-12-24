@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -226,7 +227,9 @@ func (r BatchReport) storiesInOrder() []BatchStory {
 		if merged, ok := r.merged(s.ID); ok {
 			stories = append(stories, merged)
 		} else if aside, ok := r.setAside(s.ID); ok {
-			stories = append(stories, aside)
+			if !aside.LacksEpic {
+				stories = append(stories, aside)
+			}
 		} else {
 			stories = append(stories, s)
 		}
@@ -996,23 +999,31 @@ func (r BatchReport) redForTheFixer() bool {
 	return r.Fixer != nil && r.Fixer.Tested
 }
 
+// setAsideForTheFixer are the stories set aside that a fixer is given to merge:
+// all but an epic's landing story that lacks a step (BatchStory.LacksEpic).
+func (r BatchReport) setAsideForTheFixer() []BatchStory {
+	return slices.DeleteFunc(slices.Clone(r.SetAside), func(s BatchStory) bool { return s.LacksEpic })
+}
+
 // failedCause says, for the hold, what the failed fixer had been given to mend:
 // the stories set aside, or a red batch.
 func (r BatchReport) failedCause() string {
-	if len(r.SetAside) == 0 || r.redForTheFixer() {
+	aside := r.setAsideForTheFixer()
+	if len(aside) == 0 || r.redForTheFixer() {
 		return "the cause is the rig's tests failing on the batch, which it was to mend"
 	}
-	return "the cause is the story set aside that it was to merge: " + strings.Join(storyIDs(r.SetAside), ", ")
+	return "the cause is the story set aside that it was to merge: " + strings.Join(storyIDs(aside), ", ")
 }
 
 // failedCauseLine is the Held mail's line naming the cause of a failed fixer: each
 // story set aside, why, and the files it conflicted in.
 func (r BatchReport) failedCauseLine() string {
-	if len(r.SetAside) == 0 || r.redForTheFixer() {
+	aside := r.setAsideForTheFixer()
+	if len(aside) == 0 || r.redForTheFixer() {
 		return "The cause: the rig's tests failed on the batch, and the fixer that was to mend it did not end well.\n"
 	}
 	var b strings.Builder
-	for _, s := range r.SetAside {
+	for _, s := range aside {
 		fmt.Fprintf(&b, "The cause: %s was set aside (%s), and the fixer that was given it to merge did not end well", s.ID, s.Why)
 		if len(s.ConflictFiles) > 0 {
 			fmt.Fprintf(&b, "; it conflicted in %s", strings.Join(s.ConflictFiles, ", "))

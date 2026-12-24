@@ -15,7 +15,8 @@ import (
 // scope are put aside (dataGateOf), so a pass of either at its tip is not trusted;
 // mw next's and a batch's gate run no [related_tests] line for it (timedChecks);
 // and the boot does not tell it its check is one part. It is refused too while
-// origin's epic branch has commits it lacks, a step landed after its merge. From
+// origin's epic branch has commits it lacks, a step landed after its merge, and a
+// batch asks that again and sets it aside (lacksOfTheEpicWhy). From
 // there it is a story like any other: queued, one version, one What's new line,
 // one deploy. Without the label it is one in every way.
 
@@ -76,6 +77,22 @@ func (n Next) lacksOfTheEpic(ctx context.Context, c *closeOut, report *NextRepor
 	}
 	return Refusal{ReasonEpicLanding, fmt.Sprintf("%s has %d %s that %s lacks, so what would land is not the whole epic: merge %s into the branch (`git -C %s fetch %s`, then `git -C %s merge %s`), then run `mw check %s` again",
 		theirs, lacked, plural(lacked, "commit", "commits"), c.branch, theirs, c.rigDir, n.remote(), c.worktree, theirs, c.id), ""}, true
+}
+
+// lacksOfTheEpicWhy is lacksOfTheEpic as a batch asks it of each story it takes,
+// after its fetch and of the branch at the origin, which is what it merges: the
+// check and mw next asked it before the story was queued, and a step pushed to the
+// epic branch since would be left out of main in silence (mw-svhwiaj.30). It is
+// why the story is set aside, and empty for one that may be merged. A branch
+// that is on the target already is not asked: nothing of it is left to land.
+func (b BatchLand) lacksOfTheEpicWhy(ctx context.Context, rigDir string, s BatchStory, nr *NextReport) string {
+	c := b.storyCloseOut(s, rigDir)
+	if s.OnTarget || !epicLanding(c) {
+		return ""
+	}
+	c.branch = s.Branch
+	refusal, _ := b.Next.lacksOfTheEpic(ctx, c, nr)
+	return refusal.Why
 }
 
 // shorterPassOnly refuses an epic's landing story whose tip a shorter check than

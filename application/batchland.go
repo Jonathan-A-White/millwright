@@ -216,6 +216,9 @@ type BatchStory struct {
 	ConflictFiles []string
 	// ByFixer says the story was set aside and the batch's fixer merged it.
 	ByFixer bool
+	// LacksEpic says the story puts its epic's branch on main and was set aside
+	// for lacking commits of it: no fixer is given it to merge (epiclanding.go).
+	LacksEpic bool
 	// ConflictSetAsides is how many batches, this one included, set the story
 	// aside for a conflict (BatchConflictsField); HandedBack says this one gave it
 	// back to a Builder: for the second time (MaxBatchConflicts), or at once when
@@ -958,6 +961,14 @@ func (b BatchLand) mergeAll(ctx context.Context, dir, rigDir string, rules domai
 		// mw next refuses it: it is never merged, whatever else is in the batch.
 		if why := b.signedWhy(ctx, rigDir, s.Branch, report.Base, "its branch "+s.Branch); why != "" {
 			s.Why = why
+			b.countSetAside(ctx, &s, report, nil)
+			report.SetAside = append(report.SetAside, s)
+			continue
+		}
+		// An epic's landing story is asked again: a step may have landed on the
+		// epic branch since it was queued (epiclanding.go).
+		if why := b.lacksOfTheEpicWhy(ctx, rigDir, s, nr); why != "" {
+			s.Why, s.LacksEpic = why, true
 			b.countSetAside(ctx, &s, report, nil)
 			report.SetAside = append(report.SetAside, s)
 			continue
