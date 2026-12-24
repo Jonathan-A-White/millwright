@@ -34,7 +34,7 @@
 | Grinder, WarmGrinder, GristPoolBoard, GristTalkStore, GrindSource, Grist*, VisionSource | grist.go, application/gristpool.go, application/vision.go, application/gristruns.go, application/personcap.go, griststatus.go, gristsmoke.go | {claude/grind,rig/{grinds,landingof},hostlock/try}.go, grist |
 | GristCredits, GristCredit{Key,State}, GristCreditsAdmin | application/gristcredits.go | {grist/credits,claude/grind}.go, cmd/mw/grist_credits.go |
 | IdeasOnlyReader, IdeasOnlyFiles | ideasonly.go | {postern/http.go,ideasonly} |
-| Suite*, Timing* | application/suite.go, application/suitenightly.go, application/timingnightly.go | {rig/{worktree,checks,timing}.go,vault/{vault,timing}.go,apartproc} |
+| Suite*, Timing* | application/suite.go, application/suitenightly.go, application/timingnightly.go, application/suitetree.go | {rig/{worktree,checks,timing}.go,vault/{vault,timing}.go,apartproc,hostlock/treehold.go} |
 | Scorer, SecretStore, Google*, ContactBook, GhostBlog | application/scorer.go, secrets.go, application/google.go, application/contacts.go | {scorer,sops,google} |
 
 Fakes: application/apptest/fake*.go.

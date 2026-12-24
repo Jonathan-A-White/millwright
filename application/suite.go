@@ -146,6 +146,10 @@ type Suite struct {
 	// (suiteshadow.go); nil is the suite on main's head.
 	Shadow *SuiteShadow
 
+	// treeHeld says this value's run holds its tree already (ownTree), so that no
+	// second hold of it is asked for, which would be refused.
+	treeHeld bool
+
 	// Clock, when it is set, is how the host's wall clock is watched against its
 	// monotonic clock all through each command line the run runs, so that the result
 	// can say the clock went back while the tests ran (mw-gq6.2050). nil watches
@@ -655,8 +659,27 @@ func (s Suite) cutTree(ctx context.Context, rig, rigDir, prefix string) (dir str
 }
 
 // cutTreeAt is cutTree at the commit rev names in the rig's checkout; an empty
-// rev is the head of the rig's origin.
+// rev is the head of the rig's origin. It is refused while another run of the
+// rig and prefix lives: the tree is that run's until it ends (mw-svhwiaj.36).
 func (s Suite) cutTreeAt(ctx context.Context, rig, rigDir, prefix, rev string) (dir string, head RigCommit, release func(), err error) {
+	dir = WorktreeDir(rigDir, prefix+rig)
+	free, holder, got, err := s.holdTree(rig, dir, prefix)
+	if err != nil {
+		return "", RigCommit{}, nil, err
+	}
+	if !got {
+		return "", RigCommit{}, nil, fmt.Errorf("%s is held by %s: no tree is cut there beside it", dir, holder)
+	}
+	dir, head, remove, err := s.cutHeldTree(ctx, rig, rigDir, prefix, rev)
+	if err != nil {
+		free()
+		return "", RigCommit{}, nil, err
+	}
+	return dir, head, func() { remove(); free() }, nil
+}
+
+// cutHeldTree is cutTreeAt for a run that holds its tree already.
+func (s Suite) cutHeldTree(ctx context.Context, rig, rigDir, prefix, rev string) (dir string, head RigCommit, release func(), err error) {
 	head, err = s.Heads.Resolve(ctx, rigDir, rev)
 	if err != nil {
 		return "", RigCommit{}, nil, fmt.Errorf("reading %s's origin: %w", rig, err)
@@ -666,7 +689,7 @@ func (s Suite) cutTreeAt(ctx context.Context, rig, rigDir, prefix, rev string) (
 		return "", RigCommit{}, nil, err
 	} else if there {
 		// Left by a run that was killed: it is named for this rig and this kind of
-		// run and nothing else uses it.
+		// run, and this run holds it, so no run that lives uses it.
 		if err := s.Trees.Remove(ctx, rigDir, dir, ""); err != nil {
 			return "", RigCommit{}, nil, fmt.Errorf("clearing the worktree an earlier run left at %s: %w", dir, err)
 		}
@@ -724,6 +747,15 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			},
 		})
 	}
+
+	// The tree is this run's own before it waits for anything else: a run that
+	// waited for the tree of another with the gate lock held would keep that
+	// other from the lock it needs to end.
+	s, ownRelease, err := s.ownTree(ctx, rig)
+	if err != nil {
+		return SuiteReport{}, err
+	}
+	defer ownRelease()
 
 	// The wait for a calm host first and the gate lock after it, so that the wait,
 	// which may take up to the bound, keeps no close-out's gate and no Builder's
@@ -854,7 +886,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		return SuiteReport{}, err
 	}
 	prefix, rev := s.tree()
-	dir, head, release, err := s.cutTreeAt(ctx, rig, rigDir, prefix, rev)
+	dir, head, release, err := s.cutHeldTree(ctx, rig, rigDir, prefix, rev)
 	if err != nil {
 		return SuiteReport{}, err
 	}

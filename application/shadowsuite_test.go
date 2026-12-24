@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -804,5 +805,74 @@ func TestASuiteThatIsNoShadowRunHoldsTheGateLockForItsInstall(t *testing.T) {
 	mustDo(t, err)
 	if !strings.Contains(holders[installPart], "suite lampas") {
 		t.Errorf("expected the suite to hold the gate lock for its install, held by %q", holders[installPart])
+	}
+}
+
+// mw-svhwiaj.36: a follower begun after the run of batch 2 was begun, with batch 1
+// set aside by the follower before it, waits for that run and begins no run of
+// batch 1 beside it: the two would share one worktree.
+func TestANewFollowerWaitsForTheShadowRunStillGoingAndBeginsNoOtherOfTheRig(t *testing.T) {
+	h := newShadowedHome(t)
+	h.landed(aShortLanding(1), aShortLanding(2))
+	alive, awaited := true, []string{}
+	h.jobs.Running = func(_ context.Context, rig string) (int, bool, error) {
+		return 2, alive && rig == "lampas", nil
+	}
+	h.jobs.Await = func(_ context.Context, rig string, batch int) error {
+		awaited = append(awaited, fmt.Sprintf("%s %d", rig, batch))
+		alive = false
+		return nil
+	}
+	h.passes(1)
+
+	if len(h.ran) != 0 {
+		t.Errorf("expected no run begun while batch 2's is alive, got %v", h.ran)
+	}
+	if want := []string{"lampas 2"}; !reflect.DeepEqual(awaited, want) {
+		t.Errorf("expected the run of batch 2 waited for, got %v", awaited)
+	}
+
+	// Once it has ended, batch 1 is begun: batch 2's record may still be on its way.
+	h.passes(1)
+	if want := []string{"lampas 1 commit1"}; !reflect.DeepEqual(h.ran, want) {
+		t.Errorf("expected batch 1 run after batch 2's had ended, got %v", h.ran)
+	}
+}
+
+// mw-svhwiaj.36: a run typed by hand beside the follower's, of the same batch,
+// waits for it and then takes its record: the batch is checked once.
+func TestASecondShadowRunOfTheSameBatchWaitsAndTakesTheFirstsRecord(t *testing.T) {
+	h := newShadowedHome(t)
+	rigDir := filepath.Join(t.TempDir(), "lampas")
+	h.heads.SetHead(rigDir, "mainshead")
+	h.heads.AddCommit(rigDir, "commit556")
+	runner := newRunnerHeldOpen()
+	h.runner = runner
+	aRun := func() application.ShadowSuite {
+		run := h.shadow()
+		run.Suite.Rigs = map[string]string{"lampas": rigDir}
+		run.Suite.Trees = heldTrees{FakeSuiteTrees: h.trees}
+		run.Suite.GateYieldPoll = 5 * time.Millisecond
+		return run
+	}
+	first, second := aRun(), aRun()
+	first.Suite.Now, second.Suite.Now = nil, nil
+	said := &saidWaiting{seen: make(chan struct{})}
+	second.Suite.Out = said
+	done := make(chan error, 2)
+	run := func(s application.ShadowSuite) {
+		_, err := s.Run(context.Background(), "lampas", aShortLanding(556))
+		done <- err
+	}
+	go run(first)
+	hangguard.Wait(t, "the first run to begin its tests", runner.began)
+	go run(second)
+	hangguard.Wait(t, "the second run to say it waits", said.seen)
+	close(runner.release)
+	mustDo(t, hangguard.Wait(t, "one run to end", done))
+	mustDo(t, hangguard.Wait(t, "the other to end", done))
+
+	if runs, trees := h.runs(), h.trees.Added(); len(runs) != 1 || len(trees) != 1 {
+		t.Errorf("expected one record and one tree, got %+v and %+v", runs, trees)
 	}
 }

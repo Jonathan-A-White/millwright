@@ -1,18 +1,24 @@
 package application_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
@@ -997,4 +1003,189 @@ func TestASuitesRunOfOneFileAloneGivesTheGateLockBackWhileNoTestRunnerSlotIsFree
 	if len(w.heldBy) != 1 || w.heldBy[0] != "suite lampas" {
 		t.Errorf("expected the file run once, holding the gate lock, it ran under %q", w.heldBy)
 	}
+}
+
+// heldTrees is the fake trees with the real lock of a tree (mw-svhwiaj.36).
+type heldTrees struct {
+	*apptest.FakeSuiteTrees
+	hostlock.TreeHolds
+}
+
+// aRunnerHeldOpen runs every line as passed, the first of them once release is
+// closed; began is closed when that line is under way.
+type aRunnerHeldOpen struct {
+	once           sync.Once
+	began, release chan struct{}
+}
+
+func newRunnerHeldOpen() *aRunnerHeldOpen {
+	return &aRunnerHeldOpen{began: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (r *aRunnerHeldOpen) RunLine(context.Context, string, string, string) (application.Checked, error) {
+	first := false
+	r.once.Do(func() { first = true })
+	if first {
+		close(r.began)
+		<-r.release
+	}
+	return application.Checked{Passed: true, Output: "ok\n"}, nil
+}
+
+// saidWaiting is closed the first time a line saying "waiting for it" is written.
+type saidWaiting struct {
+	mu   sync.Mutex
+	said strings.Builder
+	once sync.Once
+	seen chan struct{}
+}
+
+func (w *saidWaiting) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.said.Write(p)
+	if strings.Contains(string(p), "waiting for it") {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return len(p), nil
+}
+
+func (w *saidWaiting) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.said.String()
+}
+
+// aShadowOfLampas is the shadow run of batch of lampas, its tree in rigDir's
+// .mw-worktrees.
+func aShadowOfLampas(rigDir string, trees application.SuiteTrees, runner application.SuiteRunner, batch int) application.Suite {
+	heads := apptest.NewFakeRigHeads()
+	commit := fmt.Sprintf("commit%d", batch)
+	heads.SetHead(rigDir, "mainshead")
+	heads.AddCommit(rigDir, commit)
+	return application.Suite{
+		Trees: trees, Heads: heads, Runner: runner, Records: &apptest.FakeSuiteRecords{}, Host: "laptop",
+		Rigs: map[string]string{"lampas": rigDir}, Tests: map[string]string{"lampas": "npm test"},
+		Shadow:        &application.SuiteShadow{Batch: batch, Commit: commit},
+		GateYieldPoll: 5 * time.Millisecond,
+	}
+}
+
+// mw-svhwiaj.36: the second run of a rig and kind took the first's tree for one a
+// killed run had left, removed it and cut its own at another commit.
+func TestASecondRunOfARigLeavesTheFirstRunsTreeUntilThatRunHasEnded(t *testing.T) {
+	rigDir := filepath.Join(t.TempDir(), "lampas")
+	trees := &apptest.FakeSuiteTrees{}
+	held := heldTrees{FakeSuiteTrees: trees}
+	firstRuns := newRunnerHeldOpen()
+	first := aShadowOfLampas(rigDir, held, firstRuns, 1)
+	said := &saidWaiting{seen: make(chan struct{})}
+	second := aShadowOfLampas(rigDir, held, &apptest.FakeSuiteRunner{}, 2)
+	second.Out = said
+
+	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := first.Run(context.Background(), "lampas")
+		firstDone <- err
+	}()
+	hangguard.Wait(t, "the first run to begin its tests", firstRuns.began)
+	go func() {
+		_, err := second.Run(context.Background(), "lampas")
+		secondDone <- err
+	}()
+	select {
+	case <-said.seen:
+	case err := <-secondDone:
+		secondDone <- err
+	case <-time.After(hangguard.Bound):
+		t.Fatal("the second run neither waited nor ended")
+	}
+	if removed, added := trees.Removed(), trees.Added(); len(removed) != 0 || len(added) != 1 {
+		t.Errorf("expected the first run's tree left alone, got removed %v and cut %+v", removed, added)
+	}
+	if !strings.Contains(said.String(), "the shadow run of batch 1 of lampas") {
+		t.Errorf("expected the second run to say which run holds the tree, got %q", said.String())
+	}
+
+	close(firstRuns.release)
+	mustDo(t, hangguard.Wait(t, "the first run to end", firstDone))
+	mustDo(t, hangguard.Wait(t, "the second run to end", secondDone))
+	if added := trees.Added(); len(added) != 2 || added[0].Commit != "commit1" || added[1].Commit != "commit2" || trees.Live() != 0 {
+		t.Errorf("expected each run to cut its own tree at its own commit, got %+v (%d left)", added, trees.Live())
+	}
+}
+
+// holdTreeFor names, in the environment of the test binary run again, the tree
+// it is to hold until it is killed.
+const holdTreeFor = "MW_TEST_HOLD_TREE"
+
+func TestAnotherProcessThatHoldsATree(t *testing.T) {
+	dir := os.Getenv(holdTreeFor)
+	if dir == "" {
+		t.Skip("run only as another process, by the tests of a tree's lock")
+	}
+	_, _, free, err := hostlock.TreeHolds{}.HoldTree(dir, "the shadow run of batch 7 of lampas")
+	mustDo(t, err)
+	fmt.Println("held", free)
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// mw-svhwiaj.36: a run that was killed holds nothing, and the tree it left is
+// cleared by the next.
+func TestTheTreeOfARunThatWasKilledIsClearedAndCutAgain(t *testing.T) {
+	rigDir := filepath.Join(t.TempDir(), "lampas")
+	dir := application.WorktreeDir(rigDir, application.ShadowTreePrefix+"lampas")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAnotherProcessThatHoldsATree$", "-test.v")
+	cmd.Env = append(os.Environ(), holdTreeFor+"="+dir)
+	stdin, err := cmd.StdinPipe()
+	mustDo(t, err)
+	defer stdin.Close()
+	out, err := cmd.StdoutPipe()
+	mustDo(t, err)
+	mustDo(t, cmd.Start())
+	defer cmd.Process.Kill()
+	held := make(chan bool, 1)
+	go func() {
+		for lines := bufio.NewScanner(out); lines.Scan(); {
+			if lines.Text() == "held true" {
+				held <- true
+			}
+		}
+	}()
+	hangguard.Wait(t, "the other process to hold the tree", held)
+	if _, holder, free, err := (hostlock.TreeHolds{}).HoldTree(dir, "this test"); err != nil || free || !strings.HasPrefix(holder, "the shadow run of batch 7 of lampas (pid ") {
+		t.Fatalf("expected the tree held by the other process, got free %v, holder %q, %v", free, holder, err)
+	}
+	mustDo(t, cmd.Process.Kill())
+	_ = cmd.Wait()
+
+	trees := &apptest.FakeSuiteTrees{Present: []string{dir}}
+	suite := aShadowOfLampas(rigDir, heldTrees{FakeSuiteTrees: trees}, &apptest.FakeSuiteRunner{}, 2)
+	_, err = suite.Run(context.Background(), "lampas")
+	mustDo(t, err)
+	if added := trees.Added(); len(added) != 1 || added[0].Dir != dir || added[0].Commit != "commit2" || trees.Live() != 0 {
+		t.Errorf("expected the left tree cleared and one cut at commit2, got %+v (%d left)", added, trees.Live())
+	}
+}
+
+// mw-svhwiaj.36: a re-run has no wait for another's tree, for it may hold the
+// gate lock that the other needs to end: it is refused, naming the holder.
+func TestAReRunIsRefusedTheTreeAnotherReRunHolds(t *testing.T) {
+	rigDir := filepath.Join(t.TempDir(), "lampas")
+	trees := &apptest.FakeSuiteTrees{}
+	suite := aShadowOfLampas(rigDir, heldTrees{FakeSuiteTrees: trees}, &apptest.FakeSuiteRunner{}, 1)
+	suite.Shadow = nil
+	release, _, _, err := hostlock.TreeHolds{}.HoldTree(application.WorktreeDir(rigDir, application.RecheckTreePrefix+"lampas"), "a re-run on lampas")
+	mustDo(t, err)
+
+	_, err = suite.RecheckFinding(context.Background(), "lampas", "", nil)
+	if err == nil || !strings.Contains(err.Error(), "is held by a re-run on lampas (pid ") {
+		t.Errorf("expected a refusal naming the holder, got %v", err)
+	}
+	if len(trees.Added()) != 0 || len(trees.Removed()) != 0 {
+		t.Errorf("expected no tree touched, cut %+v, removed %v", trees.Added(), trees.Removed())
+	}
+	release()
+	_, err = suite.RecheckFinding(context.Background(), "lampas", "", nil)
+	mustDo(t, err)
 }

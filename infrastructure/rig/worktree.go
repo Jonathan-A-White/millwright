@@ -24,6 +24,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 )
 
 // Program is the command this adapter shells out to, and DefaultRemote is the
@@ -378,6 +379,13 @@ func (w *Worktrees) keepOutOfGit(ctx context.Context, dir, pattern string) {
 	defer f.Close()
 	_, _ = f.WriteString(pattern + "\n")
 }
+
+// HoldTree implements application.SuiteTreeHolds (hostlock.TreeHolds).
+func (w *Worktrees) HoldTree(dir, run string) (func(), string, bool, error) {
+	return hostlock.TreeHolds{}.HoldTree(dir, run)
+}
+
+var _ application.SuiteTreeHolds = (*Worktrees)(nil)
 
 // AddDetached implements application.SuiteTrees: a worktree of the rig at dir,
 // detached at commit, so that it has no branch of its own to leave behind.

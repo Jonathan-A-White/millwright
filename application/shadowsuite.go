@@ -241,16 +241,8 @@ func (s ShadowSuite) Run(ctx context.Context, rig string, batch BatchMetric) (Sh
 	if batch.Commit == "" {
 		return ShadowRecord{}, fmt.Errorf("batch %d of %s names no commit it landed at, so there is nothing to run the whole suite on", batch.Batch, rig)
 	}
-	lines, err := s.Records.Shadows(ctx)
-	if err != nil {
-		return ShadowRecord{}, fmt.Errorf("reading the records of the shadow runs: %w", err)
-	}
-	series := shadowSeriesOf(lines, rig)
-	for _, record := range series.records {
-		if record.Commit == batch.Commit {
-			s.Suite.say("shadow  batch %d of %s was checked already, at %s\n", batch.Batch, rig, record.At.Format(time.RFC3339))
-			return record, nil
-		}
+	if _, record, done, err := s.checkedAlready(ctx, rig, batch); done || err != nil {
+		return record, err
 	}
 
 	suite := s.Suite
@@ -259,11 +251,22 @@ func (s ShadowSuite) Run(ctx context.Context, rig string, batch BatchMetric) (Sh
 	if s.Parts != nil && len(s.Parts.Parts(rig)) > 0 {
 		suite.Parts = s.Parts
 	}
+	// Another run of this rig is waited for before the tree is touched, and it may
+	// be this batch's own: its record is then the one that stands (mw-svhwiaj.36).
+	suite, release, err := suite.ownTree(ctx, rig)
+	if err != nil {
+		return ShadowRecord{}, fmt.Errorf("the shadow run of batch %d of %s: %w", batch.Batch, rig, err)
+	}
+	defer release()
+	series, record, done, err := s.checkedAlready(ctx, rig, batch)
+	if done || err != nil {
+		return record, err
+	}
 	report, err := suite.Run(ctx, rig)
 	if err != nil {
 		return ShadowRecord{}, fmt.Errorf("the shadow run of batch %d of %s: %w", batch.Batch, rig, err)
 	}
-	record := ShadowRecord{
+	record = ShadowRecord{
 		Kind: ShadowKind, At: suite.now().UTC(), Rig: rig, Host: suite.Host, Batch: batch.Batch, Commit: batch.Commit,
 		ShortMinutes: batch.GateMinutes / float64(max(batch.GateRuns, 1)),
 		WholeMinutes: report.Result.WholeSeconds / 60,
@@ -312,6 +315,23 @@ func (s ShadowSuite) Run(ctx context.Context, rig string, batch BatchMetric) (Sh
 	}
 	suite.say("shadow  batch %d of %s at %s: %s\n", batch.Batch, rig, short(batch.Commit), record.said())
 	return record, errors.Join(problems...)
+}
+
+// checkedAlready reads the rig's records, and says whether the batch's is among
+// them, with it: a batch is checked once.
+func (s ShadowSuite) checkedAlready(ctx context.Context, rig string, batch BatchMetric) (series shadowSeries, record ShadowRecord, done bool, err error) {
+	lines, err := s.Records.Shadows(ctx)
+	if err != nil {
+		return series, record, false, fmt.Errorf("reading the records of the shadow runs: %w", err)
+	}
+	series = shadowSeriesOf(lines, rig)
+	for _, kept := range series.records {
+		if kept.Commit == batch.Commit {
+			s.Suite.say("shadow  batch %d of %s was checked already, at %s\n", batch.Batch, rig, kept.At.Format(time.RFC3339))
+			return series, kept, true, nil
+		}
+	}
+	return series, record, false, nil
 }
 
 // said is the record in a few words.
