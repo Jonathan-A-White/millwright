@@ -659,3 +659,135 @@ func TestAShadowPartThatPassedIsNotRunAgainAfterACut(t *testing.T) {
 		t.Errorf("expected only the cut part run again, ran %v, want %v", runner.ran, want)
 	}
 }
+
+// mw-svhwiaj.34: a shadow run's `npm ci` was ended for every gate that came and
+// run again from the start, so a busy host's run gave up before a test had run.
+
+const installPart = "npm ci --no-audit --no-fund"
+
+// installAndTests is a rig split into its install and its tests.
+var installAndTests = partsOfTheRig{"lampas": {{Name: "install", Command: installPart}, {Name: "tests", Command: "part two"}}}
+
+// aRunnerWithGates queues a gate for gate's lock while the install runs: one that
+// takes it, and a second that waits behind the first. A test part hangs once, until
+// it is ended.
+type aRunnerWithGates struct {
+	t     *testing.T
+	gate  *hostlock.Gate
+	tests aRunnerThatHangsOnce
+	ran   []string
+	// heldFromInstall says the gate could not take the lock while the install ran.
+	heldFromInstall bool
+}
+
+func (r *aRunnerWithGates) RunLine(ctx context.Context, rig, dir, command string) (application.Checked, error) {
+	r.ran = append(r.ran, command)
+	if command != installPart {
+		return r.tests.RunLine(ctx, rig, dir, command)
+	}
+	passed := application.Checked{Command: command, Passed: true, Output: "ok\n"}
+	if len(r.ran) > 1 {
+		return passed, nil
+	}
+	ended := application.Checked{Command: command, Output: "signal: terminated\n"}
+	take := func(who string) chan application.GateTurn {
+		took := make(chan application.GateTurn, 1)
+		go func() {
+			turn, err := r.gate.Take(application.WithQueuePrecedence(context.Background()), who, nil)
+			if err != nil {
+				r.t.Error(err)
+			}
+			took <- turn
+		}()
+		return took
+	}
+	release := func(took chan application.GateTurn) {
+		turn := hangguard.Wait(r.t, "a gate to take the lock", took)
+		turn.Holding.Release(context.Background())
+	}
+	first := take("batch 557 of lampas")
+	var turn application.GateTurn
+	select {
+	case turn = <-first:
+	case <-ctx.Done():
+		r.heldFromInstall = true
+		go release(first)
+		return ended, nil
+	}
+	second := take("batch 558 of lampas")
+	hung := hangguard.After()
+	for queued := false; !queued; queued = len(r.gate.Queued()) > 0 {
+		select {
+		case <-hung:
+			r.t.Error("the second gate never queued")
+			return ended, nil
+		case <-time.After(time.Millisecond): // a real-time wait: a poll of the queue's files
+		}
+	}
+	// A watch on the line would have seen the queued gate by now.
+	select {
+	case <-ctx.Done():
+		passed = ended
+	case <-time.After(100 * time.Millisecond): // a real-time wait: nothing must happen, over many polls of a watch that must not be there
+	}
+	turn.Holding.Release(context.Background())
+	release(second)
+	return passed, nil
+}
+
+func TestAShadowRunsInstallHoldsNoGateLockAndATestPartStillGivesWay(t *testing.T) {
+	h := newShadowedHome(t)
+	batch := aShortLanding(556)
+	h.landed(batch)
+	gate := hostlock.NewGate(t.TempDir(), hostlock.WithGatePoll(5*time.Millisecond))
+	runner := &aRunnerWithGates{t: t, gate: gate, tests: aRunnerThatHangsOnce{hangs: "part two", started: make(chan struct{})}}
+	h.runner = runner
+	var out strings.Builder
+	shadow := h.shadow()
+	shadow.Suite.GateLock, shadow.Suite.GateYieldPoll, shadow.Suite.Out = gate, 5*time.Millisecond, &out
+	shadow.Suite.Parts = installAndTests
+	done := make(chan error, 1)
+	go func() {
+		_, err := shadow.Run(context.Background(), "lampas", batch)
+		done <- err
+	}()
+
+	// A gate that queues during the test part ends it, as before.
+	hangguard.Wait(t, "the shadow run to begin its tests", runner.tests.started)
+	turn := hangguard.Call(t, "a gate to take the lock from the shadow run's tests", func() application.GateTurn {
+		turn, err := gate.Take(application.WithQueuePrecedence(context.Background()), "batch 559 of lampas", nil)
+		if err != nil {
+			t.Error(err)
+		}
+		return turn
+	})
+	turn.Holding.Release(context.Background())
+	mustDo(t, hangguard.Wait(t, "the shadow run to end after the gate", done))
+
+	if runner.heldFromInstall {
+		t.Error("the shadow run held the gate lock for its install")
+	}
+	if want := []string{installPart, "part two", "part two"}; !reflect.DeepEqual(runner.ran, want) {
+		t.Errorf("expected the install run once and the ended tests again, ran %v, want %v", runner.ran, want)
+	}
+	if said := out.String(); strings.Contains(said, "`"+installPart+"` was ended for it") || !strings.Contains(said, "`part two` was ended for it") {
+		t.Errorf("expected only the test part said ended, got:\n%s", said)
+	}
+}
+
+func TestASuiteThatIsNoShadowRunHoldsTheGateLockForItsInstall(t *testing.T) {
+	h := newShadowedHome(t)
+	gate := hostlock.NewGate(t.TempDir())
+	holders := map[string]string{}
+	h.runner = &apptest.FakeSuiteRunner{Respond: func(_, command string) (application.Checked, error) {
+		holders[command] = gate.Holder()
+		return application.Checked{Passed: true, Output: "ok\n"}, nil
+	}}
+	suite := h.shadow().Suite
+	suite.GateLock, suite.Parts, suite.ChangedSpecs = gate, installAndTests, nil
+	_, err := suite.Run(context.Background(), "lampas")
+	mustDo(t, err)
+	if !strings.Contains(holders[installPart], "suite lampas") {
+		t.Errorf("expected the suite to hold the gate lock for its install, held by %q", holders[installPart])
+	}
+}

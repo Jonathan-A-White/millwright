@@ -452,7 +452,10 @@ queue go first, as the suite does, and a gate that comes while it runs ends its 
 line, takes the lock, and the line is run again after it (a line ended 8 times ends the
 run, which is tried again an hour later). It runs the whole `[tests]` line, or every part
 of `[test_parts.<rig>]` even after one that failed, and no changed specs, which the landing
-ran; then each failing file once more alone, after a wait for a calm host.
+ran; then each failing file once more alone, after a wait for a calm host. A line that only
+installs (`npm ci ...`, a part of its own) takes no gate lock in a shadow run (mw-svhwiaj.34):
+no gate waits for it and none ends it. It still takes a test-runner slot, as every line does.
+The suite that is no shadow run installs under the lock.
 
 An ended line loses everything it had run, so a shadow run whose parts are longer than the
 gaps between close-outs never ends. A rig may split its shadow run finer than its gate with a
@@ -484,7 +487,7 @@ Who starts a suite run (`application.Suite`), and whether it can run beside a ga
 |-|-|-|
 | `mw suite <rig>` by hand (cmd/mw/suite.go) | the tests, changed specs, failing files alone | No: the gate lock, one command line at a time |
 | the nightly suite, here or on another host (cmd/mw/suitenightly.go, cmd/mw/nightlyroom.go): `mw suite <rig> --file` | the same, and `Suite.Alone` before a new bug | No: the gate lock, for `Suite.Alone` too |
-| the shadow run (cmd/mw/shadowsuite.go): `mw suite <rig> --shadow <batch>` | the whole tests, failing files alone | No: the lock, and a gate that comes ends its line |
+| the shadow run (cmd/mw/shadowsuite.go): `mw suite <rig> --shadow <batch>` | the whole tests, failing files alone | No: the lock, and a gate that comes ends its line; a part that only installs takes no lock |
 | the nightly timing run (application/timingnightly.go) | the rig's timing tests only; of `Suite` just its worktree and its calm wait | No: the gate lock, as `timing <rig>` |
 | `mw dispatch`, a suite bug's recheck (`Suite.Recheck`, `Suite.RecheckBetween`) | one spec | No: the caller holds the lock (`rerunUnderGate`) |
 | `mw next`, a handed-back bug's check (application/nexthandback.go) | one spec | No: `rerunUnderGate` |
