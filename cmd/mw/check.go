@@ -30,7 +30,7 @@ import (
 // it writes nothing to the tracker, the ledger, the vault or git — and it exits
 // non-zero when any check fails.
 func newCheckCmd() *cobra.Command {
-	var noSlot, background, logIsStdout, partWorker, specsWorker, gateWorker bool
+	var noSlot, whole, background, logIsStdout, partWorker, specsWorker, gateWorker bool
 	var part int
 	cmd := &cobra.Command{
 		Use:   "check <story-id>",
@@ -91,6 +91,12 @@ func newCheckCmd() *cobra.Command {
 			"changed file is inside its paths by the command alone, as one part named \"data scope\": the check says so in its\n" +
 			"first lines, mw check <story> --part 1 runs it, and mw next trusts its pass at the tip. One file outside\n" +
 			"the paths, or no table, and the rig's whole gate and parts are run as before; the batch gate never reads it.\n\n" +
+			"A rig whose config file says [builder_gate] <rig> = \"related\" (mw-svhwiaj.3) gates every other story by the\n" +
+			"tests its change reaches: its [related_tests] line, given the files the branch changed, as one part named\n" +
+			"\"reached\". The check says so in its first lines, mw check <story> --part 1 runs it, and mw next trusts its\n" +
+			"pass at the tip. --whole runs every part of the rig's gate instead (and in place of a data scope), and\n" +
+			"a rig that lands in batches trusts that as before. A branch that leaves no file for the line, or a rig with no line in force, is\n" +
+			"gated whole, and the check says why.\n\n" +
 			"A rig whose whole gate outruns a foreground tool call's 600 seconds (the default cap) is named as parts in the host's\n" +
 			"config file (the [test_parts.<rig>] tables, mw-gq6.567). mw check <story> --part N then runs part N\n" +
 			"alone, after the same wait for a calm host a whole check makes (up to nine minutes, ending in one line\n" +
@@ -154,7 +160,7 @@ func newCheckCmd() *cobra.Command {
 				_, err := application.CheckBackground{
 					Tracker: checkGateway(dir, host),
 					Logs:    mwVault(dir, host),
-					Starter: checkStarter{noSlot: noSlot, wait: checkBackgroundWait(cmd)},
+					Starter: checkStarter{noSlot: noSlot, whole: whole, wait: checkBackgroundWait(cmd)},
 					Out:     cmd.OutOrStdout(),
 				}.Run(cmd.Context(), args[0])
 				return err
@@ -232,6 +238,7 @@ func newCheckCmd() *cobra.Command {
 				Records:        mwVault(dir, host),
 				Vault:          dir,
 				Part:           part,
+				Whole:          whole,
 				PartSlotWait:   waitLimit,
 				HandBackAtOnce: handBackAtOnce,
 				KeepPlace:      keepPlace,
@@ -257,21 +264,21 @@ func newCheckCmd() *cobra.Command {
 			// part that outruns this call goes on (mw-gq6.1029).
 			k.PartWorker = partWorker
 			if part > 0 && !partWorker {
-				k.PartStarter = partProcess{}
+				k.PartStarter = partProcess{whole: whole}
 			}
 			// The changed specs of a whole check kept to this call are run by a process
 			// of its own too, so that specs that outrun the call keep their verdict
 			// (mw-gq6.988).
 			k.SpecsWorker = specsWorker
 			if part == 0 && !specsWorker && callBudget > 0 {
-				k.SpecsStarter = specsProcess{noSlot: noSlot}
+				k.SpecsStarter = specsProcess{noSlot: noSlot, whole: whole}
 			}
 			// A whole check whose rig's gate usually takes longer than this whole call
 			// is run by a process of its own, so that the gate is not cut off with the
 			// call and the gate lock held (mw-gq6.1273).
 			k.GateWorker = gateWorker
 			if part == 0 && !specsWorker && !gateWorker && callBudget > 0 {
-				k.GateStarter = gateProcess{noSlot: noSlot}
+				k.GateStarter = gateProcess{noSlot: noSlot, whole: whole}
 			}
 			_, err = k.Run(cmd.Context(), args[0])
 			return err
@@ -287,6 +294,7 @@ func newCheckCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&gateWorker, "gate-worker", false, "run the whole check as the process a check kept to a call started for it, its rig's gate being longer than the call: keeps its verdict for that check to read and writes no check log of its own (set by mw check)")
 	_ = cmd.Flags().MarkHidden("gate-worker")
 	cmd.Flags().IntVar(&part, "part", 0, "run part N of the rig's gate alone, for a rig whose host names its gate as parts, and keep what it said; a check with no --part then reports the whole gate from the parts' records")
+	cmd.Flags().BoolVar(&whole, "whole", false, "gate the story by every part of the rig's gate, also when it is one the host gates by one part alone: the tests its change reaches ([builder_gate]) or its data scope ([data_parts.<rig>]); with --part N, part N of the rig's own")
 	cmd.Flags().Duration("wait", CheckWait, "the most a check queues for the rig's merge slot, this host's gate lock and a calm host together: nine minutes in the foreground (the call's budget in a rig's longer call), ending with the place kept and a line to run it again; a whole check given this (or --background, 40m) ends with the wait limit reached and, while the formula step of the gate is open, a line to close it as left to the close-out and end the turn (mw next runs the gate), else a line to hand back")
 	cmd.Flags().BoolVar(&noSlot, "no-slot", false, "run the rig's tests without taking the rig's merge slot, so without waiting for a close-out's gate")
 	return cmd
@@ -384,6 +392,7 @@ func checkBackgroundWait(cmd *cobra.Command) time.Duration {
 // outlives the tool call that asked, with its output appended to the story's log.
 type checkStarter struct {
 	noSlot bool
+	whole  bool
 	// wait is --wait for the detached check: the Builder's, else CheckWait.
 	wait time.Duration
 }
@@ -401,6 +410,9 @@ func (s checkStarter) Start(_ context.Context, storyID, logPath string) error {
 	args := []string{"check", storyID, "--log-is-stdout"}
 	if s.noSlot {
 		args = append(args, "--no-slot")
+	}
+	if s.whole {
+		args = append(args, "--whole")
 	}
 	if s.wait > 0 {
 		args = append(args, "--wait", s.wait.String())
@@ -421,7 +433,7 @@ func (s checkStarter) Start(_ context.Context, storyID, logPath string) error {
 // `mw check <story> --specs-worker` in a session of its own, so that it outlives
 // the tool call that asked, with its output appended to the file named. The
 // process waits for the slot and gate lock as long as a --wait check does.
-type specsProcess struct{ noSlot bool }
+type specsProcess struct{ noSlot, whole bool }
 
 func (s specsProcess) Start(_ context.Context, storyID, logPath string) (int, error) {
 	self, err := os.Executable()
@@ -452,6 +464,9 @@ func (s specsProcess) args(storyID string) []string {
 	if s.noSlot {
 		args = append(args, "--no-slot")
 	}
+	if s.whole {
+		args = append(args, "--whole")
+	}
 	return args
 }
 
@@ -469,7 +484,7 @@ func (specsProcess) LiveWorkers(storyID string, _ int) []int {
 // gateProcess implements application.GateStarter: it runs this same mw as
 // `mw check <story> --gate-worker --wait 40m` in a session of its own, so that it
 // outlives the tool call that asked, with its output appended to the file named.
-type gateProcess struct{ noSlot bool }
+type gateProcess struct{ noSlot, whole bool }
 
 func (s gateProcess) Start(_ context.Context, storyID, logPath string) (int, error) {
 	self, err := os.Executable()
@@ -500,6 +515,9 @@ func (s gateProcess) args(storyID string) []string {
 	if s.noSlot {
 		args = append(args, "--no-slot")
 	}
+	if s.whole {
+		args = append(args, "--whole")
+	}
 	return args
 }
 
@@ -517,9 +535,9 @@ func (gateProcess) LiveWorkers(storyID string, _ int) []int {
 // partProcess implements application.PartStarter: it runs this same mw as
 // `mw check <story> --part N --part-worker` in a session of its own, so that it
 // outlives the tool call that asked, with its output appended to the file named.
-type partProcess struct{}
+type partProcess struct{ whole bool }
 
-func (partProcess) Start(_ context.Context, storyID string, part int, logPath string, takesSlot bool) (int, error) {
+func (p partProcess) Start(_ context.Context, storyID string, part int, logPath string, takesSlot bool) (int, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return 0, fmt.Errorf("finding mw to run the part with: %w", err)
@@ -531,7 +549,7 @@ func (partProcess) Start(_ context.Context, storyID string, part int, logPath st
 	defer log.Close()
 	// Not exec.CommandContext: the part is meant to outlive the context it was
 	// started in.
-	cmd := exec.Command(self, partProcess{}.args(storyID, part, takesSlot)...)
+	cmd := exec.Command(self, p.args(storyID, part, takesSlot)...)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -544,7 +562,7 @@ func (partProcess) Start(_ context.Context, storyID string, part int, logPath st
 }
 
 // args are what the part's process is run with, after mw.
-func (partProcess) args(storyID string, part int, takesSlot bool) []string {
+func (p partProcess) args(storyID string, part int, takesSlot bool) []string {
 	args := []string{"check", storyID, "--part", strconv.Itoa(part), "--part-worker"}
 	if takesSlot {
 		// A part that takes the merge slot waits for it itself, for as long as a
@@ -552,6 +570,9 @@ func (partProcess) args(storyID string, part int, takesSlot bool) []string {
 		args = append(args, "--wait", CheckWait.String())
 	} else {
 		args = append(args, "--no-slot")
+	}
+	if p.whole {
+		args = append(args, "--whole")
 	}
 	return args
 }

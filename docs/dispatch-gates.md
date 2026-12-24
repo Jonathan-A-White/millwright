@@ -513,6 +513,33 @@ paths are the files whose own tests are the data's, so a data story's failure th
 whole gate would find is found at the batch. The way back is to delete the table: the next
 check and close-out gate the story whole.
 
+A Builder's own check can be gated by the tests its change reaches, in place of the rig's
+parts (`application/reachedgate.go`, mw-svhwiaj.3). Over the 145 Lampas stories queued since
+batch 1000 the median session was 163 minutes, 3.9 of them the model's, and nearly all the rest
+`mw check` and its parts. `[builder_gate] <rig> = "related"` in the config.toml of a host makes
+`mw check <story>` there run the rig's `[related_tests]` line, with the files the branch added,
+copied, modified or renamed since its merge-base with its target and the rig's `[always_run]`
+tests, as the one part of the story's gate, "reached". It works as the data scope does, which
+goes first where both would apply: the first lines say so ("reached  N changed file(s)"),
+`--part 1` runs it, by a process of its own that outlives the call, and the last call reads its
+record at the tip. The merge slot is judged by the line and not by the file names put in it, and
+`npm run test:reached` is known to keep to the worktree, so lampas's line takes no slot.
+`--part 2` is refused in one line. `mw next` trusts the pass at the tip, on a rig that lands in
+batches and on one that lands each, and its ledger line says "tested by mw check, reached at
+<commit>: pass (N changed file(s))"; a pass of an earlier commit is not trusted, nor is one kept
+while the key was set once it is gone.
+
+`mw check <story> --whole` puts the one part aside, the reached one or the data scope, and runs
+every part of the rig's gate, as without the key; on a rig that lands in batches `mw next`
+trusts its last call and its parts, and one that lands each runs its gate again, as before. Both gates have a part 1 in the same run directory, so the
+first line of a part's record says which it is of: `tip <commit> reached`, `tip <commit> whole`,
+or no word for the rig's parts and the data scope when nothing was put aside. A record of one is
+never read as the other's, and an mw from before the word reads neither, and runs the gate.
+A branch that leaves no file for the line (it only deleted some), a rig with no
+`[related_tests]` line, and one whose shadow runs put it back on its whole gate, are gated
+whole, and the check's first lines say why. The batch gate and the nightly suite do not read
+the key. The way back is to delete it.
+
 The numbers behind the order and the rule, from the vault's `runs/suite/lampas` of the 21
 nights 2026-10-13 to 2026-11-02: the whole suite ran 16 to 131 minutes (median 36), from
 08:00 to 09:44 UTC. Taking the lock before the calm wait made a close-out wait for that and

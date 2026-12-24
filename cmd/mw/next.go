@@ -463,7 +463,7 @@ func splitGateOfHost() application.GatePartNamer {
 	if err != nil {
 		return nil
 	}
-	return partTable(gateParts(configured))
+	return withReached(partTable(gateParts(configured)))
 }
 
 // partTable is a gate table that names the parts of a rig.
