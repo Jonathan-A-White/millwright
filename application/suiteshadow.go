@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 )
 
@@ -27,6 +28,8 @@ var errShadowYields = errors.New("gates kept coming")
 // what it must find out:
 //   - a gate never waits for it: a gate queued for the lock ends the command line
 //     in hand, takes the lock, and the line is run again after it;
+//   - an install line runs without the lock, so that no gate ends it: started
+//     again from the beginning after every gate, it may never end;
 //   - a part that fails does not end the run, so that what the later parts would
 //     have failed is found too;
 //   - a failing file is run alone only once the host is calm;
@@ -46,10 +49,19 @@ func (s Suite) tree() (prefix, rev string) {
 	return SuiteTreePrefix, ""
 }
 
+// unlocked says command runs without the gate lock: a line of a shadow run that
+// installs the rig's dependencies and does nothing else (mw-svhwiaj.34). No gate
+// waits for it, so none ends it. A suite that is no shadow run installs under
+// the lock.
+func (s Suite) unlocked(command string) bool {
+	command = strings.TrimSpace(command)
+	return s.Shadow != nil && command != "" && installStep(command) == command
+}
+
 // endedForAGate runs one command line, and for a shadow run ends it as soon as a
 // gate is queued for the lock; ended says it was, with no result to read.
-func (s Suite) endedForAGate(ctx context.Context, run func(ctx context.Context) (Checked, error)) (checked Checked, ended bool, err error) {
-	if _, ok := s.GateLock.(gateLockQueue); s.Shadow == nil || !ok {
+func (s Suite) endedForAGate(ctx context.Context, command string, run func(ctx context.Context) (Checked, error)) (checked Checked, ended bool, err error) {
+	if _, ok := s.GateLock.(gateLockQueue); s.Shadow == nil || !ok || s.unlocked(command) {
 		checked, err = run(ctx)
 		return checked, false, err
 	}

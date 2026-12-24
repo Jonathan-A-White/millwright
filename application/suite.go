@@ -756,9 +756,17 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	}
 	// turn is the lock for the command line that follows, unless the one taken
 	// for the worktree is still held, and then its test-runner slot, which is
-	// never waited for under the lock; runLine runs it and gives both back.
+	// never waited for under the lock; runLine runs it and gives both back. A
+	// line that runs unlocked has no turn: the lock is given back for it, and
+	// the runner takes its slot by itself.
 	runCtx, slotDone := ctx, func() {}
-	turn := func(before string) error {
+	turn := func(before, command string) error {
+		if s.unlocked(command) {
+			giveBack()
+			held = false
+			runCtx, slotDone = ctx, func() {}
+			return nil
+		}
 		if !held {
 			if err := take(before); err != nil {
 				return err
@@ -782,7 +790,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			began := s.now()
 			// The watch ends with the line, and is over before runLine returns.
 			stopWatch := WatchClockSteps(ctx, s.Clock)
-			checked, ended, err := s.endedForAGate(runCtx, func(ctx context.Context) (Checked, error) {
+			checked, ended, err := s.endedForAGate(runCtx, command, func(ctx context.Context) (Checked, error) {
 				return runTestsLine(ctx, s.Runner, rig, dir, command)
 			})
 			clockSteps = append(clockSteps, stopWatch()...)
@@ -790,7 +798,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 				lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
 			}
 			return checked, ended, err
-		}, turn)
+		}, func(before string) error { return turn(before, command) })
 	}
 
 	// runTests runs the line of the tests phase: the rig's parts one after another,
@@ -815,7 +823,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 		passed := true
 		for i, part := range parts {
 			if i > 0 {
-				if err := turn(fmt.Sprintf("%s, part %d of %d (%s)", what, i+1, len(parts), part.Name)); err != nil {
+				if err := turn(fmt.Sprintf("%s, part %d of %d (%s)", what, i+1, len(parts), part.Name), part.Command); err != nil {
 					return Checked{}, err
 				}
 			}
@@ -881,7 +889,13 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	// ends it skipped, filed as nothing. Busy but not far over, the failure counts
 	// at once and the note says the load. what names the line for the waits.
 	attempt := func(dir, command, what string) (run suiteAttempt, err error) {
-		if err := turn(what); err != nil {
+		// The turn is for the first line runTests runs: the first part, when the
+		// command is run as parts.
+		first := command
+		if parts != nil && command == tests {
+			first = parts[0].Command
+		}
+		if err := turn(what, first); err != nil {
 			return suiteAttempt{}, err
 		}
 		wholeFrom = len(lines)
@@ -913,7 +927,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			run.Skipped, run.Busy = true, busy
 			return run, nil
 		}
-		if err := turn(what + " again"); err != nil {
+		if err := turn(what+" again", first); err != nil {
 			return suiteAttempt{}, err
 		}
 		wholeFrom = len(lines)
