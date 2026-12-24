@@ -523,6 +523,21 @@ func (r *aRunnerThatHangsOnce) RunLine(ctx context.Context, _, _, command string
 	return application.Checked{Command: command, Passed: true, Output: "ok\n"}, nil
 }
 
+// mw-gq6.2154: a test reads the fake's lines while the shadow run it started is
+// still writing them; only -race sees a method that takes no lock.
+func TestTheFakeBatchMetricsIsReadWhileItIsWritten(t *testing.T) {
+	ctx := context.Background()
+	metrics := &apptest.FakeBatchMetrics{}
+	done := make(chan error, 1)
+	go func() {
+		done <- errors.Join(metrics.AppendBatch(ctx, aShortLanding(1)), metrics.AppendShadow(ctx, application.ShadowRecord{}))
+	}()
+	metrics.All()
+	_, batchesErr := metrics.Batches(ctx)
+	_, shadowsErr := metrics.Shadows(ctx)
+	mustDo(t, errors.Join(batchesErr, shadowsErr, hangguard.Wait(t, "the writes to end", done)))
+}
+
 func TestTheNextBatchsGateDoesNotWaitForAShadowRun(t *testing.T) {
 	h := newShadowedHome(t)
 	h.landed(aShortLanding(556))
