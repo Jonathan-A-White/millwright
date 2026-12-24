@@ -531,8 +531,9 @@ type RelatedSpan struct {
 // RelatedChecks is the port a rig's related-tests line is run through
 // (mw-gq6.601): the rig's own command for the part of its tests that bear on
 // the files a branch changed, given those files, in place of the rig's whole
-// tests at the landing gate. Only the gate is given this port; mw check and mw
-// suite run the whole tests.
+// tests at the landing gate. Only the gate is given this port; mw suite
+// runs the whole tests, and so does mw check unless the host gates the rig's Builders
+// by the tests a change reaches (ReachedGates).
 type RelatedChecks interface {
 	RunRelated(ctx context.Context, rig, dir string, span RelatedSpan) (RelatedRun, error)
 }

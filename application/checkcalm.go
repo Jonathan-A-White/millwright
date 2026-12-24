@@ -32,7 +32,7 @@ func CheckWholeCalmFileName(attempt int) string {
 // is.
 func (k Check) calmRefusal(ctx context.Context, c *closeOut, attempt int, reading LoadReading, since time.Time, waited time.Duration, rerun bool) error {
 	load := fmt.Sprintf("load %.1f of %d cores", reading.Load, reading.Cores)
-	again := fmt.Sprintf("run the same check again with `mw check %s`", c.id)
+	again := fmt.Sprintf("run the same check again with `mw check %s%s`", c.id, c.wholeFlag())
 	if rerun {
 		return k.calmRerunRefusal(ctx, c, attempt, load, again, since, waited)
 	}
@@ -181,8 +181,8 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 		return partAgain{}, nil
 	}
 	if fit != nil && fit.late() {
-		return partAgain{}, fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: it needs about %s and only %s is left in this call%s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d`",
-			label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), c.id, n)
+		return partAgain{}, fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: it needs about %s and only %s is left in this call%s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d%s`",
+			label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), c.id, n, c.wholeFlag())
 	}
 	from := k.callNow()
 	second, err := runTestsLine(ctx, k.Parts, c.path.Rig, c.worktree, part.Command)
@@ -196,8 +196,8 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 // part that failed while the host was far over its cores: the first failure is the
 // host's and is not counted, and nothing of it is kept.
 func (k Check) calmPartRerunRefusal(c *closeOut, n int, label string, reading LoadReading, since time.Time, waited time.Duration) error {
-	return fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: after %s %s is still at load %.1f of %d cores, since %s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d`",
-		label, k.Host, gateWaited(waited), k.Host, reading.Load, reading.Cores, since.UTC().Format("15:04:05Z"), c.id, n)
+	return fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: after %s %s is still at load %.1f of %d cores, since %s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d%s`",
+		label, k.Host, gateWaited(waited), k.Host, reading.Load, reading.Cores, since.UTC().Format("15:04:05Z"), c.id, n, c.wholeFlag())
 }
 
 // calmPartRefusal is calmRefusal for a part: the load, since when, and the part
@@ -205,7 +205,7 @@ func (k Check) calmPartRerunRefusal(c *closeOut, n int, label string, reading Lo
 // counted as the one wait it is.
 func (k Check) calmPartRefusal(ctx context.Context, c *closeOut, attempt, n int, label string, reading LoadReading, since time.Time, waited time.Duration) error {
 	load := fmt.Sprintf("load %.1f of %d cores", reading.Load, reading.Cores)
-	again := fmt.Sprintf("run the same part again with `mw check %s --part %d`", c.id, n)
+	again := fmt.Sprintf("run the same part again with `mw check %s --part %d%s`", c.id, n, c.wholeFlag())
 	at := since.UTC().Format("15:04:05Z")
 	earlier := k.noteWait(ctx, c.id, CheckPartCalmFileName(attempt, n), k.Host+" at "+load, since)
 	if earlier != "" {

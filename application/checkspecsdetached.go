@@ -267,7 +267,7 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		k.specsRun(c, d.attempt).tell(ctx, run)
 		rec, ok := k.specsRecordOf(ctx, c.id, d.attempt)
 		if !ok || rec.Result == specsRunning {
-			return SpecsChecked{}, fmt.Errorf("the changed specs ended without keeping a result (their process was stopped?): run the same check again with `mw check %s` to start them again", c.id)
+			return SpecsChecked{}, fmt.Errorf("the changed specs ended without keeping a result (their process was stopped?): run the same check again with `mw check %s%s` to start them again", c.id, c.wholeFlag())
 		}
 		if rec.Tip != tipWord(d.tip) {
 			// They ran at another commit than this one: they say nothing of it.
@@ -290,7 +290,7 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		}
 		return rec.checked(), nil
 	}
-	return SpecsChecked{}, fmt.Errorf("the changed specs were run again for a commit that moved under them twice: run the same check again with `mw check %s`", c.id)
+	return SpecsChecked{}, fmt.Errorf("the changed specs were run again for a commit that moved under them twice: run the same check again with `mw check %s%s`", c.id, c.wholeFlag())
 }
 
 // startOrJoin is the start of the specs' process, one at a time: under the specs'
@@ -365,8 +365,8 @@ func (d detachedSpecs) wait(ctx context.Context, run partRun) string {
 			return ""
 		}
 		if fit.left() <= 0 {
-			return fmt.Sprintf("the rig's changed specs are still running on %s (started %s ago) and go on without this call: their verdict will be kept in %s (what they print is in %s), and `mw check %s`, run again, reads it without running the rig's tests or the specs again",
-				k.Host, k.callNow().Sub(run.started).Round(time.Second), k.Logs.RunFile(c.id, CheckSpecsResultFileName(d.attempt)), k.Logs.RunFile(c.id, CheckSpecsOutFileName(d.attempt)), c.id)
+			return fmt.Sprintf("the rig's changed specs are still running on %s (started %s ago) and go on without this call: their verdict will be kept in %s (what they print is in %s), and `mw check %s%s`, run again, reads it without running the rig's tests or the specs again",
+				k.Host, k.callNow().Sub(run.started).Round(time.Second), k.Logs.RunFile(c.id, CheckSpecsResultFileName(d.attempt)), k.Logs.RunFile(c.id, CheckSpecsOutFileName(d.attempt)), c.id, c.wholeFlag())
 		}
 		select {
 		case <-ctx.Done():

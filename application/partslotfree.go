@@ -82,7 +82,11 @@ func listsFiles(content string) bool {
 // told only that the slot is held by a landing reads it as the landing's wait; one
 // told that its command holds a $( knows the cause is its own.
 func PartSlotReason(part GatePart) string {
-	command, _ := withoutReadOnlyListings(strings.TrimSpace(part.Command))
+	line := part.Command
+	if part.SlotLine != "" {
+		line = part.SlotLine
+	}
+	command, _ := withoutReadOnlyListings(strings.TrimSpace(line))
 	if command == "" {
 		return "it has no command to judge"
 	}

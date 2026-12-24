@@ -190,6 +190,9 @@ type Check struct {
 	Parts   GateParts
 	Records CheckRecords
 	Part    int
+	// Whole is --whole: every part of the rig's gate, for a story that would be gated
+	// by one part alone, its data scope or the tests its change reaches (mw-svhwiaj.3).
+	Whole bool
 
 	// PartStarter, when it is set, runs a --part that takes no merge slot, or one
 	// that takes it and usually takes a whole call or more (mw-gq6.1289), as a
@@ -549,12 +552,16 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	}
 	// Every test-runner ticket the check takes names the story (mw-gq6.1491).
 	ctx = WithTestRunFor(ctx, storyID)
+	c.whole = k.Whole
 	// A story that changes only the rig's data files is gated by the data's own
-	// check, in one part, in place of the rig's gate (datascope.go); the check says
-	// so at once, and its log keeps the line.
+	// check, in one part, in place of the rig's gate (datascope.go), and one of a rig
+	// the host gates so by the tests its change reaches (reachedgate.go); the check
+	// says so at once, and its log keeps the line.
 	if k.Records != nil && k.Part == 0 && !k.SpecsWorker {
 		if data := k.dataGate(ctx, c); data != nil && k.Out != nil {
-			fmt.Fprintf(k.Out, "%s%s\n", dataScopeLineStart, data.words())
+			fmt.Fprintf(k.Out, "%s\n", data.line())
+		} else if c.reachedNot != "" && !k.Whole && k.Out != nil {
+			fmt.Fprintf(k.Out, "  note    %s\n", c.reachedNot)
 		}
 	}
 	// A part prints its own report: none of the whole check's verdict.
@@ -597,7 +604,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		// A split gate runs nothing here: the parts were run, each in a call of
 		// its own, and this reads what they said at the tip. It takes no slot and
 		// waits for no calm host, so it finishes at once.
-		checks = recordedGate{records: k.Records, storyID: storyID, attempt: report.Attempt, parts: k.partsFor(c), tip: tip}
+		checks = recordedGate{records: k.Records, storyID: storyID, attempt: report.Attempt, parts: k.partsFor(c), tip: tip, gate: c.dataState}
 		load, handBack = nil, nil
 	} else {
 		// A whole check waits for a calm host no longer than for the slot, and is
@@ -741,7 +748,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	}
 	if split && report.Passed() {
 		if c.data != nil {
-			report.Notes = append(report.Notes, fmt.Sprintf("the gate ran in its data scope (%d changed file(s)), not as the rig's parts, and it passed at the tip", c.data.files))
+			report.Notes = append(report.Notes, c.data.passedSaid())
 		} else {
 			report.Notes = append(report.Notes, fmt.Sprintf("the gate ran as %d parts and every part passed at the tip", len(k.partsOf(path.Rig))))
 		}

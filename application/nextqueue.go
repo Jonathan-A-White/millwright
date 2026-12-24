@@ -71,7 +71,8 @@ func (n Next) readLanding(ctx context.Context, c *closeOut, report *NextReport) 
 	n.markBatch(ctx, c)
 }
 
-// dataGate reads whether the story is gated in its data scope, once.
+// dataGate reads whether the story is gated by one part of its own, once: its data
+// scope, or the tests its change reaches.
 func (n Next) dataGate(ctx context.Context, c *closeOut) *dataGate {
 	if n.GateParts == nil {
 		return nil
@@ -80,15 +81,17 @@ func (n Next) dataGate(ctx context.Context, c *closeOut) *dataGate {
 }
 
 // markData reads, for a rig that lands each story, whether the story is gated in
-// its data scope and its data check passed at the tip, which the close-out then
-// trusts in place of the rig's gate in the worktree. A rig with no data key, and
-// a story with a file outside the paths, are left as they were.
+// its data scope, or by the tests its change reaches, and that one part passed at the
+// tip, which the close-out then trusts in place of the rig's gate in the worktree. Any
+// other story is left as it was.
 func (n Next) markData(ctx context.Context, c *closeOut) {
 	if n.dataGate(ctx, c) == nil {
 		return
 	}
 	if tip, err := n.Landing.RefHead(ctx, c.rigDir, c.branch); err == nil {
-		c.parts = n.readPartsAtTip(ctx, c, tip)
+		if parts := n.readPartsAtTip(ctx, c, tip); parts != nil && parts.data != nil {
+			c.parts = parts
+		}
 	}
 }
 
@@ -200,7 +203,7 @@ func (n Next) queue(ctx context.Context, c *closeOut, report *NextReport) (NextR
 	if said := c.trustedSaid(); said != "" {
 		tested = said
 		if c.trustedData {
-			// What mw check passed at the tip is the data's own check: the mail says
+			// What mw check passed at the tip is the story's own one part: the mail says
 			// so, and not that the rig's tests were not run again.
 			report.Trusted, report.TestedParts = "", tested
 		}

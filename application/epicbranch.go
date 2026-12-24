@@ -97,10 +97,20 @@ func (n Next) trustTheCheck(ctx context.Context, c *closeOut) {
 	c.tip = tip
 	n.dataGate(ctx, c)
 	if log, err := n.Vault.ReadRunFile(ctx, c.id, CheckLogFileName(c.attempt())); err == nil && CheckedTip(log) == tip {
-		// A check in the data scope is trusted only while the story is still in it:
-		// its pass is of the data's own check, not of the rig's gate.
-		if _, ofData := CheckedDataScope(log); !ofData || c.data != nil {
-			c.trusted, c.trustedData = tip, ofData
+		// A check of the story's data scope, or of the tests its change reaches, is
+		// trusted only while the story is still gated so: its pass is of that one part,
+		// not of the rig's gate.
+		_, ofData := CheckedDataScope(log)
+		_, ofReached := CheckedReached(log)
+		still := true
+		switch {
+		case ofData:
+			still = c.data != nil && c.data.reached == nil
+		case ofReached:
+			still = c.data != nil && c.data.reached != nil
+		}
+		if still {
+			c.trusted, c.trustedData = tip, ofData || ofReached
 			return
 		}
 	}
@@ -112,13 +122,13 @@ func (n Next) trustTheCheck(ctx context.Context, c *closeOut) {
 
 // trustedSaid is what the ledger line says of the whole check the close-out
 // trusted in place of the rig's tests, empty when it trusted none. A pass of the
-// data's own check is said as that, not as the rig's tests.
+// story's own one part is said as that, not as the rig's tests.
 func (c *closeOut) trustedSaid() string {
 	switch {
 	case c.trusted == "":
 		return ""
 	case c.trustedData:
-		return fmt.Sprintf("tested by mw check, %s at %s: pass (%d changed file(s))", DataScopeName, shortCommit(c.trusted), c.data.files)
+		return fmt.Sprintf("tested by mw check, %s at %s: pass (%d changed file(s))", c.data.name(), shortCommit(c.trusted), c.data.files)
 	}
 	return fmt.Sprintf("tested by mw check at %s: pass", shortCommit(c.trusted))
 }

@@ -26,8 +26,8 @@ type partsAtTip struct {
 	// skipped are the numbers of the parts the close-out's gate did not run
 	// because they passed at tip: what its ledger line says it trusted.
 	skipped []int
-	// data is set when the one part is the story's data scope (datascope.go), not a
-	// part of the rig's gate.
+	// data is set when the one part is the story's own in place of the rig's gate, its
+	// data scope (datascope.go) or the tests its change reaches (reachedgate.go).
 	data *dataGate
 }
 
@@ -61,17 +61,25 @@ func (n Next) readPartsAtTip(ctx context.Context, c *closeOut, tip string) *part
 	if n.GateParts == nil || n.GateRecords == nil {
 		return nil
 	}
-	parts := n.GateParts.Parts(c.path.Rig)
 	if c.data != nil {
-		// A story changing only the rig's data files has the one part of its data
-		// scope: the records of the rig's own parts say nothing of it.
-		parts = c.data.parts()
+		// A story gated by one part of its own: the records of the rig's own parts say
+		// nothing of it. When it did not pass, those a mw check --whole ran do, of the
+		// rig's gate.
+		if p := n.partsPassedAt(ctx, c, tip, c.data.parts(), c.dataState); p != nil {
+			return p
+		}
 	}
+	return n.partsPassedAt(ctx, c, tip, n.GateParts.Parts(c.path.Rig), c.ofTheRigsParts())
+}
+
+// partsPassedAt is the parts of one gate of the story that passed at tip, nil when
+// none did.
+func (n Next) partsPassedAt(ctx context.Context, c *closeOut, tip string, parts []GatePart, of dataState) *partsAtTip {
 	if len(parts) == 0 {
 		return nil
 	}
-	gate := recordedGate{records: n.GateRecords, storyID: c.id, attempt: c.attempt(), parts: parts, tip: tip}
-	p := &partsAtTip{tip: tip, data: c.data}
+	gate := recordedGate{records: n.GateRecords, storyID: c.id, attempt: c.attempt(), parts: parts, tip: tip, gate: of}
+	p := &partsAtTip{tip: tip, data: of.data}
 	for i, part := range parts {
 		p.names = append(p.names, part.Name)
 		if gate.stateOf(ctx, i+1) == partPassed {
@@ -125,7 +133,7 @@ func (p *partsAtTip) tested() string {
 		if p.specs {
 			specs = "changed specs passed at " + short
 		}
-		return fmt.Sprintf("tested by mw check, %s at %s: pass (%d changed file(s)); %s", DataScopeName, short, p.data.files, specs)
+		return fmt.Sprintf("tested by mw check, %s at %s: pass (%d changed file(s)); %s", p.data.name(), short, p.data.files, specs)
 	}
 	if len(p.skipped) == len(p.names) {
 		specs := "changed specs run at close-out"
@@ -157,8 +165,9 @@ func (p *partsAtTip) specsPassed() bool { return p != nil && p.specs }
 // unrunPartsSaid is what an open-steps refusal adds when the rig's gate is split
 // into parts and some part has not passed at the branch's tip: each such part
 // with the command that runs it, so that whoever takes the story over runs
-// them rather than the whole gate. Of a story that changes only the rig's data
-// files it is the one part of its data scope (datascope.go), not the rig's parts.
+// them rather than the whole gate. Of a story that is gated by one part of its own,
+// its data scope (datascope.go) or the tests its change reaches (reachedgate.go), it
+// is that part, not the rig's parts.
 // Empty when the gate is not split, every part passed, or the parts cannot be read.
 func (n Next) unrunPartsSaid(ctx context.Context, c *closeOut) string {
 	if n.GateParts == nil || n.GateRecords == nil || n.Landing == nil {
@@ -167,11 +176,14 @@ func (n Next) unrunPartsSaid(ctx context.Context, c *closeOut) string {
 	parts, what := n.GateParts.Parts(c.path.Rig), "The rig's gate is split into "+fmt.Sprint(len(n.GateParts.Parts(c.path.Rig)))+" parts"
 	if data := n.dataGate(ctx, c); data != nil {
 		parts, what = data.parts(), "The story changes only the rig's data files, so its gate is its data scope, "+fmt.Sprint(len(data.parts()))+" part"
+		if data.reached != nil {
+			what = "The rig's Builders are gated by the tests a change reaches ([builder_gate]), so the story's gate is 1 part"
+		}
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	gate, _ := recordedGate{records: n.GateRecords, storyID: c.id, attempt: c.attempt(), parts: parts, tip: cleanTipOf(ctx, n.Landing, c)}.Run(ctx, "", "")
+	gate, _ := recordedGate{records: n.GateRecords, storyID: c.id, attempt: c.attempt(), parts: parts, tip: cleanTipOf(ctx, n.Landing, c), gate: c.dataState}.Run(ctx, "", "")
 	if gate.Passed {
 		return ""
 	}

@@ -88,8 +88,8 @@ func (f *callFit) outrunsACall() bool { return f != nil && f.needs() >= f.budget
 // run again in a call would be cut off the same. `mw check --background` is kept to
 // no call (mw-gq6.1354).
 func (k Check) cannotDetachGateLine(c *closeOut, fit *callFit) string {
-	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s --background`",
-		c.id, c.path.Rig, gateWaited(fit.expected), k.Host, c.id)
+	return fmt.Sprintf("checking %s: the rig's tests did not start: the gate of %s usually takes about %s on %s, which with a quarter more for a slow run is as long as a whole call or longer, and this check cannot start a process of its own to run it past the call; nothing was run: run `mw check %s --background%s`",
+		c.id, c.path.Rig, gateWaited(fit.expected), k.Host, c.id, c.wholeFlag())
 }
 
 func (k Check) putGateRecord(ctx context.Context, storyID string, attempt int, rec gateVerdict) error {
@@ -156,8 +156,8 @@ func (k Check) detachedGate(ctx context.Context, report CheckReport, c *closeOut
 		}
 		rec, ok := k.gateRecordOf(ctx, c.id, report.Attempt)
 		if !ok || rec.Running {
-			return report, true, fmt.Errorf("checking %s: the check run as a process of its own ended without keeping a verdict (was it stopped?); what it printed is in %s: run `mw check %s` again to start it again",
-				c.id, k.Logs.RunFile(c.id, CheckGateOutFileName(report.Attempt)), c.id)
+			return report, true, fmt.Errorf("checking %s: the check run as a process of its own ended without keeping a verdict (was it stopped?); what it printed is in %s: run `mw check %s%s` again to start it again",
+				c.id, k.Logs.RunFile(c.id, CheckGateOutFileName(report.Attempt)), c.id, c.wholeFlag())
 		}
 		if rec.Tip != tipWord(tip) {
 			// It ran at another commit than this one: it says nothing of it.
@@ -173,7 +173,7 @@ func (k Check) detachedGate(ctx context.Context, report CheckReport, c *closeOut
 		}
 		return report, true, nil
 	}
-	return report, true, fmt.Errorf("checking %s: the check was run again for a commit that moved under it twice: run the same check again with `mw check %s`", c.id, c.id)
+	return report, true, fmt.Errorf("checking %s: the check was run again for a commit that moved under it twice: run the same check again with `mw check %s%s`", c.id, c.id, c.wholeFlag())
 }
 
 // startOrJoinGate is the start of the gate's process, one at a time: under the
@@ -253,9 +253,9 @@ func (k Check) waitForGate(ctx context.Context, c *closeOut, attempt int, run pa
 			if fit != nil {
 				usually = fmt.Sprintf(", usually about %s", gateWaited(fit.expected))
 			}
-			return fmt.Sprintf("the check of %s is still running on %s as a process of its own (started %s ago%s) and goes on without this call: its verdict will be kept in %s (what it prints is in %s), and `mw check %s`, run again, waits for it and reads the verdict without running the rig's gate again",
+			return fmt.Sprintf("the check of %s is still running on %s as a process of its own (started %s ago%s) and goes on without this call: its verdict will be kept in %s (what it prints is in %s), and `mw check %s%s`, run again, waits for it and reads the verdict without running the rig's gate again",
 				c.id, k.Host, k.callNow().Sub(run.started).Round(time.Second), usually,
-				k.Logs.RunFile(c.id, CheckGateResultFileName(attempt)), k.Logs.RunFile(c.id, CheckGateOutFileName(attempt)), c.id)
+				k.Logs.RunFile(c.id, CheckGateResultFileName(attempt)), k.Logs.RunFile(c.id, CheckGateOutFileName(attempt)), c.id, c.wholeFlag())
 		}
 		select {
 		case <-ctx.Done():

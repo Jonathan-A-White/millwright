@@ -50,6 +50,9 @@ const CheckCallBudget = 540 * time.Second
 type GatePart struct {
 	Name    string
 	Command string
+	// SlotLine, when it is set, is the line PartNeedsSlot judges in place of Command:
+	// that of a part whose Command has file names put in it.
+	SlotLine string
 }
 
 // GateParts is the port a split gate is read and run through: the parts a rig's
@@ -177,7 +180,7 @@ func CheckPartHeldFileName(attempt, n int) string {
 // and still run without the merge slot: tools that read and write the story's
 // worktree alone, at the branch's tip.
 var slotFreeRunners = []string{
-	"npm ci", "npm install", "npm test", "npm run test", "npm run typecheck", "npm run lint", "npm run build",
+	"npm ci", "npm install", "npm test", "npm run test", "npm run test:reached", "npm run typecheck", "npm run lint", "npm run build",
 	"npx vitest", "npx tsc", "npx eslint", "go build", "go vet", "go test", "cd",
 }
 
@@ -214,8 +217,9 @@ func (k Check) partsOf(rig string) []GatePart {
 }
 
 // partsFor is the parts of the gate of this story: the one part of its data scope
-// when every file it changes is inside the rig's data paths (datascope.go), else
-// the rig's own.
+// when every file it changes is inside the rig's data paths (datascope.go), or of the
+// tests its change reaches when the host gates the rig so (reachedgate.go), else the
+// rig's own, which --whole always takes.
 func (k Check) partsFor(c *closeOut) []GatePart {
 	if k.Records != nil {
 		if data := k.dataGate(context.Background(), c); data != nil {
@@ -225,13 +229,19 @@ func (k Check) partsFor(c *closeOut) []GatePart {
 	return k.partsOf(c.path.Rig)
 }
 
-// dataGate reads whether the story is gated in its data scope.
+// dataGate reads whether the story is gated by one part: its data scope, or the tests
+// its change reaches. A --whole check puts that part aside, once read.
 func (k Check) dataGate(ctx context.Context, c *closeOut) *dataGate {
 	remote := k.Remote
 	if remote == "" {
 		remote = DefaultRemote
 	}
-	return dataGateOf(ctx, k.Parts, k.Changes, StartPoint(remote, c.target), c)
+	gate := dataGateOf(ctx, k.Parts, k.Changes, StartPoint(remote, c.target), c)
+	if k.Whole && gate != nil {
+		c.dataState = c.ofTheRigsParts()
+		return nil
+	}
+	return gate
 }
 
 // splitGate says the check is of a story whose gate is named as parts and keeps
@@ -260,6 +270,8 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 	case len(parts) == 0 || k.Records == nil:
 		return report, fmt.Errorf("checking %s: the gate of the rig %s is not split into parts on %s: run mw check %s without --part, or name the parts under [test_parts.%s] in the config file",
 			c.id, c.path.Rig, k.Host, c.id, c.path.Rig)
+	case (k.Part < 1 || k.Part > len(parts)) && c.data != nil && c.data.reached != nil:
+		return report, fmt.Errorf("checking %s: the gate of this story is one part (%s), so there is no part %d: run `mw check %s --part 1`, or `mw check %s --part %d --whole` for that part of the rig's whole gate", c.id, ReachedName, k.Part, c.id, c.id, k.Part)
 	case k.Part < 1 || k.Part > len(parts):
 		return report, fmt.Errorf("checking %s: the gate of the rig %s has %d parts, so there is no part %d", c.id, c.path.Rig, len(parts), k.Part)
 	}
@@ -268,6 +280,9 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 	tip := k.cleanTip(ctx, c)
 	if k.PartWorker {
 		return k.runPartWorker(ctx, report, c, label, part, tip)
+	}
+	if c.data != nil && c.data.reached != nil && k.Out != nil {
+		fmt.Fprintf(k.Out, "%s\n", c.data.line())
 	}
 	// Said before the part starts: a part counts at its commit alone (mw-gq6.2110).
 	k.warnUnfinishedMarks(ctx, c)
@@ -323,7 +338,7 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 			noun:   "part",
 			record: CheckPartHeldFileName(report.Attempt, k.Part),
 			late:   CheckPartLateFileName(report.Attempt, k.Part),
-			again:  fmt.Sprintf("run the same part again with `mw check %s --part %d`", c.id, k.Part),
+			again:  fmt.Sprintf("run the same part again with `mw check %s --part %d%s`", c.id, k.Part, c.wholeFlag()),
 			why:    PartSlotReason(part),
 		})
 		if err != nil {
@@ -335,8 +350,8 @@ func (k Check) checkPart(ctx context.Context, report CheckReport, c *closeOut) (
 		// A wait for a calm host of minutes can have eaten the call (a part that
 		// took the slot was asked this when it won it).
 		k.keepRefusedLate(ctx, c, report.Attempt)
-		return report, earlier.told(label, fmt.Errorf("checking %s: %s did not start: the part needs about %s and only %s is left in this call%s, after waiting for %s to calm; nothing was run: run the same part again with `mw check %s --part %d`",
-			c.id, label, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), k.Host, c.id, k.Part))
+		return report, earlier.told(label, fmt.Errorf("checking %s: %s did not start: the part needs about %s and only %s is left in this call%s, after waiting for %s to calm; nothing was run: run the same part again with `mw check %s --part %d%s`",
+			c.id, label, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), k.Host, c.id, k.Part, c.wholeFlag()))
 	}
 	return k.runPart(ctx, report, c, label, part, tip, fit, before)
 }
@@ -358,19 +373,19 @@ func (k Check) earlierPass(ctx context.Context, c *closeOut, attempt int, tip st
 	if err != nil {
 		return ""
 	}
-	return earlierPassOf(text, tip)
+	return earlierPassOf(text, tip, c.dataState)
 }
 
-func earlierPassOf(record, tip string) earlierPass {
+func earlierPassOf(record, tip string, gate dataState) earlierPass {
 	lines := strings.Split(record, "\n")
 	if len(lines) < 2 || strings.TrimSpace(lines[1]) != partPassed {
 		return ""
 	}
-	at := strings.Fields(lines[0])
-	if len(at) != 2 || at[0] != partTipWord || at[1] == partNoTip || at[1] == tip {
+	at, word, ok := partHead(lines[0])
+	if !ok || !gate.readsRecord(word) || at == partNoTip || at == tip {
 		return ""
 	}
-	return earlierPass(at[1])
+	return earlierPass(at)
 }
 
 // said is the words a call that did not run the part at this commit ends with.
@@ -400,7 +415,7 @@ func (k Check) runPartWorker(ctx context.Context, report CheckReport, c *closeOu
 			label:  label,
 			noun:   "part",
 			record: CheckPartHeldFileName(report.Attempt, k.Part),
-			again:  fmt.Sprintf("run the same part again with `mw check %s --part %d`", c.id, k.Part),
+			again:  fmt.Sprintf("run the same part again with `mw check %s --part %d%s`", c.id, k.Part, c.wholeFlag()),
 			why:    PartSlotReason(part),
 		})
 		if err != nil {
@@ -442,7 +457,7 @@ func (k Check) closeRunningRecord(ctx context.Context, c *closeOut, attempt int,
 			}
 		}
 	}
-	record := fmt.Sprintf("%s %s\n%s\n%s\n", partTipWord, partNoTip, partHandedBack, handed.Error())
+	record := fmt.Sprintf("%s\n%s\n%s\n", c.recordHead(""), partHandedBack, handed.Error())
 	_, _ = k.Records.PutRunFile(ctx, c.id, name, record)
 }
 
@@ -492,7 +507,7 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	if !checked.Passed {
 		result = partFailed
 	}
-	record := partRecordOf(tip, result, checked)
+	record := partRecordOf(c.recordHead(tip), result, checked)
 	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), record); err != nil {
 		return report, fmt.Errorf("checking %s: what %s said could not be kept in the run: %w", c.id, label, err)
 	}
@@ -507,8 +522,8 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 
 	var said strings.Builder
 	fmt.Fprintf(&said, "check on %s: %s\n", k.Host, c.id)
-	if c.data != nil {
-		fmt.Fprintf(&said, "%s%s\n", dataScopeLineStart, c.data.words())
+	if c.data != nil && c.data.reached == nil {
+		fmt.Fprintf(&said, "%s\n", c.data.line())
 	}
 	if ranTwice != "" {
 		fmt.Fprintf(&said, "  %s\n", ranTwice)
@@ -736,7 +751,7 @@ func wholeTry(c *closeOut, label, record string) slotTry {
 		label:  label,
 		noun:   "check",
 		record: record,
-		again:  fmt.Sprintf("run the same check again with `mw check %s`", c.id),
+		again:  fmt.Sprintf("run the same check again with `mw check %s%s`", c.id, c.wholeFlag()),
 	}
 }
 
@@ -761,6 +776,9 @@ type recordedGate struct {
 	// tip is the branch's tip when the worktree holds nothing else, empty when
 	// it does or the tip could not be read: then no part's run covers it.
 	tip string
+	// gate says which records are of this gate's parts, and not of another gate's of
+	// the same number.
+	gate dataState
 }
 
 // Run implements Checks.
@@ -770,7 +788,7 @@ func (g recordedGate) Run(ctx context.Context, _, _ string) (Checked, error) {
 		found = append(found, "the worktree holds uncommitted work or its tip could not be read, so no part's run covers it: commit, then run the parts")
 	}
 	for i, part := range g.parts {
-		fix := fmt.Sprintf(": mw check %s --part %d", g.storyID, i+1)
+		fix := fmt.Sprintf(": mw check %s --part %d%s", g.storyID, i+1, g.gate.wholeFlag())
 		switch g.stateOf(ctx, i+1) {
 		case partPassed:
 		case partFailed:
@@ -821,15 +839,11 @@ func (g recordedGate) staleNote(ctx context.Context, n int) string {
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(text, "\n")
-	if len(lines) < 2 || strings.TrimSpace(lines[1]) != partPassed {
+	earlier := earlierPassOf(text, g.tip, g.gate)
+	if earlier == "" {
 		return ""
 	}
-	tip := strings.Fields(lines[0])
-	if len(tip) != 2 || tip[0] != partTipWord || tip[1] == partNoTip || tip[1] == g.tip {
-		return ""
-	}
-	return fmt.Sprintf(" (it passed at %s, an earlier commit; any commit since, a doc too, makes it run again)", shortCommit(tip[1]))
+	return fmt.Sprintf(" (it passed at %s, an earlier commit; any commit since, a doc too, makes it run again)", shortCommit(string(earlier)))
 }
 
 // saidOf is what part n's record says after its second line, as one line: the
@@ -847,7 +861,8 @@ func (g recordedGate) saidOf(ctx context.Context, n int) string {
 }
 
 // stateOf is what part n's record says of the commit at the tip: partPassed,
-// partFailed, or empty when there is no record of a run at the tip. A part killed
+// partFailed, or empty when there is no record of a run at the tip, or it is of
+// another gate's part of that number (dataState.readsRecord). A part killed
 // as hung or handed back is kept with no tip (its run came to no result at any
 // commit), and reads as partHung or partHandedBack (mw-82lb97i.14).
 func (g recordedGate) stateOf(ctx context.Context, n int) string {
@@ -862,15 +877,18 @@ func (g recordedGate) stateOf(ctx context.Context, n int) string {
 	if len(lines) < 2 {
 		return ""
 	}
-	tip := strings.Fields(lines[0])
-	if len(tip) == 2 && tip[0] == partTipWord && tip[1] == partNoTip {
+	tip, word, ok := partHead(lines[0])
+	if !ok || !g.gate.readsRecord(word) {
+		return ""
+	}
+	if tip == partNoTip {
 		switch result := strings.TrimSpace(lines[1]); result {
 		case partHung, partHandedBack:
 			return result
 		}
 		return ""
 	}
-	if len(tip) != 2 || tip[0] != partTipWord || tip[1] != g.tip {
+	if tip != g.tip {
 		return ""
 	}
 	switch result := strings.TrimSpace(lines[1]); result {
