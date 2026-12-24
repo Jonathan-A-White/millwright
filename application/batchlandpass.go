@@ -28,10 +28,10 @@ type landingEnd struct {
 // mark on the rig (landingEnd.runsApart).
 func (b *BatchLandings) landInPass(ctx context.Context, d batchDue) (landingEnd, error) {
 	end := landingEnd{rig: d.rig}
-	lines := b.rigLineCount(ctx, d.rig)
+	lines := b.rigLines(ctx, d.rig)
 	err := b.landRig(ctx, d)
 	if err == nil {
-		b.noteUnseen(ctx, d.rig, lines)
+		b.noteUnseen(ctx, d, lines)
 		b.noteTookNothing(ctx, d)
 		return end, nil
 	}
@@ -39,13 +39,11 @@ func (b *BatchLandings) landInPass(ctx context.Context, d batchDue) (landingEnd,
 		end.runsApart = true
 		return end, fmt.Errorf("landing %s: %w", d.rig, err)
 	}
+	b.noteUnseen(ctx, d, lines)
 	// Of a landing in parts it is the part with no line that is waited for,
 	// though the parts before it left theirs (mw-gq6.2144).
 	var unseen *partUnseen
-	if errors.As(err, &unseen) {
-		lines = unseen.lines
-	}
-	b.noteUnseen(ctx, d.rig, lines)
+	errors.As(err, &unseen)
 	b.noteFailed(d, unseen)
 	return end, fmt.Errorf("landing %s: %w", d.rig, err)
 }
