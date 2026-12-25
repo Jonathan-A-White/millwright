@@ -620,3 +620,274 @@ func TestANewTestBesideOneMainPassesIsNotSaidToHavePassedOnMain(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.2244: a changed spec that failed in a busy gate and passed alone was
+// still the story's: it was run again only when the host was at twice its cores,
+// and was never run alone on the tree that failed.
+
+type specsAlone struct {
+	mergedAlone
+	specs *aSpecsHost
+	named *namedRunsIn
+}
+
+// busyAfterRun is a host that is calm but from the changed specs' run number
+// failed until it has been waited on, between its cores and twice them.
+func busyAfterRun(failed int) func(runs, waits int) application.LoadReading {
+	return func(runs, waits int) application.LoadReading {
+		if runs == failed && waits == 0 {
+			return specsBusy
+		}
+		return specsCalm
+	}
+}
+
+// aStoryWhoseChangedSpecsFail closes out a story whose rig's tests pass and whose
+// changed specs answer specs' results in turn; the runs of the failing specs by
+// name answer named in turn. fastForward says the merge makes nothing new, so
+// that the specs run only in the story's worktree.
+func aStoryWhoseChangedSpecsFail(t *testing.T, specs *aSpecsHost, fastForward bool, named ...func() (application.NamedRun, error)) specsAlone {
+	t.Helper()
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
+	vault := newFakeVault()
+	vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`
+	main := &aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}
+	var landing interface {
+		application.Landing
+		application.Worktrees
+	} = main
+	if fastForward {
+		landing = &aFastForwardLanding{aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}}
+	}
+	got := specsAlone{specs: specs, named: &namedRunsIn{answers: named}}
+	got.tracker = tracker
+	mailbox := apptest.NewFakeMailbox()
+	got.report, got.err = application.Next{
+		Tracker: tracker, Vault: vault, Worktrees: landing, Landing: landing,
+		Checks: gatePasses{}, SpecChecks: specs, Slot: aSlot{}, Mailbox: mailbox,
+		Runner:      apptest.NewFakeRunner(),
+		Boot:        application.SeatBoot{Vault: vault, Harness: claude.New(), Seat: "builder", Host: "laptop"},
+		NamedChecks: got.named, Load: specs, LoadWait: specs.wait,
+		Seat: "builder", Host: "laptop",
+		Rigs: map[string]string{"millwright": "/rigs/millwright"},
+		Out:  io.Discard, Err: io.Discard,
+	}.Run(ctx, "mw-x.1")
+	inbox, err := mailbox.Inbox(ctx, application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range inbox {
+		got.mail += m.Body + "\n"
+	}
+	return got
+}
+
+func TestAChangedSpecThatFailsUnderLoadAndPassesAloneThereIsNotTheStorys(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), passedSpecs()}, loads: busyAfterRun(1)}
+	got := aStoryWhoseChangedSpecsFail(t, specs, true, namedPasses)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	if len(got.named.dirs) != 1 || got.named.dirs[0] != specs.dirs[0] || strings.Join(got.named.asked[0], ",") != "TestA" {
+		t.Errorf("expected TestA run alone once, in the worktree %v and not on main, got %q in %q", specs.dirs, got.named.asked, got.named.dirs)
+	}
+	if specs.runs != 2 {
+		t.Errorf("expected the changed specs run whole twice, got %d runs", specs.runs)
+	}
+	for _, want := range []string{"TestA", "tests/e2e/a.spec.ts", "load 12.0 of 8 cores", "load 2.0 of 8 cores", "passed alone on the story's tree", "not mw-x.1's"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+		if !strings.Contains(got.mail, want) {
+			t.Errorf("expected the mail to say %q, got:\n%s", want, got.mail)
+		}
+	}
+}
+
+func TestAChangedSpecThatFailsAloneThereIsRefusedAsBefore(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), passedSpecs()}, loads: busyAfterRun(1)}
+	failsToo := func() (application.NamedRun, error) { return failedOnMain("--- FAIL: TestA (0.01s)\nFAIL\n"), nil }
+	got := aStoryWhoseChangedSpecsFail(t, specs, true, failsToo)
+
+	if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+		t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if specs.runs != 1 {
+		t.Errorf("expected the changed specs not run whole again, got %d runs", specs.runs)
+	}
+	if len(got.named.dirs) == 0 || got.named.dirs[0] != specs.dirs[0] {
+		t.Errorf("expected the failing spec run alone in the worktree %v first, got %q", specs.dirs, got.named.dirs)
+	}
+	if !strings.Contains(got.report.Why, "the rig's changed specs fail in the worktree") || strings.Contains(got.report.Why, "passed alone") {
+		t.Errorf("expected today's words, got %q", got.report.Why)
+	}
+	if !strings.Contains(got.notes(), "TestA fails alone on the story's tree too") {
+		t.Errorf("expected a note that TestA fails alone there too, got:\n%s", got.notes())
+	}
+}
+
+func TestChangedSpecsThatFailAgainWholeAfterTheSpecPassedAloneAreRefused(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), failedSpecs("TestA"), passedSpecs()}, loads: busyAfterRun(1)}
+	got := aStoryWhoseChangedSpecsFail(t, specs, true, namedPasses)
+
+	if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+		t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	for _, want := range []string{"TestA passed alone on the story's tree", "the rig's changed specs fail in the worktree"} {
+		if !strings.Contains(got.report.Why, want) {
+			t.Errorf("expected the stop to say %q, got %q", want, got.report.Why)
+		}
+	}
+	if specs.runs != 2 {
+		t.Errorf("expected the changed specs run whole twice and no more, got %d runs", specs.runs)
+	}
+	if strings.Contains(got.notes(), "the failure is the story's") {
+		t.Errorf("expected no word that the failure is the story's, got:\n%s", got.notes())
+	}
+}
+
+func TestAChangedSpecThatFailsOnTheMergedResultIsRunAloneInTheLandingWorktree(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{passedSpecs(), failedSpecs("TestA"), passedSpecs()}, loads: busyAfterRun(2)}
+	got := aStoryWhoseChangedSpecsFail(t, specs, false, namedPasses)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	if specs.runs != 3 || specs.dirs[1] != "/landing" {
+		t.Fatalf("expected the specs run in the worktree and twice on the merged result, got %d runs in %v", specs.runs, specs.dirs)
+	}
+	if len(got.named.dirs) != 1 || got.named.dirs[0] != "/landing" {
+		t.Errorf("expected the spec run alone in the landing worktree, got %q", got.named.dirs)
+	}
+	if !strings.Contains(got.notes(), "passed alone on the merged tree") {
+		t.Errorf("expected a note that says TestA passed alone on the merged tree, got:\n%s", got.notes())
+	}
+}
+
+func TestChangedSpecsThatFailAgainOnTheMergedResultKeepTheSendBack(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{passedSpecs(), failedSpecs("TestA"), failedSpecs("TestA")}, loads: busyAfterRun(2)}
+	got := aStoryWhoseChangedSpecsFail(t, specs, false, namedPasses)
+
+	if got.report.Landed || got.report.Reason != application.ReasonMergedTestsFail {
+		t.Fatalf("expected a merged-tests-fail stop, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Errorf("expected no send-back, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+	if !strings.Contains(got.report.Why, "TestA passed alone on the merged tree") {
+		t.Errorf("expected the stop to say TestA passed alone on the merged tree, got %q", got.report.Why)
+	}
+	if specs.runs != 3 {
+		t.Errorf("expected the specs run whole twice on the merged result, got %d runs", specs.runs)
+	}
+}
+
+func TestChangedSpecsReadFarOverAreRunAgainAsBeforeAndNotAlone(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), failedSpecs("TestA"), passedSpecs()}, loads: farOverAfterTheFirstRun(3, false)}
+	got := aStoryWhoseChangedSpecsFail(t, specs, true, namedPasses)
+
+	if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+		t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if specs.runs != 2 {
+		t.Errorf("expected the changed specs run again once, got %d runs", specs.runs)
+	}
+	for _, dir := range got.named.dirs {
+		if dir == specs.dirs[0] {
+			t.Errorf("expected no run alone in the worktree, got %q", got.named.dirs)
+		}
+	}
+}
+
+func TestAChangedSpecsRunAloneThatCannotBeMadeLeavesTodaysWordsAndSaysWhy(t *testing.T) {
+	cut := func() (application.NamedRun, error) {
+		return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+	}
+	noLine := func() (application.NamedRun, error) { return application.NamedRun{}, nil }
+	driveFills := func(runs, waits int) application.LoadReading {
+		if runs >= 1 {
+			return aDriveWith(10 << 30)
+		}
+		return specsCalm
+	}
+	for name, c := range map[string]struct {
+		loads func(runs, waits int) application.LoadReading
+		named func() (application.NamedRun, error)
+		want  string
+	}{
+		"cut at its bound":   {busyAfterRun(1), cut, "the run did not end in 10m0s"},
+		"no command by name": {busyAfterRun(1), noLine, "the rig names no command to run tests by name"},
+		"no room":            {driveFills, namedPasses, "has no room"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), passedSpecs()}, loads: c.loads}
+			got := aStoryWhoseChangedSpecsFail(t, specs, true, c.named)
+
+			if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+				t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+			}
+			if !strings.Contains(got.report.Why, "the rig's changed specs fail in the worktree") || specs.runs != 1 {
+				t.Errorf("expected today's words and one run, got %q after %d runs", got.report.Why, specs.runs)
+			}
+			for _, want := range []string{"TestA was not run alone on the story's tree", c.want} {
+				if !strings.Contains(got.notes(), want) {
+					t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+				}
+			}
+		})
+	}
+}
+
+// mw check hands its changed specs to a process of its own, which keeps with its
+// result that it was the run again after the spec passed alone: a call that ended
+// while that run was still going leaves the next one no third run to make.
+func TestCheckReadingADetachedRunAgainOfTheChangedSpecsMakesNoThirdRun(t *testing.T) {
+	w := newWholeCheckBesideTheGateLock(t, &slowChecks{pass: true})
+	records := &logRecords{dir: t.TempDir()}
+	clock := newCallClock()
+	release := make(chan struct{})
+	specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), failedSpecs("TestA"), passedSpecs()}, loads: busyAfterRun(1)}
+	specs.during = func(run int) {
+		if run == 2 {
+			// The run again outlasts the call that started it.
+			clock.Pass(application.CheckCallBudget + time.Minute)
+			<-release
+		}
+	}
+	named := &namedRunsIn{answers: []func() (application.NamedRun, error){namedPasses}}
+	starter := &specsStarter{}
+	landing := aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"}
+	build := func(worker bool) application.Check {
+		k := application.Check{
+			Tracker: aStoryOnTheLaptop(), Landing: landing, Checks: &slowChecks{pass: true},
+			SpecChecks: specs, Records: records, Logs: records,
+			NamedChecks: named, Load: specs, LoadWait: specs.wait,
+			SpecsPoll: 5 * time.Millisecond, Host: "laptop", Remote: "origin",
+			Rigs: map[string]string{"millwright": w.rigDir}, Out: writerOf(&lockedBuffer{}),
+		}
+		if worker {
+			k.SpecsWorker = true
+		} else {
+			k.SpecsStarter = starter
+			k.CallBudget, k.CallNow, k.KeepPlace = application.CheckCallBudget, clock.Now, application.CheckKeepPlace
+		}
+		return k
+	}
+	starter.run = func() { _, _ = build(true).Run(context.Background(), "mw-x.1") }
+
+	_, _ = build(false).Run(context.Background(), "mw-x.1")
+	close(release)
+	starter.wait()
+	report, _ := build(false).Run(context.Background(), "mw-x.1")
+
+	if specs.runs != 2 {
+		t.Errorf("expected the changed specs run whole twice and no more, got %d runs", specs.runs)
+	}
+	if len(report.Refusals) != 1 || !strings.Contains(report.Refusals[0].Why, "TestA passed alone on the story's tree") {
+		t.Errorf("expected one refusal saying TestA passed alone on the story's tree, got %+v\n%s", report.Refusals, strings.Join(report.Notes, "\n"))
+	}
+}

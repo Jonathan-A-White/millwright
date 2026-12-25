@@ -27,14 +27,23 @@ type aSpecsHost struct {
 	loads   func(runs, waits int) application.LoadReading
 	runs    int
 	waits   int
+	// dirs is where each run was made.
+	dirs []string
+	// during, when given, is called in a run, given its number, with no lock held.
+	during func(run int)
 }
 
-func (h *aSpecsHost) RunSpecs(context.Context, string, string, string) (application.SpecsChecked, error) {
+func (h *aSpecsHost) RunSpecs(_ context.Context, _, dir, _ string) (application.SpecsChecked, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.dirs = append(h.dirs, dir)
 	h.runs++
 	h.waits = 0
-	return h.results[min(h.runs, len(h.results))-1], nil
+	run, result := h.runs, h.results[min(h.runs, len(h.results))-1]
+	h.mu.Unlock()
+	if h.during != nil {
+		h.during(run)
+	}
+	return result, nil
 }
 
 func (h *aSpecsHost) Load(context.Context) (application.LoadReading, error) {

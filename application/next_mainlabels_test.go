@@ -420,8 +420,9 @@ func TestAChangedSpecsStopLabelsEachFailingTestAndStaysTestsFailEvenWhenMainFail
 	if got.report.Reason != application.ReasonTestsFail || got.report.MainRed != nil {
 		t.Fatalf("expected the same tests-fail stop, not a hold on main's red, got %q red=%v (%v)", got.report.Reason, got.report.MainRed, got.err)
 	}
-	if len(named.asked) != 1 || strings.Join(named.asked[0], ",") != "TestA,TestB" {
-		t.Fatalf("expected one run of TestA and TestB on main, got %q", named.asked)
+	// Alone in the story's worktree first, then on main for the labels (mw-gq6.2244).
+	if len(named.asked) != 2 || strings.Join(named.asked[0], ",") != "TestA,TestB" || strings.Join(named.asked[1], ",") != "TestA,TestB" {
+		t.Fatalf("expected a run of TestA and TestB in the worktree and one on main, got %q", named.asked)
 	}
 	for _, want := range []string{"TestA: fails on main too", "TestB: fails on main too"} {
 		if !strings.Contains(got.mail, want) {

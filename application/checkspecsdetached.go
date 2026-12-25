@@ -94,6 +94,9 @@ type specsRecord struct {
 	Error   string   `json:"error,omitempty"`
 	// Notes are what the run has to say besides its result: that it was run twice.
 	Notes []string `json:"notes,omitempty"`
+	// RanAgain and PassedAlone are SpecsChecked's (mw-gq6.2244).
+	RanAgain    bool     `json:"ran_again,omitempty"`
+	PassedAlone []string `json:"passed_alone,omitempty"`
 }
 
 func (r specsRecord) checked() SpecsChecked {
@@ -101,6 +104,9 @@ func (r specsRecord) checked() SpecsChecked {
 		Checked: Checked{Command: r.Command, Passed: r.Result == specsPassed, NotRun: r.Result == specsNotRun, Output: r.Output},
 		Specs:   r.Specs,
 		LeftOut: r.LeftOut,
+
+		RanAgain:    r.RanAgain,
+		PassedAlone: r.PassedAlone,
 	}
 }
 
@@ -160,6 +166,10 @@ func (k Check) checkSpecsWorker(ctx context.Context, report CheckReport, c *clos
 	k.waiting = &waitingLine{}
 	tip := k.cleanTip(ctx, c)
 	rec := specsRecord{Tip: tipWord(tip)}
+	// The call that started a run again told so in the record of its start.
+	if was, ok := k.specsRecordOf(ctx, c.id, report.Attempt); ok && was.Result == specsRunning && len(was.PassedAlone) > 0 {
+		rec.RanAgain, rec.PassedAlone = true, was.PassedAlone
+	}
 	keep := func(rec specsRecord) error {
 		if err := k.putSpecsRecord(ctx, c.id, report.Attempt, rec); err != nil {
 			return fmt.Errorf("checking %s: what the changed specs said could not be kept in the run: %w", c.id, err)
@@ -191,8 +201,10 @@ func (k Check) checkSpecsWorker(ctx context.Context, report CheckReport, c *clos
 	var notRun error
 	if err == nil && len(run.Specs) > 0 && !run.NotRun && !run.Passed {
 		var said NextReport
-		run, err, notRun = n.specsRunAgain(ctx, c, &said, c.worktree, base, before, run)
+		var farOver bool
+		run, _, farOver, err, notRun = n.specsRunAgain(ctx, c, &said, c.worktree, base, before, run)
 		rec.Notes = said.Notes
+		rec.RanAgain = rec.RanAgain || farOver
 	}
 	if after, herr := k.Landing.RefHead(ctx, c.rigDir, c.branch); tip != "" && (herr != nil || after != tip) {
 		rec.Tip = partNoTip
@@ -329,7 +341,7 @@ func (d detachedSpecs) start(ctx context.Context) (partRun, error) {
 	before, had := k.specsRecordOf(ctx, c.id, d.attempt)
 	k.keepLastOut(ctx, c.id, CheckSpecsOutFileName(d.attempt), had && before.Result == specsPassed,
 		func(which int) string { return CheckSpecsFailedFileName(d.attempt, which) })
-	if err := k.putSpecsRecord(ctx, c.id, d.attempt, specsRecord{Tip: partNoTip, Result: specsRunning}); err != nil {
+	if err := k.putSpecsRecord(ctx, c.id, d.attempt, specsRecord{Tip: partNoTip, Result: specsRunning, PassedAlone: specsPassedAloneFrom(ctx)}); err != nil {
 		return partRun{}, fmt.Errorf("the changed specs could not be started: %w", err)
 	}
 	outName := CheckSpecsOutFileName(d.attempt)

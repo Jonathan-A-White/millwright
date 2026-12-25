@@ -781,8 +781,27 @@ as before; only the note and the labels differ.
 The order for the worktree's gate is therefore: the gate, then (where the target has moved and the
 rig lands each story) the merged result instead, or (a batch rig, a check) the target merged in,
 then main alone, then that tree alone, then the gate again. `mw check` makes the same runs and
-says the same words, and writes nothing to the bead. A story's changed specs make no run on the
-tree.
+says the same words, and writes nothing to the bead.
+
+A story's changed specs are judged on the tree alone too (`Next.specsRunAgainIfAlonePasses`,
+mw-gq6.2244), in the worktree's run and on a merged result's. A run of them that fails with the
+host not far over its cores has the failing specs run by name once on the tree that failed (the
+worktree, or the landing worktree of the merged result), in a turn of the gate lock, after the same
+wait for room and under the same bound. Main is not asked first: a spec the story changed may not
+be on main as it is here.
+
+| The failing specs alone | What follows |
+|-|-|
+| fail there too | refused as before, same words (main is then asked for the labels, in the worktree) |
+| pass there | no verdict: the changed specs are run again whole, once, after the wait for a calm host. They pass: the close-out goes on, with a note of the specs and both loads. They fail: the stop stands and says they passed alone on that tree, and a merged result's keeps the send-back |
+| cannot be run (no room, cut at its bound, no command to run by name) | the stop's words as before, and the reason in a note |
+
+A run that failed with the host at twice its cores or more is run again once the host calms, as
+before, and nothing more: the changed specs are never run whole more than twice. A run
+again that fails with the host far over its cores, or a host that does not calm before it, is
+tests-not-run. `mw check`'s process for the changed specs keeps with its result that it was the
+run again, so a call that ended while it ran starts no third one. A batch's changed specs are part
+of its gate, judged as the next paragraph says.
 
 A batch's red gate is judged this way before a story is left out or a fixer is started
 (`BatchLand.gateAgainOnTheBatch`). Main alone passes the failing tests and the batch alone passes
