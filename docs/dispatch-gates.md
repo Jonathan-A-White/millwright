@@ -756,6 +756,20 @@ close-out goes on, with a note of the tests, both loads and both times. It fails
 stands and says the tests passed alone on that tree. A run that cannot be made (no room, cut at
 its bound, the tests skipped themselves) leaves today's words and says why in a note.
 
+A failing test the branch added, which main does not have (a Playwright test whose title main's
+spec file does not hold, `namesOnTarget`), is not asked of main and is run alone on the tree that
+failed all the same (mw-gq6.2233):
+
+| The failing tests | Run on main | Run alone on the tree | Passing there |
+|-|-|-|-|
+| every one new | none | all of them | no verdict, and the gate is run again whole; each is labelled "not on main: the branch added it, passes alone on ...", and nothing says main passed it |
+| main passes the rest, some new | the rest | all of them | as above; a note says which main passes and which the branch added |
+| main fails some | the ones main has | the ones main does not fail, new or not | they are labelled "passes alone on ...", not "branch only", and no second gate is run: what main fails stays main's |
+
+Failing there too, or not run there, each keeps its label ("not on main: the branch added it" or
+"branch only") and today's words. Where main fails some and the rest pass alone, the stop itself is
+as before; only the note and the labels differ.
+
 | The gate that failed | The tree the tests are run alone on | A second failure |
 |-|-|-|
 | in the story's worktree (`Next.rigsGate`, the gate before the landing) | the worktree | refused `tests-fail` |

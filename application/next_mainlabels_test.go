@@ -118,14 +118,19 @@ func aTestsFailStopWaiting(t *testing.T, named application.NamedChecks, load app
 }
 
 func TestAStopOnFailingTestsLabelsEachAsFailingOnMainOrOnTheBranchOnly(t *testing.T) {
-	named := &namedTestsThat{run: failingOnMain("--- FAIL: TestA (0.01s)\nFAIL\n")}
+	// TestB, which main does not fail, is asked next on the story's tree and fails
+	// there too (mw-gq6.2233).
+	named := &namedTestsThat{}
+	named.run = func(_ context.Context, tests []string) (application.NamedRun, error) {
+		return failedOnMain("--- FAIL: " + tests[0] + " (0.01s)\nFAIL\n"), nil
+	}
 	got := aTestsFailStop(t, named, nil, 0, nil)
 
 	if got.report.Reason != application.ReasonTestsFail {
 		t.Fatalf("expected the story to stop for tests-fail, as nothing is excused, got %q (%v)", got.report.Reason, got.err)
 	}
-	if len(named.asked) != 1 || strings.Join(named.asked[0], ",") != "TestA,TestB" {
-		t.Fatalf("expected one run of just TestA and TestB on main, got %q", named.asked)
+	if len(named.asked) != 2 || strings.Join(named.asked[0], ",") != "TestA,TestB" || strings.Join(named.asked[1], ",") != "TestB" {
+		t.Fatalf("expected TestA and TestB run on main and then TestB alone on the tree, got %q", named.asked)
 	}
 	for _, want := range []string{"TestA: fails on main too", "TestB: branch only"} {
 		if !strings.Contains(got.mail, want) {
