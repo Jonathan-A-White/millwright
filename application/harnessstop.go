@@ -87,8 +87,9 @@ var (
 	// usageEpoch is the older form, which ends in the reset as Unix seconds.
 	usageEpoch = regexp.MustCompile(`limit reached\|(\d{9,})`)
 	// usageResets is the reset time the newer form names: "resets Oct 16, 9am
-	// (America/New_York)", or with no date, "resets 3:30pm (Europe/London)".
-	usageResets = regexp.MustCompile(`(?i)resets\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?`)
+	// (America/New_York)", "resets Jan 2, 2027, 9am (UTC)" with the year, or
+	// with no date, "resets 3:30pm (Europe/London)".
+	usageResets = regexp.MustCompile(`(?i)resets\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:(\d{4}),?\s+)?(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?`)
 	// apiError is the harness's report of the API's own answer: "API Error: 529
 	// {...overloaded_error...}".
 	apiError = regexp.MustCompile(`(?i)^api error:?\s*(\d{3})?`)
@@ -255,18 +256,18 @@ func usageReset(said string, ended time.Time) time.Time {
 		return ended.Add(UsageLimitWait)
 	}
 	zone := time.UTC
-	if name := strings.TrimSpace(m[6]); name != "" {
+	if name := strings.TrimSpace(m[7]); name != "" {
 		if loc, err := time.LoadLocation(name); err == nil {
 			zone = loc
 		}
 	}
-	hour, _ := strconv.Atoi(m[3])
-	minute, _ := strconv.Atoi(m[4])
+	hour, _ := strconv.Atoi(m[4])
+	minute, _ := strconv.Atoi(m[5])
 	if hour < 1 || hour > 12 || minute > 59 {
 		return ended.Add(UsageLimitWait)
 	}
 	hour %= 12
-	if strings.EqualFold(m[5], "pm") {
+	if strings.EqualFold(m[6], "pm") {
 		hour += 12
 	}
 	from := ended.In(zone)
@@ -281,6 +282,10 @@ func usageReset(said string, ended time.Time) time.Time {
 	day, _ := strconv.Atoi(m[2])
 	if err != nil || day < 1 || day > 31 {
 		return ended.Add(UsageLimitWait)
+	}
+	if m[3] != "" {
+		year, _ := strconv.Atoi(m[3])
+		return time.Date(year, month.Month(), day, hour, minute, 0, 0, zone)
 	}
 	at := time.Date(from.Year(), month.Month(), day, hour, minute, 0, 0, zone)
 	// A reset is never long before the stop it ends: one a day or more before it
