@@ -87,13 +87,16 @@ says it under SUITE as `timing lampas on cloud9`. `mw timing <rig>` is also the 
 to run a rig's timing tests by hand: it runs them whether or not they are due.
 
 A run handed to a host may find that host's gate lock held by the time it gets
-there (mw-gq6.2153). While it runs there the follower looks at the room again
-every three minutes, at most 40 times; once that lock is held or queued for by
-another and the home or a third host has room, it writes an ask on the host
+there (mw-gq6.2153), or find the host too busy to start (mw-gq6.2171). While it
+runs there the follower looks at the room again every three minutes, at most 40
+times; once that lock is held or queued for by another, or the host is busy with
+the lock not the run's own, and the home or a third host has room, it writes an
+ask on the host
 (`mw timing <rig> --hand-on ask`, `mw suite <rig> --hand-on ask`, and
 `--shadow-hand-on ask` for a shadow run). Only a run the follower began there
-(`MW_HAND_ON=read`) reads it, and only while it waits for its first turn at the
-gate lock: it ends with nothing run or kept, exit 9, and is made again on the
+(`MW_HAND_ON=read`) reads it, and only while it waits, before its first test, for
+the host to calm or for its first turn at the gate lock: it ends with nothing run
+or kept, exit 9, and is made again on the
 home, when it has calmed, or on the other host. A host that handed a run on is
 not asked for room for it again. An older mw on the host refuses the ask, which
 is said, and the run waits there.

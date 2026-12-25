@@ -24,8 +24,9 @@ func newTimingCmd() *cobra.Command {
 			"each failing file is filed as one held [bug] under the rig's suite_epic, as the nightly run\n" +
 			"does. It is what the home's follower runs over ssh on another host with room while the home\n" +
 			"is busy; a host that never calms skips the run, says so and exits 0. Such a run, while it waits\n" +
-			"for the gate lock, is asked with --hand-on ask to hand itself on once another host has room, and\n" +
-			"then ends with nothing run, exit 9 (--hand-on drop removes the ask).\n\n" +
+			"for the host to calm or for the gate lock before its tests, is asked with --hand-on ask to hand\n" +
+			"itself on once another host has room, and then ends with nothing run, exit 9 (--hand-on drop\n" +
+			"removes the ask).\n\n" +
 			"Exits 0 when the tests ran or the run was skipped, and 1 when they could not be run.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -51,6 +52,6 @@ func newTimingCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&handOn, "hand-on", "", "ask (ask) or drop (drop) the ask that this host's timing run of the rig, waiting for the gate lock, hand itself on; runs nothing")
+	cmd.Flags().StringVar(&handOn, "hand-on", "", "ask (ask) or drop (drop) the ask that this host's timing run of the rig, waiting for calm or the gate lock, hand itself on; runs nothing")
 	return cmd
 }
