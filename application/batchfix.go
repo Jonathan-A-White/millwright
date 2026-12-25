@@ -25,6 +25,9 @@ type BatchFixing struct {
 	Gate   Checked
 	// GateLog is that run as gate.log holds it, the changed specs included.
 	GateLog string
+	// runsBefore is how many runs of the gate the batch had made when it was
+	// given the fixer: a run after it is one past them.
+	runsBefore int
 
 	Started bool
 	Ended   SessionStatus
@@ -244,7 +247,7 @@ func (r BatchReport) storiesInOrder() []BatchStory {
 // a red batch, and leaves one with branches set aside to land the rest.
 func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.EpicRequirements, report *BatchReport, why string, nr *NextReport) bool {
 	n := b.Next
-	f := &BatchFixing{Name: BatchFixerName(report.Rig, report.Number), Why: why, Tested: report.Tested, Gate: report.Gate, GateLog: report.GateLog}
+	f := &BatchFixing{Name: BatchFixerName(report.Rig, report.Number), Why: why, Tested: report.Tested, Gate: report.Gate, GateLog: report.GateLog, runsBefore: report.GateRuns}
 	report.Fixer = f
 	notStarted := func(trouble string) bool {
 		f.Trouble = trouble

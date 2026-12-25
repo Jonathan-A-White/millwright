@@ -72,7 +72,7 @@ func MergedStory(id, merge string, detail StoryDetail, path domain.Path) BatchSt
 // MainAloneOfTheBatch lets the tests of package application_test run the batch's
 // failing tests on main alone, as the batch landing does after its gate.
 func (b BatchLand) MainAloneOfTheBatch(ctx context.Context, rigDir string, report *BatchReport, failed Checked) {
-	b.mainAlone(ctx, rigDir, report, &NextReport{}, failed)
+	b.mainAlone(ctx, "", rigDir, report, &NextReport{}, failed)
 }
 
 // GateTheBatchRun is GateTheBatch with what else the gate said: the error that

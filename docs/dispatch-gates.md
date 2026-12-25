@@ -746,9 +746,10 @@ over its cores at the end of the wait does not call main red: the tests are labe
 "not run" with the load as the reason, and the branch's failure stands as if main were
 unknown. A failure on a calm host, or a busy one under twice its cores, is main's at once.
 
-When main alone passes them and the failed run was a story's own gate, the same tests are run by
-name once on the tree that failed too (`Next.passesOnTheFailedTree`, mw-gq6.2209, mw-gq6.2231),
-in the same gate turn, under the same bound and after the same wait for room. Failing there too,
+When main alone passes them and the failed run was a story's own gate or a batch's, the same
+tests are run by name once on the tree that failed too (`Next.passesOnTheFailedTree`, mw-gq6.2209,
+mw-gq6.2231, mw-gq6.2232), in the same gate turn, under the same bound and after the same wait
+for room. Failing there too,
 the failure is the story's: the label is "branch only". Passing there, it is no verdict on the
 story: the gate that failed is run once more whole, after the wait for a calm host, however far
 under twice its cores the first failure was read, and only that run counts. It passes: the
@@ -775,12 +776,25 @@ as before; only the note and the labels differ.
 | in the story's worktree (`Next.rigsGate`, the gate before the landing) | the worktree | refused `tests-fail` |
 | with the target merged in (a batch rig, or `mw check` on a moved target: `batchRunOnTheMerge`) | the target merged into the branch again, in a throwaway landing worktree; the gate is run again there too | refused `tests-fail` |
 | on the merged result of the landing (`Next.landJudged`) | the branch merged into the same target commit again, in a throwaway landing worktree | stops without sending the story back; this run takes the merge slot again, as any landing does |
+| a batch's (`mw land`, `BatchLand.landIn`) | the batch's own landing worktree, still there | today's road, from the second run's failing tests (below) |
 
 The order for the worktree's gate is therefore: the gate, then (where the target has moved and the
 rig lands each story) the merged result instead, or (a batch rig, a check) the target merged in,
 then main alone, then that tree alone, then the gate again. `mw check` makes the same runs and
-says the same words, and writes nothing to the bead. A batch's own gate (`mw land`) and the
-changed specs make no run on the tree.
+says the same words, and writes nothing to the bead. A story's changed specs make no run on the
+tree.
+
+A batch's red gate is judged this way before a story is left out or a fixer is started
+(`BatchLand.gateAgainOnTheBatch`). Main alone passes the failing tests and the batch alone passes
+them too: no story is left out, no fixer is started, and the gate (the changed specs included) is
+run again whole, once, after the wait for a calm host. It passes: the batch lands, with a note of the
+tests, both loads and both times. It fails: a story is left out or the fixer started for the second
+run's failing tests, which are not run alone again, and `Held` says the first run's passed alone on
+the batch. Failing alone on the batch too, or not run there (no room, cut at its bound: a note says
+why), the batch is judged as before. A run again that reaches no verdict (the host still busy,
+given way, or far over its cores) holds the batch for that reason, its records and mail kept, and
+the batch is not kept as red, so the drain does not split it in parts. A gate that ran after the
+fixer is not judged this way.
 
 Every place mw runs the rig's tests, and what it takes (for a step of an epic branch, "Merge slot" is its branch's own):
 

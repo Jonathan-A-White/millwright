@@ -79,7 +79,7 @@ func (r *BatchReport) forgetNumber() {
 // reads it, so that the line that tells how the gate ended need not name a number
 // the batch will give back.
 func (r BatchReport) gateRanNothing(g gated) bool {
-	if g.Err == nil || r.leftOutRed || r.Fixer != nil {
+	if g.Err == nil || r.leftOutRed || r.ranAgain || r.Fixer != nil {
 		return false
 	}
 	return errors.Is(g.Err, ErrHandedOn) || isGivesWay(g.Err) || isHostStillBusy(g.Err) || isHostFarOverBeforeTheRun(g.Err)

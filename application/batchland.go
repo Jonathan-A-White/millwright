@@ -334,6 +334,8 @@ type BatchReport struct {
 	// landing is then the worktree the batch was made again in.
 	leftOutRed bool
 	landing    string
+	// ranAgain says the gate was run again whole (gateAgainOnTheBatch).
+	ranAgain bool
 	// green records the stories landed by the first push before the fixer is
 	// given a story set aside (batchgreenfirst.go); nil when none was made.
 	green *greenRecord
@@ -781,7 +783,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	// stories' to fix: no fixer is started, and the batch is held on the bead that
 	// carries main's red (mw-gq6.645).
 	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed && report.Fixer == nil {
-		bc, red := b.mainAlone(ctx, rigDir, report, nr, gate.Checked)
+		bc, red := b.mainAlone(ctx, dir, rigDir, report, nr, gate.Checked)
 		if red != nil {
 			if n.holdBatchOnMainRed(ctx, bc, nr, red) {
 				report.HeldOnMainRed = true
@@ -793,6 +795,9 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 				return
 			}
 		}
+		// Failing tests that pass alone on main and on the batch are no verdict yet
+		// on any story (mw-gq6.2232).
+		gate = b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate)
 	}
 	// A red batch of which one story's branch alone changed the files of the
 	// failing tests lands the rest first: that story is left out, queued with the
@@ -828,7 +833,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	// A gate that ran red and left a story out (leftOutRed) judged a story: a
 	// refusal of the gate of the batch made again is no batch that ran nothing, and
 	// its red is mailed and kept (mw-gq6.1930).
-	ranNothingYet := !report.leftOutRed
+	ranNothingYet := !report.leftOutRed && !report.ranAgain
 	after := ""
 	if report.Fixer != nil && report.Fixer.Started {
 		after = ", after its fixer " + report.Fixer.Name + " had ended, and no second fixer is started"
@@ -906,8 +911,8 @@ func (r BatchReport) allOnTarget() bool {
 
 // runGate is one run of the rig's tests on the batch, and after them of its
 // changed specs, under the gate lock and the calm rule, counted with the others
-// the batch made.
-func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport) gated {
+// the batch made. rerun, when given, makes it a run again (gateAgainOnTheBatch).
+func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, rerun ...*gateRerun) gated {
 	// As Run asks it: the gate is a batch's, ahead of single stories' (mw-gq6.1450).
 	ctx = WithQueuePrecedence(ctx)
 	n := b.Next
@@ -920,6 +925,9 @@ func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *Batc
 	bc.waitsWhenBusy = true
 	bc.readsGiveWay = true
 	bc.gate = report.gate
+	if len(rerun) > 0 {
+		bc.rerun = rerun[0]
+	}
 	gate, log := n.gateWithSpecs(ctx, bc, nr, dir, gateOnTheBatch, RelatedSpan{Base: report.Base, Skip: report.versionCommit})
 	// A gate refused before it ran, for a batch that will be no fault of its stories,
 	// is told without the number the batch gives back (mw-gq6.1929).
@@ -1227,19 +1235,6 @@ func (b BatchLand) storyCloseOut(s BatchStory, rigDir string) *closeOut {
 	}
 }
 
-// mainAlone runs the batch's failing tests on the target branch alone, and
-// keeps what it printed with the batch's records, naming it on the report.
-func (b BatchLand) mainAlone(ctx context.Context, rigDir string, report *BatchReport, nr *NextReport, failed Checked) (*closeOut, *MainRed) {
-	bc := b.batchCloseOut(report, rigDir)
-	red := b.Next.mainAlone(ctx, bc, nr, failed, report.Base)
-	report.MainLabels = nr.MainLabels
-	report.MainNotChecked = nr.MainNotChecked
-	if record := bc.recordPath(bc.mainLog); bc.mainLog != "" && record != "" {
-		report.Records = append(report.Records, record)
-	}
-	return bc, red
-}
-
 // batchCloseOut is the batch itself as the gate takes it: named for the
 // batch, in the rig, on its target.
 func (b BatchLand) batchCloseOut(report *BatchReport, rigDir string) *closeOut {
@@ -1319,7 +1314,7 @@ func (b BatchLand) keepRecords(ctx context.Context, report *BatchReport) {
 	if report.Tested {
 		gateLog = report.gateLog()
 	}
-	if f := report.Fixer; f != nil && f.Tested && report.GateRuns > 1 {
+	if f := report.Fixer; f != nil && f.Tested && report.GateRuns > max(f.runsBefore, 1) {
 		gateLog = fmt.Sprintf("%s\n# the fixer %s was given the batch; once it had ended mw ran the tests again:\n%s",
 			f.gateLog(), f.Name, gateLog)
 	}
@@ -1629,7 +1624,10 @@ func (r BatchReport) String() string {
 		}
 		times := "once"
 		if r.GateRuns > 1 {
-			times = fmt.Sprintf("%d times, the last after the fixer", r.GateRuns)
+			times = fmt.Sprintf("%d times", r.GateRuns)
+		}
+		if f := r.Fixer; f != nil && f.Started && r.GateRuns > max(f.runsBefore, 1) {
+			times += ", the last after the fixer"
 		}
 		fmt.Fprintf(&b, "  tested  %s, %s: %s\n", gateOnTheBatch, times, verdict)
 	}

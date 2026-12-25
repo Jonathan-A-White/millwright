@@ -15,14 +15,17 @@ import (
 // passing it says nothing of the story until it has been run alone on the tree
 // that failed too, the merged result or the story's own worktree (mw-gq6.2231).
 // When it passes there as well, the failure is no verdict on the story, and the
-// gate is run again whole, once.
+// gate is run again whole, once. A batch's red gate is judged the same way, its
+// tree being the batch's own landing worktree (mw-gq6.2232), before a story is
+// left out or a fixer is started for it.
 
-// mergedAloneRun and treeAloneRun name the run of the failing tests on the tree
-// that failed, alone, in the waits for a calm host and the notes that come of
-// them.
+// mergedAloneRun, treeAloneRun and batchAloneRun name the run of the failing
+// tests on the tree that failed, alone, in the waits for a calm host and the
+// notes that come of them.
 const (
 	mergedAloneRun = "the run of the failing tests on the merged tree alone"
 	treeAloneRun   = "the run of the failing tests on the story's tree alone"
+	batchAloneRun  = "the run of the failing tests on the batch alone"
 )
 
 // onMergedIn is the gate on the target merged into the branch in a throwaway
@@ -30,17 +33,23 @@ const (
 const onMergedIn = "the rig's tests with the target merged in"
 
 // failedTree is the tree whose gate failed, told so that the failing tests can be
-// run on it alone: the story's worktree as it is, or a merged result, which is
-// made again from the commit of the target the merge started from.
+// run on it alone: the story's worktree or the batch's landing worktree as it is,
+// or a merged result, which is made again from the commit of the target the merge
+// started from.
 type failedTree struct {
-	// worktree is the story's worktree, when the gate ran there; else empty.
+	// worktree is the worktree the gate ran in, when it is still there: a story's
+	// own, or a batch's landing; else empty.
 	worktree string
+	batch    bool
 	base     string
 	merge    func(ctx context.Context, report *NextReport, dir string) error
 }
 
 // name is the tree as the labels and notes say it.
 func (t *failedTree) name() string {
+	if t.batch {
+		return "the batch"
+	}
 	if t.worktree != "" {
 		return "the story's tree"
 	}
@@ -49,6 +58,9 @@ func (t *failedTree) name() string {
 
 // aloneRun is the run of the failing tests on the tree alone, as it is named.
 func (t *failedTree) aloneRun() string {
+	if t.batch {
+		return batchAloneRun
+	}
 	if t.worktree != "" {
 		return treeAloneRun
 	}
@@ -91,8 +103,8 @@ func (n Next) onFailedTree(ctx context.Context, c *closeOut, report *NextReport,
 }
 
 // aloneOnTheTree is what a close-out knows of its failing tests run alone on the
-// tree that failed. tree is nil but for a story's own gate, so that a batch's gate
-// and the changed specs make no such run.
+// tree that failed. tree is nil but for a story's own gate and a batch's, so that
+// the changed specs of a story make no such run.
 type aloneOnTheTree struct {
 	tree *failedTree
 	// passed are the tests that passed alone on the tree, and on main those of
@@ -314,6 +326,62 @@ func (n Next) gateAgainOnTheTree(ctx context.Context, c *closeOut, report *NextR
 		again = gated{Err: fmt.Errorf("%s could not be run again: %w", what, err)}
 	}
 	return again, before, dir
+}
+
+// mainAlone runs the batch's failing tests on the target branch alone, and
+// keeps what it printed with the batch's records, naming it on the report. dir,
+// when given, is the batch's landing worktree, where the tests main passes are
+// run alone too (mw-gq6.2232).
+func (b BatchLand) mainAlone(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, failed Checked) (*closeOut, *MainRed) {
+	bc := b.batchCloseOut(report, rigDir)
+	if dir != "" {
+		bc.alone.tree = &failedTree{worktree: dir, batch: true}
+	}
+	red := b.Next.mainAlone(ctx, bc, nr, failed, report.Base)
+	report.MainLabels = nr.MainLabels
+	report.MainNotChecked = nr.MainNotChecked
+	if record := bc.recordPath(bc.mainLog); bc.mainLog != "" && record != "" {
+		report.Records = append(report.Records, record)
+	}
+	return bc, red
+}
+
+// gateRerun is a batch's gate run again whole: the load the first run failed at
+// and what it printed, and, once it has run, the load it was made at.
+type gateRerun struct {
+	busy, before LoadReading
+	first        Checked
+}
+
+// gateAgainOnTheBatch is judgedBeforeTheLanding for a batch: where its failing
+// tests passed alone on main and on the batch (bc.alone), the gate that failed is
+// run again whole, once, after the wait for a calm host, and only that run counts.
+// Otherwise it returns failed as it was. A run that reaches no verdict is the
+// host's, so the batch is not kept as red, and keeps the first run's log.
+func (b BatchLand) gateAgainOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, bc *closeOut, failed gated) gated {
+	if len(bc.alone.passed) == 0 {
+		return failed
+	}
+	first, firstLog, ran := report.Gate, report.GateLog, report.gate.seconds
+	took := time.Duration(ran * float64(time.Second))
+	rerun := &gateRerun{busy: report.gate.at, first: failed.Checked}
+	report.ranAgain = true
+	again := b.runGate(ctx, dir, rigDir, report, nr, rerun)
+	tests := strings.Join(bc.alone.passed, ", ")
+	switch {
+	case again.Err != nil || again.Checked.NotRun:
+		report.RedAt, report.Gate, report.GateLog = time.Time{}, first, firstLog
+	case again.Checked.Passed:
+		nr.Notes = append(nr.Notes, passedThenNoVerdict(report.Label(), tests, gateOnTheBatch, bc.alone.passedAlone(),
+			rerun.busy, rerun.before, took, time.Duration((report.gate.seconds-ran)*float64(time.Second))))
+	default:
+		said := failedThoughPassedAlone(tests, bc.alone.tree.name(), gateOnTheBatch)
+		if again.Said != "" {
+			said += "; " + again.Said
+		}
+		again.Said = said
+	}
+	return again
 }
 
 // atLoad is the load a run was made at, as a note says it.

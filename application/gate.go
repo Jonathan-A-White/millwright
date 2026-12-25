@@ -304,7 +304,12 @@ func (n Next) gateWithSpecs(ctx context.Context, c *closeOut, report *NextReport
 		return gated{Err: err}, ""
 	}
 	defer n.takingTurns(c, report, lock)()
-	tests := n.gateOnACalmHost(ctx, c, report, dir, what, span)
+	var tests gated
+	if r := c.rerun; r != nil {
+		tests, r.before = n.gateRunAgain(ctx, c, report, dir, what, span, r.busy, r.first, nil)
+	} else {
+		tests = n.gateOnACalmHost(ctx, c, report, dir, what, span)
+	}
 	log = gateLogOf(tests.Checked)
 	if tests.Err != nil || tests.Checked.NotRun || !tests.Checked.Passed || n.SpecChecks == nil {
 		return tests, log
