@@ -199,7 +199,7 @@ func (k Check) checkSpecsWorker(ctx context.Context, report CheckReport, c *clos
 	// story's: it is run once more when the host calms, the second run standing, and
 	// a host that does not calm is not-run (mw-gq6.1080).
 	var notRun error
-	if err == nil && len(run.Specs) > 0 && !run.NotRun && !run.Passed {
+	if specsFailedRun(run, err) && !rec.RanAgain {
 		var said NextReport
 		var farOver bool
 		run, _, farOver, err, notRun = n.specsRunAgain(ctx, c, &said, c.worktree, base, before, run)
