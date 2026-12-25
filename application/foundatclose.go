@@ -1,6 +1,7 @@
 package application
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1286,7 +1287,8 @@ func (a *foundSpecAsk) Recheck(ctx context.Context, rig, _ string) (SpecRecheck,
 // the finding's command ran there and passed (a test that main does not have is
 // no pass), else, when it named no command, when every line it names is past the
 // end of a file main has. A file main does not have is not fixed: it may have
-// moved. how says what was seen.
+// moved. how says what was seen. It reads main only: findingOnMain asks the
+// finder's commit too before it believes either verdict.
 func foundFixedOnMain(command string, lines []FindingLine, a FindingAnswer) (fixed bool, how string) {
 	if command != "" {
 		if !a.Ran {
@@ -1308,12 +1310,12 @@ func foundFixedOnMain(command string, lines []FindingLine, a FindingAnswer) (fix
 
 // findingOnMain reads one finding against the rig's origin as merged before its
 // bug is filed (mw-gq6.1245): its AC command when that is cheap and
-// deterministic, else the file and line it names. fixed says main passes, and
-// the bug is not filed; a finding that cannot be checked, or whose read could
-// not be made (a note says why), is filed as it was. failedAt is the commit
-// where the command was seen to fail, which the bug filed from the finding names
-// as its main's sha (mw-gq6.1740); it is empty when the command was not seen to
-// fail anywhere.
+// deterministic, else the file and line it names. fixed says main passes where
+// the finder's commit did not, and the bug is not filed; a finding that cannot
+// be checked, or whose read could not be made (a note says why), is filed as it
+// was. failedAt is the commit where the command was seen to fail, which the bug
+// filed from the finding names as its main's sha (mw-gq6.1740); it is empty when
+// the command was not seen to fail anywhere.
 func (n Next) findingOnMain(ctx context.Context, c *closeOut, report *NextReport, bug foundBug) (fixed bool, how, failedAt string) {
 	if n.FindingChecks == nil || bug.item == nil || ctx.Err() != nil {
 		return false, "", ""
@@ -1340,8 +1342,16 @@ func (n Next) findingOnMain(ctx context.Context, c *closeOut, report *NextReport
 	if ask.command != "" && ask.answer.Ran && !ask.answer.Passed {
 		failedAt = ask.answer.Sha
 	}
-	if !fixed || ask.command == "" {
+	if !fixed {
 		return fixed, how, failedAt
+	}
+	// A line past the end of main's file is a fix only if the finder's commit
+	// had it: a finding can name one that was never there (mw-gq6.2175).
+	if ask.command == "" {
+		if !n.linesAtFinder(ctx, c, report, ask.files) {
+			return false, "", ""
+		}
+		return fixed, how, ""
 	}
 	// A command that passes on main is a fix only if it failed where the finder
 	// saw the fault unfixed; at landing time main is the finder's own tree, so a
@@ -1364,6 +1374,39 @@ func finderRev(landed Landed) string {
 		return landed.Commit
 	}
 	return landed.Commit + "^2"
+}
+
+// linesAtFinder says whether the finder's own commit had every line a finding
+// names, which main has not. When one was past the end there too, or the commit
+// could not be read, a note says which and the bug is filed (mw-gq6.2175). The
+// file is read from git, with no worktree cut, and its lines are counted as wc
+// -l counts main's, so an unchanged file answers the same on both sides.
+func (n Next) linesAtFinder(ctx context.Context, c *closeOut, report *NextReport, files []FindingLine) bool {
+	filed := func(format string, args ...any) bool {
+		report.Notes = append(report.Notes, fmt.Sprintf(format, args...)+fmt.Sprintf(", so nothing shows the finding of %s was fixed and its bug is filed", c.id))
+		return false
+	}
+	diffs, ok := n.Changes.(CommitDiffs)
+	rev := finderRev(report.How)
+	switch {
+	case !ok:
+		return filed("the finder's commit was not read: nothing here reads a file at a commit")
+	case rev == "":
+		return filed("the finder's commit was not read: the landing names none")
+	}
+	for _, l := range files {
+		data, found, err := diffs.ReadFileAt(ctx, c.rigDir, rev, l.Path)
+		switch {
+		case err != nil:
+			return filed("%s could not be read at the finder's commit %s (%s)", l.Path, short(rev), firstLine(err.Error()))
+		case !found:
+			return filed("%s is not there at the finder's commit %s, or that commit cannot be read", l.Path, short(rev))
+		}
+		if had := bytes.Count(data, []byte("\n")); l.Line > had {
+			return filed("line %d of %s was past the end of the file at the finder's commit %s too (%d lines)", l.Line, l.Path, short(rev), had)
+		}
+	}
+	return true
 }
 
 // reproducedAtFinder says whether command shows the fault at the finder's own
