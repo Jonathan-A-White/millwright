@@ -74,7 +74,7 @@ func shadowSuiteSpringJob(host string, out io.Writer) (application.SpringJob, er
 	}
 	files := vault.New(dir)
 	where.Rules = files
-	runs := &apartproc.Shadows{Dir: nightlyStateDir(home, "shadow"), Program: self}
+	runs := &apartproc.Shadows{Dir: nightlyStateDir(home, shadowStateKind), Program: self, ReadsHandOn: true}
 	hosts := newSSHBatchHosts(host, nil)
 	job := &application.ShadowSuites{
 		First: config.ShadowSuite, Batches: files, Records: files, Files: mwVault(dir, host), Mailbox: mwGateway(dir, host),

@@ -24,7 +24,7 @@ func nightlyStateDir(home, kind string) string {
 // through, here and on another host: the suite's, in the state dir of the suite, and
 // the timing run's, in a dir of its own (mw-gq6.1617).
 func nightlyApart(self, home, kind string) *apartproc.Processes {
-	p := &apartproc.Processes{Dir: nightlyStateDir(home, kind), Program: self}
+	p := &apartproc.Processes{Dir: nightlyStateDir(home, kind), Program: self, ReadsHandOn: true}
 	if kind == application.NightlyTimingKind {
 		p.Label = "the timing run of "
 	}
@@ -152,7 +152,14 @@ func nightlyPlace(host, dir string, out io.Writer) (application.NightlyPlace, er
 		GateHolder: hostGateHolder(),
 		GateQueue:  hostGateQueue(), // gates queued for the lock make the home busy too (mw-gq6.1921)
 		Host:       host,
-		Notes:      mwGateway(dir, host),
-		Out:        out,
+		// The runs the home makes itself read the follower's ask to hand on, in the
+		// state dir they are begun in (mw-gq6.2170).
+		HomeHandOns: map[string]application.BatchHandOn{
+			application.NightlySuiteKind:  runHandOns(home, application.NightlySuiteKind),
+			application.NightlyTimingKind: runHandOns(home, application.NightlyTimingKind),
+			application.NightlyShadowKind: runHandOns(home, shadowStateKind),
+		},
+		Notes: mwGateway(dir, host),
+		Out:   out,
 	}, nil
 }

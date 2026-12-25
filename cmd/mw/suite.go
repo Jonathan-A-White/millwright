@@ -79,11 +79,11 @@ func newSuiteCmd() *cobra.Command {
 			"1 says no comparison was kept. --shadow-line gives the batch's line of that file, for a vault that has\n" +
 			"not synced it. The second real miss puts the rig back on its whole gate until --shadow-clear, which\n" +
 			"runs nothing and starts the rig's count again (docs/dispatch-gates.md).\n\n" +
-			"A run the follower began on another host (" + application.HandOnEnv + "=" + application.HandOnRead + ") reads, while it waits for this\n" +
-			"host to calm before its first command line or for its first turn at the gate lock, the ask the\n" +
-			"follower writes there with --hand-on ask (--shadow-hand-on for a shadow run) once another host has\n" +
-			"room: it then ends with nothing run, exit 9, and the run is made on that host. --hand-on drop\n" +
-			"removes the ask.\n\n" +
+			"A run the follower began, on the home or another host (" + application.HandOnEnv + "=" + application.HandOnRead + "), reads, while it waits\n" +
+			"for its host to calm before its first command line or for its first turn at the gate lock, the ask the\n" +
+			"follower writes on that host (with --hand-on ask, or --shadow-hand-on for a shadow run, when the host\n" +
+			"is another) once another host has room: it then ends with nothing run, exit 9, and the run is made on\n" +
+			"that host. --hand-on drop removes the ask.\n\n" +
 			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run, except\n" +
 			"that a run whose every failing file is flaky (passed alone) and named, with --file, on a bead\n" +
 			"already open exits 0: its mail and summary say it failed, and a unit that failed too would\n" +

@@ -101,6 +101,16 @@ home, when it has calmed, or on the other host. A host that handed a run on is
 not asked for room for it again. An older mw on the host refuses the ask, which
 is said, and the run waits there.
 
+A run the home makes itself, whether it began there or was handed back, is
+watched for the home's gate lock (mw-gq6.2170): once that lock is held or queued
+for by another and a host has room, the follower writes the ask in the run's
+state dir on the home, and a run still waiting before its first test, for the
+home to calm or for its first turn, ends with nothing run and is made on that
+host. A home that is only busy, its gate lock free, is not asked. The suite and
+shadow processes the follower begins are told to read the ask
+(`MW_HAND_ON=read`); the timing run is in the follower itself. A home that handed
+a run on is not handed it back.
+
 The result is kept in the vault as `runs/timing/<rig>/<date>.json` (and the
 output as `<date>.log`): the commit, whether it passed, the failing files, the
 host's `uptime` before and after, and the duration. Each failing test file is

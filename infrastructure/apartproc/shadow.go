@@ -23,7 +23,7 @@ func (s *Shadows) names(rig string, batch int) (name, what string) {
 // Run makes the run of batch on this host, or finds the one begun earlier, and
 // waits for it. A ctx that ends stops the wait and not the run.
 func (s *Shadows) Run(ctx context.Context, rig string, batch int) error {
-	return s.run(ctx, rig, batch, "", s.Program, "suite", rig, "--shadow", strconv.Itoa(batch))
+	return s.run(ctx, rig, batch, "", (*Processes)(s).command(s.Program, "suite", rig, "--shadow", strconv.Itoa(batch))...)
 }
 
 // RunOn is Run on another host, by remote, the ssh command that makes it there.

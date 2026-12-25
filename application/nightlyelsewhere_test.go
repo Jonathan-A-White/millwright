@@ -26,6 +26,7 @@ func busyHome() application.LoadReading { return application.LoadReading{Load: 2
 // book, the home's load and gate lock, and the tracker its claim is kept in.
 type aNightlySuite struct {
 	t         *testing.T
+	suite     *application.NightlySuite
 	job       application.SpringJob
 	elsewhere *apptest.FakeNightlyElsewhere
 	load      *apptest.FakeHostLoad
@@ -70,7 +71,7 @@ func newNightlySuite(t *testing.T) *aNightlySuite {
 			HandOnEvery: time.Millisecond,
 		},
 	}
-	a.job = suite.Job()
+	a.suite, a.job = suite, suite.Job()
 	return a
 }
 

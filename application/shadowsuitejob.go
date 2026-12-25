@@ -255,30 +255,33 @@ func (j *ShadowSuites) run(ctx context.Context) error {
 
 // check makes the run of one batch: on another host while the home is busy and one
 // has room, else here, and here too when the other host could not make it. A run
-// that waits at that host's gate lock is moved on as a nightly run is
-// (NightlyPlace.handedRound, mw-gq6.2153).
+// that waits at its host's gate lock, the home's too, is moved on as a nightly run
+// is (NightlyPlace.handedRound, mw-gq6.2153, mw-gq6.2170).
 func (j *ShadowSuites) check(ctx context.Context, rig string, batch BatchMetric) error {
 	var err error
-	host, elsewhere := "", false
-	if j.There != nil {
-		host, elsewhere = j.Where.Choose(ctx, NightlyShadowKind, rig)
-	}
-	if elsewhere {
+	here := func(ctx context.Context) error { return j.Here(ctx, rig, batch) }
+	if j.There == nil {
+		if ctx.Err() == nil {
+			err = here(ctx)
+		}
+	} else {
+		place := theHome
+		if host, elsewhere := j.Where.Choose(ctx, NightlyShadowKind, rig); elsewhere {
+			place = host
+		}
+		from := map[string]bool{}
+		there := func(ctx context.Context, on string) error { return j.There(ctx, on, rig, batch) }
 		var at string
-		at, err = j.Where.handedRound(ctx, host, NightlyShadowKind, rig, func(ctx context.Context, on string) error {
-			return j.There(ctx, on, rig, batch)
-		})
-		switch {
-		case at == theHome:
-		case err == nil:
+		at, err = j.Where.handedRound(ctx, place, NightlyShadowKind, rig, from, here, there)
+		if at != theHome && err != nil && ctx.Err() == nil {
+			j.Where.say("  shadow run of batch %d of %s: %s did not make it, so it runs here: %v\n", batch.Batch, rig, at, err)
+			from[at] = true
+			at, err = j.Where.handedRound(ctx, theHome, NightlyShadowKind, rig, from, here, there)
+		}
+		if at != theHome && err == nil {
 			j.waitFor(batch.Commit, ShadowRecordWait)
 			return nil
-		case ctx.Err() == nil:
-			j.Where.say("  shadow run of batch %d of %s: %s did not make it, so it runs here: %v\n", batch.Batch, rig, at, err)
 		}
-	}
-	if ctx.Err() == nil {
-		err = j.Here(ctx, rig, batch)
 	}
 	if err == nil || ctx.Err() != nil {
 		// A follower that stops leaves the run going; the next one finds it.
