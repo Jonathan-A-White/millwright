@@ -3170,6 +3170,9 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 		}
 	}
 
+	if err := n.gainedAStepBeforePush(ctx, c, report); err != nil {
+		return Landed{}, err
+	}
 	if err := c.slotLostBeforePush(); err != nil {
 		return Landed{}, err
 	}

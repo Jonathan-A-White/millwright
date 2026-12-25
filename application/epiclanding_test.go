@@ -220,7 +220,7 @@ func anEpicBatch(t *testing.T, n int, lacking bool, labels []string, conflicting
 	if lacking {
 		landing.lacking = "mw-e.2"
 	}
-	a.land.Next.Landing = landing
+	a.land.Next.Landing, a.land.Next.Worktrees = landing, &fakeWorktrees{}
 	return a
 }
 

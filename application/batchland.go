@@ -220,6 +220,7 @@ type BatchStory struct {
 	// LacksEpic says the story puts its epic's branch on main and was set aside
 	// for lacking commits of it: no fixer is given it to merge (epiclanding.go).
 	LacksEpic bool
+	tip       string // the commit of Branch the batch took (gainedSteps)
 	// ConflictSetAsides is how many batches, this one included, set the story
 	// aside for a conflict (BatchConflictsField); HandedBack says this one gave it
 	// back to a Builder: for the second time (MaxBatchConflicts), or at once when
@@ -871,6 +872,9 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		return
 	}
 
+	if b.heldForAGainedStep(ctx, rigDir, report, nr) {
+		return
+	}
 	commit, err := n.Landing.RefHead(ctx, dir, "HEAD")
 	if err != nil {
 		report.Held = fmt.Sprintf("the batch's commit could not be read: %v", err)
@@ -950,7 +954,8 @@ func (b BatchLand) mergeAll(ctx context.Context, dir, rigDir string, rules domai
 	report.mergeRules = union
 	b.leaveHeldOut(ctx, report)
 	for _, s := range report.Queue {
-		if _, err := n.Landing.RefHead(ctx, rigDir, s.Branch); err != nil {
+		tip, err := n.Landing.RefHead(ctx, rigDir, s.Branch)
+		if s.tip = tip; err != nil {
 			s.Why = fmt.Sprintf("its branch %s is not at the rig's origin", s.Branch)
 			b.countSetAside(ctx, &s, report, nil)
 			report.SetAside = append(report.SetAside, s)

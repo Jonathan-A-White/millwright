@@ -91,6 +91,32 @@ func (b BatchLand) fixAfterPush(ctx context.Context, dir, rigDir string, rules d
 		b.bundleFixer(ctx, dir, report)
 		return
 	}
+	var byFixer []BatchStory
+	for _, s := range report.Merged {
+		if s.ByFixer {
+			byFixer = append(byFixer, s)
+		}
+	}
+	gained, err := b.gainedSteps(ctx, rigDir, byFixer, nr)
+	if err != nil {
+		restore(fmt.Sprintf("what its fixer merged could not be pushed to %s: %v", report.Target, firstLine(err.Error())))
+		b.bundleFixer(ctx, dir, report)
+		return
+	}
+	if len(gained) > 0 {
+		var whys []string
+		for _, s := range gained {
+			whys = append(whys, s.ID+": "+s.Why)
+		}
+		restore("an epic gained a step while its fixer's work was tested, so that was not pushed: " + strings.Join(whys, "; "))
+		for _, s := range gained {
+			if i := slices.IndexFunc(report.SetAside, func(a BatchStory) bool { return a.ID == s.ID }); i >= 0 {
+				report.SetAside[i].Why, report.SetAside[i].LacksEpic = s.Why, true
+			}
+		}
+		b.bundleFixer(ctx, dir, report)
+		return
+	}
 	head, err := n.Landing.RefHead(ctx, dir, "HEAD")
 	if err == nil {
 		err = n.pushRetrying(ctx, nr, dir, report.Target)
@@ -102,12 +128,6 @@ func (b BatchLand) fixAfterPush(ctx context.Context, dir, rigDir string, rules d
 	}
 	// The tags the fixer's stories name are published as the first push's were,
 	// and added to what that one published (mw-qqxlwm3.9).
-	var byFixer []BatchStory
-	for _, s := range report.Merged {
-		if s.ByFixer {
-			byFixer = append(byFixer, s)
-		}
-	}
 	report.tags = report.tags.With(n.publishTags(ctx, nr, dir, report.Base, versionTagsOf(byFixer)))
 	report.Commit = head
 	report.Notes = append(report.Notes, fmt.Sprintf("%s: its fixer %s merged %s after the rest of the batch had landed, and %s now stands at %s",
