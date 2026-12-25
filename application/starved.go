@@ -634,6 +634,20 @@ func (s DamperSurvey) readStarved(ctx context.Context, now time.Time) ([]Starved
 // is not under "host.", which is where each host keeps its own.
 const StarvedMailedKey = "starved.mailed"
 
+// StarvedClaimKey is the lease, shared by every host, that a doctor holds while
+// it reads and writes what the Mayor was mailed of the starved rigs and of the
+// stories refused open
+// (mw-gq6.2182): two hosts that both read the notes before either wrote each
+// mailed him. StarvedClaimTTL is how long the lease lasts, so that a doctor cut
+// off while it held it keeps it no longer; StarvedClaimPatience is how long a
+// doctor waits for one before it goes on without it, inside the minute a check
+// has: a second mail costs less than a lost one.
+const (
+	StarvedClaimKey      = "starved.claim"
+	StarvedClaimTTL      = time.Minute
+	StarvedClaimPatience = 30 * time.Second
+)
+
 // StarvedMailNotes is the part of the tracker's notes StarvedRigCheck keeps what
 // was mailed in.
 type StarvedMailNotes interface {
@@ -693,6 +707,9 @@ type StarvedRigCheck struct {
 	// Mailed, shared by every host, keeps what the Mayor was last mailed so that
 	// two hosts raising one alarm mail it once (mw-gq6.868); nil mails every time.
 	Mailed StarvedMailNotes
+	// Claim is the clock of the claim on those notes (claimMailed): its Settle,
+	// Now and Wait, CrossSlot's defaults when zero. Its other fields are not read.
+	Claim CrossSlot
 
 	found []DamperAlarm
 }
@@ -784,7 +801,8 @@ func (c *StarvedRigCheck) mailedSoFar(ctx context.Context) map[string]bool {
 // pruneMailed drops from both mailed-notes the identities of rigs no longer
 // starved, so a rig that starves again after its alarm cleared is news again,
 // whichever host sees it first. An identity still starved stays, whichever note
-// holds it. A dry run, or no Mailed, changes nothing.
+// holds it. It writes under the claim, so that what another host claims as this
+// one writes is kept. A dry run, or no Mailed, changes nothing.
 func (c *StarvedRigCheck) pruneMailed(ctx context.Context, alarms []DamperAlarm) {
 	if c.Mailed == nil || DoctorDryRun(ctx) {
 		return
@@ -793,36 +811,76 @@ func (c *StarvedRigCheck) pruneMailed(ctx context.Context, alarms []DamperAlarm)
 	for _, a := range alarms {
 		current[a.Identity] = true
 	}
-	for _, key := range []string{StarvedMailedKey, StarvedWaitMailedKey} {
+	cleared := func(line string) bool { return !current[line] }
+	keys := []string{StarvedMailedKey, StarvedWaitMailedKey}
+	if !slices.ContainsFunc(keys, func(key string) bool {
 		kept, _ := c.Mailed.Note(ctx, key)
-		if kept == "" {
-			continue
+		return slices.ContainsFunc(mailedLines(kept), cleared)
+	}) {
+		return
+	}
+	defer c.claimMailed(ctx)()
+	for _, key := range keys {
+		c.dropMailed(ctx, key, cleared)
+	}
+}
+
+// dropMailed takes off the note under key, as it now is, the identities drop
+// says.
+func (c *StarvedRigCheck) dropMailed(ctx context.Context, key string, drop func(string) bool) {
+	kept, _ := c.Mailed.Note(ctx, key)
+	lines := mailedLines(kept)
+	still := slices.DeleteFunc(slices.Clone(lines), drop)
+	switch {
+	case len(still) == len(lines):
+	case len(still) == 0:
+		_ = c.Mailed.ClearNote(ctx, key)
+	default:
+		_ = c.Mailed.SetNote(ctx, key, strings.Join(still, "\n"))
+	}
+}
+
+// claimMailed takes the claim on the mailed-notes and returns how to give it
+// back. It is taken as CrossSlot takes its lease, on a store with no
+// compare-and-set: written, waited Settle, and read back. One another doctor
+// holds is waited for up to StarvedClaimPatience; past that, or when it cannot
+// be read or written, the caller goes on without it, as before there was one.
+func (c *StarvedRigCheck) claimMailed(ctx context.Context) (release func()) {
+	clock, none := c.Claim, func() {}
+	began := clock.now()
+	for {
+		note, err := c.Mailed.Note(ctx, StarvedClaimKey)
+		if err != nil {
+			return none
 		}
-		var still []string
-		for _, line := range mailedLines(kept) {
-			if current[line] {
-				still = append(still, line)
+		now := clock.now()
+		if held, ok := ReadCrossSlotLease(note); !ok || !now.Before(held.Expires) {
+			mine := CrossSlotLease{Holder: "mw doctor on " + c.Host, Host: c.Host, Token: newSlotToken(), Taken: now, Expires: now.Add(StarvedClaimTTL)}
+			if c.Mailed.SetNote(ctx, StarvedClaimKey, mine.Note()) != nil || clock.wait(ctx, clock.settle()) != nil {
+				return none
+			}
+			back, err := c.Mailed.Note(ctx, StarvedClaimKey)
+			if err != nil {
+				return none
+			}
+			if read, ok := ReadCrossSlotLease(back); ok && read.Token == mine.Token {
+				return func() {
+					ctx := context.WithoutCancel(ctx)
+					note, err := c.Mailed.Note(ctx, StarvedClaimKey)
+					if read, ok := ReadCrossSlotLease(note); err == nil && ok && read.Token == mine.Token {
+						_ = c.Mailed.ClearNote(ctx, StarvedClaimKey)
+					}
+				}
 			}
 		}
-		if len(still) == len(mailedLines(kept)) {
-			continue
-		}
-		if len(still) == 0 {
-			_ = c.Mailed.ClearNote(ctx, key)
-		} else {
-			_ = c.Mailed.SetNote(ctx, key, strings.Join(still, "\n"))
+		if clock.now().Sub(began) >= StarvedClaimPatience || clock.wait(ctx, clock.settle()) != nil {
+			return none
 		}
 	}
 }
 
-// tellOfNew mails the Mayor of those of these alarms he was not told of yet, in
-// either note, and keeps their identities in the note under key first (a host a
-// few seconds behind sees the claim); the claim is dropped again if the mail
-// fails. lead starts the mail. Nothing is sent when every alarm was told of.
-func (c *StarvedRigCheck) tellOfNew(ctx context.Context, key string, alarms []DamperAlarm, lead string) error {
-	if c.Mailed == nil {
-		return c.mailMayor(ctx, alarms, lead)
-	}
+// untold are those of these alarms neither mailed-note holds.
+func (c *StarvedRigCheck) untold(ctx context.Context, alarms []DamperAlarm) []DamperAlarm {
 	told := c.mailedSoFar(ctx)
 	var fresh []DamperAlarm
 	for _, a := range alarms {
@@ -830,22 +888,38 @@ func (c *StarvedRigCheck) tellOfNew(ctx context.Context, key string, alarms []Da
 			fresh = append(fresh, a)
 		}
 	}
+	return fresh
+}
+
+// tellOfNew mails the Mayor of those of these alarms he was not told of yet, in
+// either note, and keeps their identities in the note under key first; they are
+// dropped again if the mail fails. It holds the claim from the look to the mail,
+// so that of two hosts at once one mails, and the other finds it told, or mails
+// it itself when the first's mail failed. lead starts the mail. Nothing is sent,
+// and no claim taken, when every alarm was told of.
+func (c *StarvedRigCheck) tellOfNew(ctx context.Context, key string, alarms []DamperAlarm, lead string) error {
+	if c.Mailed == nil {
+		return c.mailMayor(ctx, alarms, lead)
+	}
+	if len(c.untold(ctx, alarms)) == 0 {
+		return nil
+	}
+	defer c.claimMailed(ctx)()
+	// Read again: another host may have claimed them since the first look.
+	fresh := c.untold(ctx, alarms)
 	if len(fresh) == 0 {
 		return nil
 	}
-	before, _ := c.Mailed.Note(ctx, key)
-	claimed := append(mailedLines(before), mailedLines(starvedMailed(fresh))...)
+	mine := mailedLines(starvedMailed(fresh))
+	kept, _ := c.Mailed.Note(ctx, key)
+	claimed := append(mailedLines(kept), mine...)
 	slices.Sort(claimed)
 	if err := c.Mailed.SetNote(ctx, key, strings.Join(claimed, "\n")); err != nil {
 		return fmt.Errorf("what the Mayor is mailed of the starved rigs could not be kept: %w", err)
 	}
 	err := c.mailMayor(ctx, fresh, lead)
 	if err != nil {
-		if before == "" {
-			_ = c.Mailed.ClearNote(ctx, key)
-		} else {
-			_ = c.Mailed.SetNote(ctx, key, before)
-		}
+		c.dropMailed(ctx, key, func(line string) bool { return slices.Contains(mine, line) })
 	}
 	return err
 }
@@ -887,8 +961,8 @@ func (c *StarvedRigCheck) Cure(ctx context.Context) error {
 	if len(c.found) == 0 {
 		return fmt.Errorf("no starved rig was found to tell the Mayor of")
 	}
-	// Another host that raised this very alarm may have mailed it already; the
-	// claim is written before the mail so that one a few seconds behind sees it.
+	// Another host that raised this very alarm may have mailed it already, or
+	// be about to: tellOfNew claims it first.
 	return c.tellOfNew(ctx, StarvedMailedKey, c.found, "")
 }
 

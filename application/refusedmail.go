@@ -44,9 +44,17 @@ func (c *StarvedRigCheck) tellOfRefused(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the stories refused open could not be read: %w", err)
 	}
-	kept, err := c.Mailed.Note(ctx, StarvedRefusedMailedKey)
-	if err != nil {
-		return fmt.Errorf("what the Mayor is mailed of the stories refused open could not be read: %w", err)
+	now := starvedMailed(alarms)
+	kept, err := c.refusedMailed(ctx)
+	if err != nil || kept == now {
+		return err
+	}
+	// The claim, held from the second look to the mail, as tellOfNew holds it:
+	// of two hosts at once one mails, and the other finds it told, or mails it
+	// itself when the first's mail failed (mw-gq6.2182).
+	defer c.claimMailed(ctx)()
+	if kept, err = c.refusedMailed(ctx); err != nil {
+		return err
 	}
 	if len(alarms) == 0 {
 		if kept != "" {
@@ -61,10 +69,8 @@ func (c *StarvedRigCheck) tellOfRefused(ctx context.Context) error {
 			fresh = append(fresh, a)
 		}
 	}
-	now := starvedMailed(alarms)
 	if kept != now {
-		// Written before the mail, so that another host's check a few seconds
-		// behind finds it; undone if the mail is not sent.
+		// Written before the mail; undone if the mail is not sent.
 		if err := c.Mailed.SetNote(ctx, StarvedRefusedMailedKey, now); err != nil {
 			return fmt.Errorf("what the Mayor is mailed of the stories refused open could not be kept: %w", err)
 		}
@@ -96,4 +102,14 @@ func (c *StarvedRigCheck) tellOfRefused(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// refusedMailed reads what the Mayor was last mailed of the stories refused
+// open.
+func (c *StarvedRigCheck) refusedMailed(ctx context.Context) (string, error) {
+	kept, err := c.Mailed.Note(ctx, StarvedRefusedMailedKey)
+	if err != nil {
+		return "", fmt.Errorf("what the Mayor is mailed of the stories refused open could not be read: %w", err)
+	}
+	return kept, nil
 }

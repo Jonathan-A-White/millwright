@@ -118,6 +118,7 @@ func aRefusedCheck(work *application.WorkInHand, mailbox *apptest.FakeMailbox, t
 		},
 		Mail:   func(ctx context.Context, m application.NewMessage) error { _, err := mailbox.Send(ctx, m); return err },
 		Mailed: tracker,
+		Claim:  application.CrossSlot{Wait: noClaimWait},
 	}
 }
 
