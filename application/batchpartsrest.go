@@ -22,6 +22,16 @@ type partsRest struct {
 	parts map[string]restedParts
 	// unseen is a landing waited for that left no line in the history yet.
 	unseen map[string]unseenLanding
+	// quiet is, for a rig whose landing in parts is running, the parts that
+	// ended clean with no line yet (noteQuiet), until noteUnseen takes them.
+	quiet map[string][]quietPart
+}
+
+// quietPart is a part of ids that ran clean, took a story and left no line:
+// the history had had lines of those stories alone as it began.
+type quietPart struct {
+	ids []string
+	had int
 }
 
 // restedParts is the stories of batch, a batch held red together, that a part
@@ -62,7 +72,9 @@ func (b *BatchLandings) noteFailed(d batchDue, unseen *partUnseen) {
 			b.rest.unseen = map[string]unseenLanding{}
 		}
 		delete(b.rest.parts, d.rig)
-		b.rest.unseen[d.rig] = unseenLanding{at: b.now(), ids: d.held, part: unseen.part, had: unseen.had}
+		// The quiet parts noteUnseen kept are waited for still (mw-gq6.2180).
+		b.rest.unseen[d.rig] = unseenLanding{at: b.now(), ids: d.held, part: unseen.part, had: unseen.had,
+			quiet: b.rest.unseen[d.rig].quiet}
 		return
 	}
 	b.restParts(d.rig, restedParts{batch: d.heldRed, ids: d.held, at: b.now(), failed: true})
@@ -84,7 +96,9 @@ func (b *BatchLandings) restParts(rig string, e restedParts) {
 // neither known, of an adopted landing, begun by a follower before this one, it
 // is any line beyond the lines the rig had, another landing's too. ids are the
 // held stories of the landing, which rest meanwhile, of a failed part those of
-// the parts it did not begin too.
+// the parts it did not begin too. quiet are the parts that ran clean and left no
+// line, each of whose lines is waited for too: a sibling's is not it
+// (mw-gq6.2180).
 type unseenLanding struct {
 	lines int
 	at    time.Time
@@ -92,10 +106,16 @@ type unseenLanding struct {
 	part  []string
 	took  []string
 	had   int
+	quiet []quietPart
 }
 
-// arrived says the line u waits for is among lines, the rig's.
+// arrived says every line u waits for is among lines, the rig's.
 func (u unseenLanding) arrived(lines []BatchMetric) bool {
+	for _, q := range u.quiet {
+		if countWithin(lines, q.ids) <= q.had {
+			return false
+		}
+	}
 	switch {
 	case len(u.part) > 0:
 		return countWithin(lines, u.part) > u.had
@@ -137,16 +157,19 @@ func (b *BatchLandings) rigLines(ctx context.Context, rig string) []BatchMetric 
 }
 
 // noteUnseen remembers the landing d, as whose beginning the history had the
-// lines before of its rig, when it has ended with no line of its own. A wait for
-// the line of another landing's stories, not yet here, is kept (partsRested).
+// lines before of its rig, when it, or a clean part of it, has ended with no
+// line of its own. A wait for the line of another landing's stories, not yet
+// here, is kept (partsRested).
 func (b *BatchLandings) noteUnseen(ctx context.Context, d batchDue, before []BatchMetric) {
 	after := b.rigLines(ctx, d.rig)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	quiet := b.rest.quiet[d.rig]
+	delete(b.rest.quiet, d.rig)
 	if u, was := b.rest.unseen[d.rig]; was && len(u.part)+len(u.took) > 0 && !u.arrived(after) {
 		return
 	}
-	u := unseenLanding{lines: len(before), at: b.now(), took: d.took()}
+	u := unseenLanding{lines: len(before), at: b.now(), took: d.took(), quiet: quiet}
 	u.had = countNaming(before, u.took)
 	if u.arrived(after) {
 		delete(b.rest.unseen, d.rig)
@@ -161,6 +184,18 @@ func (b *BatchLandings) noteUnseen(ctx context.Context, d batchDue, before []Bat
 		b.rest.unseen = map[string]unseenLanding{}
 	}
 	b.rest.unseen[d.rig] = u
+}
+
+// noteUnseenQuiet is noteUnseen of a landing that may still run apart, or whose
+// host was lost: nothing is noted of it, but the clean parts before it that left
+// no line are still waited for.
+func (b *BatchLandings) noteUnseenQuiet(ctx context.Context, d batchDue, before []BatchMetric) {
+	b.mu.Lock()
+	quiet := len(b.rest.quiet[d.rig])
+	b.mu.Unlock()
+	if quiet > 0 {
+		b.noteUnseen(ctx, d, before)
+	}
 }
 
 // noteTookNothing is what a clean landing left queued: of a landing in parts,

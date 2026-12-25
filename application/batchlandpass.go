@@ -37,6 +37,7 @@ func (b *BatchLandings) landInPass(ctx context.Context, d batchDue) (landingEnd,
 	}
 	if errors.Is(err, ErrLeftRunning) || errors.Is(err, ErrHostLost) {
 		end.runsApart = true
+		b.noteUnseenQuiet(ctx, d, lines)
 		return end, fmt.Errorf("landing %s: %w", d.rig, err)
 	}
 	b.noteUnseen(ctx, d, lines)

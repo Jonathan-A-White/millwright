@@ -381,3 +381,139 @@ func aWaitOutlivesTheRestsLanding(t *testing.T, restLeavesALine bool) {
 		t.Fatalf("expected lp-3 and lp-4 landed with the queue once the line arrived, still queued: %v (asked %v)", left, j.asked)
 	}
 }
+
+// mw-gq6.2180: a clean part that left no line was not waited for when a sibling
+// part of the same landing left one, since a line naming any held story ended
+// the wait.
+
+// aQuietPart is a follower on lampas with lp-1 to lp-4 of batch 1078, held red,
+// queued with lp-5 and lp-6. The first half runs clean on another host, takes
+// lp-1 and not lp-2, and leaves no line here; the second ends as sibling says.
+// A landing of the rest of the queue leaves its own green line. Its first two
+// passes have been run.
+type aQuietPart struct {
+	j       *aLandingJob
+	history *apptest.FakeBatchMetrics
+	job     application.SpringJob
+}
+
+// aSibling is how the other half ends: with what line its landing leaves in the
+// history, if any, and with what error.
+type aSibling struct {
+	line func(at time.Time, ids []string) application.BatchMetric
+	err  error
+}
+
+var aCleanSibling = aSibling{line: greenLine}
+
+func greenLine(at time.Time, ids []string) application.BatchMetric {
+	line := heldBatch(at, 1080, ids...)
+	line.Outcome, line.Red = application.BatchGreen, false
+	return line
+}
+
+func newAQuietPart(t *testing.T, sibling aSibling) aQuietPart {
+	t.Helper()
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	for _, id := range []string{"lp-1", "lp-2", "lp-3", "lp-4", "lp-5", "lp-6"} {
+		j.queued("lampas", id, 600)
+	}
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2", "lp-3", "lp-4")))
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		switch {
+		case len(scope.Only) == 0:
+			taken := j.stillQueued("lp-5", "lp-6")
+			j.landScopedOf(ctx, scope)
+			if len(taken) > 0 {
+				mustDo(t, history.AppendBatch(ctx, greenLine(j.now, taken)))
+			}
+			return nil
+		case containsString(scope.Only, "lp-1"):
+			j.landScopedOf(ctx, scope, "lp-2")
+			return nil
+		}
+		j.landScopedOf(ctx, scope, stillHeld(sibling.err, scope.Only)...)
+		if sibling.line != nil {
+			mustDo(t, history.AppendBatch(ctx, sibling.line(j.now, scope.Only)))
+		}
+		return sibling.err
+	}
+	q := aQuietPart{j: j, history: history, job: landings.Job()}
+	if err := q.job.Run(ctx); (err == nil) != (sibling.err == nil) {
+		t.Fatalf("expected the pass to end as the second half did (%v), got %v", sibling.err, err)
+	}
+	mustDo(t, q.job.Run(ctx)) // the next pass, at once
+	return q
+}
+
+// stillHeld is what a part that ended with err leaves queued: all of it, when it
+// failed, and nothing of a clean one.
+func stillHeld(err error, ids []string) []string {
+	if err != nil {
+		return ids
+	}
+	return nil
+}
+
+func (q aQuietPart) rests(t *testing.T) {
+	t.Helper()
+	if left := q.j.stillQueued("lp-2"); len(left) != 1 {
+		t.Fatalf("expected lp-2 left queued while its part's line is not here, asked %v", q.j.asked)
+	}
+}
+
+func TestACleanPartWithNoLineIsWaitedForThoughItsSiblingLeftOne(t *testing.T) {
+	for name, sibling := range map[string]aSibling{
+		"the sibling clean":                    aCleanSibling,
+		"the sibling held, its line here":      {line: redLine, err: errors.New("held: the rig's tests on the batch failed")},
+		"the sibling held, its line not here":  {err: errors.New("held: the rig's tests on the batch failed")},
+		"the sibling's host lost as it landed": {err: application.ErrHostLost},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			q := newAQuietPart(t, sibling)
+			q.rests(t)
+			if left := q.j.stillQueued("lp-5", "lp-6"); len(left) != 0 {
+				t.Fatalf("expected the rest landed meanwhile, still queued: %v (asked %v)", left, q.j.asked)
+			}
+			// The sibling failed with no line: its own, arriving, is not the
+			// quiet part's.
+			if sibling.err != nil && sibling.line == nil {
+				mustDo(t, q.history.AppendBatch(ctx, heldLine(q.j.now, []string{"lp-3", "lp-4"})))
+				mustDo(t, q.job.Run(ctx))
+				q.rests(t)
+			}
+			mustDo(t, q.history.AppendBatch(ctx, greenLine(q.j.now, []string{"lp-1"})))
+			q.j.queued("lampas", "lp-7", 600) // two queued are a batch due
+			mustDo(t, q.job.Run(ctx))
+			// A landing that failed rests its held stories for batch_every,
+			// line or no line (mw-gq6.2159).
+			if sibling.err != nil && sibling.line != nil {
+				q.rests(t)
+				return
+			}
+			if left := q.j.stillQueued("lp-2"); len(left) != 0 {
+				t.Fatalf("expected lp-2 begun again once its part's line arrived, asked %v", q.j.asked)
+			}
+		})
+	}
+}
+
+func TestTheWaitForACleanPartsLineEndsAtBatchEvery(t *testing.T) {
+	ctx := context.Background()
+	q := newAQuietPart(t, aCleanSibling)
+	q.j.now = q.j.now.Add(domain.DefaultBatchEvery - time.Minute)
+	mustDo(t, q.job.Run(ctx))
+	q.rests(t)
+	q.j.now = q.j.now.Add(2 * time.Minute)
+	q.j.queued("lampas", "lp-7", 600) // two queued are a batch due
+	mustDo(t, q.job.Run(ctx))
+	if left := q.j.stillQueued("lp-2"); len(left) != 0 {
+		t.Fatalf("expected lp-2 begun again after batch_every, asked %v", q.j.asked)
+	}
+}

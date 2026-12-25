@@ -10,7 +10,8 @@ import (
 // The landing of one part of a batch held red (landHeld), and what the history
 // says of it. A part landed on another host writes its batch line there, and
 // the home has it only once the vault brings it: until then nothing is judged
-// by the history (mw-gq6.2144).
+// by the history (mw-gq6.2144). A part that ran clean with no line is waited for
+// too, though a sibling left one (mw-gq6.2180).
 
 // partUnseen is how a landing in parts ends when it failed and the history has
 // no line of it: nothing says what held it, so it is neither split nor followed
@@ -33,13 +34,47 @@ func (e *partUnseen) Unwrap() error { return e.err }
 // and one left running is told by the follower that comes back.
 func (b *BatchLandings) landIDs(ctx context.Context, d batchDue, ids []string) error {
 	had := b.linesWithin(ctx, d.rig, ids)
+	queued, read := b.queuedOf(ctx, d.rig, ids)
 	err := b.landScoped(ctx, d, LandScope{Only: ids})
-	if err == nil || errors.Is(err, ErrLeftRunning) || errors.Is(err, ErrHostLost) || errors.Is(err, ErrHandedOn) ||
+	if err == nil {
+		// A part that took nothing has no line to come.
+		if left, again := b.queuedOf(ctx, d.rig, ids); !read || !again || left < queued {
+			b.noteQuiet(ctx, d.rig, quietPart{ids: ids, had: had})
+		}
+		return nil
+	}
+	if errors.Is(err, ErrLeftRunning) || errors.Is(err, ErrHostLost) || errors.Is(err, ErrHandedOn) ||
 		ctx.Err() != nil || b.linesWithin(ctx, d.rig, ids) > had {
 		return err
 	}
 	b.say("%s: the history has no line of the landing of %s yet, so nothing is judged by it: no other part is begun until it arrives (or batch_every)", d.rig, strings.Join(ids, ", "))
 	return &partUnseen{had: had, part: ids, err: err}
+}
+
+// queuedOf is how many of ids are in the rig's queue; false when it cannot be
+// read.
+func (b *BatchLandings) queuedOf(ctx context.Context, rig string, ids []string) (int, bool) {
+	queues, err := b.queues(ctx)
+	if err != nil {
+		return 0, false
+	}
+	q := queues[rig]
+	return len(q.among(ids)), true
+}
+
+// noteQuiet remembers a part that ran clean when the history has no line of it
+// yet.
+func (b *BatchLandings) noteQuiet(ctx context.Context, rig string, part quietPart) {
+	if b.linesWithin(ctx, rig, part.ids) > part.had {
+		return
+	}
+	b.say("%s: the history has no line of the clean landing of %s yet: the held stories rest until it arrives (or batch_every)", rig, strings.Join(part.ids, ", "))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rest.quiet == nil {
+		b.rest.quiet = map[string][]quietPart{}
+	}
+	b.rest.quiet[rig] = append(b.rest.quiet[rig], part)
 }
 
 // linesWithin is how many of the rig's batch lines are of stories of ids alone,
