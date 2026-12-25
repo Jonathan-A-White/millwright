@@ -634,6 +634,8 @@ func (r Retry) run(ctx context.Context, storyID string) (RetryReport, error) {
 	if !idle {
 		if stop, stopped := harnessStopOfAttempt(ctx, r.Vault, detail, r.now()); stopped {
 			report.Stopped = &stop
+			// A harness stop has no cause to name (mw-gq6.2173).
+			report.NoCause = report.NoCause && !isHarnessStop(stop.Reason)
 			report.NextAttempt = detail.Attempts
 			tried--
 			if len(uncounted) == 0 || uncounted[len(uncounted)-1].Attempt != detail.Attempts {

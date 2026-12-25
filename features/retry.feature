@@ -286,6 +286,7 @@ Feature: mw retry
     And the session of "mw-gq6.1" has ended
     When mw retries "mw-gq6.1" at "2026-10-15T10:00:00Z"
     Then the retry succeeds
+    And the retry printed no cause reminder
     And the story "mw-gq6.1" is open and unassigned
     And the stopped attempt of "mw-gq6.1" is not counted: it records 0 attempts
     And the retry says the next dispatch tick takes "mw-gq6.1" as attempt 1
@@ -307,6 +308,7 @@ Feature: mw retry
     And the session of "mw-gq6.1" has ended
     When mw retries "mw-gq6.1" at "2026-10-15T10:00:00Z"
     Then the retry succeeds
+    And the retry printed no cause reminder
     And the story "mw-gq6.1" is open and unassigned
     And the stopped attempt of "mw-gq6.1" is not counted: it records 0 attempts
     And the retry holds new claims on "vps" until "2026-10-16T13:00:00Z"
