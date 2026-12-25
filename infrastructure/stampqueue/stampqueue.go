@@ -74,6 +74,27 @@ func (q *Queue) FindSent(_ context.Context, rig, commitPrefix string) ([]applica
 	return found, err
 }
 
+// HasStamp implements application.StampQueue.
+func (q *Queue) HasStamp(_ context.Context, rig, story string, since time.Time) (bool, error) {
+	var has bool
+	err := q.locked(func() error {
+		pending, err := q.readPending()
+		if err != nil {
+			return err
+		}
+		for _, s := range pending {
+			has = has || application.StampIsOf(s.Stamp, rig, story, since)
+		}
+		return eachLine(filepath.Join(q.dir, sentFile), func(raw []byte) {
+			var s application.SentStamp
+			if json.Unmarshal(raw, &s) == nil {
+				has = has || application.StampIsOf(s.Stamp, rig, story, since)
+			}
+		})
+	})
+	return has, err
+}
+
 // MarkFailed implements application.StampQueue.
 func (q *Queue) MarkFailed(_ context.Context, stamp domain.Stamp, why string) error {
 	return q.locked(func() error {

@@ -37,6 +37,46 @@ func (w *Worktrees) Changed(ctx context.Context, rigDir, base, branch, subdir st
 	return strings.TrimSpace(out) != "", nil
 }
 
+// LandedChanged implements application.BackendBuilds. The branch's reflog says
+// where its own commits begin: where it was last rebased onto, else where it was
+// cut. Of the commits since, only those made on the branch itself are read
+// (--first-parent --no-merges), so a target merged into it is not taken for the
+// story's work. A branch cut from another story branch, a kept attempt's, does
+// not say where that work began, and is an error.
+func (w *Worktrees) LandedChanged(ctx context.Context, rigDir, branch, subdir string) (bool, error) {
+	pathspecs, err := backendPathspecs(subdir)
+	if err != nil {
+		return false, err
+	}
+	// Newest first: the commit each entry left the branch at, and what did.
+	said, err := w.git(ctx, rigDir, "reflog", "show", "--format=%H %gs", "refs/heads/"+branch)
+	if err != nil {
+		return false, err
+	}
+	entries := strings.Split(strings.TrimSpace(said), "\n")
+	base := ""
+	for _, entry := range entries {
+		_, what, _ := strings.Cut(entry, " ")
+		if _, onto, rebased := strings.Cut(what, " onto "); rebased && strings.HasPrefix(what, "rebase") {
+			base = strings.TrimSpace(onto)
+			break
+		}
+	}
+	if base == "" {
+		cut, what, _ := strings.Cut(entries[len(entries)-1], " ")
+		from, created := strings.CutPrefix(what, "branch: Created from ")
+		if !created || strings.Contains(from, application.StoryBranch("")) {
+			return false, fmt.Errorf("where the commits of %s begin in %s is not known", branch, rigDir)
+		}
+		base = cut
+	}
+	out, err := w.git(ctx, rigDir, append([]string{"log", "--first-parent", "--no-merges", "--name-only", "--format=", base + "..refs/heads/" + branch, "--"}, pathspecs...)...)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
 // backendPathspecs splits subdir into the directory and the git exclusions that
 // follow it, each on a line of its own, and refuses a directory outside the rig.
 func backendPathspecs(subdir string) ([]string, error) {

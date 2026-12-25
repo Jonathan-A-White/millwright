@@ -50,6 +50,26 @@ func (f *FakeStampQueue) Pending(_ context.Context) ([]application.QueuedStamp, 
 	return append([]application.QueuedStamp(nil), f.pending...), nil
 }
 
+// HasStamp implements application.StampQueue.
+func (f *FakeStampQueue) HasStamp(_ context.Context, rig, story string, since time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return false, f.Err
+	}
+	for _, s := range f.pending {
+		if application.StampIsOf(s.Stamp, rig, story, since) {
+			return true, nil
+		}
+	}
+	for _, s := range f.sent {
+		if application.StampIsOf(s.Stamp, rig, story, since) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // MarkFailed implements application.StampQueue.
 func (f *FakeStampQueue) MarkFailed(_ context.Context, stamp domain.Stamp, why string) error {
 	f.mu.Lock()

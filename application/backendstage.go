@@ -100,6 +100,12 @@ type BackendBuilds interface {
 	// target branch gained meanwhile.
 	Changed(ctx context.Context, rigDir, base, branch, subdir string) (bool, error)
 
+	// LandedChanged is Changed for a story whose branch is on its target branch
+	// already, where Changed finds nothing: it reports whether the commits made
+	// on branch since it was cut, or last rebased, changed anything under subdir.
+	// A branch that is not there, or whose history is gone, is an error.
+	LandedChanged(ctx context.Context, rigDir, branch, subdir string) (bool, error)
+
 	// Build builds the rig at commit in a throwaway worktree, running command in
 	// subdir of it with BackendOutPlaceholder replaced by a file beside out, which
 	// it then moves to out; the worktree is removed whatever happens. A binary
@@ -251,6 +257,14 @@ func (b BackendStage) Touches(ctx context.Context, rig, base, branch string) (bo
 		return false, nil
 	}
 	return b.Builds.Changed(ctx, b.Rigs[rig], base, branch, b.Settings[rig].Dir+ButGoTestFiles)
+}
+
+// TouchedByLanded is Touches for a story branch already on its target branch.
+func (b BackendStage) TouchedByLanded(ctx context.Context, rig, branch string) (bool, error) {
+	if !b.Wants(rig) {
+		return false, nil
+	}
+	return b.Builds.LandedChanged(ctx, b.Rigs[rig], branch, b.Settings[rig].Dir+ButGoTestFiles)
 }
 
 // Landed stages the backend of a landing that changed it, and says what it did

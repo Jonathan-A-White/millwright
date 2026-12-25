@@ -50,6 +50,13 @@ func (f *fakeBuilds) Changed(_ context.Context, rigDir, base, branch, subdir str
 	return f.Changes, f.ChangeEr
 }
 
+func (f *fakeBuilds) LandedChanged(_ context.Context, rigDir, branch, subdir string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Asked = append(f.Asked, rigDir+" landed "+branch+" "+subdir)
+	return f.Changes, f.ChangeEr
+}
+
 func (f *fakeBuilds) Build(_ context.Context, rigDir, commit, subdir, command, out string) error {
 	if f.OnBuild != nil {
 		f.OnBuild()
