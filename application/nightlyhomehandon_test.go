@@ -30,11 +30,13 @@ func (h *theHolder) holder() string {
 // once asks is asked, and runs through when it never is.
 func waitAtHome(ctx context.Context, asks *apptest.FakeBatchHandOn) error {
 	until := time.After(hangGuard)
+	look := time.NewTicker(time.Millisecond)
+	defer look.Stop()
 	for !asks.Asked(ctx, "lampas") {
 		select {
 		case <-until:
 			return nil
-		case <-time.After(time.Millisecond):
+		case <-look.C:
 		}
 	}
 	return application.ErrRunHandedOn
