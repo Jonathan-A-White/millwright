@@ -1434,3 +1434,110 @@ func TestAFindingIsJoinedToABugOfItsOwnRigOrOfNoRig(t *testing.T) {
 		}
 	}
 }
+
+// finderTree is a Changes that reads a file as the finder's commit held it, by
+// "<rev>:<path>"; it has changed nothing. err is what every read answers.
+type finderTree struct {
+	data  map[string]string
+	err   error
+	asked []string
+}
+
+func (*finderTree) ChangedFiles(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
+}
+
+func (*finderTree) AddedFiles(context.Context, string, string, string) ([]application.AddedFile, error) {
+	return nil, nil
+}
+
+func (*finderTree) DiffLines(context.Context, string, string, string, string) ([]application.DiffLine, error) {
+	return nil, nil
+}
+
+func (*finderTree) CommitFiles(context.Context, string, string) ([]string, error) { return nil, nil }
+
+func (f *finderTree) ReadFileAt(_ context.Context, _, rev, path string) ([]byte, bool, error) {
+	f.asked = append(f.asked, rev+":"+path)
+	if f.err != nil {
+		return nil, false, f.err
+	}
+	text, found := f.data[rev+":"+path]
+	return []byte(text), found, nil
+}
+
+// linesOfFile is a file of n lines, as git shows it.
+func linesOfFile(n int) string { return strings.Repeat("a line\n", n) }
+
+// sweepDoc and staleFinding are mw-gq6.2175's report: line 52 of a file of 51.
+const (
+	sweepDoc     = "docs/split-pairing-sweep.md"
+	staleFinding = sweepDoc + " is stale: it still says 139 and 231 where a fresh run gives 85 and 108 (" + sweepDoc + ":52)"
+	staleComment = "Done.\nFound, not fixed:\n" + staleFinding + "\nFor the rig memory: nothing"
+)
+
+// mainOf51 is main showing the named file with 51 lines.
+func mainOf51() *stubFindingChecks {
+	return &stubFindingChecks{answer: application.FindingAnswer{Sha: "3f67b069b", Lines: map[string]int{sweepDoc: 51}}}
+}
+
+// A line that was past the file's end at the finder's own commit too shows
+// nothing fixed: the bug is filed, and a note says which (mw-gq6.2175).
+func TestFoundLinePastTheEndAtTheFindersCommitTooIsFiled(t *testing.T) {
+	main := mainOf51()
+	tree := &finderTree{data: map[string]string{"0123456789abcdef:" + sweepDoc: linesOfFile(51)}}
+
+	filed, body, report := landedWithFindingsAt(t, staleComment, main, tree)
+
+	if len(filed) != 1 || !strings.Contains(body, "Filed: "+filed[0].Story.ID+", held.") || strings.Contains(body, "already fixed on main") {
+		t.Fatalf("expected one held bug filed and no already-fixed line, got %+v and:\n%s", filed, body)
+	}
+	notes := strings.Join(report.Notes, "\n")
+	for _, want := range []string{"line 52 of " + sweepDoc, "012345678", "51 lines", "its bug is filed"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("expected a note saying %q, got %q", want, report.Notes)
+		}
+	}
+	if main.atAsked != 0 {
+		t.Errorf("expected no command run at the finder's commit, got %d", main.atAsked)
+	}
+}
+
+// A line the finder's commit had and main has not is fixed, as before.
+func TestFoundLineTheFindersCommitHadAndMainHasNotIsFixed(t *testing.T) {
+	tree := &finderTree{data: map[string]string{"0123456789abcdef:" + sweepDoc: linesOfFile(60)}}
+
+	filed, body, _ := landedWithFindingsAt(t, staleComment, mainOf51(), tree)
+
+	if len(filed) != 0 || !strings.Contains(body, "already fixed on main: "+staleFinding) {
+		t.Fatalf("expected nothing filed and the finding named as fixed on main, got %+v and:\n%s", filed, body)
+	}
+	if !slices.Contains(tree.asked, "0123456789abcdef:"+sweepDoc) {
+		t.Errorf("expected the file read at the finder's commit, asked %q", tree.asked)
+	}
+}
+
+// A finder's commit that cannot be read shows nothing fixed: the bug is filed,
+// and the note says why.
+func TestFoundLineWhoseFindersCommitCannotBeReadIsFiled(t *testing.T) {
+	for name, c := range map[string]struct {
+		changes application.BranchChanges
+		why     string
+	}{
+		"the read fails":            {&finderTree{err: errors.New("bad object 0123456789abcdef")}, "bad object"},
+		"the file is not there":     {&finderTree{}, "is not there"},
+		"nothing reads the commits": {nil, "nothing here reads"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			filed, body, report := landedWithFindingsAt(t, staleComment, mainOf51(), c.changes)
+
+			if len(filed) != 1 || strings.Contains(body, "already fixed on main") {
+				t.Fatalf("expected the finding filed, got %+v and:\n%s", filed, body)
+			}
+			notes := strings.Join(report.Notes, "\n")
+			if !strings.Contains(notes, "finder's commit") || !strings.Contains(notes, c.why) {
+				t.Errorf("expected a note about the finder's commit saying %q, got %q", c.why, report.Notes)
+			}
+		})
+	}
+}

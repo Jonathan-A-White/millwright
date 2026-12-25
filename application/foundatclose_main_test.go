@@ -50,6 +50,13 @@ func (s *stubFindingChecks) RecheckFinding(_ context.Context, rig, command strin
 // FindingChecks of checks, and gives the stories it filed and the Landed mail.
 func landedWithFindings(t *testing.T, comment string, checks application.FindingRechecker) (filed []application.StoryDetail, body string, report application.NextReport) {
 	t.Helper()
+	return landedWithFindingsAt(t, comment, checks, nil)
+}
+
+// landedWithFindingsAt is landedWithFindings with a Changes of changes, which
+// reads the finder's commit.
+func landedWithFindingsAt(t *testing.T, comment string, checks application.FindingRechecker, changes application.BranchChanges) (filed []application.StoryDetail, body string, report application.NextReport) {
+	t.Helper()
 	ctx := context.Background()
 	tracker := apptest.NewFakeTracker()
 	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
@@ -67,6 +74,7 @@ func landedWithFindings(t *testing.T, comment string, checks application.Finding
 		Seat:      "builder", Host: "laptop",
 		Rigs:          map[string]string{"millwright": "/rigs/millwright"},
 		FindingChecks: checks,
+		Changes:       changes,
 		Out:           io.Discard, Err: io.Discard,
 	}.Run(ctx, "mw-x.1")
 	if err != nil || report.Refused || !report.Landed {
@@ -130,7 +138,8 @@ func TestAFindingWithNoCommandIsReadAtItsFileAndLineOnMain(t *testing.T) {
 	comment := "Done.\nFound, not fixed:\n" + finding + "\nFor the rig memory: nothing"
 
 	gone := &stubFindingChecks{answer: application.FindingAnswer{Sha: "21bc605c", Lines: map[string]int{"application/parse.go": 340}}}
-	filed, body, _ := landedWithFindings(t, comment, gone)
+	had := &finderTree{data: map[string]string{"0123456789abcdef:application/parse.go": linesOfFile(900)}}
+	filed, body, _ := landedWithFindingsAt(t, comment, gone, had)
 	if len(filed) != 0 || !strings.Contains(body, "already fixed on main: "+finding) {
 		t.Errorf("expected nothing filed and the line named as fixed on main, got %+v and:\n%s", filed, body)
 	}
