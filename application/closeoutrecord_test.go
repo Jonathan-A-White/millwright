@@ -1060,3 +1060,132 @@ func TestADemoFoundLandedAlreadyHasItsFindingsFiled(t *testing.T) {
 		})
 	}
 }
+
+// committingVault is the fake vault as the real one is too: the vault's files,
+// so that what is written in it can be committed.
+type committingVault struct {
+	*fakeVault
+	*apptest.FakeVaultFiles
+}
+
+// ledgerLines is the seat's ledger lines naming the story.
+func (s *aLandedStory) ledgerLines() []string {
+	var lines []string
+	for _, line := range s.vault.ledger {
+		if strings.Contains(line, "mw-x.1") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+const notRunByItsCloseOut = "the after-landing command, the smoke and the Tester story were not run by its close-out"
+
+// mw-gq6.2178: a close-out that ends after its push and before its ledger line
+// left a story mw dispatch closed with no line, and a mail that did not say
+// what had not been run.
+func TestAStoryFoundLandedAlreadyHasItsLedgerLineAndSaysWhatDidNotRun(t *testing.T) {
+	ways := map[string]func(*testing.T, *aLandedStory){
+		"recorded run=landed": func(t *testing.T, s *aLandedStory) {},
+		"its branch on the target": func(t *testing.T, s *aLandedStory) {
+			s.tick.Landing = &fakeRetryLanding{MergedTip: landedTip}
+		},
+		"a demo": func(t *testing.T, s *aLandedStory) {
+			mustDo(t, s.tracker.SetTitle("mw-x.1", demoTitle))
+		},
+		"its mail tried again": func(t *testing.T, s *aLandedStory) {
+			s.mailbox.Err = errors.New("the mailbox is out of reach")
+			s.dispatch(t)
+			s.mailbox.Err = nil
+		},
+	}
+	for name, way := range ways {
+		t.Run(name, func(t *testing.T) {
+			s := newALandedStory(t)
+			files := &apptest.FakeVaultFiles{}
+			s.tick.Boot.Vault = committingVault{s.vault, files}
+			s.closeOutEndingAfterThePush(t)
+			s.leaseLapsed(t)
+			way(t, s)
+
+			s.dispatch(t)
+			s.dispatch(t)
+
+			lines := s.ledgerLines()
+			if len(lines) != 1 || !application.LedgerLandsStory(strings.TrimPrefix(lines[0], "builder: "), "mw-x.1") {
+				t.Fatalf("expected one ledger line saying it landed, got %q", lines)
+			}
+			commits := files.Commits()
+			if len(commits) == 0 || !slices.Contains(commits[0].Paths, application.SeatWork("builder", "millwright")[0]) {
+				t.Errorf("expected the ledger line committed, got %+v", commits)
+			}
+			mails := s.landedMails(t)
+			if len(mails) != 1 || !strings.Contains(mails[0].Body, notRunByItsCloseOut) {
+				t.Fatalf("expected one mail saying %q, got %+v", notRunByItsCloseOut, mails)
+			}
+		})
+	}
+}
+
+// deployedBranch is a story's branch that is on main, and in the commit the
+// rig was deployed at.
+type deployedBranch struct{ *fakeRetryLanding }
+
+const deployedAt = "fedcba9876543210"
+
+func (deployedBranch) MergedInto(_ context.Context, _, _, base string) (string, bool, error) {
+	return landedTip, base == "main" || base == "origin/main" || base == deployedAt, nil
+}
+
+// The after-landing command may have been run by the home, or before the
+// close-out ended: a deployed mark that holds the story says so.
+func TestAStoryFoundLandedAlreadyAndDeployedIsNotSaidToBeUndeployed(t *testing.T) {
+	marks := map[string]struct {
+		mark     string
+		deployed bool
+	}{
+		"the mark holds the landed commit": {deployedAt, true},
+		"the mark is of an older commit":   {"0000000000000000", false},
+		"no mark":                          {"", false},
+	}
+	for name, way := range marks {
+		t.Run(name, func(t *testing.T) {
+			s := newALandedStory(t)
+			s.tick.Landing = deployedBranch{&fakeRetryLanding{}}
+			s.tick.Deployed = marksInMemory{"millwright.deployed": way.mark}
+			s.closeOutEndingAfterThePush(t)
+			s.leaseLapsed(t)
+
+			s.dispatch(t)
+
+			mails := s.landedMails(t)
+			if len(mails) != 1 || !strings.Contains(mails[0].Body, "the smoke and the Tester story were not run by its close-out") {
+				t.Fatalf("expected one mail saying what was not run, got %+v", mails)
+			}
+			if got := strings.Contains(mails[0].Body, "the after-landing command"); got == way.deployed {
+				t.Errorf("expected the mail to name the after-landing command: %v, got:\n%s", !way.deployed, mails[0].Body)
+			}
+		})
+	}
+}
+
+// A close-out that got as far as its ledger line has run all that comes before
+// it: the story gets no second line, and the mail claims nothing was missed.
+func TestAStoryFoundLandedAlreadyWithItsLedgerLineGetsNoSecondOne(t *testing.T) {
+	s := newALandedStory(t)
+	s.closeOutEndingAfterThePush(t)
+	s.leaseLapsed(t)
+	const written = "| 2026-12-24 | A story (mw-x.1) | landed on main | |"
+	mustDo(t, s.vault.AppendToLedger(context.Background(), "builder", written))
+
+	s.dispatch(t)
+	s.dispatch(t)
+
+	if lines := s.ledgerLines(); len(lines) != 1 || lines[0] != "builder: "+written {
+		t.Fatalf("expected the one line left alone, got %q", lines)
+	}
+	mails := s.landedMails(t)
+	if len(mails) != 1 || strings.Contains(mails[0].Body, "were not run by its close-out") {
+		t.Fatalf("expected one mail saying nothing was missed, got %+v", mails)
+	}
+}

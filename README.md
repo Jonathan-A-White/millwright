@@ -1792,6 +1792,14 @@ again closes it and carries on: the run that landed the story recorded
 nothing to merge, test or push, and it adds no second ledger line, because the
 seat's ledger already names the story.
 
+`mw dispatch` closes a landed story itself when its claim's session is dead and
+its lease has run out, and does what the close-out never did: the ledger line, if
+the ledger holds none that says it landed, the findings filed and the `Landed`
+mail. Where there was no ledger line, the mail says the after-landing command,
+the grist smoke and the Tester story were not run by the close-out (the command
+is left out when this host's deployed mark holds the story's commits). Dispatch
+runs none of the three.
+
 ### Checking a branch before the session ends
 
 ```sh

@@ -62,6 +62,9 @@ func TestWithHostRechecksGivesADispatchWhatItReRunsABugWith(t *testing.T) {
 	if got.Rechecks == nil || got.ExampleRechecks == nil || got.GateLock == nil {
 		t.Fatalf("expected rechecks, example rechecks and a gate lock, got %+v %+v %+v", got.Rechecks, got.ExampleRechecks, got.GateLock)
 	}
+	if got.Deployed == nil {
+		t.Errorf("expected this host's deployed marks, which a late mail asks")
+	}
 	if got.Host != "laptop" {
 		t.Errorf("expected the rest of the dispatch kept, got host %q", got.Host)
 	}
