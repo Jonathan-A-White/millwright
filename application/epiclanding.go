@@ -17,7 +17,7 @@ import (
 // and the boot does not tell it its check is one part. It is refused too while
 // origin's epic branch has commits it lacks, a step landed after its merge, and a
 // batch asks that again and sets it aside (lacksOfTheEpicWhy). Each push asks it
-// once more, after a fetch (batchepicgained.go, gainedAStepBeforePush). From
+// once more, after a fetch (batchepicgained.go, stoppedBeforePush). From
 // there it is a story like any other: queued, one version, one What's new line,
 // one deploy. Without the label it is one in every way.
 
@@ -96,13 +96,13 @@ func (b BatchLand) lacksOfTheEpicWhy(ctx context.Context, rigDir string, s Batch
 	return refusal.Why
 }
 
-// gainedAStepBeforePush is mw next's last question before it pushes an epic's
-// landing story: a step may have been pushed to the epic branch while the gate on
-// the merged result ran, so the rig is fetched and lacksOfTheEpic asked again
-// (mw-svhwiaj.35).
-func (n Next) gainedAStepBeforePush(ctx context.Context, c *closeOut, report *NextReport) error {
+// stoppedBeforePush is what mw next asks last before it pushes. A step may have
+// been pushed to an epic's branch while the gate on the merged result ran, so for
+// its landing story the rig is fetched and lacksOfTheEpic asked again
+// (mw-svhwiaj.35). Then the merge slot must still be held (slotLostBeforePush).
+func (n Next) stoppedBeforePush(ctx context.Context, c *closeOut, report *NextReport) error {
 	if !epicLanding(c) {
-		return nil
+		return c.slotLostBeforePush()
 	}
 	if err := n.fetchRetrying(ctx, report, c.rigDir); err != nil {
 		return failedFor(ReasonGitFailed, fmt.Errorf("the rig could not be brought up to date with %s to ask whether the epic gained a step, so nothing was pushed: %w", n.remote(), err))
@@ -110,7 +110,7 @@ func (n Next) gainedAStepBeforePush(ctx context.Context, c *closeOut, report *Ne
 	if refusal, refused := n.lacksOfTheEpic(ctx, c, report); refused {
 		return failedFor(refusal.Reason, fmt.Errorf("%s, so nothing was pushed", refusal.Why))
 	}
-	return nil
+	return c.slotLostBeforePush()
 }
 
 // shorterPassOnly refuses an epic's landing story whose tip a shorter check than
