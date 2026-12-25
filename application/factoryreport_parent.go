@@ -23,7 +23,7 @@ func (r FactoryReportResult) epicsMoved(stories []StoryDetail) int {
 	moved := map[string]bool{}
 	for _, d := range stories {
 		// A molecule is a formula run, not an epic: its steps are closed by mw.
-		if d.IsEpic || d.EpicID == "" || strings.Contains(d.EpicID, "-mol-") || IsTesterStory(d) {
+		if d.IsEpic || d.EpicID == "" || IsPouredID(d.EpicID) || IsTesterStory(d) {
 			continue
 		}
 		if inWindow(d.ClosedAt) || inWindow(d.ClaimedAt) {

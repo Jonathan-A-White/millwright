@@ -66,7 +66,7 @@ type TriageCloser interface {
 // isFormulaBead is whether the id is one of a poured formula's beads (a root or
 // a step), which is never work of its own.
 func isFormulaBead(b TriageBead) bool {
-	return strings.Contains(b.ID, "-mol-") || b.Type == "molecule"
+	return IsPouredID(b.ID) || b.Type == "molecule"
 }
 
 // isWork is whether a bead is a live work bead: not closed, not mail, event or

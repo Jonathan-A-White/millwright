@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/Jonathan-A-White/millwright/application"
 )
@@ -12,7 +11,7 @@ import (
 // isFormula says whether a bead is one of a poured formula's: a root, typed
 // molecule, or a step, whose id bd gives the -mol- infix.
 func isFormula(b bead) bool {
-	return b.Type == "molecule" || strings.Contains(b.ID, "-mol-")
+	return b.Type == "molecule" || application.IsPouredID(b.ID)
 }
 
 // OpenFormulas implements application.TidyFormulas (mw-gq6.438). One list of
@@ -50,7 +49,7 @@ func (g *Gateway) OpenFormulas(ctx context.Context) ([]application.PouredFormula
 			}
 			continue
 		}
-		if b.Type == "molecule" || !strings.Contains(b.Parent, "-mol-") {
+		if b.Type == "molecule" || !application.IsPouredID(b.Parent) {
 			root(b.ID)
 			rootOpen[b.ID] = true
 			continue
@@ -106,7 +105,7 @@ func (g *Gateway) formulaStory(ctx context.Context, root string) (string, error)
 // formula's bead, with its -mol- infix, is closed; any other is refused without
 // asking bd.
 func (g *Gateway) CloseFormulaBead(ctx context.Context, id, reason string) error {
-	if !strings.Contains(id, "-mol-") {
+	if !application.IsPouredID(id) {
 		return fmt.Errorf("%s is not a bead of a poured formula, so it was not closed", id)
 	}
 	return g.CloseStory(ctx, id, reason)

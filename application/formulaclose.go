@@ -91,8 +91,16 @@ var formulaStory = regexp.MustCompile(`^[A-Z][a-z]+ ([a-z0-9]+-[A-Za-z0-9.-]+): 
 // FormulaStoryOf is the story a formula step's title names, or "" when it
 // names none.
 func FormulaStoryOf(title string) string {
-	if m := formulaStory.FindStringSubmatch(title); m != nil && !strings.Contains(m[1], "-mol-") {
+	if m := formulaStory.FindStringSubmatch(title); m != nil && !IsPouredID(m[1]) {
 		return m[1]
 	}
 	return ""
+}
+
+// IsPouredID says whether id is that of a bead bd made by pouring a formula: a
+// molecule's root or one of its steps, which bd names <prefix>-mol-<id>. A step
+// is typed task, with no label and no metadata, so its id is what tells it from a
+// story.
+func IsPouredID(id string) bool {
+	return strings.Contains(id, "-mol-")
 }

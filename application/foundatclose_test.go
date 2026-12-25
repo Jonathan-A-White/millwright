@@ -1541,3 +1541,50 @@ func TestFoundLineWhoseFindersCommitCannotBeReadIsFiled(t *testing.T) {
 		})
 	}
 }
+
+// The steps of a molecule close after the branch forks and their titles repeat
+// the story's own words, so a finding met one and was dropped as 'Already filed'
+// (mw-gq6.2220). A step is no story, so the finding is filed, whether the step is
+// of the finder's own story or of another.
+func TestAFindingIsNotJoinedToAFormulaStepClosedSinceItsBranchForked(t *testing.T) {
+	forked := time.Date(2026, 12, 25, 4, 0, 0, 0, time.UTC)
+	const title = "Make `CureLeavesFault` stop: it left the claude login fault standing after the cure"
+	const finding = "`CureLeavesFault` leaves the claude login fault standing after the cure (infrastructure/doctor/claudelogin.go:40)"
+	for _, c := range []struct{ name, of string }{
+		{"a step of its own story", "mw-x.1"},
+		{"a step of another story", "mw-x.2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			tracker := apptest.NewFakeTracker()
+			tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+			tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: title, Overrides: domain.Path{Files: "application/next.go"}})
+			const step = "mw-mol-wkkopdf"
+			tracker.AddStory("mw-mol-yyzc61z", domain.Story{ID: step, Title: "Understand " + c.of + ": " + title})
+			mustDo(t, tracker.CloseStory(ctx, step, "done"))
+			mustDo(t, tracker.SetClosedAt(step, forked.Add(10*time.Minute)))
+			mustDo(t, tracker.ClaimStory(ctx, "mw-x.1"))
+			mustDo(t, tracker.SetStarted("mw-x.1", forked))
+			mustDo(t, tracker.SetStoryState(ctx, "mw-x.1", application.RunState, application.RunLanded, "landed on main"))
+			mustDo(t, tracker.CommentOnStory(ctx, "mw-x.1", "Done.\nFound, not fixed:\n"+finding+"\nFor the rig memory: nothing"))
+			before := tracker.Stories()
+			vault := newFakeVault()
+			vault.written["mw-x.1/next-1.log"] = "close-out started 2026-12-25T04:57:00Z\n"
+			lands := &fakeRetryLanding{}
+
+			report, err := application.Next{
+				Tracker: tracker, Vault: vault, Worktrees: lands, Landing: lands,
+				Checks: checkStub{}, Slot: slotStub{}, Mailbox: apptest.NewFakeMailbox(),
+				Seat: "builder", Host: "laptop",
+				Rigs: map[string]string{"millwright": "/rigs/millwright"},
+				Out:  io.Discard, Err: io.Discard,
+			}.Run(ctx, "mw-x.1")
+			mustDo(t, err)
+
+			filed := theTestersFiled(t, tracker, before)
+			if len(filed) != 1 || !filed[0].Held() || !slices.Contains(filed[0].Labels, application.LabelFoundAtClose) {
+				t.Fatalf("expected the finding filed as its own held bug, got %+v with notes %v", filed, report.Notes)
+			}
+		})
+	}
+}

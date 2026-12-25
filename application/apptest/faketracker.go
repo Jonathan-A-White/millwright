@@ -1229,8 +1229,9 @@ func (f *FakeTracker) LoneStories(_ context.Context) ([]application.StoryDetail,
 }
 
 // StoriesSince implements application.TesterStories: every story the fake
-// holds, epics left out, filed, changed or closed at since or later, in the
-// order they arrived. A story with none of those times set is listed.
+// holds, epics and formula steps left out, filed, changed or closed at since or
+// later, in the order they arrived. A story with none of those times set is
+// listed.
 func (f *FakeTracker) StoriesSince(_ context.Context, since time.Time) ([]application.StoryDetail, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1241,7 +1242,7 @@ func (f *FakeTracker) StoriesSince(_ context.Context, since time.Time) ([]applic
 	var touched []application.StoryDetail
 	for _, id := range f.order {
 		d := f.stories[id].detail
-		if d.IsEpic {
+		if d.IsEpic || application.IsPouredID(id) {
 			continue
 		}
 		times := []time.Time{d.Created, d.Updated, d.ClosedAt}

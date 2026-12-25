@@ -403,7 +403,7 @@ func (s *snapshot) BlockedForHost(_ context.Context, host string) ([]application
 	}
 	var waiting []bead
 	for _, b := range s.beads {
-		if b.Type == TypeEpic || b.Status != StatusOpen || b.Assignee != "" || isPouredStep(b.ID) || !s.blockedByOpen(b) {
+		if b.Type == TypeEpic || b.Status != StatusOpen || b.Assignee != "" || application.IsPouredID(b.ID) || !s.blockedByOpen(b) {
 			continue
 		}
 		waiting = append(waiting, b)

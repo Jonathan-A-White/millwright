@@ -146,7 +146,7 @@ func DispatchJob(heartbeat time.Duration, run func(context.Context) error) Sprin
 		Reason: HeartbeatReason,
 		Run:    run,
 		Wants: func(e events.Event) (string, bool) {
-			if e.Kind != events.KindBeadChanged || e.From == e.To || strings.Contains(e.Bead, "-mol-") {
+			if e.Kind != events.KindBeadChanged || e.From == e.To || IsPouredID(e.Bead) {
 				return "", false
 			}
 			switch e.To {

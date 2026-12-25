@@ -239,7 +239,7 @@ func (s StuckSurvey) Find(ctx context.Context) (StuckReport, error) {
 	var maybe []StuckRoot // held with no label that gives a reason: comments decide
 	var unlabelled, waitsClosed []string
 	for _, b := range beads {
-		if b.Type == "epic" || strings.Contains(b.ID, "-mol-") || !strings.EqualFold(b.Status, StatusHeld) {
+		if b.Type == "epic" || IsPouredID(b.ID) || !strings.EqualFold(b.Status, StatusHeld) {
 			continue
 		}
 		switch {
