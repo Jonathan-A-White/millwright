@@ -424,7 +424,7 @@ func (n *NightlyTiming) say(format string, args ...any) {
 
 // suite is the Suite whose calm wait and worktree the run uses.
 func (n *NightlyTiming) suite() Suite {
-	return Suite{Trees: n.Trees, Heads: n.Heads, Load: n.Load, LoadPoll: n.LoadPoll, LoadBound: n.LoadBound, LoadWait: n.LoadWait, Host: n.Host, Out: n.Out}
+	return Suite{Trees: n.Trees, Heads: n.Heads, Load: n.Load, LoadPoll: n.LoadPoll, LoadBound: n.LoadBound, LoadWait: n.LoadWait, HandOn: n.HandOn, HandOnPoll: n.HandOnPoll, Host: n.Host, Out: n.Out}
 }
 
 // Job is the follower's job: no event springs it; every pass asks whether a
@@ -707,9 +707,9 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 	}
 
 	suite := n.suite()
-	reading, _, waited, gaveUp, err := suite.calmed(ctx, "the timing run")
+	reading, _, waited, gaveUp, err := suite.calmedUnlessAsked(ctx, rig, "the timing run")
 	if err != nil {
-		return "", fmt.Errorf("waiting for %s to calm: %w", n.Host, err)
+		return "", err
 	}
 	if gaveUp {
 		skipped = fmt.Sprintf("the timing run of %s was skipped: %s was still at load %.1f of %d cores after waiting %s", rig, n.Host, reading.Load, reading.Cores, waited)
@@ -725,7 +725,8 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 			held.Release(context.WithoutCancel(ctx))
 		}
 	}()
-	// The first wait for the lock is the one an ask to hand the run on ends.
+	// The first wait for the lock is, after the wait for a calm host, the other
+	// one an ask to hand the run on ends.
 	lock := n.GateLock
 	if lock != nil && n.HandOn != nil {
 		lock = &handOnGateLock{lock: lock, poll: n.HandOnPoll, asked: func() bool { return n.HandOn.Asked(ctx, rig) }}

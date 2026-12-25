@@ -110,7 +110,8 @@ type Suite struct {
 	GateLock GateLock
 	// HandOn, when it is set, is the follower's ask that this run, handed to this
 	// host, be handed on (mw-gq6.2153): read every HandOnPoll (zero: the const)
-	// while the run waits for its first turn at the gate lock, it ends the run with
+	// while the run waits for a calm host before its first command line
+	// (mw-gq6.2171) or for its first turn at the gate lock, it ends the run with
 	// ErrRunHandedOn, nothing run and nothing kept.
 	HandOn     BatchHandOn
 	HandOnPoll time.Duration
@@ -431,6 +432,30 @@ func (s Suite) calmed(ctx context.Context, before string) (reading LoadReading, 
 		reading, read = look()
 	}
 	return reading, read, waited, false, nil
+}
+
+// calmedUnlessAsked is calmed for the wait a run makes before its first command
+// line, which before names: with a HandOn the wait ends, with ErrRunHandedOn,
+// when the follower asks the run of rig handed on (mw-gq6.2171). No later wait of
+// a run is made with it: a run that has begun a test line is never moved. A host
+// that was not waited for, or calmed as the ask was read, runs.
+func (s Suite) calmedUnlessAsked(ctx context.Context, rig, before string) (reading LoadReading, read bool, waited time.Duration, gaveUp bool, err error) {
+	wait := ctx
+	if s.HandOn != nil {
+		var stopAsking func()
+		wait, stopAsking = untilAsked(ctx, s.HandOnPoll, func() bool { return s.HandOn.Asked(ctx, rig) })
+		defer stopAsking()
+	}
+	reading, read, waited, gaveUp, err = s.calmed(wait, before)
+	// A read of the load the ask cut short is a load not read, which ends the
+	// wait with no error.
+	if handedOnBy(ctx, wait) && (err != nil || (waited > 0 && (!read || reading.Busy()))) {
+		return reading, read, waited, gaveUp, fmt.Errorf("%s of %s did not start: asked while it waited for %s to calm: %w", before, rig, s.Host, ErrRunHandedOn)
+	}
+	if err != nil {
+		return reading, read, waited, gaveUp, fmt.Errorf("waiting for %s to calm: %w", s.Host, err)
+	}
+	return reading, read, waited, gaveUp, nil
 }
 
 // closeOutsQueued says how many tickets in the gate queue are a close-out's or a
@@ -769,9 +794,9 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	// check waiting behind the suite. The load waited on may then be another
 	// gate's, which is the lesser cost: a gate is 3 to 25 minutes, and the lock
 	// that follows is not ours before it has ended (mw-gq6.917).
-	reading, read, waited, gaveUp, err := s.calmed(ctx, "the suite")
+	reading, read, waited, gaveUp, err := s.calmedUnlessAsked(ctx, rig, "the suite")
 	if err != nil {
-		return SuiteReport{}, fmt.Errorf("waiting for %s to calm: %w", s.Host, err)
+		return SuiteReport{}, err
 	}
 
 	// The gate lock is held for one command line at a time and given back between

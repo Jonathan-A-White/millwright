@@ -79,10 +79,11 @@ func newSuiteCmd() *cobra.Command {
 			"1 says no comparison was kept. --shadow-line gives the batch's line of that file, for a vault that has\n" +
 			"not synced it. The second real miss puts the rig back on its whole gate until --shadow-clear, which\n" +
 			"runs nothing and starts the rig's count again (docs/dispatch-gates.md).\n\n" +
-			"A run the follower began on another host (" + application.HandOnEnv + "=" + application.HandOnRead + ") reads, while it waits for its\n" +
-			"first turn at the gate lock, the ask the follower writes there with --hand-on ask (--shadow-hand-on\n" +
-			"for a shadow run) once another host has room: it then ends with nothing run, exit 9, and the run is\n" +
-			"made on that host. --hand-on drop removes the ask.\n\n" +
+			"A run the follower began on another host (" + application.HandOnEnv + "=" + application.HandOnRead + ") reads, while it waits for this\n" +
+			"host to calm before its first command line or for its first turn at the gate lock, the ask the\n" +
+			"follower writes there with --hand-on ask (--shadow-hand-on for a shadow run) once another host has\n" +
+			"room: it then ends with nothing run, exit 9, and the run is made on that host. --hand-on drop\n" +
+			"removes the ask.\n\n" +
 			"Exits 0 when everything passed and 1 when any file failed or the suite could not be run, except\n" +
 			"that a run whose every failing file is flaky (passed alone) and named, with --file, on a bead\n" +
 			"already open exits 0: its mail and summary say it failed, and a unit that failed too would\n" +
@@ -199,7 +200,7 @@ func newSuiteCmd() *cobra.Command {
 	cmd.Flags().IntVar(&shadow.batch, "shadow", 0, "run the whole tests on the commit this landed batch landed at, and keep the comparison with its short gate")
 	cmd.Flags().StringVar(&shadow.line, "shadow-line", "", "with --shadow, the batch's line of metrics/factory.jsonl, for a vault that has not got it yet")
 	cmd.Flags().BoolVar(&shadow.clear, "shadow-clear", false, "put the rig back on its short gate after two real misses, its next short landings checked afresh")
-	cmd.Flags().StringVar(&handOn, "hand-on", "", "ask (ask) or drop (drop) the ask that this host's suite of the rig, waiting for the gate lock, hand itself on; runs nothing")
+	cmd.Flags().StringVar(&handOn, "hand-on", "", "ask (ask) or drop (drop) the ask that this host's suite of the rig, waiting for calm or the gate lock, hand itself on; runs nothing")
 	cmd.Flags().StringVar(&shadowHandOn, "shadow-hand-on", "", "--hand-on for this host's shadow run of the rig")
 	cmd.MarkFlagsMutuallyExclusive("file", "shadow", "shadow-clear", "hand-on", "shadow-hand-on")
 	return cmd

@@ -242,13 +242,13 @@ func (p NightlyPlace) handedRound(ctx context.Context, host, kind, rig string, t
 }
 
 // watchedOn is there on host, and while it runs looks at the room again every
-// HandOnEvery, as landOnHost does (mw-gq6.2153): once host's gate lock is held or
-// queued for by another than the run itself, so that the run there may be waiting
-// for it, and the home or another host has room (roomBeside), the run is asked,
-// on host, to hand itself on. Whether it had the lock is its own to say: an ask
-// that comes too late is not read. The ask is removed on host before the run
-// begins and once it has ended; one the follower leaves running keeps it. asked
-// is the place that had room at the ask.
+// HandOnEvery, as landOnHost does (mw-gq6.2153): once the run there may be
+// waiting, for host's gate lock, held or queued for by another than the run
+// itself, or for host to calm (mw-gq6.2171), and the home or another host has
+// room (roomBeside), the run is asked, on host, to hand itself on. Whether it had
+// begun is its own to say: an ask that comes too late is not read. The ask is
+// removed on host before the run begins and once it has ended; one the follower
+// leaves running keeps it. asked is the place that had room at the ask.
 func (p NightlyPlace) watchedOn(ctx context.Context, host, kind, rig string, from map[string]bool, there func(ctx context.Context, host string) error) (asked *string, err error) {
 	// An ask left there before would end this run unasked. A host that cannot be
 	// reached to remove it cannot begin the run either, which says so.
@@ -263,7 +263,7 @@ func (p NightlyPlace) watchedOn(ctx context.Context, host, kind, rig string, fro
 			return false
 		}
 		asked = &place
-		p.say("  nightly %s of %s: the run on %s may be waiting for its gate lock and %s has room: asked to hand it on\n", kind, rig, host, p.placeName(place))
+		p.say("  nightly %s of %s: the run on %s may be waiting for its gate lock or for it to calm and %s has room: asked to hand it on\n", kind, rig, host, p.placeName(place))
 		return true
 	})
 	if ctx.Err() == nil {
@@ -275,9 +275,10 @@ func (p NightlyPlace) watchedOn(ctx context.Context, host, kind, rig string, fro
 }
 
 // roomBeside is where the run of kind of rig, now on at, could be made instead,
-// when it may be waiting for at's gate lock: the home, when it is not busy, else
-// the freest host of the book with room, but at and those in from. A lock held by
-// the run itself is no wait.
+// when it may be waiting for at's gate lock (held or queued for) or for at to calm
+// (busy by the rule the run waits by, LoadReading.Busy): the home, when it is not
+// busy, else the freest host of the book with room, but at and those in from. A
+// lock held by the run itself is no wait.
 func (p NightlyPlace) roomBeside(ctx context.Context, at, kind, rig string, from map[string]bool) (string, bool) {
 	rooms, err := p.Elsewhere.Rooms(ctx, rig)
 	if err != nil {
@@ -291,7 +292,7 @@ func (p NightlyPlace) roomBeside(ctx context.Context, at, kind, rig string, from
 	case rooms[i].Trouble != "":
 		p.say("  nightly %s of %s: %s could not be reached, so its run is not asked to hand on and the wait goes on: %s\n", kind, rig, at, rooms[i].Trouble)
 		return "", false
-	case rooms[i].GateHeldBy == "" && rooms[i].GateQueue == 0, rooms[i].GateHeldBy == runHolder(kind, rig):
+	case rooms[i].GateHeldBy == runHolder(kind, rig), rooms[i].GateHeldBy == "" && rooms[i].GateQueue == 0 && !rooms[i].Load.Busy():
 		return "", false
 	}
 	if p.homeBusy(ctx) == "" {
