@@ -28,7 +28,9 @@ func TestTheRunOnMainAloneIsMadeWhenOnlyThePartWorkersHoldTheHostOverItsCores(t 
 
 	report, _ := aCloseOutWatched(t, lock, watch, twoFailingTests{}, aHostHeldOnlyByPartWorkers{}, named)
 
-	if len(named.asked) != 1 {
-		t.Fatalf("expected the run on main alone to be made once, got %d runs; notes %q", len(named.asked), report.Notes)
+	// Main passes, so the story's tree is asked next, under the same room
+	// (mw-gq6.2231).
+	if len(named.asked) != 2 {
+		t.Fatalf("expected the runs on main alone and on the story's tree to be made once each, got %d runs; notes %q", len(named.asked), report.Notes)
 	}
 }

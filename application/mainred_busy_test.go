@@ -71,14 +71,15 @@ func aStopWithMainRunOn(t *testing.T, h *aHostBusyDuringTheRunOnMain) closeOutOn
 const bothFailOnMain = "--- FAIL: TestA (0.01s)\n--- FAIL: TestB (0.01s)\nFAIL\n"
 
 func TestARunOnMainThatFailsFarOverTheCoresIsRunAgainWhenTheHostCalms(t *testing.T) {
+	// The third run is the story's tree's, which fails them alone (mw-gq6.2231).
 	h := &aHostBusyDuringTheRunOnMain{
 		fills:   []float64{20},
-		results: []application.NamedRun{failedOnMain(bothFailOnMain), passedOnMain()},
+		results: []application.NamedRun{failedOnMain(bothFailOnMain), passedOnMain(), failedOnMain(bothFailOnMain)},
 	}
 	got := aStopWithMainRunOn(t, h)
 
-	if len(h.asked) != 2 {
-		t.Fatalf("expected the tests run on main twice, got %q", h.asked)
+	if len(h.asked) != 3 {
+		t.Fatalf("expected the tests run on main twice and on the story's tree once, got %q", h.asked)
 	}
 	if got.report.Reason != application.ReasonTestsFail {
 		t.Fatalf("expected main not called red, the story stopping for tests-fail, got %q (%v)", got.report.Reason, got.err)

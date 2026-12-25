@@ -548,8 +548,8 @@ func (n Next) waitForRoomFor(ctx context.Context, c *closeOut, report *NextRepor
 // and so on the ledger line.
 //
 // Whatever came of it, a note says of each failing test whether it fails on main
-// too, fails on the branch only, passes alone on both main and the merged tree
-// (mainredmerged.go), or was not run and why (mw-gq6.929), so that the
+// too, fails on the branch only, passes alone on both main and the tree that
+// failed (mainredmerged.go), or was not run and why (mw-gq6.929), so that the
 // Mayor reads it in the mail and sends no Clerk to find out. The run is made
 // only when the host has room, is cut at Next.MainAloneBound, and its worktree is
 // always taken away; none of that changes what the story's stop is.
@@ -709,9 +709,9 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			return label(test, BranchOnly)
 		}))
 		return nil
-	case run.Passed && n.passesOnTheMergedTree(ctx, c, report, tests, took, runIn):
+	case run.Passed && n.passesOnTheFailedTree(ctx, c, report, tests, took, runIn):
 		// No verdict on the story: nothing is said of whose the failure is.
-		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, PassesAloneToo) }))
+		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, c.alone.tree.label()) }))
 		return nil
 	case run.Passed:
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), whose()))

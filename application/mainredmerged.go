@@ -12,31 +12,82 @@ import (
 
 // A test that is only slow under load fails in the whole suite of a busy host
 // and passes when it is run alone on a calm one (mw-gq6.2209): main alone
-// passing it says nothing of the story until it has been run alone on the merged
-// tree too. When it passes there as well, the failure is no verdict on the story,
-// and the gate on the merged result is run again whole, once.
+// passing it says nothing of the story until it has been run alone on the tree
+// that failed too, the merged result or the story's own worktree (mw-gq6.2231).
+// When it passes there as well, the failure is no verdict on the story, and the
+// gate is run again whole, once.
 
-// PassesAloneToo is the label of a failing test that passes alone on main and on
-// the merged tree.
-const PassesAloneToo = "passes alone on main and on the merged tree"
+// mergedAloneRun and treeAloneRun name the run of the failing tests on the tree
+// that failed, alone, in the waits for a calm host and the notes that come of
+// them.
+const (
+	mergedAloneRun = "the run of the failing tests on the merged tree alone"
+	treeAloneRun   = "the run of the failing tests on the story's tree alone"
+)
 
-// mergedAloneRun names the run of the failing tests on the merged tree alone in
-// the waits for a calm host and the notes that come of them.
-const mergedAloneRun = "the run of the failing tests on the merged tree alone"
+// onMergedIn is the gate on the target merged into the branch in a throwaway
+// landing worktree, as what it says names it (batchRunOnTheMerge).
+const onMergedIn = "the rig's tests with the target merged in"
 
-// mergedTree is how the merged result whose gate failed is made again: the
-// commit of the target the merge started from, and the rules it was merged by.
-type mergedTree struct {
-	base  string
-	union domain.MergeRules
+// failedTree is the tree whose gate failed, told so that the failing tests can be
+// run on it alone: the story's worktree as it is, or a merged result, which is
+// made again from the commit of the target the merge started from.
+type failedTree struct {
+	// worktree is the story's worktree, when the gate ran there; else empty.
+	worktree string
+	base     string
+	merge    func(ctx context.Context, report *NextReport, dir string) error
+}
+
+// name is the tree as the labels and notes say it.
+func (t *failedTree) name() string {
+	if t.worktree != "" {
+		return "the story's tree"
+	}
+	return "the merged tree"
+}
+
+// aloneRun is the run of the failing tests on the tree alone, as it is named.
+func (t *failedTree) aloneRun() string {
+	if t.worktree != "" {
+		return treeAloneRun
+	}
+	return mergedAloneRun
+}
+
+// label is the label of a failing test that passes alone on main and on the tree.
+func (t *failedTree) label() string { return "passes alone on main and on " + t.name() }
+
+// onFailedTree runs use on the tree t: the worktree as it is, or the merged
+// result made again in a throwaway landing worktree, taken away after. Its error
+// says why the tree could not be made, and use was not run.
+func (n Next) onFailedTree(ctx context.Context, c *closeOut, report *NextReport, t *failedTree, use func(dir string)) error {
+	if t.worktree != "" {
+		use(t.worktree)
+		return nil
+	}
+	dir, err := n.Landing.OpenLanding(ctx, c.rigDir, t.base)
+	if err != nil {
+		return fmt.Errorf("a worktree for it could not be opened: %s", firstLine(err.Error()))
+	}
+	defer func() {
+		if closeErr := n.Landing.CloseLanding(ctx, c.rigDir, dir); closeErr != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("the landing worktree %s could not be taken away: %v", dir, closeErr))
+		}
+	}()
+	if err := t.merge(ctx, report, dir); err != nil {
+		return fmt.Errorf("the branch could not be merged again: %s", firstLine(err.Error()))
+	}
+	use(dir)
+	return nil
 }
 
 // aloneOnTheTree is what a close-out knows of its failing tests run alone on the
-// merged tree. tree is nil but for a story's own gate on a merged result, so that
-// a batch's gate, and a check, make no such run.
+// tree that failed. tree is nil but for a story's own gate, so that a batch's gate
+// and the changed specs make no such run.
 type aloneOnTheTree struct {
-	tree *mergedTree
-	// passed are the tests that passed alone on main and on the merged tree.
+	tree *failedTree
+	// passed are the tests that passed alone on main and on the tree.
 	passed []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
@@ -48,7 +99,20 @@ func (a aloneOnTheTree) keepsTheSendBack() string {
 	if !a.failedAgain {
 		return ""
 	}
-	return fmt.Sprintf("%s passed alone on the merged tree, so the failure is not told to be this story's and its send-back is kept", strings.Join(a.passed, ", "))
+	return fmt.Sprintf("%s passed alone on %s, so the failure is not told to be this story's and its send-back is kept", strings.Join(a.passed, ", "), a.tree.name())
+}
+
+// passedThenNoVerdict is the note of a gate that passed when run again whole, its
+// failing tests having passed alone on main and on the tree.
+func passedThenNoVerdict(id, tests, what, tree string, busy, before LoadReading, took, again time.Duration) string {
+	return fmt.Sprintf("%s failed %s %s after %s, passed alone on main and passed alone on %s, and %s passed when run again whole %s in %s: the failure was the host's load, not %s's",
+		tests, what, atLoad(busy), gateWaited(took), tree, what, atLoad(before), gateWaited(again), id)
+}
+
+// failedThoughPassedAlone says of a gate that failed again that its failing tests
+// passed alone on the tree.
+func failedThoughPassedAlone(tests, tree, what string) string {
+	return fmt.Sprintf("%s passed alone on %s, and %s failed again when run again whole", tests, tree, what)
 }
 
 // mergeInSlot takes the rig's merge slot, on this host and across hosts, makes
@@ -108,13 +172,119 @@ func (n Next) landJudged(ctx context.Context, c *closeOut, report *NextReport) (
 	tests := strings.Join(c.alone.passed, ", ")
 	switch {
 	case err == nil:
-		report.Notes = append(report.Notes, fmt.Sprintf("%s failed %s %s after %s, passed alone on main and passed alone on the merged tree, and %s passed when run again whole %s in %s: the failure was the host's load, not %s's",
-			tests, onMerged, atLoad(busy), gateWaited(took), onMerged, atLoad(c.merged.before), gateWaited(again), c.id))
+		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, onMerged, c.alone.tree.name(), busy, c.merged.before, took, again))
 	case reasonOf(err) == ReasonMergedTestsFail && c.mergedFailed.Command != "":
 		c.alone.failedAgain = true
-		err = failedFor(ReasonMergedTestsFail, fmt.Errorf("%s passed alone on the merged tree, and %s failed again when run again whole: %w", tests, onMerged, err))
+		err = failedFor(ReasonMergedTestsFail, fmt.Errorf("%s: %w", failedThoughPassedAlone(tests, c.alone.tree.name(), onMerged), err))
 	}
 	return landed, nil, err
+}
+
+// mergedAgain is the merged result of a landing, made again from base by union.
+func (n Next) mergedAgain(c *closeOut, base string, union domain.MergeRules) *failedTree {
+	return &failedTree{base: base, merge: func(ctx context.Context, _ *NextReport, dir string) error {
+		_, err := n.mergeBy(ctx, dir, c.branch, union)
+		return err
+	}}
+}
+
+// trialMergedAgain is the target merged into the branch before the landing
+// (batchRunOnTheMerge), made again from base.
+func (n Next) trialMergedAgain(c *closeOut, base string) *failedTree {
+	return &failedTree{base: base, merge: func(ctx context.Context, report *NextReport, dir string) error {
+		_, err := n.mergeForTheTrial(ctx, c, report, dir)
+		return err
+	}}
+}
+
+// rigsSaid is what the rig's own tests said of a story before it lands.
+type rigsSaid struct {
+	gate gated
+	// where is the tree the run that stands was made on.
+	where string
+	// mergedRun says that run was made with the target merged in, and onward that
+	// its failure goes on to the landing's merged result instead of refusing.
+	mergedRun, onward bool
+	// red is main's red, when main alone fails the failing tests too.
+	red *MainRed
+}
+
+// rigsGate runs the rig's tests in the worktree the session left, and, on a rig
+// that lands in batches or for a check, once more with the target merged in where
+// they fail. A failure that is to refuse the story is looked at first
+// (judgedBeforeTheLanding). base is the target the branch is measured against.
+func (n Next) rigsGate(ctx context.Context, c *closeOut, report *NextReport, all bool, base string) rigsSaid {
+	ran := c.gate.seconds
+	said := rigsSaid{gate: n.gate(ctx, c, report, c.worktree, "the rig's tests", RelatedSpan{Base: base}), where: c.worktree}
+	failed := func() bool {
+		return said.gate.Err == nil && !said.gate.Checked.NotRun && !said.gate.Checked.Passed
+	}
+	if failed() && (all || c.batch) {
+		// A rig that lands in batches has no merge of its own here, and a check
+		// only reads, so the target is merged in a throwaway landing worktree
+		// and the tests run there once more, before anything is refused
+		// (mw-gq6.553).
+		worktreeRan := c.gate.seconds
+		if merged, dir, ok := n.batchRunOnTheMerge(ctx, c, report, said.gate.Checked, base); ok {
+			said.gate, said.where, said.mergedRun, ran = merged, dir, true, worktreeRan
+		}
+	}
+	said.onward = failed() && !all && !c.batch && n.failureGoesOnToTheMerge(ctx, c, report, said.gate.Checked, base)
+	if failed() && !said.onward {
+		n.judgedBeforeTheLanding(ctx, c, report, &said, base, time.Duration((c.gate.seconds-ran)*float64(time.Second)))
+	}
+	c.alone = aloneOnTheTree{} // the look at a merged result of the landing starts afresh
+	return said
+}
+
+// judgedBeforeTheLanding is landJudged for the gate made before the landing: the
+// failing tests are run alone on main (mainAlone), whose red is kept, and where
+// main passes them and the tree that failed passes them alone too, the gate is
+// run again whole, once, after the wait for a calm host, and only that run counts.
+// took is how long the failed run was.
+func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *NextReport, said *rigsSaid, base string, took time.Duration) {
+	if c.alone.tree == nil && !said.mergedRun {
+		c.alone.tree = &failedTree{worktree: c.worktree}
+	}
+	first := said.gate.Checked
+	busy := c.gate.at
+	said.red = n.mainAlone(ctx, c, report, first, base)
+	if said.red != nil || len(c.alone.passed) == 0 {
+		return
+	}
+	tree, tests := c.alone.tree, strings.Join(c.alone.passed, ", ")
+	what := "the rig's tests"
+	if said.mergedRun {
+		what = onMergedIn
+	}
+	ran := c.gate.seconds
+	again, before, dir := n.gateAgainOnTheTree(ctx, c, report, tree, what, base, busy, first)
+	said.gate, said.where = again, dir
+	switch {
+	case again.Err != nil || again.Checked.NotRun:
+	case again.Checked.Passed:
+		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, what, tree.name(), busy, before, took, time.Duration((c.gate.seconds-ran)*float64(time.Second))))
+	default:
+		said.gate.Said = failedThoughPassedAlone(tests, tree.name(), what) + "; " + again.Said
+	}
+}
+
+// gateAgainOnTheTree runs the gate that failed again whole on the tree t, in a
+// turn of the host's gate lock of its own, after the wait for a calm host. It
+// returns the run, the load it was made at and the directory it was made in.
+func (n Next) gateAgainOnTheTree(ctx context.Context, c *closeOut, report *NextReport, t *failedTree, what, base string, busy LoadReading, first Checked) (again gated, before LoadReading, dir string) {
+	lock, err := n.takeTheGateLock(ctx, c, report, what)
+	if err != nil {
+		return gated{Err: err}, before, t.worktree
+	}
+	defer n.holdingWhole(c, report, lock)()
+	if err := n.onFailedTree(ctx, c, report, t, func(on string) {
+		dir = on
+		again, before = n.gateRunAgain(ctx, c, report, on, what, RelatedSpan{Base: base}, busy, first, lock)
+	}); err != nil {
+		again = gated{Err: fmt.Errorf("%s could not be run again: %w", what, err)}
+	}
+	return again, before, dir
 }
 
 // atLoad is the load a run was made at, as a note says it.
@@ -125,79 +295,79 @@ func atLoad(reading LoadReading) string {
 	return fmt.Sprintf("at load %.1f of %d cores", reading.Load, reading.Cores)
 }
 
-// passesOnTheMergedTree runs tests, which main alone passed, by name on the
-// merged tree alone, by run (main's own run, with its bound), in the gate turn of
-// the run on main. It says whether they passed there, which is no verdict on the
-// story. A run that cannot be made (no room, cut at its bound) is false with the
-// reason in a note, and today's label and words stand.
-func (n Next) passesOnTheMergedTree(ctx context.Context, c *closeOut, report *NextReport, tests []string, onMain time.Duration,
+// passesOnTheFailedTree runs tests, which main alone passed, by name on the tree
+// whose gate failed, alone, by run (main's own run, with its bound), in the gate
+// turn of the run on main. It says whether they passed there, which is no verdict
+// on the story. A run that cannot be made (no room, cut at its bound) is false
+// with the reason in a note, and today's label and words stand.
+func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tests []string, onMain time.Duration,
 	run func(dir string, names []string) (NamedRun, error, string)) bool {
-	if c.alone.tree == nil {
+	tree := c.alone.tree
+	if tree == nil {
 		return false
 	}
 	names := strings.Join(tests, ", ")
 	notRun := func(why string) bool {
-		report.Notes = append(report.Notes, fmt.Sprintf("%s was not run alone on the merged tree: %s", names, why))
+		report.Notes = append(report.Notes, fmt.Sprintf("%s was not run alone on %s: %s", names, tree.name(), why))
 		return false
 	}
-	if why := n.waitForRoomFor(ctx, c, report, mergedAloneRun); why != "" {
+	if why := n.waitForRoomFor(ctx, c, report, tree.aloneRun()); why != "" {
 		return notRun(n.Host + " has no room: " + why)
 	}
 	began := n.now()
-	dir, err := n.Landing.OpenLanding(ctx, c.rigDir, c.alone.tree.base)
-	if err != nil {
-		return notRun("a worktree for it could not be opened: " + firstLine(err.Error()))
-	}
-	defer func() {
-		if closeErr := n.Landing.CloseLanding(ctx, c.rigDir, dir); closeErr != nil {
-			report.Notes = append(report.Notes, fmt.Sprintf("the landing worktree %s could not be taken away: %v", dir, closeErr))
-		}
-	}()
-	if _, err := n.mergeBy(ctx, dir, c.branch, c.alone.tree.union); err != nil {
-		return notRun("the branch could not be merged again: " + firstLine(err.Error()))
-	}
-	before, _ := n.readLoad(ctx)
-	got, err, cut := run(dir, tests)
-	if cut == "" && err == nil && got.Ran && !got.NotRun && !got.Passed {
-		// As on main: a failure read with the host far over its cores is run
-		// once more when it has calmed.
-		busy, again, waitErr := n.waitToRunAgain(ctx, c, report, mergedAloneRun, "them", before, false)
-		if waitErr != nil {
-			return notRun(firstLine(waitErr.Error()))
-		}
-		if again {
-			first := got.Checked
-			got, err, cut = run(dir, tests)
-			if cut == "" {
-				report.Notes = append(report.Notes, ranTwice(mergedAloneRun, n.Host, busy, first, got.Checked, err))
+	passed := false
+	if err := n.onFailedTree(ctx, c, report, tree, func(dir string) {
+		before, _ := n.readLoad(ctx)
+		got, err, cut := run(dir, tests)
+		if cut == "" && err == nil && got.Ran && !got.NotRun && !got.Passed {
+			// As on main: a failure read with the host far over its cores is run
+			// once more when it has calmed.
+			busy, again, waitErr := n.waitToRunAgain(ctx, c, report, tree.aloneRun(), "them", before, false)
+			if waitErr != nil {
+				notRun(firstLine(waitErr.Error()))
+				return
+			}
+			if again {
+				first := got.Checked
+				got, err, cut = run(dir, tests)
+				if cut == "" {
+					report.Notes = append(report.Notes, ranTwice(tree.aloneRun(), n.Host, busy, first, got.Checked, err))
+				}
 			}
 		}
-	}
-	var skipped []string
-	if err == nil && got.Passed {
-		skipped = SkippedTests(got.Output, tests)
-	}
-	switch {
-	case cut != "":
-		return notRun(cut)
-	case err != nil:
-		return notRun(firstLine(err.Error()))
-	case !got.Ran:
-		return notRun("the rig names no command to run tests by name")
-	case got.NotRun:
-		return notRun("the command to run them by name did not start: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
-	case len(skipped) > 0:
-		return notRun(strings.Join(skipped, ", ") + " skipped itself on the merged tree")
-	case !got.Passed:
-		if !slices.ContainsFunc(TestNamesOf(got.Output), func(name string) bool { return slices.Contains(tests, name) }) {
-			return notRun("the run failed without naming a test, it ended: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
+		var skipped []string
+		if err == nil && got.Passed {
+			skipped = SkippedTests(got.Output, tests)
 		}
-		report.Notes = append(report.Notes, fmt.Sprintf("%s fails alone on the merged tree too (checked in %s)", names, n.now().Sub(began).Round(time.Second)))
+		switch {
+		case cut != "":
+			notRun(cut)
+		case err != nil:
+			notRun(firstLine(err.Error()))
+		case !got.Ran:
+			notRun("the rig names no command to run tests by name")
+		case got.NotRun:
+			notRun("the command to run them by name did not start: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
+		case len(skipped) > 0:
+			notRun(strings.Join(skipped, ", ") + " skipped itself on " + tree.name())
+		case !got.Passed:
+			if !slices.ContainsFunc(TestNamesOf(got.Output), func(name string) bool { return slices.Contains(tests, name) }) {
+				notRun("the run failed without naming a test, it ended: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
+				return
+			}
+			report.Notes = append(report.Notes, fmt.Sprintf("%s fails alone on %s too (checked in %s)", names, tree.name(), n.now().Sub(began).Round(time.Second)))
+		default:
+			passed = true
+		}
+	}); err != nil {
+		return notRun(err.Error())
+	}
+	if !passed {
 		return false
 	}
 	c.alone.passed = tests
-	report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s), and so does the merged tree alone (checked in %s): no verdict on %s, so the rig's tests are run again whole",
-		names, onMain.Round(time.Second), n.now().Sub(began).Round(time.Second), c.id))
+	report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s), and so does %s alone (checked in %s): no verdict on %s, so the rig's tests are run again whole",
+		names, onMain.Round(time.Second), tree.name(), n.now().Sub(began).Round(time.Second), c.id))
 	n.nameBugsThatWait(ctx, c, report, tests)
 	return true
 }

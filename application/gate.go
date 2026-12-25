@@ -693,20 +693,37 @@ func (n Next) gateOnACalmHostHolding(ctx context.Context, c *closeOut, report *N
 	}
 	n.print(fmt.Sprintf("  retry   %s failed while %s was at load %.1f of %d cores: running them once more when it calms\n",
 		what, n.Host, busy.Load, busy.Cores))
-	if _, _, err := n.calmed(ctx, report, c, what+" again", true, true); err != nil {
-		return gated{Err: err}
+	again, _ := n.gateRunAgain(ctx, c, report, dir, what, span, busy, checked, nil)
+	return again
+}
+
+// gateRunAgain is the run of a gate made again, once the host has calmed, after
+// first failed with the host at busy: only its failure counts, and one read with
+// the host far over its cores again is the host's (HostBusyError). before is the
+// load the run was made at. lock is the gate lock of a turn taken for this run
+// alone, which Next.AfterCalm is asked about once the host is calm, as before a
+// first run; nil asks nothing.
+func (n Next) gateRunAgain(ctx context.Context, c *closeOut, report *NextReport, dir, what string, span RelatedSpan, busy LoadReading, first Checked, lock Holding) (run gated, before LoadReading) {
+	before, _, err := n.calmed(ctx, report, c, what+" again", true, true)
+	if err != nil {
+		return gated{Err: err}, before
+	}
+	if lock = c.heldNow(lock); lock != nil && n.AfterCalm != nil {
+		if err := n.AfterCalm(lock); err != nil {
+			return gated{Err: err}, before
+		}
 	}
 	if err := n.gateGivesWay(ctx, c); err != nil {
-		return gated{Err: err}
+		return gated{Err: err}, before
 	}
 	again, err := n.timedChecks(ctx, c, report, dir, span)
 	c.gate.settleRerun(again, err, busy)
 	if over := n.failedFarOver(ctx, what, again, err); over != nil {
-		return gated{Err: over}
+		return gated{Err: over}, before
 	}
-	said := ranTwice(what, n.Host, busy, checked, again, err)
+	said := ranTwice(what, n.Host, busy, first, again, err)
 	report.Notes = append(report.Notes, said)
-	return gated{Checked: again, Err: err, Said: said}
+	return gated{Checked: again, Err: err, Said: said}, before
 }
 
 // failedFarOver says a run that was made, and failed, ended with the host far
@@ -771,8 +788,8 @@ func (n Next) waitToRunAgain(ctx context.Context, c *closeOut, report *NextRepor
 // passed on the second is a flake, and the sentence names the tests the first
 // run failed, as the output of that run is not kept (mw-gq6.699).
 func ranTwice(what, host string, busy LoadReading, first, again Checked, err error) string {
-	said := fmt.Sprintf("%s ran twice: the first run failed while %s was at load %.1f of %d cores, the second run %s",
-		what, host, busy.Load, busy.Cores, secondRun(again, err))
+	said := fmt.Sprintf("%s ran twice: the first run failed while %s was %s, the second run %s",
+		what, host, atLoad(busy), secondRun(again, err))
 	if err == nil && !again.NotRun && again.Passed {
 		flaked := FlakedTests(first.Output)
 		if flaked == "" {

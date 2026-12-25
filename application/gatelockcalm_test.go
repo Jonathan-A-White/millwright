@@ -262,8 +262,9 @@ func TestTheRunOnMainAloneHoldsNoGateLockWhileItWaitsForRoom(t *testing.T) {
 
 	report, _ := aCloseOutWatched(t, lock, watch, twoFailingTests{afterwards: func() { host.set(true) }}, host, named)
 
-	if report.Reason != application.ReasonTestsFail || len(named.asked) != 1 {
-		t.Fatalf("expected a tests-fail stop with one run on main alone, got %q and %d runs", report.Reason, len(named.asked))
+	// Main passes, so the story's tree is asked next (mw-gq6.2231).
+	if report.Reason != application.ReasonTestsFail || len(named.asked) != 2 {
+		t.Fatalf("expected a tests-fail stop with one run on main alone and one on the story's tree, got %q and %d runs", report.Reason, len(named.asked))
 	}
 	watch.sawTheLockFree(t, "the run on main alone")
 }
@@ -278,8 +279,9 @@ func TestTheRunOnMainAloneHoldsNoGateLockWhileItWaitsToRunAgain(t *testing.T) {
 
 	aCloseOutWatched(t, lock, watch, twoFailingTests{}, h, h)
 
-	if len(h.asked) != 2 {
-		t.Fatalf("expected the run on main to be made twice, got %d", len(h.asked))
+	// The third run is the story's tree's, main having passed (mw-gq6.2231).
+	if len(h.asked) != 3 {
+		t.Fatalf("expected the run on main to be made twice and the story's tree once, got %d", len(h.asked))
 	}
 	watch.sawTheLockFree(t, "the run on main alone, before its run again")
 }
