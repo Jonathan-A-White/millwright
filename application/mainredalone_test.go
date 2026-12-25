@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -32,6 +33,9 @@ type aHostLoadedByTheMergedGate struct {
 	// full is a host whose Windows drive has run short: no load to wait out, and
 	// no room.
 	full bool
+	// output is what a failing run prints (slowUnderLoad when empty), and mainDir
+	// the worktree a landing opens, "" for one that holds no spec file.
+	output, mainDir string
 }
 
 func (h *aHostLoadedByTheMergedGate) Load(context.Context) (application.LoadReading, error) {
@@ -56,7 +60,7 @@ func (h *aHostLoadedByTheMergedGate) Run(context.Context, string, string) (appli
 		return application.Checked{Command: "make test", Passed: true}, nil
 	}
 	h.load = 12.8
-	return application.Checked{Command: "make test", Output: slowUnderLoad}, nil
+	return application.Checked{Command: "make test", Output: cmp.Or(h.output, slowUnderLoad)}, nil
 }
 
 type mergedAlone struct {
@@ -88,7 +92,7 @@ func aMergedResultThatFails(t *testing.T, gate *aHostLoadedByTheMergedGate, name
 	got.named.run = func(context.Context, []string) (application.NamedRun, error) {
 		return named[min(len(got.named.asked)-1, len(named)-1)]()
 	}
-	landing := &aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}
+	landing := &aLandingAt{aMainLanding: aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}, dir: gate.mainDir}
 	mailbox := apptest.NewFakeMailbox()
 	got.report, got.err = application.Next{
 		Tracker: tracker, Vault: vault, Worktrees: landing, Landing: landing,
@@ -267,7 +271,7 @@ func (h *aGateLoadedAsItFails) Run(_ context.Context, _, dir string) (applicatio
 		return application.Checked{Command: "make test", Passed: true}, nil
 	}
 	h.load = 12.8
-	return application.Checked{Command: "make test", Output: slowUnderLoad}, nil
+	return application.Checked{Command: "make test", Output: cmp.Or(h.output, slowUnderLoad)}, nil
 }
 
 // namedRunsIn answers the runs of the failing tests by name in turn, and keeps
@@ -492,5 +496,127 @@ func TestCheckRunsAWorktreeFailureAloneThereToo(t *testing.T) {
 	}
 	if said := strings.Join(report.Notes, "\n"); !strings.Contains(said, "passed alone on the story's tree") {
 		t.Errorf("expected a note that says TestSlow passed alone on the story's tree, got:\n%s", said)
+	}
+}
+
+// mw-gq6.2233: a failing test the branch added is not on main, so nothing was
+// run for it at all: when every failing test was new, the run alone on the tree
+// that failed was never made and the send-back was spent on the host's load.
+
+// saysMainPassed fails when a note says main passed the failing tests.
+func saysMainPassed(t *testing.T, notes string) {
+	t.Helper()
+	for _, unwanted := range []string{"main alone passes", "passed alone on main", "passes alone on main", "run alone on origin", "branch only", "the failure is the story's"} {
+		if strings.Contains(notes, unwanted) {
+			t.Errorf("expected no note that says %q, got:\n%s", unwanted, notes)
+		}
+	}
+}
+
+func TestASlowTestTheBranchAddedIsRunAloneOnTheMergedTree(t *testing.T) {
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: placeFailure}
+	got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){namedPasses}, nil)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Errorf("expected no send-back, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+	if len(got.named.asked) != 1 || strings.Join(got.named.asked[0], ",") != placeSpec+":299" {
+		t.Errorf("expected the new test run alone once, on the merged tree, got %q", got.named.asked)
+	}
+	if got.gate.runs != 3 {
+		t.Errorf("expected the worktree gate and the merged gate twice, got %d runs", got.gate.runs)
+	}
+	for _, want := range []string{placeSpec + ":299: not on main: the branch added it, passes alone on the merged tree", "new on the branch", "passed alone on the merged tree", "load 12.8 of 8 cores"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+	}
+	saysMainPassed(t, got.notes())
+	saysMainPassed(t, got.mail)
+}
+
+func TestASlowTestTheBranchAddedThatFailsAloneOnTheMergedTreeIsSentBack(t *testing.T) {
+	alone := func() (application.NamedRun, error) { return failedOnMain(placeFailure), nil }
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: placeFailure}
+	got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){alone}, nil)
+
+	if got.report.SentBack == "" || got.report.Reason != application.ReasonMergedTestsFail {
+		t.Fatalf("expected the story sent back, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if len(got.named.asked) != 1 || got.gate.runs != 2 {
+		t.Errorf("expected one run alone and the merged gate once, got %q and %d gate runs", got.named.asked, got.gate.runs)
+	}
+	for _, want := range []string{placeSpec + ":299: not on main: the branch added it", "fails alone on the merged tree too"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+	}
+}
+
+func TestATestMainPassesBesideOneItFailsIsRunAloneOnTheMergedTree(t *testing.T) {
+	both := "--- FAIL: TestRed (0.01s)\n" + slowUnderLoad
+	onMain := func() (application.NamedRun, error) {
+		return failedOnMain("--- FAIL: TestRed (0.01s)\nFAIL\n"), nil
+	}
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: both}
+	got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){onMain, namedPasses}, nil)
+
+	if len(got.named.asked) != 2 || strings.Join(got.named.asked[1], ",") != "TestSlow" {
+		t.Fatalf("expected both asked of main and TestSlow alone on the merged tree, got %q", got.named.asked)
+	}
+	if got.report.Landed || got.gate.runs != 2 {
+		t.Errorf("expected the failure to stand with no second gate, got landed %v and %d gate runs", got.report.Landed, got.gate.runs)
+	}
+	for _, want := range []string{"TestRed: fails on main too", "TestSlow: passes alone on the merged tree"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+	}
+	for _, unwanted := range []string{"branch only", "the failure is the story's"} {
+		if strings.Contains(got.notes(), unwanted) {
+			t.Errorf("expected no note that says %q, got:\n%s", unwanted, got.notes())
+		}
+	}
+}
+
+func TestEveryFailingTestNewIsRunInTheWorktreeAndNothingOnMain(t *testing.T) {
+	gate := &aGateLoadedAsItFails{passes: []bool{false, true}}
+	gate.output = placeFailure
+	got := aWorktreeThatFails(t, gate, namedPasses)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	if len(got.named.dirs) != 1 || got.named.dirs[0] != got.gate.dirs[0] {
+		t.Errorf("expected one run by name, in the worktree %v and none on main, got %q in %q", got.gate.dirs, got.named.asked, got.named.dirs)
+	}
+	if got.gate.runs != 2 {
+		t.Errorf("expected the worktree gate run twice, got %d runs", got.gate.runs)
+	}
+	saysMainPassed(t, got.notes())
+}
+
+func TestANewTestBesideOneMainPassesIsNotSaidToHavePassedOnMain(t *testing.T) {
+	added := "tests/e2e/immersive-place.spec.ts:120"
+	both := placeFailure + "\n  2) [shots] › " + added + ":7 › " + otherTitle + " ─────\n"
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: both, mainDir: aSpecOnMain(t, placeTitle, mainLine)}
+	got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){namedPasses, namedPasses}, nil)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	for _, want := range []string{
+		placeSpec + ":299: passes alone on main and on the merged tree",
+		added + ": not on main: the branch added it, passes alone on the merged tree",
+		"main alone passes " + placeSpec + ":299 (",
+		"the branch added " + added + ",",
+		"main passes " + placeSpec + ":299 alone, and the branch added " + added,
+	} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
 	}
 }

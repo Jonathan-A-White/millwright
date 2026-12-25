@@ -154,10 +154,14 @@ func TestAPlaywrightTestThatPassesOnMainAtItsOwnLineIsBranchOnly(t *testing.T) {
 }
 
 func TestAPlaywrightTestTheBranchAddedSaysSoInWordsAndIsNotAsked(t *testing.T) {
-	named := mainRunsOnlyItsOwnLine()
+	named := &namedTestsThat{run: func(context.Context, []string) (application.NamedRun, error) {
+		return failedOnMain(placeFailure), nil
+	}}
 	got := aPlaywrightStop(t, placeFailure, aSpecOnMain(t, otherTitle, 120), named)
-	if len(named.asked) != 0 {
-		t.Errorf("expected no run when no failing test is on main, got %q", named.asked)
+	// The one run is on the story's tree, by the branch's own line (mw-gq6.2233);
+	// main, which would be asked by its line, is not run at all.
+	if len(named.asked) != 1 || strings.Join(named.asked[0], ",") != placeSpec+":299" {
+		t.Errorf("expected no run on main when no failing test is on it, got %q", named.asked)
 	}
 	if got.report.Reason != application.ReasonTestsFail {
 		t.Fatalf("expected tests-fail as before, got %q (%v)", got.report.Reason, got.err)

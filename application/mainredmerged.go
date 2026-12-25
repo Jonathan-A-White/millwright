@@ -58,6 +58,14 @@ func (t *failedTree) aloneRun() string {
 // label is the label of a failing test that passes alone on main and on the tree.
 func (t *failedTree) label() string { return "passes alone on main and on " + t.name() }
 
+// aloneLabel is the label of a test main does not fail, among others it does,
+// that passes alone on the tree.
+func (t *failedTree) aloneLabel() string { return "passes alone on " + t.name() }
+
+// newLabel is the label of a test the branch added that passes alone on the tree:
+// it says nothing of a run on main, which has no such test (mw-gq6.2233).
+func (t *failedTree) newLabel() string { return NotOnMain + ", " + t.aloneLabel() }
+
 // onFailedTree runs use on the tree t: the worktree as it is, or the merged
 // result made again in a throwaway landing worktree, taken away after. Its error
 // says why the tree could not be made, and use was not run.
@@ -87,8 +95,9 @@ func (n Next) onFailedTree(ctx context.Context, c *closeOut, report *NextReport,
 // and the changed specs make no such run.
 type aloneOnTheTree struct {
 	tree *failedTree
-	// passed are the tests that passed alone on main and on the tree.
-	passed []string
+	// passed are the tests that passed alone on the tree, and on main those of
+	// them main has; added are those of them the branch added.
+	passed, added []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
 }
@@ -102,11 +111,30 @@ func (a aloneOnTheTree) keepsTheSendBack() string {
 	return fmt.Sprintf("%s passed alone on %s, so the failure is not told to be this story's and its send-back is kept", strings.Join(a.passed, ", "), a.tree.name())
 }
 
+// passedAlone says where the passed tests passed alone, claiming nothing of main
+// for a test it does not have.
+func (a aloneOnTheTree) passedAlone() string {
+	tree := a.tree.name()
+	var held []string
+	for _, test := range a.passed {
+		if !slices.Contains(a.added, test) {
+			held = append(held, test)
+		}
+	}
+	switch {
+	case len(a.added) == 0:
+		return "passed alone on main and passed alone on " + tree
+	case len(held) == 0:
+		return "new on the branch, passed alone on " + tree
+	}
+	return fmt.Sprintf("passed alone on %s (main passes %s alone, and the branch added %s)", tree, strings.Join(held, ", "), strings.Join(a.added, ", "))
+}
+
 // passedThenNoVerdict is the note of a gate that passed when run again whole, its
-// failing tests having passed alone on main and on the tree.
-func passedThenNoVerdict(id, tests, what, tree string, busy, before LoadReading, took, again time.Duration) string {
-	return fmt.Sprintf("%s failed %s %s after %s, passed alone on main and passed alone on %s, and %s passed when run again whole %s in %s: the failure was the host's load, not %s's",
-		tests, what, atLoad(busy), gateWaited(took), tree, what, atLoad(before), gateWaited(again), id)
+// failing tests having passed alone (alone says where).
+func passedThenNoVerdict(id, tests, what, alone string, busy, before LoadReading, took, again time.Duration) string {
+	return fmt.Sprintf("%s failed %s %s after %s, %s, and %s passed when run again whole %s in %s: the failure was the host's load, not %s's",
+		tests, what, atLoad(busy), gateWaited(took), alone, what, atLoad(before), gateWaited(again), id)
 }
 
 // failedThoughPassedAlone says of a gate that failed again that its failing tests
@@ -172,7 +200,7 @@ func (n Next) landJudged(ctx context.Context, c *closeOut, report *NextReport) (
 	tests := strings.Join(c.alone.passed, ", ")
 	switch {
 	case err == nil:
-		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, onMerged, c.alone.tree.name(), busy, c.merged.before, took, again))
+		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, onMerged, c.alone.passedAlone(), busy, c.merged.before, took, again))
 	case reasonOf(err) == ReasonMergedTestsFail && c.mergedFailed.Command != "":
 		c.alone.failedAgain = true
 		err = failedFor(ReasonMergedTestsFail, fmt.Errorf("%s: %w", failedThoughPassedAlone(tests, c.alone.tree.name(), onMerged), err))
@@ -253,6 +281,7 @@ func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *N
 		return
 	}
 	tree, tests := c.alone.tree, strings.Join(c.alone.passed, ", ")
+	alone := c.alone.passedAlone()
 	what := "the rig's tests"
 	if said.mergedRun {
 		what = onMergedIn
@@ -263,7 +292,7 @@ func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *N
 	switch {
 	case again.Err != nil || again.Checked.NotRun:
 	case again.Checked.Passed:
-		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, what, tree.name(), busy, before, took, time.Duration((c.gate.seconds-ran)*float64(time.Second))))
+		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, what, alone, busy, before, took, time.Duration((c.gate.seconds-ran)*float64(time.Second))))
 	default:
 		said.gate.Said = failedThoughPassedAlone(tests, tree.name(), what) + "; " + again.Said
 	}
@@ -295,21 +324,22 @@ func atLoad(reading LoadReading) string {
 	return fmt.Sprintf("at load %.1f of %d cores", reading.Load, reading.Cores)
 }
 
-// passesOnTheFailedTree runs tests, which main alone passed, by name on the tree
-// whose gate failed, alone, by run (main's own run, with its bound), in the gate
-// turn of the run on main. It says whether they passed there, which is no verdict
-// on the story. A run that cannot be made (no room, cut at its bound) is false
-// with the reason in a note, and today's label and words stand.
-func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tests []string, onMain time.Duration,
-	run func(dir string, names []string) (NamedRun, error, string)) bool {
+// passesOnTheFailedTree runs tests, which main alone did not fail, by name on the
+// tree whose gate failed, alone, by run (main's own run, with its bound), in the
+// gate turn of the run on main. It says whether they passed there, and how long
+// that took. A run that cannot be made (no room, cut at its bound) is false with
+// the reason in a note, and today's label and words stand; so is a gate with no
+// tree (a batch's), with no note.
+func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tests []string,
+	run func(dir string, names []string) (NamedRun, error, string)) (bool, time.Duration) {
 	tree := c.alone.tree
 	if tree == nil {
-		return false
+		return false, 0
 	}
 	names := strings.Join(tests, ", ")
-	notRun := func(why string) bool {
+	notRun := func(why string) (bool, time.Duration) {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s was not run alone on %s: %s", names, tree.name(), why))
-		return false
+		return false, 0
 	}
 	if why := n.waitForRoomFor(ctx, c, report, tree.aloneRun()); why != "" {
 		return notRun(n.Host + " has no room: " + why)
@@ -363,13 +393,38 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 		return notRun(err.Error())
 	}
 	if !passed {
-		return false
+		return false, 0
 	}
-	c.alone.passed = tests
-	report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s), and so does %s alone (checked in %s): no verdict on %s, so the rig's tests are run again whole",
-		names, onMain.Round(time.Second), tree.name(), n.now().Sub(began).Round(time.Second), c.id))
+	return true, n.now().Sub(began)
+}
+
+// noVerdictOnTheStory keeps tests, which passed alone on the tree in alone, as no
+// verdict on the story, so that the gate is run again whole. added are the tests
+// the branch added, and onMain is how long main's run of the others took.
+func (n Next) noVerdictOnTheStory(ctx context.Context, c *closeOut, report *NextReport, tests []string, added map[string]bool, onMain, alone time.Duration) {
+	c.alone.passed, c.alone.added = tests, nil
+	var held []string
+	for _, test := range tests {
+		if added[test] {
+			c.alone.added = append(c.alone.added, test)
+		} else {
+			held = append(held, test)
+		}
+	}
+	tree, names := c.alone.tree.name(), strings.Join(tests, ", ")
+	took := alone.Round(time.Second)
+	var said string
+	switch {
+	case len(c.alone.added) == 0:
+		said = fmt.Sprintf("main alone passes %s (checked in %s), and so does %s alone (checked in %s)", names, onMain.Round(time.Second), tree, took)
+	case len(held) == 0:
+		said = fmt.Sprintf("the branch added %s, so main has nothing to run, and %s passes them alone (checked in %s)", names, tree, took)
+	default:
+		said = fmt.Sprintf("main alone passes %s (checked in %s), the branch added %s, and %s passes them all alone (checked in %s)",
+			strings.Join(held, ", "), onMain.Round(time.Second), strings.Join(c.alone.added, ", "), tree, took)
+	}
+	report.Notes = append(report.Notes, fmt.Sprintf("%s: no verdict on %s, so the rig's tests are run again whole", said, c.id))
 	n.nameBugsThatWait(ctx, c, report, tests)
-	return true
 }
 
 // nameBugsThatWait says, in a note the mail carries, which held or closed bugs of

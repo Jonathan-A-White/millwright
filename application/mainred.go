@@ -549,7 +549,8 @@ func (n Next) waitForRoomFor(ctx context.Context, c *closeOut, report *NextRepor
 //
 // Whatever came of it, a note says of each failing test whether it fails on main
 // too, fails on the branch only, passes alone on both main and the tree that
-// failed (mainredmerged.go), or was not run and why (mw-gq6.929), so that the
+// failed (mainredmerged.go), is new on the branch (and then whether it passes
+// alone on that tree, mw-gq6.2233), or was not run and why (mw-gq6.929), so that the
 // Mayor reads it in the mail and sends no Clerk to find out. The run is made
 // only when the host has room, is cut at Next.MainAloneBound, and its worktree is
 // always taken away; none of that changes what the story's stop is.
@@ -610,17 +611,17 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}
 		return label
 	}
-	var asked []string
+	var asked, held []string // held are the tests main has
 	askedSeen := map[string]bool{}
 	for _, test := range tests {
-		if name := onTarget[test]; !added[test] && !askedSeen[name] {
+		if added[test] {
+			continue
+		}
+		held = append(held, test)
+		if name := onTarget[test]; !askedSeen[name] {
 			askedSeen[name] = true
 			asked = append(asked, name)
 		}
-	}
-	if len(asked) == 0 {
-		labelMain(report, labelNote(tests, at, func(string) string { return NotOnMain }))
-		return nil
 	}
 	bound := n.MainAloneBound
 	if bound <= 0 {
@@ -646,6 +647,17 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			return run, err, fmt.Sprintf("the run did not end in %s, a wait of up to %s for a test-runner slot not counted", bound, slotWait)
 		}
 		return run, err, ""
+	}
+	if len(asked) == 0 {
+		// Main has none of them, so there is nothing to run there: they are run
+		// alone on the tree that failed, and nothing is said of main (mw-gq6.2233).
+		if passed, alone := n.passesOnTheFailedTree(ctx, c, report, tests, runIn); passed {
+			n.noVerdictOnTheStory(ctx, c, report, tests, added, 0, alone)
+			labelMain(report, labelNote(tests, c.alone.tree.name(), func(string) string { return c.alone.tree.newLabel() }))
+			return nil
+		}
+		labelMain(report, labelNote(tests, at, func(string) string { return NotOnMain }))
+		return nil
 	}
 	runOnMain := func() (NamedRun, error, string) { return runIn(dir, asked) }
 	notRun := func(why string) *MainRed {
@@ -709,12 +721,19 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			return label(test, BranchOnly)
 		}))
 		return nil
-	case run.Passed && n.passesOnTheFailedTree(ctx, c, report, tests, took, runIn):
-		// No verdict on the story: nothing is said of whose the failure is.
-		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, c.alone.tree.label()) }))
-		return nil
 	case run.Passed:
-		report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), whose()))
+		if passed, alone := n.passesOnTheFailedTree(ctx, c, report, tests, runIn); passed {
+			// No verdict on the story: nothing is said of whose the failure is.
+			n.noVerdictOnTheStory(ctx, c, report, tests, added, took, alone)
+			labelMain(report, labelNote(tests, at, func(test string) string {
+				if added[test] {
+					return c.alone.tree.newLabel()
+				}
+				return c.alone.tree.label()
+			}))
+			return nil
+		}
+		report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s): %s", strings.Join(held, ", "), took.Round(time.Second), whose()))
 		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, BranchOnly) }))
 		return nil
 	}
@@ -734,9 +753,16 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		labelNotRun(report, tests, n.namedWhy(ctx, "the run on main failed without naming a test", c, report, run.Output))
 		return nil
 	}
+	// A test the branch added never fails on main, though main may hold another
+	// at its line.
+	failsOnMain := func(test string) bool { return !added[test] && onMain[test] }
 	allOnMain := true
-	for _, name := range tests {
-		allOnMain = allOnMain && onMain[name]
+	var others []string // the tests main does not fail
+	for _, test := range tests {
+		if !failsOnMain(test) {
+			allOnMain = false
+			others = append(others, test)
+		}
 	}
 	// Main fails them all on this host. When this host is not the home, the home is
 	// asked to run them too before main is called red from this host's run alone: a
@@ -745,17 +771,35 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	if allOnMain {
 		gap = n.hostGap(ctx, report, c.path.Rig, base, asked, run, bound, slotWait)
 	}
+	// What main does not fail is run alone on the tree that failed. No second
+	// gate comes of it: what main fails stays main's and would fail it again.
+	othersPass := false
+	if !allOnMain {
+		othersPass, _ = n.passesOnTheFailedTree(ctx, c, report, others, runIn)
+	}
 	labelMain(report, labelNote(tests, at, func(test string) string {
-		if onMain[test] {
+		if failsOnMain(test) {
 			if gap != nil {
 				return fmt.Sprintf(FailsOnTheHostOnly, gap.Host)
 			}
 			return FailsOnMainToo
 		}
+		switch {
+		case othersPass && added[test]:
+			return c.alone.tree.newLabel()
+		case othersPass:
+			return c.alone.tree.aloneLabel()
+		}
 		return label(test, BranchOnly)
 	}))
 	if !allOnMain {
-		report.Notes = append(report.Notes, fmt.Sprintf("main alone fails other tests than %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), whose()))
+		said := ""
+		if othersPass {
+			said = fmt.Sprintf("%s passes alone on %s, so the failing tests are not shown to be the story's", strings.Join(others, ", "), c.alone.tree.name())
+		} else {
+			said = whose()
+		}
+		report.Notes = append(report.Notes, fmt.Sprintf("main alone fails other tests than %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), said))
 		return nil
 	}
 	// The bug that carries main's red names the tests by main's own lines, which
