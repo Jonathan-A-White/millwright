@@ -4,7 +4,6 @@
 package giveway
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -91,8 +90,12 @@ func (s Store) Append(_ context.Context, line string) error {
 	return werr
 }
 
+// tailChunk is how much of the log Tail reads at a time, from its end.
+const tailChunk = 16 * 1024
+
 // Tail implements application.GiveWayLog: the last n lines, oldest first; no log
-// is no lines.
+// is no lines. It reads from the end only as far back as those lines reach: an
+// unlock's freeze waits for it, and the log grows without end.
 func (s Store) Tail(_ context.Context, n int) ([]string, error) {
 	f, err := os.Open(filepath.Join(s.Dir, LogFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -102,16 +105,30 @@ func (s Store) Tail(_ context.Context, n int) ([]string, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var lines []string
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scan.Scan() {
-		lines = append(lines, scan.Text())
-		if len(lines) > n {
-			lines = lines[1:]
-		}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
 	}
-	return lines, scan.Err()
+	var held []byte
+	// One newline more than n, so that the first of the n lines is a whole one.
+	for from, ends := info.Size(), 0; n > 0 && from > 0 && ends <= n; {
+		size := min(int64(tailChunk), from)
+		from -= size
+		chunk := make([]byte, size)
+		if _, err := f.ReadAt(chunk, from); err != nil {
+			return nil, err
+		}
+		ends += bytes.Count(chunk, []byte("\n"))
+		held = append(chunk, held...)
+	}
+	if len(held) == 0 {
+		return nil, nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(held), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines, nil
 }
 
 // Panes lists the panes of a tmux server (application.GiveWayPanes).
