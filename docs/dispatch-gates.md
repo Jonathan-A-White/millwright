@@ -746,6 +746,14 @@ over its cores at the end of the wait does not call main red: the tests are labe
 "not run" with the load as the reason, and the branch's failure stands as if main were
 unknown. A failure on a calm host, or a busy one under twice its cores, is main's at once.
 
+When main alone passes them and the failed run was a story's gate on a merged result, the same
+tests are run by name once on the merged tree too (`Next.passesOnTheMergedTree`, mw-gq6.2209),
+after the same wait for room. Passing there, the failure is no verdict on the story: the gate on
+the merged result is run once more whole, after the wait for a calm host, however far under twice
+its cores the first failure was read, and only that run counts. A second failure stops the
+close-out without sending the story back. This run takes the merge slot again, as any landing
+does.
+
 Every place mw runs the rig's tests, and what it takes (for a step of an epic branch, "Merge slot" is its branch's own):
 
 | Where | Merge slot | Gate lock | Follows the rule |

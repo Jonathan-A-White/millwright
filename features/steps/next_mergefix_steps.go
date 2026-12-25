@@ -32,6 +32,9 @@ func registerNextMergeFixSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^the rig's tests fail, saying "([^"]*)", only once "([^"]*)" is merged in$`, c.theRigsTestsFailSayingOnlyWhenMerged)
 	ctx.Given(`^the rig has a named-tests command that fails on main alone, saying "([^"]*)"$`, c.theNamedTestsFailOnMain)
 	ctx.Given(`^the rig has a named-tests command that passes on main alone$`, c.theNamedTestsPassOnMain)
+	ctx.Given(`^the rig's tests fail, saying "([^"]*)", only the first time "([^"]*)" is merged in$`, c.theRigsTestsFailSayingOnlyTheFirstTimeMerged)
+	ctx.Given(`^the rig has a named-tests command that passes on main alone and fails on the merged tree of "([^"]*)", saying "([^"]*)"$`, c.theNamedTestsFailOnTheMergedTreeOnly)
+	ctx.Then(`^the named-tests command was run on main alone and on the merged tree, given: (.+)$`, c.theNamedTestsRanOnBothTrees)
 	ctx.Given(`^an open bug "([^"]*)" names the failing test "([^"]*)"$`, c.anOpenBugNamesTheTest)
 	ctx.Given(`^that open bug waits on the story "([^"]*)"$`, c.thatOpenBugWaitsOnTheStory)
 	ctx.Then(`^the story "([^"]*)" does not wait on that open bug$`, c.theStoryDoesNotWaitOnThatOpenBug)
@@ -172,6 +175,32 @@ func (c *nextContext) theNamedTestsFailOnMain(saying string) error {
 
 func (c *nextContext) theNamedTestsPassOnMain() error {
 	c.setNamedCommand(fmt.Sprintf("set -- {tests}; printf 'run %%s\\n' \"$*\" >> %s", c.namedLog()))
+	return nil
+}
+
+// theRigsTestsFailSayingOnlyTheFirstTimeMerged is a test that fails the first
+// time the merged tree is tested and passes every time after, as one only slow
+// under load does.
+func (c *nextContext) theRigsTestsFailSayingOnlyTheFirstTimeMerged(saying, _ string) error {
+	failed := filepath.Join(filepath.Dir(c.checkLog), "failed-once")
+	c.checkCommand = fmt.Sprintf(
+		"printf 'run\\n' >> %s; if [ -f %s ] && [ ! -f %s ]; then touch %s; echo '%s'; exit 1; fi",
+		c.checkLog, nextOtherFile, failed, failed, saying)
+	return nil
+}
+
+// theNamedTestsFailOnTheMergedTreeOnly fails the named tests where the story's
+// own work is, the merged tree, and passes them on main alone, which lacks it.
+func (c *nextContext) theNamedTestsFailOnTheMergedTreeOnly(id, saying string) error {
+	c.setNamedCommand(fmt.Sprintf("set -- {tests}; printf 'run %%s\\n' \"$*\" >> %s; [ -f %s.md ] || exit 0; echo '%s'; exit 1", c.namedLog(), id, saying))
+	return nil
+}
+
+func (c *nextContext) theNamedTestsRanOnBothTrees(given string) error {
+	runs := c.namedRuns()
+	if want := "run " + strings.TrimSpace(given); len(runs) != 2 || runs[0] != want || runs[1] != want {
+		return fmt.Errorf("expected the named-tests command to have been run twice, given %q, got %q", given, runs)
+	}
 	return nil
 }
 

@@ -2147,7 +2147,8 @@ open bug whose description names the failing tests (else on a new held `[bug]` t
 Mayor's mail is headed `Main is red:`. The next dispatch tick after that bug is closed
 runs the story's close-out alone again, with no new Builder session. A batch that goes
 red on main's red starts no fixer and is held. If the target passes them, the story
-is blamed exactly as before. A rig the table does not name is never asked. `mw check`
+is blamed, but for a failed gate on a story's merged result (next paragraph). A rig the
+table does not name is never asked. `mw check`
 makes the same run, to say the failure is main's. The test names are those the
 failed run printed, each once, given to the line quoted, in a form the line can run alone
 (mw-gq6.934): go test's `--- FAIL: TestX/sub` is `TestX`; Playwright's
@@ -2169,6 +2170,21 @@ lampas = 'npm ci --no-audit --no-fund || exit 1; set -- {tests}; v=; p=; for t i
 A rig with a Go server too (postern) adds a third kind to the same line: `Test*) g="$g $t";;`
 in the `case`, and `[ -z "$g" ] || { cd server && go test -run "^($(echo $g | tr " " "|"))$" ./...; } || r=1;`
 before `exit $r`. The way back for any rig is to delete its line from the table.
+
+Alone on the merged tree too, before the send-back (mw-gq6.2209). A test that is only slow
+under load fails in the whole suite of a busy host and passes alone on a calm one, so when a
+story's merged result fails and the target passes the failing tests, `mw next` runs them by
+name once more on the merged result itself (the same target commit, the branch merged by the
+rig's rules), in the same gate turn and under the same bound. If they fail there too, the
+failure is the story's: the story is sent back once to fix the merged tests, as before. If they
+pass there, it is no verdict on the story: after the wait for a calm host the gate on the merged
+result is run again whole, once. If that passes, the landing goes on, and a note names the
+tests, the load and the time of both gate runs. If it fails, the close-out stops as
+`merged-tests-fail` saying the tests passed alone on the merged tree, and the story's one
+send-back is not used. A held or closed bug of the rig that names one of the tests is named in
+a note, so that the Mayor can release it. When the run on the merged tree cannot be made (no
+room, cut at its bound), the story is blamed as before and a note says why. A batch's gate
+makes no such run: the branch of a batch is set aside or fixed by its own rules.
 
 A gate in parts (mw-gq6.567). A Builder's tool call is cut off after 600 seconds by default, and
 `mw check`'s whole-gate run, or a gate waited on in the background, can outrun that

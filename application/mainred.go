@@ -514,14 +514,14 @@ func (r *NextReport) mainNotCheckedWhy(reason Reason, why string) string {
 // calm host and the notes that come of them.
 const mainAloneRun = "the run of the failing tests on main alone"
 
-// waitForRoom says why the host has no room for the run on main alone, or "" when
-// it has. A host over its cores is waited on first, with the gate's own wait for
-// a calm host (Next.calmed, up to Next.loadBound), because main's red holds a
+// waitForRoomFor says why the host has no room for the run what names, of the
+// failing tests alone, or "" when it has. A host over its cores is waited on
+// first, with the gate's own wait for a calm host (Next.calmed, up to Next.loadBound), because main's red holds a
 // story and a host that is busy by day would otherwise charge the story an
 // attempt for it (mw-gq6.930); the wait says so in the output and the notes. A
 // host whose load or memory cannot be read has room. The factory's own running
 // part workers are not counted against it (NoRoomBesidesPartWorkers, mw-gq6.1438).
-func (n Next) waitForRoom(ctx context.Context, c *closeOut, report *NextReport) string {
+func (n Next) waitForRoomFor(ctx context.Context, c *closeOut, report *NextReport, what string) string {
 	reading, ok := n.readLoad(ctx)
 	if !ok {
 		return ""
@@ -529,7 +529,6 @@ func (n Next) waitForRoom(ctx context.Context, c *closeOut, report *NextReport) 
 	if reading.NoRoomBesidesPartWorkers(n.Room) == "" {
 		return ""
 	}
-	const what = mainAloneRun
 	if reading.Busy() {
 		var err error
 		if reading, _, err = n.calmedThen(ctx, report, c, what, "was not made", false, false); err != nil {
@@ -549,7 +548,8 @@ func (n Next) waitForRoom(ctx context.Context, c *closeOut, report *NextReport) 
 // and so on the ledger line.
 //
 // Whatever came of it, a note says of each failing test whether it fails on main
-// too, fails on the branch only, or was not run and why (mw-gq6.929), so that the
+// too, fails on the branch only, passes alone on both main and the merged tree
+// (mainredmerged.go), or was not run and why (mw-gq6.929), so that the
 // Mayor reads it in the mail and sends no Clerk to find out. The run is made
 // only when the host has room, is cut at Next.MainAloneBound, and its worktree is
 // always taken away; none of that changes what the story's stop is.
@@ -578,7 +578,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	// given back for each wait for a calm host, the wait for room and the wait to run
 	// again, and taken again after it (holdingWhole, mw-gq6.1085).
 	defer n.holdingWhole(c, report, n.waitForTheGateLock(ctx, c, report, "the failing tests on main alone"))()
-	if why := n.waitForRoom(ctx, c, report); why != "" {
+	if why := n.waitForRoomFor(ctx, c, report, mainAloneRun); why != "" {
 		labelNotRun(report, tests, n.Host+" has no room: "+why)
 		return nil
 	}
@@ -634,10 +634,10 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	// slot starts counting after the wait (WithRunBound); the wait and the run
 	// together are cut at the bound and the most the wait may take. What the run
 	// printed so far is not an answer (mw-gq6.1421).
-	runOnMain := func() (run NamedRun, err error, cut string) {
+	runIn := func(dir string, names []string) (run NamedRun, err error, cut string) {
 		bounded, cancel := context.WithTimeout(ctx, slotWait+bound)
 		defer cancel()
-		run, err = n.NamedChecks.RunNamed(WithRunBound(bounded, bound), c.path.Rig, dir, asked)
+		run, err = n.NamedChecks.RunNamed(WithRunBound(bounded, bound), c.path.Rig, dir, names)
 		var ended *RunCutError
 		switch {
 		case errors.As(err, &ended):
@@ -647,6 +647,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}
 		return run, err, ""
 	}
+	runOnMain := func() (NamedRun, error, string) { return runIn(dir, asked) }
 	notRun := func(why string) *MainRed {
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone was not checked for %s: %s", strings.Join(tests, ", "), why))
 		labelNotRun(report, tests, why)
@@ -707,6 +708,10 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			}
 			return label(test, BranchOnly)
 		}))
+		return nil
+	case run.Passed && n.passesOnTheMergedTree(ctx, c, report, tests, took, runIn):
+		// No verdict on the story: nothing is said of whose the failure is.
+		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, PassesAloneToo) }))
 		return nil
 	case run.Passed:
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), whose()))
