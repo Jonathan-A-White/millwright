@@ -2374,7 +2374,7 @@ Feature: Closing out a finished story and carrying on
     And the story "mw-gq6.1" is not closed
     And the story "mw-gq6.1" is held blocked
     And the report says it stopped for "tests-fail"
-    And the named-tests command was run once, given: TestA TestB
+    And the named-tests command was run on the story's tree alone and then on main, given: TestA TestB
     And the story "mw-gq6.1" carries a comment quoting: TestA: fails on main too
     And the story "mw-gq6.1" carries a comment quoting: TestB: branch only
     And the last ledger line holds:
