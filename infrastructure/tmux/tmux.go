@@ -52,6 +52,13 @@ const defaultReapGrace = 5 * time.Second
 // (mw-gq6.884). WithCallDeadline sets another.
 const CallDeadline = 5 * time.Second
 
+// UnansweredLimit is how long Wait goes on with no look at its session
+// answered before it gives up. A look stopped at its CallDeadline says only that
+// tmux was not heard from: a host can stall for many minutes and tmux answer
+// again after it, with the session still at its work (mw-gq6.2211).
+// WithUnansweredLimit sets another.
+const UnansweredLimit = 10 * time.Minute
+
 // The longest Status sleeps between looks at a pane that is dead with no status.
 const maxReapPoll = 100 * time.Millisecond
 
@@ -70,6 +77,8 @@ type Runner struct {
 	server
 	poll  time.Duration
 	grace time.Duration
+	// unanswered is how long Wait goes on with no look answered.
+	unanswered time.Duration
 }
 
 // Runner satisfies the port.
@@ -84,6 +93,8 @@ type settings struct {
 	grace    time.Duration
 	session  string
 	deadline time.Duration
+	// unanswered is a Runner's UnansweredLimit.
+	unanswered time.Duration
 }
 
 // Option is a setting of a Runner or a Windows, given to New or NewWindows.
@@ -128,9 +139,15 @@ func WithCallDeadline(d time.Duration) Option {
 	return func(s *settings) { s.deadline = d }
 }
 
+// WithUnansweredLimit sets how long Wait goes on with no look at its session
+// answered before it gives up. The default is UnansweredLimit.
+func WithUnansweredLimit(d time.Duration) Option {
+	return func(s *settings) { s.unanswered = d }
+}
+
 // chosen is the settings the options add up to, over this package's defaults.
 func chosen(opts []Option) settings {
-	s := settings{program: Program, poll: defaultPollInterval, grace: defaultReapGrace}
+	s := settings{program: Program, poll: defaultPollInterval, grace: defaultReapGrace, unanswered: UnansweredLimit}
 	for _, opt := range opts {
 		opt(&s)
 	}
@@ -140,6 +157,9 @@ func chosen(opts []Option) settings {
 	if s.grace < 0 {
 		s.grace = defaultReapGrace
 	}
+	if s.unanswered <= 0 {
+		s.unanswered = UnansweredLimit
+	}
 	return s
 }
 
@@ -147,7 +167,7 @@ func chosen(opts []Option) settings {
 // otherwise.
 func New(opts ...Option) *Runner {
 	s := chosen(opts)
-	return &Runner{server: server{program: s.program, socket: s.socket, deadline: s.deadline}, poll: s.poll, grace: s.grace}
+	return &Runner{server: server{program: s.program, socket: s.socket, deadline: s.deadline}, poll: s.poll, grace: s.grace, unanswered: s.unanswered}
 }
 
 // Socket reports the tmux server this Runner works on, empty for the default.
@@ -252,38 +272,52 @@ func (r *Runner) Status(ctx context.Context, name string) (application.SessionSt
 func (r *Runner) look(ctx context.Context, name string) (application.SessionStatus, error) {
 	out, err := r.call(ctx, "list-panes", "-t", target(name), "-F", "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}")
 	if err != nil {
-		if there, checked := r.exists(ctx, name); checked == nil && !there {
+		there, checked := r.exists(ctx, name)
+		if checked == nil && !there {
 			return application.SessionStatus{Name: name, State: application.StateGone}, nil
+		}
+		// A refusal whose session tmux then did not say is there or not may be
+		// of a session that is gone: the look as a whole was not answered.
+		if notAnswered(checked) {
+			return application.SessionStatus{}, fmt.Errorf("%w; and whether the session is there: %w", err, checked)
 		}
 		return application.SessionStatus{}, err
 	}
 	return parseStatus(name, out)
 }
 
-// Wait implements application.Runner.
+// Wait implements application.Runner. A look that was stopped at its call
+// deadline leaves the session not known yet rather than ending the wait: only
+// when no look has been answered for the Runner's unanswered limit does Wait
+// give up. A refusal by tmux ends it at once.
 func (r *Runner) Wait(ctx context.Context, name string) (application.SessionStatus, error) {
 	sleep := r.poll
 	var last application.SessionStatus
+	answered := time.Now()
 	for {
 		status, err := r.Status(ctx, name)
-		if err != nil {
-			// A context that ran out while tmux was being asked is the caller
-			// giving up, not tmux failing.
-			if ctx.Err() != nil {
-				return last, ctx.Err()
+		switch {
+		case err == nil:
+			if !status.Running() {
+				return status, nil
 			}
+			last, answered = status, time.Now()
+		// A context that ran out while tmux was being asked is the caller
+		// giving up, not tmux failing.
+		case ctx.Err() != nil:
+			return last, ctx.Err()
+		case !notAnswered(err):
 			return application.SessionStatus{}, err
+		case time.Since(answered) >= r.unanswered:
+			return application.SessionStatus{}, fmt.Errorf("waiting on session %q: tmux has not answered for %s: %w",
+				name, time.Since(answered).Round(time.Second), err)
 		}
-		if !status.Running() {
-			return status, nil
-		}
-		last = status
 
 		timer := time.NewTimer(sleep)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return status, ctx.Err()
+			return last, ctx.Err()
 		case <-timer.C:
 		}
 		sleep *= 2
@@ -532,9 +566,26 @@ func runBounded(ctx context.Context, deadline time.Duration, out, errs io.Writer
 	cmd.WaitDelay = 10 * time.Second
 	err := cmd.Run()
 	if err != nil && ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("did not finish in %s and was stopped (a tmux server that is stopped or stuck does not answer): %w", deadline, bounded.Err())
+		return unansweredError{deadline}
 	}
 	return err
+}
+
+// unansweredError says a command was stopped at its call deadline, so nothing
+// was heard from it: neither a yes nor a no. It unwraps to
+// context.DeadlineExceeded.
+type unansweredError struct{ deadline time.Duration }
+
+func (e unansweredError) Error() string {
+	return fmt.Sprintf("did not finish in %s and was stopped (a tmux server that is stopped or stuck does not answer): %v", e.deadline, e.Unwrap())
+}
+
+func (e unansweredError) Unwrap() error { return context.DeadlineExceeded }
+
+// notAnswered reports whether err is of a command stopped at its call deadline.
+func notAnswered(err error) bool {
+	var unanswered unansweredError
+	return errors.As(err, &unanswered)
 }
 
 // sortedKeys is a map's keys in order, so that a tmux command line is the same

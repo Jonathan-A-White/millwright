@@ -8,6 +8,7 @@ package tmux_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,6 +136,73 @@ func TestTheFollowerReadsTheBeadsAgainAfterANudgeWhoseTmuxHangs(t *testing.T) {
 	}
 	if got := published.Load(); got < 3 {
 		t.Fatalf("the follower published %d views over three heads, said %q", got, w.err.String())
+	}
+}
+
+// On 2026-12-25 the whole host stalled, one `tmux list-panes` got no answer in
+// its deadline, and Wait ended the wait for a batch's fixer with the error:
+// tmux answered again seconds later, to a batch already held (mw-gq6.2211).
+func TestWaitGoesOnPastALookThatDidNotAnswer(t *testing.T) {
+	// The first look hangs; after it the fixer's command has ended well.
+	program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo '1|0|'; else touch "$dir/hung-once"; exec sleep 600; fi`)
+	runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(slowHangDeadline))
+
+	var (
+		status application.SessionStatus
+		err    error
+	)
+	within(t, "Wait", func() { status, err = runner.Wait(context.Background(), "mw-batch") })
+	if err != nil {
+		t.Fatalf("one look that was not answered ended the wait: %v", err)
+	}
+	if status.State != application.StateExited || status.ExitCode != 0 {
+		t.Fatalf("Wait said %+v, want the command exited 0", status)
+	}
+}
+
+// A tmux that never answers again ends the wait at its limit, saying for how
+// long it was not heard from.
+func TestWaitGivesUpWhenTmuxHasNotAnsweredForItsLimit(t *testing.T) {
+	const limit = time.Second
+	program := fakeTmux(t, "exec sleep 600")
+	runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(hangDeadline), tmux.WithUnansweredLimit(limit))
+
+	var err error
+	began := time.Now()
+	within(t, "Wait", func() { _, err = runner.Wait(context.Background(), "mw-batch") })
+	if took := time.Since(began); took < limit {
+		t.Errorf("Wait gave up after %s, before its limit of %s", took, limit)
+	}
+	if err == nil {
+		t.Fatal("a tmux that never answered gave no error")
+	}
+	if !strings.Contains(err.Error(), "tmux has not answered for ") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the error does not say how long tmux did not answer: %v", err)
+	}
+}
+
+// Each answered look starts the limit again: two looks that are not answered,
+// with one that is between them, are longer than the limit together and not
+// apart.
+func TestWaitStartsItsUnansweredLimitAgainAtEachAnsweredLook(t *testing.T) {
+	// The looks in turn: hung, running, hung, ended. has-session says yes.
+	program := fakeTmux(t, `if [ "$1" != list-panes ]; then exit 0; fi
+echo . >> "$dir/looks"
+case $(wc -l < "$dir/looks") in
+1|3) exec sleep 600;;
+2) echo '0||';;
+*) echo '1|0|';;
+esac`)
+	runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(slowHangDeadline),
+		tmux.WithUnansweredLimit(slowHangDeadline*7/4))
+
+	var (
+		status application.SessionStatus
+		err    error
+	)
+	within(t, "Wait", func() { status, err = runner.Wait(context.Background(), "mw-batch") })
+	if err != nil || status.State != application.StateExited {
+		t.Fatalf("Wait said %+v, %v, want the command exited", status, err)
 	}
 }
 
