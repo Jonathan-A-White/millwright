@@ -198,7 +198,8 @@ func TestHandsAddAfterBlocksTheBeadFirst(t *testing.T) {
 		t.Fatalf("mw hands add --after failed: %v\n%s", err, out)
 	}
 	calls, _ := os.ReadFile(log)
-	dep := strings.Index(string(calls), "dep add mw-f758y.8 mw-f758y.7")
+	// The link is in the file bd is handed, which the stand-in copies to the log.
+	dep := strings.Index(string(calls), `{"from":"mw-f758y.8","to":"mw-f758y.7"}`)
 	kept := strings.Index(string(calls), "kv set hands.mw-f758y.8 ")
 	if dep < 0 || kept < 0 || dep > kept {
 		t.Errorf("expected bd dep add before the step is kept, got:\n%s", calls)

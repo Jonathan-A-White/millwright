@@ -26,6 +26,11 @@ func bdRecording(t *testing.T, shown string) string {
 	log := filepath.Join(bin, "calls.log")
 	script := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> %q
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--file" ] && cat "$a" >> %q
+  prev="$a"
+done
 for a in "$@"; do
   case "$a" in
     show) printf '%%s\n' %s; exit 0;;
@@ -36,7 +41,7 @@ for a in "$@"; do
   esac
 done
 exit 0
-`, log, shellWord(shown))
+`, log, log, shellWord(shown))
 	if err := os.WriteFile(filepath.Join(bin, "bd"), []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the stand-in for bd: %v", err)
 	}
