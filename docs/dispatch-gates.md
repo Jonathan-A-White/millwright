@@ -594,9 +594,13 @@ branch. A check does not fetch, so it sees a step another host pushed only after
 `mw next` fetches first. A batch asks the same again of each such story it takes, after its fetch and
 of the story's branch at origin, since a step may be pushed after it was queued (mw-svhwiaj.30): one
 that lacks a commit is set aside with those words, the rest of the batch goes on, no fixer is given it
-to merge, and like any story set aside twice it is handed back to a Builder. From there it is a story
-like any other: queued, one version, one What's new line, one deploy. The way back is to take the
-label off.
+to merge, and like any story set aside twice it is handed back to a Builder. A step may also be pushed
+while a gate or a fixer runs, so each push of such a story fetches and asks once more
+(`application/batchepicgained.go`, mw-svhwiaj.35). A batch that would push one lacking a step pushes
+nothing: the story is set aside and the rest stay queued. When the story is one its fixer merged after
+the first push, only the second push is left out. `mw next` refuses its own push the same way. From
+there it is a story like any other: queued, one version, one What's new line, one deploy. The way back
+is to take the label off.
 
 The numbers behind the order and the rule, from the vault's `runs/suite/lampas` of the 21
 nights 2026-10-13 to 2026-11-02: the whole suite ran 16 to 131 minutes (median 36), from

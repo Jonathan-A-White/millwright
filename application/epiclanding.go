@@ -16,7 +16,8 @@ import (
 // mw next's and a batch's gate run no [related_tests] line for it (timedChecks);
 // and the boot does not tell it its check is one part. It is refused too while
 // origin's epic branch has commits it lacks, a step landed after its merge, and a
-// batch asks that again and sets it aside (lacksOfTheEpicWhy). From
+// batch asks that again and sets it aside (lacksOfTheEpicWhy). Each push asks it
+// once more, after a fetch (batchepicgained.go, stoppedBeforePush). From
 // there it is a story like any other: queued, one version, one What's new line,
 // one deploy. Without the label it is one in every way.
 
@@ -93,6 +94,23 @@ func (b BatchLand) lacksOfTheEpicWhy(ctx context.Context, rigDir string, s Batch
 	c.branch = s.Branch
 	refusal, _ := b.Next.lacksOfTheEpic(ctx, c, nr)
 	return refusal.Why
+}
+
+// stoppedBeforePush is what mw next asks last before it pushes. A step may have
+// been pushed to an epic's branch while the gate on the merged result ran, so for
+// its landing story the rig is fetched and lacksOfTheEpic asked again
+// (mw-svhwiaj.35). Then the merge slot must still be held (slotLostBeforePush).
+func (n Next) stoppedBeforePush(ctx context.Context, c *closeOut, report *NextReport) error {
+	if !epicLanding(c) {
+		return c.slotLostBeforePush()
+	}
+	if err := n.fetchRetrying(ctx, report, c.rigDir); err != nil {
+		return failedFor(ReasonGitFailed, fmt.Errorf("the rig could not be brought up to date with %s to ask whether the epic gained a step, so nothing was pushed: %w", n.remote(), err))
+	}
+	if refusal, refused := n.lacksOfTheEpic(ctx, c, report); refused {
+		return failedFor(refusal.Reason, fmt.Errorf("%s, so nothing was pushed", refusal.Why))
+	}
+	return c.slotLostBeforePush()
 }
 
 // shorterPassOnly refuses an epic's landing story whose tip a shorter check than
