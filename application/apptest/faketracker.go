@@ -1850,6 +1850,8 @@ func (f *FakeTracker) SetStoryMetadata(_ context.Context, id string, fields map[
 				s.detail.SmokeExamples = application.ParseSmokeExamples(v)
 			}
 			switch k {
+			case application.LandedMailedField:
+				s.detail.LandedMailed, _ = strconv.Atoi(v)
 			case application.CauseField:
 				s.detail.Cause = v
 			case application.CauseWhyField:

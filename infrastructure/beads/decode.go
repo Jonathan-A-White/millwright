@@ -363,6 +363,7 @@ func (b bead) detail(defaults domain.Path) application.StoryDetail {
 		ConflictFiles:     domain.FileList(b.text(application.ConflictFilesField)),
 		BatchConflicts:    b.count(application.BatchConflictsField),
 		SmokeExamples:     application.ParseSmokeExamples(b.text(application.SmokeExamplesField)),
+		LandedMailed:      b.count(application.LandedMailedField),
 		Cause:             b.text(application.CauseField),
 		CauseWhy:          b.text(application.CauseWhyField),
 		CauseFix:          b.text(application.CauseFixField),

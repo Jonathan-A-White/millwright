@@ -347,7 +347,7 @@ var landedTail = []tailStep{
 		run: func(t *tail, s *tailStory) {
 			if t.batch == nil {
 				// A run again sends the mail only when an earlier one ended owing it.
-				send := !s.again || t.n.owesMail(t.ctx, s.c.id)
+				send := !s.again || t.n.owesMail(t.ctx, s.c)
 				verdict, said := t.n.closingMail(t.ctx, s.c, s.report, s.again)
 				if send {
 					unsent := t.n.mailTheMayor(t.ctx, s.c, s.report, verdict, said)

@@ -216,6 +216,9 @@ type StoryDetail struct {
 	// the refusal's kind, by attempt, as the RefusalCausesField metadata says; nil
 	// when none was named.
 	RefusalCauses map[int]string
+	// LandedMailed is the attempt whose closing mail has gone to the Mayor, as
+	// the LandedMailedField metadata says; zero when none is said to have.
+	LandedMailed int
 	// Molecule is the formula poured for this story, empty until it has been
 	// poured. It is filled in by whoever pours it, not by reading the story.
 	Molecule Molecule

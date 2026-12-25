@@ -384,6 +384,17 @@ func TestPathMetadataIgnoresValuesThatAreNotStrings(t *testing.T) {
 	}
 }
 
+// mw-gq6.2179: a host that closes a story reads from it that another host
+// mailed the Mayor of its landing, whether bd printed the number or the text.
+func TestAStoryCarriesTheAttemptWhoseMailHasGone(t *testing.T) {
+	for _, value := range []any{2.0, "2"} {
+		b := bead{Metadata: map[string]any{application.LandedMailedField: value}}
+		if got := b.detail(domain.Path{}).LandedMailed; got != 2 {
+			t.Errorf("expected attempt 2 read from %#v, got %d", value, got)
+		}
+	}
+}
+
 func TestCommentsComeBackOldestFirstWithTheirTextWhole(t *testing.T) {
 	printed := `[
 	  {"id":"b","issue_id":"t-a","author":"mayor@laptop","text":"second\n\nin full","created_at":"2026-09-19T09:22:00Z"},

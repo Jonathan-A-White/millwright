@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -168,6 +169,22 @@ func (d Dispatch) replayUnrecorded(ctx context.Context, detail StoryDetail, repo
 	return true
 }
 
+// LandedMailedField is the metadata key on a story holding the attempt whose
+// closing mail has gone, where another host may yet close that story and would
+// mail it again: owedMail.Sent is known to one host, this to all of them
+// (mw-gq6.2179).
+const LandedMailedField = "landed_mailed"
+
+// markMailed writes on the story that the closing mail of c's attempt has gone.
+// One that cannot be written is a note: that mail may then be sent twice.
+func (n Next) markMailed(ctx context.Context, c *closeOut, report *NextReport) {
+	n.writeOrSay(ctx, c, report, "that the mail has gone",
+		fmt.Sprintf("that the mail of %s has gone could not be written on it, so another host may send it again", c.id),
+		func() error {
+			return n.Tracker.SetStoryMetadata(ctx, c.id, map[string]string{LandedMailedField: strconv.Itoa(c.attempt())})
+		})
+}
+
 // owedMail is the record a close-out keeps (CloseOutMarks.Owe) before it closes
 // a landed story and settles once it has mailed the Mayor and run the paced
 // lists: what the mail and the findings filed with it need that the closed story
@@ -176,7 +193,8 @@ func (d Dispatch) replayUnrecorded(ctx context.Context, detail StoryDetail, repo
 // (mw-gq6.2157, mw-gq6.2164); one that ended before its record was written is
 // given one by the dispatch that closes the story (oweFoundLanded,
 // mw-gq6.2162). It is this host's alone, as the mark is, since only here can it
-// be told that the process is gone. A batch landing keeps one for each story
+// be told that the process is gone; that its mail has gone from another host is
+// read from the story (LandedMailedField). A batch landing keeps one for each story
 // before it closes it (mw-gq6.2176, batchowed.go). The close-out that ended
 // before its record may have ended before its ledger line too, which the late
 // finish then writes (ledgerFound, mw-gq6.2178).
@@ -242,24 +260,29 @@ func (n Next) keepOwed(ctx context.Context, id string, record owedMail, report *
 // (unsent is why it did not go). A mail that went, or that of a story closed, is
 // marked sent: the record is kept for the paced lists (releasePaced settles it)
 // or for whoever closes a story a failed close left open. A story left open
-// whose mail did not go still owes it.
+// whose mail did not go still owes it. One left open whose mail went says so on
+// itself too, since the host that closes it may be another.
 func (n Next) mailTried(ctx context.Context, c *closeOut, report *NextReport, unsent error, open bool) {
+	if open && unsent == nil && n.Mailbox != nil {
+		n.markMailed(ctx, c, report)
+	}
 	if !open || unsent == nil {
 		n.keepMailRecord(ctx, c, report, true)
 	}
 }
 
-// owesMail is whether an earlier close-out of id left its mail owed. Records
-// that cannot be read say no, so that a mail is never sent twice on a guess.
-func (n Next) owesMail(ctx context.Context, id string) bool {
-	if n.CloseOuts == nil {
+// owesMail is whether an earlier close-out of c's story left its mail owed, and
+// no host has sent it since. Records that cannot be read say no, so that a mail
+// is never sent twice on a guess.
+func (n Next) owesMail(ctx context.Context, c *closeOut) bool {
+	if n.CloseOuts == nil || c.detail.LandedMailed == c.attempt() {
 		return false
 	}
 	owed, err := n.CloseOuts.Owed(ctx)
 	if err != nil {
 		return false
 	}
-	record, ok := owed[id]
+	record, ok := owed[c.id]
 	var kept owedMail
 	return ok && (json.Unmarshal([]byte(record), &kept) != nil || !kept.Sent)
 }
@@ -479,6 +502,8 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		target: said.Target, tested: owed.Tested, findings: said.Findings,
 	}
 	said.Closed, said.DemoHeld = !demo, demo
+	// Sent by another host's close-out or dispatch, which this record cannot say.
+	owed.Sent = owed.Sent || detail.LandedMailed == owed.Attempt
 	noted := len(said.Notes)
 	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended before this mail", d.Host))
 	what := "landed"
@@ -518,6 +543,8 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		left("the mail could not be sent", err)
 		return false
 	}
+	// Another host may hold a record of this mail too.
+	n.markMailed(ctx, c, &said)
 	// Kept as sent until the lists are run, should this tick end before then.
 	owed.Report, owed.Sent = said, true
 	n.keepOwed(ctx, id, owed, &said)

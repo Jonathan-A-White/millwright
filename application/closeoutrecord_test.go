@@ -438,6 +438,12 @@ func TestABatchStoryThatWasMailedButNotClosedIsKeptAsMailed(t *testing.T) {
 	if !strings.Contains(owed["mw-e.1"], `"sent":true`) {
 		t.Fatalf("expected the story kept as mailed, got %v", owed)
 	}
+	// The host that closes it may not be the batch's, so the story says it too.
+	detail, err := a.tracker.ShowStory(context.Background(), "mw-e.1")
+	mustDo(t, err)
+	if detail.LandedMailed != 1 {
+		t.Errorf("expected the story to say attempt 1 was mailed, got %d", detail.LandedMailed)
+	}
 }
 
 // pacedAsked is a PacedReleaser that keeps what it was asked. dies has the
@@ -1297,5 +1303,108 @@ func TestAFixedOnMainCloseReleasesThePacedLists(t *testing.T) {
 		s.dispatch(t)
 
 		paced.expectAskedOnceFor(t, "mw-x.2", report)
+	})
+}
+
+// onTheDesktop is the close-out of the story run on a host other than the one
+// that claims it, as a batch on the home host or a forwarded mw next is: it
+// keeps its records in that host's own marks. The tick it returns is that
+// host's mw dispatch.
+func (s *aLandedStory) onTheDesktop() (application.Next, application.Dispatch) {
+	marks := apptest.NewFakeCloseOutMarks()
+	next, tick := s.next, s.tick
+	next.Host, next.CloseOuts = "desktop", marks
+	tick.Host, tick.Boot.Host, tick.CloseOuts = "desktop", "desktop", marks
+	return next, tick
+}
+
+// mw-gq6.2179: the record that a mail has gone is the host's that ran the
+// close-out, so the mw dispatch of another host, closing the story, mailed the
+// Mayor a second time.
+func TestAStoryMailedFromAnotherHostIsNotMailedAgain(t *testing.T) {
+	ctx := context.Background()
+	// desktopRefused runs the close-out on the desktop with its close refused,
+	// its process gone after.
+	desktopRefused := func(t *testing.T, s *aLandedStory) application.Dispatch {
+		t.Helper()
+		next, tick := s.onTheDesktop()
+		next.Tracker = refusesClose{s.tracker}
+		if _, err := next.Run(ctx, "mw-x.1"); err == nil {
+			t.Fatal("expected the close-out to say the story could not be closed")
+		}
+		mustDo(t, next.CloseOuts.Clear(ctx, "mw-x.1"))
+		return tick
+	}
+	expectOnce := func(t *testing.T, s *aLandedStory) {
+		t.Helper()
+		if bugs, mails := s.findingBugs(t), s.landedMails(t); len(bugs) != 1 || len(mails) != 1 {
+			t.Fatalf("expected one bug and one mail, got bugs %+v and mails %+v", bugs, mails)
+		}
+	}
+	tickBoth := func(t *testing.T, s *aLandedStory, desktop application.Dispatch) {
+		t.Helper()
+		s.leaseLapsed(t)
+		desktop.Now = s.tick.Now
+		report := s.dispatch(t)
+		if len(report.LandedAlready) != 1 {
+			t.Fatalf("expected the story found landed already, got %+v", report)
+		}
+		if _, err := desktop.Run(ctx); err != nil {
+			t.Fatalf("dispatching on the desktop: %v", err)
+		}
+		s.dispatch(t)
+	}
+
+	t.Run("its mail had gone from there", func(t *testing.T) {
+		s := newALandedStory(t)
+		desktop := desktopRefused(t, s)
+		expectOnce(t, s)
+
+		tickBoth(t, s, desktop)
+
+		expectOnce(t, s)
+		for name, marks := range map[string]application.CloseOutMarks{"laptop": s.marks, "desktop": desktop.CloseOuts} {
+			owed, err := marks.Owed(ctx)
+			mustDo(t, err)
+			if len(owed) != 0 {
+				t.Errorf("expected nothing left owed on the %s, got %v", name, owed)
+			}
+		}
+	})
+
+	t.Run("this host sends what the other could not, and the other does not", func(t *testing.T) {
+		s := newALandedStory(t)
+		s.mailbox.Err = errors.New("the mailbox is out of reach")
+		desktop := desktopRefused(t, s)
+		s.mailbox.Err = nil
+
+		tickBoth(t, s, desktop)
+
+		expectOnce(t, s)
+	})
+
+	// A demo stays open, so mw next can be run again on the host that owes it.
+	t.Run("nor by a close-out run again there on a demo held open", func(t *testing.T) {
+		s := newALandedStory(t)
+		mustDo(t, s.tracker.SetTitle("mw-x.1", demoTitle))
+		next, _ := s.onTheDesktop()
+		refused := true
+		next.Tracker = labelRefused{FakeTracker: s.tracker, refused: &refused}
+		s.mailbox.Err = errors.New("the mailbox is out of reach")
+		if _, err := next.Run(ctx, "mw-x.1"); err == nil {
+			t.Fatal("expected the close-out to say the demo could not be held")
+		}
+		mustDo(t, next.CloseOuts.Clear(ctx, "mw-x.1"))
+		s.mailbox.Err = nil
+		s.leaseLapsed(t)
+		s.dispatch(t)
+		s.expectDemoFiledAndMailedOnce(t)
+
+		next.Tracker = s.tracker
+		if _, err := next.Run(ctx, "mw-x.1"); err != nil {
+			t.Fatalf("closing out again: %v", err)
+		}
+
+		s.expectDemoFiledAndMailedOnce(t)
 	})
 }
