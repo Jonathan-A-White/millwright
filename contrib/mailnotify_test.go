@@ -2128,27 +2128,37 @@ func (f *factory) pathEnv() string {
 // test's temp dir once the factory's cleanup has returned: the dir is removed
 // next, and a file written into it then fails the test at its cleanup with
 // 'directory not empty' (mw-gq6.1556).
+//
+// The pane is ended only once it has written: on a loaded host it can be a long
+// time between its start and its first write, and a pane ended in between leaves
+// no file to compare. The pane sleeps there so that this is always so
+// (mw-gq6.2202).
 func TestAPaneThatIgnoresTheHangupIsEndedBeforeTheCleanupReturns(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not on PATH")
 	}
+	t.Parallel()
 	dir := t.TempDir()
 	socket := fmt.Sprintf("mw-test-mailnotify-stop-%d", os.Getpid())
 	script := filepath.Join(dir, "pane.sh")
-	body := "#!/bin/sh\ntrap '' HUP TERM\ntouch \"$1/started\"\nwhile :; do date > \"$1/late.new\"; mv \"$1/late.new\" \"$1/late\"; sleep 0.05; done\n"
+	body := "#!/bin/sh\ntrap '' HUP TERM\ntouch \"$1/started\"\nsleep 1\nwhile :; do date > \"$1/late.new\"; mv \"$1/late.new\" \"$1/late\"; sleep 0.05; done\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := command(t, "tmux", "-L", socket, "new-session", "-d", "-s", "stop", "sh", script, dir).CombinedOutput(); err != nil {
 		t.Fatalf("tmux new-session: %v\n%s", err, out)
 	}
+	late := filepath.Join(dir, "late")
 	for deadline := time.Now().Add(settleBudget); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+		if _, err := os.Stat(late); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
-			_ = command(t, "tmux", "-L", socket, "kill-server").Run()
-			t.Fatal("the pane never started")
+			stopTmux(t, socket)
+			if _, err := os.Stat(filepath.Join(dir, "started")); err != nil {
+				t.Fatal("the pane never started")
+			}
+			t.Fatal("the pane started but never wrote")
 		}
 	}
 
@@ -2160,10 +2170,13 @@ func TestAPaneThatIgnoresTheHangupIsEndedBeforeTheCleanupReturns(t *testing.T) {
 	}
 	before := entries()
 	time.Sleep(300 * time.Millisecond)
-	st1, _ := os.Stat(filepath.Join(dir, "late"))
+	st1, err1 := os.Stat(late)
 	time.Sleep(300 * time.Millisecond)
-	st2, _ := os.Stat(filepath.Join(dir, "late"))
-	if st1 == nil || st2 == nil || !st1.ModTime().Equal(st2.ModTime()) || before != entries() {
+	st2, err2 := os.Stat(late)
+	if err1 != nil || err2 != nil {
+		t.Fatalf("the file the pane had written is gone after the cleanup returned: %v, %v (%q)", err1, err2, entries())
+	}
+	if !st1.ModTime().Equal(st2.ModTime()) || before != entries() {
 		t.Fatalf("the pane was still writing into the temp dir after the cleanup returned (%q)", entries())
 	}
 }
