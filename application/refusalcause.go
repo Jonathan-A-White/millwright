@@ -144,11 +144,13 @@ func (n Next) inferRefusalCause(ctx context.Context, c *closeOut, report *NextRe
 	if err := n.nameCauseFromKind(ctx, c, report, reason, class); err != nil {
 		return fmt.Sprintf("The cause of attempt %d could not be named %s from the refusal kind (mw cause): %v.", c.attempt(), class, err)
 	}
-	counts := ", and the attempt still counts toward its story's attempts"
+	// A harness stop is not counted (mw dispatch takes it off the count,
+	// mw-gq6.2160), and no hand is asked to name it again (mw-gq6.2173).
+	rest := ", and the attempt still counts toward its story's attempts: a hand mw cause replaces it"
 	if isHarnessStop(reason) {
-		counts = "" // mw dispatch takes it off the count (mw-gq6.2160)
+		rest = ""
 	}
-	return fmt.Sprintf("The cause of attempt %d is named %s from the refusal kind (%s)%s: a hand mw cause replaces it.", c.attempt(), class, reason, counts)
+	return fmt.Sprintf("The cause of attempt %d is named %s from the refusal kind (%s)%s.", c.attempt(), class, reason, rest)
 }
 
 // RefusalCauseFields is what the close-out writes on a story whose attempt-th

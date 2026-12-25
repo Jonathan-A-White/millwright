@@ -767,7 +767,8 @@ under **CAUSES MISSING** each story refused in the last seven days that has no
 cause, a harness stop (a usage limit, an overloaded API, an expired login) not
 counted as a refusal there (the section is left out when there are none); and `mw retry` of a story
 with no cause prints `no cause recorded yet: mw cause ...` and retries anyway.
-See `features/cause.feature`.
+A harness stop gets neither the mail's line nor the retry's reminder: its
+attempt is not counted. See `features/cause.feature`.
 
 `mw cause list [--since 7d|<day>] [--rig <rig>]` names the stories behind the counts of
 `mw report` and `mw loop brief`: one line for each story touched in the window that has a

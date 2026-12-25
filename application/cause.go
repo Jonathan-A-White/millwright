@@ -114,7 +114,7 @@ const CausesMissingWindow = 7 * 24 * time.Hour
 
 // CauseLine is the command that names a story's cause, with the class and the
 // reason left for the person to fill in: what a Refused or Blocked mail ends
-// with.
+// with, unless the harness stopped the session (isHarnessStop).
 func CauseLine(id string) string {
 	return fmt.Sprintf(`mw cause %s <class> "<why>"`, id)
 }

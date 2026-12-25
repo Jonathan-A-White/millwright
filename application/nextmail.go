@@ -220,7 +220,8 @@ func (n Next) mayorMail(c *closeOut, report *NextReport, verdict, said string) N
 	if said != "" {
 		body += "\n" + said + "\n"
 	}
-	if verdict == MailRefused || verdict == MailBlocked {
+	// A harness stop's attempt is not counted: it has no cause to name.
+	if (verdict == MailRefused || verdict == MailBlocked) && !isHarnessStop(report.Reason) {
 		body = strings.TrimRight(body, "\n") + "\n\n" + CauseLine(c.id) + "\n"
 		if report.Reason == ReasonNoCommits {
 			body += CloseFixedLine(c.id) + "\n"
