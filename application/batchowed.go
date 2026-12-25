@@ -37,7 +37,8 @@ func (b BatchLand) owedMarks() CloseOutMarks {
 // the batch's own mark, which each record carries (keepMailRecord).
 type batchMarks struct {
 	CloseOutMarks
-	mark string
+	mark  string
+	after *batchAfter // what a record first written says of the steps (batchafter.go)
 }
 
 // keeper is the tail's Next with the batch's marks, which keeps and settles the
@@ -47,7 +48,7 @@ func (t *tail) keeper() Next {
 	n := t.n
 	n.CloseOuts = nil
 	if marks := t.batch.land.owedMarks(); marks != nil {
-		n.CloseOuts = batchMarks{marks, batchMarkName(t.batch.report.Rig, t.batch.report.Number)}
+		n.CloseOuts = batchMarks{CloseOutMarks: marks, mark: batchMarkName(t.batch.report.Rig, t.batch.report.Number)}
 	}
 	return n
 }
@@ -87,13 +88,17 @@ func (t *tail) oweBatchMail(s *tailStory) {
 	}
 	mailed := t.batchMail(s)
 	noted := len(mailed.Notes)
+	marks := keeper.CloseOuts.(batchMarks)
+	marks.after = t.batchAfterOf(s)
+	keeper.CloseOuts = marks
 	keeper.oweMail(t.ctx, s.c, &mailed)
 	s.report.Notes = append(s.report.Notes, mailed.Notes[noted:]...)
 }
 
 // settleBatchMail takes away the records of the stories the batch closed, or
-// left waiting for the Governor, once their mails are tried and the paced lists
-// run. A story left open keeps its record for whoever closes it.
+// left waiting for the Governor, once their mails are tried, the paced lists run
+// and the grist smoke is made or begun (mw-gq6.2190). A story left open keeps
+// its record for whoever closes it.
 func (t *tail) settleBatchMail() {
 	keeper := t.keeper()
 	for _, s := range t.batch.stories {

@@ -39,6 +39,21 @@ type landSmokeApart struct {
 
 var _ application.SmokeApart = landSmokeApart{}
 
+// hostSmokeApart is this host's landSmokeApart, for mw land and for the dispatch
+// that begins the smoke a dead mw land did not (mw-gq6.2190); nil when this
+// process or its home cannot be named.
+func hostSmokeApart() application.SmokeApart {
+	self, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return landSmokeApart{self: self, logDir: landSmokeLogDir(home)}
+}
+
 // Begin implements application.SmokeApart.
 func (l landSmokeApart) Begin(ctx context.Context, s application.LandedSmoke) error {
 	args := []string{

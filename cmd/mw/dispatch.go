@@ -521,6 +521,8 @@ func newDispatchCmd() *cobra.Command {
 				CloseOuts:     hostCloseOuts(),
 				Paced:         pacedAfterLanding(dir, gateway),
 				JoinFolds:     findingsJoinFolds(cmd.ErrOrStderr()),
+				Tester:        testerTrialSaid("mw dispatch", cmd.ErrOrStderr()),
+				Apart:         hostSmokeApart(),
 				Rigs:          rigs,
 				Changes:       worktrees,
 				Rules:         files,
