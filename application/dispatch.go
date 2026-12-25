@@ -136,6 +136,12 @@ type Dispatch struct {
 	Deployed  BuiltMarks    // as Next.Deployed: a late mail asks it whether a landing is deployed (closeoutrecord.go)
 	Tester    TesterTrial   // as Next.Tester, for the Tester story a dead mw land did not file (batchafter.go)
 	Apart     SmokeApart    // as BatchLand.Apart, for the grist smoke a dead mw land did not make (batchafter.go)
+	Stamps    StampQueue    // as Next.Stamps, for the chain stamp a late finish queues (closeoutrecord.go)
+	// LandedBackend and DeployClaim are read by a late mail alone
+	// (closeoutrecord.go): whether a landed story changed its rig's backend, and
+	// whether another host has put it live. Nothing is staged or claimed.
+	LandedBackend BackendStage
+	DeployClaim   DeployClaim
 
 	// Grist is what the mill is doing on this host, read once a pass (mw-t0z3fu.4):
 	// while a tutor is in use (a grind running or one answered lately) the host

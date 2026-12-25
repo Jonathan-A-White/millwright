@@ -418,3 +418,70 @@ func TestABackendBuildPastItsLimitIsWaitedForByTheDefaultsToo(t *testing.T) {
 		t.Fatalf("building: %v", err)
 	}
 }
+
+// A landed story's branch is on main, where Changed finds nothing: its own
+// commits are told from where it was cut, or last rebased (mw-gq6.2234).
+func TestLandedChangedReadsTheStorysOwnCommitsOnceTheyAreOnMain(t *testing.T) {
+	ctx := context.Background()
+	worktrees := rig.New()
+	commit := func(t *testing.T, here, file, subject string) {
+		t.Helper()
+		write(t, here, file, subject+"\n")
+		run(t, here, "git", "add", "-A")
+		run(t, here, "git", "commit", "-qm", subject)
+	}
+	// landed merges branch into main, after which Changed finds nothing.
+	landed := func(t *testing.T, here, branch string, want bool) {
+		t.Helper()
+		run(t, here, "git", "checkout", "-q", "main")
+		run(t, here, "git", "merge", "-q", "--no-edit", branch)
+		if got, err := worktrees.Changed(ctx, here, "main", branch, "server"); err != nil || got {
+			t.Fatalf("expected Changed to find nothing once landed, got %v, %v", got, err)
+		}
+		if got, err := worktrees.LandedChanged(ctx, here, branch, "server"); err != nil || got != want {
+			t.Errorf("%s: expected %v, got %v, %v", branch, want, got, err)
+		}
+	}
+
+	t.Run("fast-forwarded", func(t *testing.T) {
+		for file, want := range map[string]bool{"server/route.txt": true, "src/page.txt": false} {
+			here := aRigWithAServer(t)
+			run(t, here, "git", "checkout", "-q", "-b", "mw/x", "main")
+			commit(t, here, file, "The story")
+			landed(t, here, "mw/x", want)
+		}
+	})
+
+	t.Run("main merged into it, the backend changed there", func(t *testing.T) {
+		here := aRigWithAServer(t)
+		run(t, here, "git", "checkout", "-q", "-b", "mw/x", "main")
+		commit(t, here, "src/page.txt", "The story")
+		run(t, here, "git", "checkout", "-q", "main")
+		commit(t, here, "server/theirs.txt", "Another story's route")
+		run(t, here, "git", "checkout", "-q", "mw/x")
+		run(t, here, "git", "merge", "-q", "--no-edit", "main")
+		landed(t, here, "mw/x", false)
+	})
+
+	t.Run("rebased onto a main that changed the backend", func(t *testing.T) {
+		here := aRigWithAServer(t)
+		run(t, here, "git", "checkout", "-q", "-b", "mw/x", "main")
+		commit(t, here, "src/page.txt", "The story")
+		run(t, here, "git", "checkout", "-q", "main")
+		commit(t, here, "server/theirs.txt", "Another story's route")
+		run(t, here, "git", "checkout", "-q", "mw/x")
+		run(t, here, "git", "rebase", "-q", "main")
+		landed(t, here, "mw/x", false)
+	})
+
+	t.Run("cut from a kept attempt, or not there", func(t *testing.T) {
+		here := aRigWithAServer(t)
+		run(t, here, "git", "branch", "mw/kept", "main")
+		run(t, here, "git", "branch", "mw/x", "mw/kept")
+		for _, branch := range []string{"mw/x", "mw/never"} {
+			if _, err := worktrees.LandedChanged(ctx, here, branch, "server"); err == nil {
+				t.Errorf("%s: expected where its commits begin not to be known", branch)
+			}
+		}
+	})
+}

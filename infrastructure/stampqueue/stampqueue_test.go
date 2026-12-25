@@ -141,3 +141,34 @@ func TestFindSentOnAQueueThatSentNothingFindsNothing(t *testing.T) {
 		t.Fatalf("FindSent = %+v, %v", got, err)
 	}
 }
+
+func TestHasStampFindsAStoryPendingOrSentSinceATime(t *testing.T) {
+	q := stampqueue.New(t.TempDir())
+	ctx := context.Background()
+	of := stamp("aaaa")
+	of.Story = "mw-x.1"
+	has := func(story string, since time.Time) bool {
+		t.Helper()
+		got, err := q.HasStamp(ctx, of.Rig, story, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if has("mw-x.1", time.Time{}) {
+		t.Error("expected none in an empty queue")
+	}
+	if err := q.Append(ctx, of); err != nil {
+		t.Fatal(err)
+	}
+	for _, sent := range []bool{false, true} {
+		if sent {
+			if err := q.MarkSent(ctx, of, "txid-1", of.At); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !has("mw-x.1", of.At) || has("mw-x.2", time.Time{}) || has("mw-x.1", of.At.Add(time.Hour)) {
+			t.Errorf("sent %v: expected the story's stamp found, and only since its time", sent)
+		}
+	}
+}

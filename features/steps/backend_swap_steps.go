@@ -26,6 +26,9 @@ type swapBuilds struct{}
 func (swapBuilds) Changed(context.Context, string, string, string, string) (bool, error) {
 	return true, nil
 }
+func (swapBuilds) LandedChanged(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
 func (swapBuilds) Build(context.Context, string, string, string, string, string) error { return nil }
 func (swapBuilds) NewestChange(context.Context, string, string) (application.BackendCommit, error) {
 	return application.BackendCommit{}, nil

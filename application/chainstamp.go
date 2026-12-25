@@ -41,11 +41,20 @@ type StampQueue interface {
 	Append(ctx context.Context, stamp domain.Stamp) error
 	// Pending reports the stamps not yet sent, oldest first.
 	Pending(ctx context.Context) ([]QueuedStamp, error)
+	// HasStamp reports whether a stamp of story on rig, made at or after since,
+	// is pending or sent.
+	HasStamp(ctx context.Context, rig, story string, since time.Time) (bool, error)
 	// MarkFailed counts one more failed broadcast of stamp and keeps why. The
 	// stamp stays pending.
 	MarkFailed(ctx context.Context, stamp domain.Stamp, why string) error
 	// MarkSent moves stamp from pending to sent under txid.
 	MarkSent(ctx context.Context, stamp domain.Stamp, txid string, at time.Time) error
+}
+
+// StampIsOf reports whether stamp is one of story on rig made at or after since,
+// to the second. It is the one rule every StampQueue's HasStamp finds by.
+func StampIsOf(stamp domain.Stamp, rig, story string, since time.Time) bool {
+	return stamp.Rig == rig && stamp.Story == story && !stamp.At.Before(since.Truncate(time.Second))
 }
 
 // ChainNoteRef is the notes ref (refs/notes/chain) a sent stamp's txid is
