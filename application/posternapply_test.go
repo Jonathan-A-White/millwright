@@ -1464,3 +1464,124 @@ func TestPosternHoldLeavesAStoryARunningBatchHoldsButNotOneWhoseMarkHasLapsed(t 
 		t.Errorf("expected the HELD comment, got %v", got)
 	}
 }
+
+// brokenPacedLists is a vault whose paced lists cannot be read.
+type brokenPacedLists struct{}
+
+func (brokenPacedLists) PacedLists(context.Context) ([]application.PacedList, error) {
+	return nil, errors.New("the lists are unreadable")
+}
+
+// A demo waiting for the Governor counts against its list's 3, and his word is
+// what ends that: the close runs the paced lists, as a landing does
+// (mw-gq6.2186).
+func TestLooksGoodReleasesThePacedLists(t *testing.T) {
+	// demo adds mw-e.5, a landed demo waiting for him, to the fixture.
+	demo := func(t *testing.T, f *applyFixture) {
+		t.Helper()
+		f.tracker.AddStory("mw-e", domain.Story{ID: "mw-e.5", Title: "Demo: the thing working"})
+		mustDo(t, f.tracker.AddLabel(context.Background(), "mw-e.5", application.LabelHitl))
+	}
+	said := func(t *testing.T, f *applyFixture, txid, bead, text string) {
+		t.Helper()
+		threaded, err := json.Marshal(application.PosternThreadedMessage{Thread: application.PosternThread{Bead: bead}, Text: text})
+		mustDo(t, err)
+		f.message(t, releaseTapGovernorKey, txid, string(threaded))
+	}
+	applyWith := func(t *testing.T, f *applyFixture, paced application.PacedReleaser) {
+		t.Helper()
+		inbox := f.inbox()
+		inbox.Paced = paced
+		if _, err := inbox.Apply(context.Background()); err != nil {
+			t.Fatalf("applying: %v", err)
+		}
+	}
+	asked := func(rec *pacedRecorder) string {
+		var runs []string
+		for _, ids := range rec.asked {
+			runs = append(runs, strings.Join(ids, ","))
+		}
+		return strings.Join(runs, ";")
+	}
+
+	t.Run("his Looks good runs the list once for the demo and says what it did", func(t *testing.T) {
+		f, rec := newApplyFixture(t), &pacedRecorder{}
+		demo(t, f)
+		said(t, f, "tx-lg", "mw-e.5", "Looks good")
+		applyWith(t, f, rec)
+		if got := f.status(t, "mw-e.5"); got != "closed" {
+			t.Fatalf("the demo is %s, want closed", got)
+		}
+		if got := asked(rec); got != "mw-e.5" {
+			t.Errorf("the paced lists were run for %q, want once for mw-e.5", got)
+		}
+		if !strings.Contains(f.out.String(), "released 1: p-2") {
+			t.Errorf("the pass did not say what the list did: %q", f.out.String())
+		}
+	})
+
+	t.Run("the next held story of the demo's list is released", func(t *testing.T) {
+		f := newApplyFixture(t)
+		open, held := application.StatusOpen, application.StatusHeld
+		tracker, ids := pacedList(t, 30, open, open, open, held)
+		f.tracker = tracker
+		mustDo(t, tracker.AddLabel(context.Background(), "p-1", application.LabelDemo))
+		said(t, f, "tx-lg", "p-1", "Looks good")
+		applyWith(t, f, pacedAfter(tracker, application.PacedList{Name: "plans/p/p-order.txt", IDs: ids}))
+		if got := f.status(t, "p-4"); got == application.StatusHeld {
+			t.Errorf("p-4 is still held after the demo p-1 was closed: %s", f.out.String())
+		}
+	})
+
+	t.Run("a message that closes nothing runs no list", func(t *testing.T) {
+		f, rec := newApplyFixture(t), &pacedRecorder{}
+		demo(t, f)
+		said(t, f, "tx-words", "mw-e.5", "not quite yet")
+		said(t, f, "tx-plain", "mw-e.3", "Looks good")
+		f.tracker.RefuseToClose("mw-e.5", "it is blocked")
+		said(t, f, "tx-refused", "mw-e.5", "Looks good")
+		applyWith(t, f, rec)
+		if len(rec.asked) != 0 {
+			t.Errorf("the paced lists were run for %q, want not at all", asked(rec))
+		}
+	})
+
+	t.Run("a list that fails leaves the demo closed and the answer sent", func(t *testing.T) {
+		f := newApplyFixture(t)
+		demo(t, f)
+		said(t, f, "tx-lg", "mw-e.5", "Looks good")
+		broken := pacedAfter(f.tracker)
+		broken.Lists = brokenPacedLists{}
+		applyWith(t, f, broken)
+		if got := f.status(t, "mw-e.5"); got != "closed" {
+			t.Fatalf("the demo is %s, want closed", got)
+		}
+		if got := f.subjects(t); !slices.Contains(got, "Closed: mw-e.5 on his Looks good") {
+			t.Errorf("his Looks good was not answered: %v", got)
+		}
+		if note, err := f.tracker.Note(context.Background(), application.PosternAppliedKey("tx-lg")); err != nil || note == "" {
+			t.Errorf("tx-lg is not marked applied: %q, %v", note, err)
+		}
+		if !strings.Contains(f.out.String(), "the lists are unreadable") {
+			t.Errorf("the fault was not said: %q", f.out.String())
+		}
+	})
+
+	t.Run("his close tap runs the list for what it closed", func(t *testing.T) {
+		f, rec := newApplyFixture(t), &pacedRecorder{}
+		f.action(t, "tx-close", map[string]any{"action": application.PosternActionClose, "bead": "mw-e.3"})
+		applyWith(t, f, rec)
+		if got := asked(rec); got != "mw-e.3" {
+			t.Errorf("the paced lists were run for %q, want once for mw-e.3", got)
+		}
+	})
+
+	t.Run("his Looks good on the weekly digest runs the list once for the demos", func(t *testing.T) {
+		f, rec := digestTapFixture(t, "A: Looks good on all 2", "B: Hold, I'll name which"), &pacedRecorder{}
+		f.answer(t, "tx-tap", "mw-d.1", application.DigestLooksGoodOption(2))
+		applyWith(t, f, rec)
+		if got := asked(rec); got != "mw-e.5,mw-e.6" {
+			t.Errorf("the paced lists were run for %q, want once for mw-e.5,mw-e.6", got)
+		}
+	})
+}

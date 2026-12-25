@@ -701,6 +701,10 @@ against the 3, so the next held one of its list is released if the usage allows.
 What each list did, or why it released none, is a `release-paced <list>:` note of
 the landing. See `application/pacedafterlanding_test.go`.
 
+`mw postern inbox` does the same when the Governor's word closes a story (his
+"Looks good" on a demo or on the weekly digest, or his close tap), and prints what
+each list did among its lines.
+
 ## The icebox
 
 ```sh

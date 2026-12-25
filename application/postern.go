@@ -715,6 +715,9 @@ type PosternInbox struct {
 	// host_why) that names a laptop_only_term of its rig, or whose acceptance no
 	// Builder can meet before landing (mw-gq6.1884). A nil Rules checks neither.
 	Rules EpicRules
+	// Paced, when set, runs the paced lists that name a story the Governor's
+	// word closed, as a landing does (mw-gq6.2186). Nil runs none.
+	Paced PacedReleaser
 	// Events, when set, is the home's event log: the Governor's hold tap on a
 	// story a session has claimed appends a cancel event to it, which the
 	// follower acts on (mw-jrx0s.16). Nil leaves such a hold refused, as it
