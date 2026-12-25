@@ -164,3 +164,34 @@ func TestDispatchRoomTakesTheRootFloorKey(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.2190: a dispatch finishes what a dead mw land left, so every one cmd/mw
+// builds is given the Tester trial and the way to begin a grist smoke apart.
+func TestEveryDispatchCmdMwBuildsCanFinishABatch(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, literal := range strings.Split(string(raw), "application.Dispatch{")[1:] {
+			literal, _, _ = strings.Cut(literal, "}, recheckSuite)")
+			built++
+			for _, field := range []string{"Tester:", "Apart:"} {
+				if !strings.Contains(literal, field) {
+					t.Errorf("%s builds a dispatch with no %s", file, strings.TrimSuffix(field, ":"))
+				}
+			}
+		}
+	}
+	if built == 0 {
+		t.Fatal("expected cmd/mw to build at least one application.Dispatch, found none: the scan reads the wrong thing")
+	}
+}

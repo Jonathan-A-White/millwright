@@ -258,12 +258,8 @@ func newLandCmd() *cobra.Command {
 			}, room)
 			files.NumberBatchesBy(batchNumbersFor(next))
 			landing := batchLandFor(next, files, dryRun, application.LandScope{One: one, Only: only, Without: without}, cmd.ErrOrStderr())
-			if self, err := os.Executable(); err == nil {
-				if home, err := os.UserHomeDir(); err == nil {
-					// The grist smoke goes on apart from this landing (mw-apvyg8j).
-					landing.Apart = landSmokeApart{self: self, logDir: landSmokeLogDir(home)}
-				}
-			}
+			// The grist smoke goes on apart from this landing (mw-apvyg8j).
+			landing.Apart = hostSmokeApart()
 			if home, err := os.UserHomeDir(); err == nil {
 				// The follower's ask to hand the batch on, read while it waits for the gate lock (mw-gq6.1917).
 				landing.HandOn = apartproc.HandOns{Dir: landStateDir(home)}
