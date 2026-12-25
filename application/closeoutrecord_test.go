@@ -1189,3 +1189,113 @@ func TestAStoryFoundLandedAlreadyWithItsLedgerLineGetsNoSecondOne(t *testing.T) 
 		t.Fatalf("expected one mail saying nothing was missed, got %+v", mails)
 	}
 }
+
+// mw-gq6.2183: a bug closed as fixed on main kept the record a landing keeps
+// before its close and never settled it, so the host's next tick mailed 'Landed'
+// for a story that landed nothing, and no paced list naming the bug went on.
+
+// aBugFixedOnMain is the close-out of mw-x.2, a bug whose Builder found it fixed
+// on main already, and the dispatch of the same host, both with paced lists.
+func aBugFixedOnMain(t *testing.T) (*aLandedStory, *pacedAsked) {
+	t.Helper()
+	next, tracker, _, _ := aBuilderThatFoundTheBugFixed(t, alreadyFixedComment)
+	s := &aLandedStory{tracker: tracker, mailbox: apptest.NewFakeMailbox(), marks: apptest.NewFakeCloseOutMarks()}
+	paced := &pacedAsked{}
+	next.Mailbox, next.CloseOuts, next.Paced = s.mailbox, s.marks, paced
+	s.next = next
+	s.tick = application.Dispatch{
+		Tracker: tracker, Worktrees: &fakeWorktrees{}, Runner: apptest.NewFakeRunner(),
+		Boot:    application.SeatBoot{Vault: next.Vault.(*fakeVault), Seat: "builder", Host: "laptop"},
+		Mailbox: s.mailbox, CloseOuts: s.marks, Paced: paced, Host: "laptop", Rigs: next.Rigs,
+	}
+	return s, paced
+}
+
+// fixedOnMainEndingAfterItsClose runs the close-out up to the story's close,
+// where its process ends, and takes its mark away.
+func (s *aLandedStory) fixedOnMainEndingAfterItsClose(t *testing.T) {
+	t.Helper()
+	next := s.next
+	next.Tracker = diesOnClose{FakeTracker: s.tracker, story: "mw-x.2"}
+	func() {
+		defer func() {
+			if got := recover(); got != processGone {
+				panic(got)
+			}
+		}()
+		report, err := next.Run(context.Background(), "mw-x.2")
+		t.Fatalf("expected the close-out to end at the close, got %v and %+v", err, report)
+	}()
+	if s.tracker.CloseReason("mw-x.2") == "" {
+		t.Fatal("expected the story closed")
+	}
+	mustDo(t, s.marks.Clear(context.Background(), "mw-x.2"))
+}
+
+// expectNoMailAndNoRecord is that the Mayor was sent nothing, and nothing is
+// left owed for a later tick.
+func (s *aLandedStory) expectNoMailAndNoRecord(t *testing.T) {
+	t.Helper()
+	inbox, err := s.mailbox.Inbox(context.Background(), application.MayorMailbox)
+	mustDo(t, err)
+	if len(inbox) != 0 {
+		t.Errorf("expected no mail to the Mayor, got %+v", inbox)
+	}
+	owed, err := s.marks.Owed(context.Background())
+	mustDo(t, err)
+	if len(owed) != 0 {
+		t.Errorf("expected no record left, got %v", owed)
+	}
+}
+
+func TestAFixedOnMainCloseOwesNoMail(t *testing.T) {
+	t.Run("a close-out that reached its end", func(t *testing.T) {
+		s, _ := aBugFixedOnMain(t)
+		if _, err := s.next.Run(context.Background(), "mw-x.2"); err != nil {
+			t.Fatalf("closing out: %v", err)
+		}
+
+		s.dispatch(t)
+
+		s.expectNoMailAndNoRecord(t)
+	})
+
+	t.Run("a close-out that ended just after its close", func(t *testing.T) {
+		s, _ := aBugFixedOnMain(t)
+		s.fixedOnMainEndingAfterItsClose(t)
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		s.expectNoMailAndNoRecord(t)
+	})
+}
+
+func TestAFixedOnMainCloseReleasesThePacedLists(t *testing.T) {
+	t.Run("a close-out that reached its end", func(t *testing.T) {
+		s, paced := aBugFixedOnMain(t)
+		report, err := s.next.Run(context.Background(), "mw-x.2")
+		if err != nil {
+			t.Fatalf("closing out: %v", err)
+		}
+
+		s.dispatch(t)
+
+		if len(paced.asked) != 1 || strings.Join(paced.asked[0], ",") != "mw-x.2" {
+			t.Fatalf("expected the paced lists run once for mw-x.2, got %v", paced.asked)
+		}
+		if !strings.Contains(strings.Join(report.Notes, "\n"), "released 1: p-2") {
+			t.Errorf("expected the report to say what the list did, got %v", report.Notes)
+		}
+	})
+
+	t.Run("a close-out that ended just after its close", func(t *testing.T) {
+		s, paced := aBugFixedOnMain(t)
+		s.fixedOnMainEndingAfterItsClose(t)
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.2", report)
+	})
+}

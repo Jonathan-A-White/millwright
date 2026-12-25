@@ -186,7 +186,8 @@ type owedMail struct {
 	Tested string `json:"tested,omitempty"`
 	// Report is the close-out's report as it stood before the close.
 	Report NextReport `json:"report"`
-	// Sent is that no mail is left to send: it has gone, or the story is closed.
+	// Sent is that no mail is left to send: it has gone, the story is closed, or
+	// none was ever owed (a bug closed as fixed on the target branch).
 	// Whoever finds the record closes the story's formula and runs its paced
 	// lists, and sends no second mail.
 	Sent bool `json:"sent,omitempty"`
