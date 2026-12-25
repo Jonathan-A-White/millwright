@@ -44,7 +44,7 @@ type UsageScreen struct {
 
 var (
 	usagePercentRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*%\s*used`)
-	usageResetsRe  = regexp.MustCompile(`(?i)\bResets\s+(?:([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?(?:\s*\(([^)]+)\))?`)
+	usageResetsRe  = regexp.MustCompile(`(?i)\bResets\s+(?:([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(?:(\d{4}),?\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?(?:\s*\(([^)]+)\))?`)
 	usageWeekRe    = regexp.MustCompile(`(?i)current week \(all models\)`)
 	usageFableRe   = regexp.MustCompile(`(?i)current week \(fable\)`)
 	usageLabelRe   = regexp.MustCompile(`(?i)\bcurrent (?:week|session)\b`)
@@ -119,26 +119,26 @@ func usageSectionResets(section []string, now time.Time, zone *time.Location) (t
 			continue
 		}
 		where := zone
-		if m[6] != "" {
-			loc, err := time.LoadLocation(strings.TrimSpace(m[6]))
+		if m[7] != "" {
+			loc, err := time.LoadLocation(strings.TrimSpace(m[7]))
 			if err != nil {
-				return time.Time{}, fmt.Errorf("the zone %q of the reset is not known: %w", m[6], err)
+				return time.Time{}, fmt.Errorf("the zone %q of the reset is not known: %w", m[7], err)
 			}
 			where = loc
 		}
 		if where == nil {
 			where = time.UTC
 		}
-		hour, _ := strconv.Atoi(m[3])
+		hour, _ := strconv.Atoi(m[4])
 		minute := 0
-		if m[4] != "" {
-			minute, _ = strconv.Atoi(m[4])
+		if m[5] != "" {
+			minute, _ = strconv.Atoi(m[5])
 		}
 		if hour < 1 || hour > 12 || minute > 59 {
 			return time.Time{}, fmt.Errorf("the reset %q is not a time", strings.TrimSpace(line))
 		}
 		hour %= 12
-		if strings.EqualFold(m[5], "p") {
+		if strings.EqualFold(m[6], "p") {
 			hour += 12
 		}
 		local := now.In(where)
@@ -154,6 +154,10 @@ func usageSectionResets(section []string, now time.Time, zone *time.Location) (t
 			return time.Time{}, fmt.Errorf("the month of the reset %q is not known", strings.TrimSpace(line))
 		}
 		day, _ := strconv.Atoi(m[2])
+		if m[3] != "" {
+			year, _ := strconv.Atoi(m[3])
+			return time.Date(year, month, day, hour, minute, 0, 0, where), nil
+		}
 		at := time.Date(local.Year(), month, day, hour, minute, 0, 0, where)
 		if at.Before(now.AddDate(0, 0, -180)) {
 			at = at.AddDate(1, 0, 0)

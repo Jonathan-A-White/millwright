@@ -103,6 +103,36 @@ func TestAWeekWithoutAResetIsNotRead(t *testing.T) {
 	}
 }
 
+// mw-gq6.2248: once the week turns over, the screen names the year of a reset
+// that falls in the next one, and a year that is named is used as it stands.
+func TestTheUsageScreenReadsAResetThatNamesItsYear(t *testing.T) {
+	for _, tc := range []struct {
+		name, resets string
+		now, want    time.Time
+	}{
+		{"the screen as reported", "Resets Jan 1, 2027, 8am (America/New_York)",
+			time.Date(2026, 12, 25, 13, 34, 0, 0, time.UTC), time.Date(2027, 1, 1, 13, 0, 0, 0, time.UTC)},
+		{"with a minute", "Resets Jan 1, 2027, 8:59am (America/New_York)",
+			time.Date(2026, 12, 25, 13, 34, 0, 0, time.UTC), time.Date(2027, 1, 1, 13, 59, 0, 0, time.UTC)},
+		{"the named year is not guessed again", "Resets Dec 31, 2026, 8am (America/New_York)",
+			time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 13, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			screen := "Current week (all models) · 2x\n  0% used\n  " + tc.resets + "\n"
+			got, err := application.ParseUsageScreen(screen, tc.now, newYork(t))
+			if err != nil {
+				t.Fatalf("parsing the screen: %v", err)
+			}
+			if got.Percent != 0 {
+				t.Errorf("percent = %v, want 0", got.Percent)
+			}
+			if !got.Resets.Equal(tc.want) {
+				t.Errorf("reset = %s, want %s", got.Resets.UTC().Format(time.RFC3339), tc.want.Format(time.RFC3339))
+			}
+		})
+	}
+}
+
 func TestAResetWithOnlyATimeIsTheNextTimeItComes(t *testing.T) {
 	zone := newYork(t)
 	screen := "Current week (all models)\n 10% used\n Resets 9:19pm (America/New_York)\n"
