@@ -608,6 +608,7 @@ func (i PosternInbox) applyLooksGood(ctx context.Context, m PosternInboxMessage)
 		return result, true, i.mail(ctx, fmt.Sprintf("Not applied: Looks good on %s", bead.Story.ID),
 			fmt.Sprintf("The Governor said Looks good by postern (txid %s) to %s; not applied: %s.", m.Txid, bead.Story.ID, result.Detail))
 	}
+	i.releasePaced(ctx, []string{bead.Story.ID})
 	return result, true, i.mail(ctx, fmt.Sprintf("Closed: %s on his Looks good", bead.Story.ID), comment)
 }
 
@@ -860,10 +861,14 @@ func (i PosternInbox) applyClose(ctx context.Context, m PosternInboxMessage, bea
 	if err != nil {
 		return posternApplied{}, err
 	}
+	// The lists are run for what was closed, a close that failed part-way too.
+	var closed []string
+	defer func() { i.releasePaced(ctx, closed) }()
 	for _, id := range closes {
 		if err := i.closeStory(ctx, "applying the Governor's close tap", id, reason); err != nil {
 			return refuse(fmt.Sprintf("closing %s failed: %v", id, err))
 		}
+		closed = append(closed, id)
 	}
 	// A card closed with a Then line files it as a card of its own, once: a
 	// second close finds the card closed above and is refused.
@@ -951,6 +956,20 @@ func (i PosternInbox) closeStory(ctx context.Context, doing, id, reason string) 
 	closer := CloseRetry{Close: i.Tracker.CloseStory, Show: i.Tracker.ShowStory, Host: i.Host,
 		PushWait: i.PushWait, RetryWait: i.RetryWait, Mailbox: i.Mailbox, Err: i.Out}
 	return closer.CloseStory(ctx, "mw postern", doing, id, reason)
+}
+
+// releasePaced runs the paced lists that name a story of closed, which the
+// Governor's word just closed, as a landing does (application/pacedafterlanding.go):
+// a demo waiting for him counted against its list's 3 (mw-gq6.2186). What the
+// lists said is printed. A list that cannot be run is one of those lines: it
+// never undoes a close or keeps his message from being answered.
+func (i PosternInbox) releasePaced(ctx context.Context, closed []string) {
+	if i.Paced == nil || len(closed) == 0 {
+		return
+	}
+	for _, note := range i.Paced.ReleaseAfter(ctx, closed) {
+		i.printf("%s\n", note)
+	}
 }
 
 // mail sends the Mayor one message from mw on this host. A nil Mailbox sends
@@ -1149,6 +1168,8 @@ func (i PosternInbox) digestOnTap(ctx context.Context, m PosternInboxMessage, be
 		}
 	}
 	var closed, skipped []string
+	// The lists are run for the demos closed, a batch that stops part-way too.
+	defer func() { i.releasePaced(ctx, closed) }()
 	for _, id := range listed {
 		demo, ok := demos[id]
 		switch {

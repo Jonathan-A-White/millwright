@@ -377,11 +377,15 @@ func newPosternInbox(out io.Writer) (application.PosternInbox, posternWiring, er
 	// A swap of a backend the Governor taps is checked live as the home's own is
 	// (mw-t5shinh.36); a host with no [backend.<rig>] table checks nothing.
 	var swaps application.TappedSwaps
+	// A demo he closes runs the paced lists, as a landing does (mw-gq6.2186).
+	var paced application.PacedReleaser
 	if vaultDir, err := config.Vault(); err == nil {
 		swaps = hostBackend(gateway, mwVault(vaultDir, host), host, nil, nil)
+		paced = pacedAfterLanding(vaultDir, gateway)
 	}
 	return application.PosternInbox{
 		Swaps:         swaps,
+		Paced:         paced,
 		Ideas:         &ideas,
 		Cards:         cardSender,
 		Threads:       threads,
