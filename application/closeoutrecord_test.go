@@ -896,3 +896,167 @@ func TestADeadBatchLandingHasItsPacedListsRun(t *testing.T) {
 		expectRunOnce(t, s, paced)
 	})
 }
+
+// mw-gq6.2177: a demo dispatch finds landed already was held with no findings
+// filed and no Landed mail when its close-out ended after the push.
+
+// demoTitle makes the story a demo a Builder builds: titled "Demo", and so not
+// one the Governor's own hands alone work.
+const demoTitle = "Demo: a story"
+
+// labelRefused is a tracker that refuses, while refused, to label anything.
+type labelRefused struct {
+	*apptest.FakeTracker
+	refused *bool
+}
+
+func (l labelRefused) AddLabel(ctx context.Context, id, label string) error {
+	if *l.refused {
+		return errors.New("the label is refused")
+	}
+	return l.FakeTracker.AddLabel(ctx, id, label)
+}
+
+// aDemoLandedAlready is a demo whose close-out ended after its push and before
+// its hold, with the claim's session gone and its lease run out.
+func aDemoLandedAlready(t *testing.T) *aLandedStory {
+	t.Helper()
+	s := newALandedStory(t)
+	mustDo(t, s.tracker.SetTitle("mw-x.1", demoTitle))
+	s.closeOutEndingAfterThePush(t)
+	s.leaseLapsed(t)
+	return s
+}
+
+func (s *aLandedStory) expectDemoHeld(t *testing.T) {
+	t.Helper()
+	detail, err := s.tracker.ShowStory(context.Background(), "mw-x.1")
+	mustDo(t, err)
+	if detail.Closed() || detail.Assignee != "" || !slices.Contains(detail.Labels, application.LabelHitl) {
+		t.Fatalf("expected the demo open, hitl and unclaimed, got %+v", detail)
+	}
+}
+
+func (s *aLandedStory) expectDemoFiledAndMailedOnce(t *testing.T) {
+	t.Helper()
+	bugs := s.findingBugs(t)
+	if len(bugs) != 1 || !strings.Contains(bugs[0].Description, "A is wrong (a.go:1)") {
+		t.Fatalf("expected the finding filed as one bug, got %+v", bugs)
+	}
+	mails := s.landedMails(t)
+	if len(mails) != 1 || mails[0].Subject != application.MailLanded+": "+demoTitle {
+		t.Fatalf("expected one Landed mail to the Mayor, got %+v", mails)
+	}
+	if !strings.Contains(mails[0].Body, application.DemoLeftOpen) || !strings.Contains(mails[0].Body, bugs[0].Story.ID) {
+		t.Errorf("expected the mail to say the demo waits and to name the bug, got:\n%s", mails[0].Body)
+	}
+	owed, err := s.marks.Owed(context.Background())
+	mustDo(t, err)
+	if len(owed) != 0 {
+		t.Errorf("expected nothing left owed, got %v", owed)
+	}
+}
+
+func TestADemoFoundLandedAlreadyHasItsFindingsFiled(t *testing.T) {
+	t.Run("held, filed and mailed once", func(t *testing.T) {
+		s := aDemoLandedAlready(t)
+
+		report := s.dispatch(t)
+
+		if len(report.LandedAlready) != 1 {
+			t.Fatalf("expected the demo found landed already, got %+v", report)
+		}
+		s.expectDemoHeld(t)
+		s.expectDemoFiledAndMailedOnce(t)
+
+		s.dispatch(t)
+		s.expectDemoHeld(t)
+		s.expectDemoFiledAndMailedOnce(t)
+	})
+
+	t.Run("the record its close-out left is the one used", func(t *testing.T) {
+		s := newALandedStory(t)
+		mustDo(t, s.tracker.SetTitle("mw-x.1", demoTitle))
+		next := s.next
+		refused := true
+		next.Tracker = labelRefused{FakeTracker: s.tracker, refused: &refused}
+		s.mailbox.Err = errors.New("the mailbox is out of reach")
+		if _, err := next.Run(context.Background(), "mw-x.1"); err == nil {
+			t.Fatal("expected the close-out to say the demo could not be held")
+		}
+		s.processGoneNow(t)
+		s.mailbox.Err = nil
+		owed, err := s.marks.Owed(context.Background())
+		mustDo(t, err)
+		if _, kept := owed["mw-x.1"]; !kept {
+			t.Fatalf("expected the close-out's record of the owed mail, got %v", owed)
+		}
+		// The target the close-out wrote is what tells its record from one dispatch made.
+		mustDo(t, s.marks.Owe(context.Background(), "mw-x.1",
+			strings.Replace(owed["mw-x.1"], `"Target":"main"`, `"Target":"the close-out's main"`, 1)))
+		s.leaseLapsed(t)
+
+		s.dispatch(t)
+		s.expectDemoHeld(t)
+		s.expectDemoFiledAndMailedOnce(t)
+
+		s.dispatch(t)
+		s.expectDemoFiledAndMailedOnce(t)
+		if body := s.landedMails(t)[0].Body; !strings.Contains(body, "the close-out's main") {
+			t.Errorf("expected the mail made from the close-out's own record, got:\n%s", body)
+		}
+	})
+
+	t.Run("no paced list is run for the demo", func(t *testing.T) {
+		s := aDemoLandedAlready(t)
+		paced := &pacedAsked{}
+		s.tick.Paced = paced
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		s.expectDemoFiledAndMailedOnce(t)
+		if len(paced.asked) != 0 {
+			t.Errorf("expected no list run for a demo left open, got %v", paced.asked)
+		}
+	})
+
+	fails := map[string]func(*aLandedStory) (mend func()){
+		"the label is refused": func(s *aLandedStory) func() {
+			refused := true
+			s.tick.Tracker = labelRefused{FakeTracker: s.tracker, refused: &refused}
+			return func() { refused = false }
+		},
+		"the claim cannot be given back": func(s *aLandedStory) func() {
+			s.tracker.FailReleases(apptest.ReleaseFault{Err: errors.New("the release is refused")})
+			return func() {}
+		},
+	}
+	for name, fail := range fails {
+		t.Run(name, func(t *testing.T) {
+			s := aDemoLandedAlready(t)
+			mend := fail(s)
+
+			report := s.dispatch(t)
+
+			if len(report.LandedAlready) != 0 {
+				t.Fatalf("expected the demo not reported landed yet, got %+v", report)
+			}
+			detail, err := s.tracker.ShowStory(context.Background(), "mw-x.1")
+			mustDo(t, err)
+			if detail.Assignee == "" {
+				t.Fatalf("expected the claim kept, got %+v", detail)
+			}
+			if mails := s.landedMails(t); len(mails) != 0 {
+				t.Fatalf("expected no mail yet, got %+v", mails)
+			}
+
+			mend()
+			s.dispatch(t)
+			s.dispatch(t)
+
+			s.expectDemoHeld(t)
+			s.expectDemoFiledAndMailedOnce(t)
+		})
+	}
+}

@@ -1014,7 +1014,7 @@ func (d Dispatch) run(ctx context.Context) (DispatchReport, error) {
 	reads.takeClaims(running)
 	var closeOuts []StoryDetail
 	for _, detail := range running {
-		if detail.Hitl() {
+		if detail.Hitl() && !d.demoHalfHeld(ctx, detail) {
 			continue
 		}
 		// Queued for its batch, on a rig that lands in batches: its session is
@@ -2756,8 +2756,10 @@ func (d Dispatch) target(detail StoryDetail) string {
 // (mw-gq6.345). Otherwise the claim is never given back. A close that fails leaves the claim exactly as it was, counted
 // running, for the next tick to try again; nothing else is written until it
 // has gone through, so a server that stays unreachable is not written to over
-// and over. A story closed here has its findings filed and its Landed mail sent,
-// if its close-out never did (closeoutrecord.go, mw-gq6.2162).
+// and over. A story closed here, and a demo held here, has its findings filed
+// and its Landed mail sent, if its close-out never did (closeoutrecord.go,
+// mw-gq6.2162, mw-gq6.2177); a demo that could not be held keeps its claim and
+// that record for the next tick, as a failed close does.
 func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session string, found LandedAlready, report *DispatchReport) bool {
 	id := detail.Story.ID
 	found.StoryID, found.Session = id, session
@@ -2765,6 +2767,7 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 		"which found the claim with a dead pane (%s) and its lease run out",
 		landedOn(found.Target), found.By, d.Host, session)
 	demo := isDemo(detail)
+	d.oweFoundLanded(ctx, detail, found, report)
 	if demo {
 		// A demo is closed on the Governor's "Looks good" alone: held, not closed.
 		outcome = fmt.Sprintf("landed on %s already: %s; found by mw dispatch on %s, "+
@@ -2778,7 +2781,6 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 			return false
 		}
 	} else {
-		d.oweFoundLanded(ctx, detail, found, report)
 		if err := d.closeStory(ctx, "closing a story found landed already", id, outcome); err != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf(
 				"%s: it landed already (%s), but the story could not be closed, so its claim was kept: %v",
@@ -2800,11 +2802,22 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 			report.Notes = append(report.Notes, fmt.Sprintf("%s: the landed close could not be commented on: %v", id, err))
 		}
 	}
-	if !demo {
-		d.sendFoundLanded(ctx, id, report)
-	}
+	d.sendFoundLanded(ctx, id, report)
 	report.LandedAlready = append(report.LandedAlready, found)
 	return true
+}
+
+// demoHalfHeld reports whether detail is a landed demo still claimed, as one is
+// whose hold put its hitl label on and could not give the claim back: the record
+// of what it owes is kept, so the tick looks at its dead pane after all rather
+// than pass it over as hitl for ever (mw-gq6.2177).
+func (d Dispatch) demoHalfHeld(ctx context.Context, detail StoryDetail) bool {
+	if detail.Assignee == "" || !isDemo(detail) || !d.sendsOwedMail() {
+		return false
+	}
+	owed, err := d.CloseOuts.Owed(ctx)
+	_, kept := owed[detail.Story.ID]
+	return err == nil && kept
 }
 
 // namesake looks for a session already called name, the one a story is worked
