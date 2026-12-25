@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -900,7 +901,7 @@ type closeOut struct {
 	// result, from which the failing tests are named (mw-gq6.645); the zero
 	// Checked when none did.
 	mergedFailed Checked
-	alone        aloneOnTheTree // the failing tests run alone on the merged tree (mainredmerged.go)
+	alone        aloneOnTheTree // the failing tests run alone on the tree that failed (mainredmerged.go)
 
 	dataState // what the close-out knows of the story's data scope (datascope.go)
 
@@ -2229,18 +2230,10 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 		return found
 	}
 
-	// What the rig itself says about the work, in the worktree the session left.
-	gate := n.gate(ctx, c, report, c.worktree, "the rig's tests", RelatedSpan{Base: base})
-	where, mergedRun := c.worktree, false
-	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed && (all || c.batch) {
-		// A rig that lands in batches has no merge of its own here, and a check
-		// only reads, so the target is merged in a throwaway landing worktree
-		// and the tests run there once more, before anything is refused
-		// (mw-gq6.553).
-		if merged, dir, ok := n.batchRunOnTheMerge(ctx, c, report, gate.Checked, base); ok {
-			gate, where, mergedRun = merged, dir, true
-		}
-	}
+	// What the rig itself says about the work, in the worktree the session left,
+	// and main alone where it fails (mainredmerged.go).
+	said := n.rigsGate(ctx, c, report, all, base)
+	gate, where, mergedRun := said.gate, said.where, said.mergedRun
 	checked, err := gate.Checked, gate.Err
 	switch {
 	case isHostBusy(err):
@@ -2250,7 +2243,7 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 	case checked.NotRun:
 		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests could not be run in the worktree: `%s` did not start, so this host is missing something the command needs (a toolchain not on its PATH?)", checked.Command),
 			"The last lines of `"+checked.Command+"` in "+c.worktree+":\n\n```\n"+checked.Tail(CheckLines)+"\n```")
-	case !checked.Passed && !all && !c.batch && n.failureGoesOnToTheMerge(ctx, c, report, checked, base):
+	case said.onward:
 		// Not a refusal: the merged result is what lands, and it is tested next.
 	case !checked.Passed:
 		reason, why := ReasonTestsFail, fmt.Sprintf("the rig's tests fail in the worktree: `%s` did not pass", checked.Command)
@@ -2280,7 +2273,7 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 		// A failure the target branch has alone is main's red, not the story's:
 		// a close-out holds the story on main's fix instead of refusing it, and
 		// a check says so (mw-gq6.645).
-		if red := n.mainAlone(ctx, c, report, checked, base); red != nil {
+		if red := said.red; red != nil {
 			why = red.RefusedWhy(c.target, checked.Command)
 			if all {
 				why += "; mw next holds the story on " + red.HeldOn() + " and runs its close-out again once that is closed"
@@ -2366,7 +2359,8 @@ func (n Next) failureGoesOnToTheMerge(ctx context.Context, c *closeOut, report *
 // in the worktree and the target has commits the branch was cut before, one of
 // which may fix the failing test, the target is merged into a throwaway landing
 // worktree, which is taken away again, and the tests are run there once. It
-// reports that run and where it was made; ok is false, and the worktree's own
+// reports that run and where it was made, and keeps how to make that tree again
+// (c.alone.tree); ok is false, and the worktree's own
 // failure stands, when the target has not moved or the merge could not be made.
 // A story that really breaks a test fails there too, so it never reaches a
 // batch untested on the merged code.
@@ -2377,7 +2371,7 @@ func (n Next) batchRunOnTheMerge(ctx context.Context, c *closeOut, report *NextR
 	}
 	// The gate lock is waited for before the target is merged: the wait can be
 	// an hour long and the target moves meanwhile (mw-gq6.872).
-	const what = "the rig's tests with the target merged in"
+	const what = onMergedIn
 	lock, handBack := n.takeTheGateLock(ctx, c, report, what)
 	if handBack != nil {
 		return gated{Err: handBack}, "", true
@@ -2395,7 +2389,8 @@ func (n Next) batchRunOnTheMerge(ctx context.Context, c *closeOut, report *NextR
 			report.Notes = append(report.Notes, fmt.Sprintf("the landing worktree %s could not be taken away: %v", dir, closeErr))
 		}
 	}()
-	if _, err := n.mergeForTheTrial(ctx, c, report, dir); err != nil {
+	landed, err := n.mergeForTheTrial(ctx, c, report, dir)
+	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("%s could not be merged into %s to test the merged code: %v%s", c.branch, c.target, err, conflictedSuffix(err)))
 		return gated{}, "", false
 	}
@@ -2406,6 +2401,7 @@ func (n Next) batchRunOnTheMerge(ctx context.Context, c *closeOut, report *NextR
 	note += fmt.Sprintf("), but %s has %d commits this branch was cut before, so they are run once more with %s merged in", c.target, behind, target)
 	report.Notes = append(report.Notes, note)
 	n.print("  note    " + note + "\n")
+	c.alone.tree = n.trialMergedAgain(c, cmp.Or(landed.Before, base))
 	return n.gateOnACalmHost(ctx, c, report, dir, what, RelatedSpan{Base: base}), dir, true
 }
 
@@ -3132,7 +3128,7 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 				dir, checked.Command, checked.Tail(CheckLines)))
 		}
 		if !checked.Passed && !n.codemapBandLetsIn(c, report, checked) {
-			c.mergedFailed, c.alone.tree = checked, &mergedTree{landed.Before, union}
+			c.mergedFailed, c.alone.tree = checked, n.mergedAgain(c, landed.Before, union)
 			ran := ""
 			if gate.Said != "" {
 				ran = " (" + gate.Said + ")"

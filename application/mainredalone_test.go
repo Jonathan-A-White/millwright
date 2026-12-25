@@ -246,3 +246,251 @@ func TestARunOnTheMergedTreeWithNoRoomLeavesTheStorysLabelAndSaysWhy(t *testing.
 		}
 	}
 }
+
+// mw-gq6.2231: the gate made in the story's own worktree was not taught the same:
+// a test main alone passes was "branch only" and the story refused as tests-fail,
+// though the tree that failed had never run it alone.
+
+// aGateLoadedAsItFails is a calm host of 8 cores that is at load 12.8 after a run
+// of the rig's tests that fails, and calm again after a wait. The runs answer
+// passes in turn, and dirs are where they ran.
+type aGateLoadedAsItFails struct {
+	aHostLoadedByTheMergedGate
+	passes []bool
+	dirs   []string
+}
+
+func (h *aGateLoadedAsItFails) Run(_ context.Context, _, dir string) (application.Checked, error) {
+	h.runs++
+	h.dirs = append(h.dirs, dir)
+	if h.passes[min(h.runs-1, len(h.passes)-1)] {
+		return application.Checked{Command: "make test", Passed: true}, nil
+	}
+	h.load = 12.8
+	return application.Checked{Command: "make test", Output: slowUnderLoad}, nil
+}
+
+// namedRunsIn answers the runs of the failing tests by name in turn, and keeps
+// where each was made and what its merge count was then.
+type namedRunsIn struct {
+	answers []func() (application.NamedRun, error)
+	dirs    []string
+	asked   [][]string
+	merges  []int
+	merged  func() int
+}
+
+func (n *namedRunsIn) RunNamed(_ context.Context, _, dir string, tests []string) (application.NamedRun, error) {
+	n.dirs = append(n.dirs, dir)
+	n.asked = append(n.asked, tests)
+	if n.merged != nil {
+		n.merges = append(n.merges, n.merged())
+	}
+	return n.answers[min(len(n.dirs)-1, len(n.answers)-1)]()
+}
+
+// aFastForwardLanding is a landing whose merge of the branch is a fast-forward,
+// so that only the rig's tests in the worktree are run.
+type aFastForwardLanding struct{ aMainLanding }
+
+func (*aFastForwardLanding) Merge(context.Context, string, string) (application.Landed, error) {
+	return application.Landed{Commit: "0123456789abcdef", FastForward: true}, nil
+}
+
+type worktreeAlone struct {
+	mergedAlone
+	gate  *aGateLoadedAsItFails
+	named *namedRunsIn
+}
+
+// aWorktreeThatFails closes out a story whose tests in its worktree answer passes
+// in turn, on a target that has not moved; the runs of the failing tests by name
+// answer named in turn, main's first.
+func aWorktreeThatFails(t *testing.T, gate *aGateLoadedAsItFails, named ...func() (application.NamedRun, error)) worktreeAlone {
+	t.Helper()
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
+	vault := newFakeVault()
+	vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`
+	gate.load = 2
+	got := worktreeAlone{gate: gate, named: &namedRunsIn{answers: named}}
+	got.tracker = tracker
+	landing := &aFastForwardLanding{aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}}
+	mailbox := apptest.NewFakeMailbox()
+	got.report, got.err = application.Next{
+		Tracker: tracker, Vault: vault, Worktrees: landing, Landing: landing,
+		Checks: gate, Slot: aSlot{}, Mailbox: mailbox,
+		Runner:      apptest.NewFakeRunner(),
+		Boot:        application.SeatBoot{Vault: vault, Harness: claude.New(), Seat: "builder", Host: "laptop"},
+		NamedChecks: got.named, Load: gate, LoadWait: gate.wait,
+		Seat: "builder", Host: "laptop",
+		Rigs: map[string]string{"millwright": "/rigs/millwright"},
+		Out:  io.Discard, Err: io.Discard,
+	}.Run(ctx, "mw-x.1")
+	inbox, err := mailbox.Inbox(ctx, application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range inbox {
+		got.mail += m.Body + "\n"
+	}
+	return got
+}
+
+func TestAWorktreeFailureThatPassesAloneThereIsNotTheStorys(t *testing.T) {
+	got := aWorktreeThatFails(t, &aGateLoadedAsItFails{passes: []bool{false, true}}, namedPasses, namedPasses)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	if len(got.named.dirs) != 2 || got.named.dirs[1] != got.gate.dirs[0] || strings.Join(got.named.asked[1], ",") != "TestSlow" {
+		t.Errorf("expected TestSlow run alone on main and then in the worktree %v, got %q asked %q", got.gate.dirs, got.named.dirs, got.named.asked)
+	}
+	if got.gate.runs != 2 {
+		t.Errorf("expected the worktree gate run twice, got %d runs", got.gate.runs)
+	}
+	for _, want := range []string{"TestSlow", "load 12.8 of 8 cores", "load 2.0 of 8 cores", "passed alone on the story's tree", "not mw-x.1's"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+		if !strings.Contains(got.mail, want) {
+			t.Errorf("expected the mail to say %q, got:\n%s", want, got.mail)
+		}
+	}
+	if strings.Contains(got.notes(), "the failure is the story's") {
+		t.Errorf("expected no word that the failure is the story's, got:\n%s", got.notes())
+	}
+}
+
+func TestAWorktreeFailureThatFailsAloneThereIsTheStorysAsBefore(t *testing.T) {
+	got := aWorktreeThatFails(t, &aGateLoadedAsItFails{passes: []bool{false, true}}, namedPasses, namedFails)
+
+	if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+		t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if len(got.named.dirs) != 2 || got.gate.runs != 1 {
+		t.Errorf("expected a run on main, one in the worktree and no second gate, got %q and %d gate runs", got.named.dirs, got.gate.runs)
+	}
+	for _, want := range []string{"TestSlow: branch only", "the failure is the story's", "fails alone on the story's tree too"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+	}
+}
+
+func TestAWorktreeGateThatFailsAgainAfterTheTestPassedAloneIsRefused(t *testing.T) {
+	got := aWorktreeThatFails(t, &aGateLoadedAsItFails{passes: []bool{false, false}}, namedPasses, namedPasses)
+
+	if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+		t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if !strings.Contains(got.report.Why, "TestSlow passed alone on the story's tree") {
+		t.Errorf("expected the stop to say TestSlow passed alone on the story's tree, got %q", got.report.Why)
+	}
+	if got.gate.runs != 2 {
+		t.Errorf("expected the gate run twice, got %d runs", got.gate.runs)
+	}
+}
+
+func TestARunInTheWorktreeThatCannotBeMadeLeavesTheStorysLabelAndSaysWhy(t *testing.T) {
+	cut := func() (application.NamedRun, error) {
+		return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+	}
+	gate := &aGateLoadedAsItFails{passes: []bool{false, true}}
+	// The drive fills once the run on main alone has been made.
+	fills := func() (application.NamedRun, error) {
+		gate.full = true
+		return passedOnMain(), nil
+	}
+	for name, c := range map[string]struct {
+		gate  *aGateLoadedAsItFails
+		named []func() (application.NamedRun, error)
+		want  string
+		runs  int
+	}{
+		"cut at its bound": {&aGateLoadedAsItFails{passes: []bool{false, true}}, []func() (application.NamedRun, error){namedPasses, cut}, "the run did not end in 10m0s", 2},
+		"no room":          {gate, []func() (application.NamedRun, error){fills, namedPasses}, "has no room", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := aWorktreeThatFails(t, c.gate, c.named...)
+
+			if got.report.Landed || got.report.Reason != application.ReasonTestsFail {
+				t.Fatalf("expected a tests-fail refusal, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+			}
+			if len(got.named.dirs) != c.runs || got.gate.runs != 1 {
+				t.Errorf("expected %d runs by name and one gate, got %q and %d", c.runs, got.named.dirs, got.gate.runs)
+			}
+			for _, want := range []string{"TestSlow: branch only", "the failure is the story's", "not run alone on the story's tree", c.want} {
+				if !strings.Contains(got.notes(), want) {
+					t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+				}
+			}
+		})
+	}
+}
+
+// On a rig that lands in batches the run that failed last is the one with the
+// target merged in, so the tests are run alone there, not on the bare worktree.
+func TestABatchRigFailureIsRunAloneOnTheTargetMergedIn(t *testing.T) {
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "lampas", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
+	vault := newFakeVault()
+	vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`
+	lands := &aMergeCountingLanding{aMovedTargetLanding: aMovedTargetLanding{fakeRetryLanding{AheadCount: 1, BehindCount: 3}}}
+	gate := &aGateLoadedAsItFails{passes: []bool{false, false, true}}
+	gate.load = 2
+	named := &namedRunsIn{answers: []func() (application.NamedRun, error){namedPasses, namedPasses}, merged: func() int { return lands.merged }}
+	report, err := application.Next{
+		Tracker: tracker, Vault: vault, Worktrees: lands, Landing: lands, Rules: aBatchRigsRules{},
+		Checks: gate, Slot: aSlot{}, Mailbox: apptest.NewFakeMailbox(),
+		NamedChecks: named, Load: gate, LoadWait: gate.wait,
+		Seat: "builder", Host: "laptop", Remote: "origin",
+		Rigs: map[string]string{"lampas": "/rigs/lampas"},
+		Out:  io.Discard, Err: io.Discard,
+	}.Run(ctx, "mw-x.1")
+
+	if err != nil || !report.Queued {
+		t.Fatalf("expected the story queued, got err %v, reason %q, why %q, notes %q", err, report.Reason, report.Why, report.Notes)
+	}
+	if len(named.dirs) != 2 || named.dirs[1] != "/rigs/millwright/.landing-1" || named.merges[1] != 2 {
+		t.Errorf("expected the second run by name on the target merged in again, got %q after %v merges", named.dirs, named.merges)
+	}
+	if gate.runs != 3 || gate.dirs[2] != "/rigs/millwright/.landing-1" || lands.merged != 3 || lands.opened != lands.closed {
+		t.Errorf("expected the gate run again on the target merged in, got %d runs in %q, %d merges, %d opened, %d closed", gate.runs, gate.dirs, lands.merged, lands.opened, lands.closed)
+	}
+	if said := strings.Join(report.Notes, "\n"); !strings.Contains(said, "passed alone on the merged tree") {
+		t.Errorf("expected a note that says TestSlow passed alone on the merged tree, got:\n%s", said)
+	}
+}
+
+// mw check makes the same runs and says the same words.
+func TestCheckRunsAWorktreeFailureAloneThereToo(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
+	gate := &aGateLoadedAsItFails{passes: []bool{false, true}}
+	gate.load = 2
+	named := &namedRunsIn{answers: []func() (application.NamedRun, error){namedPasses, namedPasses}}
+	landing := &aFastForwardLanding{aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}}
+	report, err := application.Check{
+		Tracker: tracker, Landing: landing, Checks: gate,
+		NamedChecks: named, Load: gate, LoadWait: gate.wait,
+		Host: "laptop", Remote: "origin",
+		Rigs: map[string]string{"millwright": "/rigs/millwright"},
+		Out:  io.Discard,
+	}.Run(context.Background(), "mw-x.1")
+
+	if err != nil || !report.Passed() {
+		t.Fatalf("expected the check passed, got err %v, refusals %v, notes %q", err, report.Refusals, report.Notes)
+	}
+	if len(named.dirs) != 2 || gate.runs != 2 {
+		t.Errorf("expected a run by name on main and in the worktree, and the gate twice, got %q and %d", named.dirs, gate.runs)
+	}
+	if said := strings.Join(report.Notes, "\n"); !strings.Contains(said, "passed alone on the story's tree") {
+		t.Errorf("expected a note that says TestSlow passed alone on the story's tree, got:\n%s", said)
+	}
+}

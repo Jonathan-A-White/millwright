@@ -137,8 +137,14 @@ func TestAStopOnFailingTestsLabelsEachAsFailingOnMainOrOnTheBranchOnly(t *testin
 	}
 }
 
+// Main passes them and the story's own tree, asked next, fails them alone too
+// (mw-gq6.2231): the failure is the branch's.
 func TestAStopLabelsTestsAsBranchOnlyWhenMainPassesThem(t *testing.T) {
+	runs := 0
 	named := &namedTestsThat{run: func(context.Context, []string) (application.NamedRun, error) {
+		if runs++; runs > 1 {
+			return failedOnMain("--- FAIL: TestA (0.01s)\n--- FAIL: TestB (0.01s)\nFAIL\n"), nil
+		}
 		return application.NamedRun{Checked: application.Checked{Command: "go test -run", Passed: true}, Ran: true}, nil
 	}}
 	got := aTestsFailStop(t, named, nil, 0, nil)

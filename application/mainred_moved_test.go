@@ -136,12 +136,17 @@ func TestAPlaywrightTestWhoseLineTheBranchMovedIsRunAloneOnMainByItsTitle(t *tes
 }
 
 func TestAPlaywrightTestThatPassesOnMainAtItsOwnLineIsBranchOnly(t *testing.T) {
-	named := &namedTestsThat{run: func(context.Context, []string) (application.NamedRun, error) {
+	// Main passes it, and the story's tree, asked next by the branch's own line,
+	// fails it alone too (mw-gq6.2231).
+	named := &namedTestsThat{run: func(_ context.Context, tests []string) (application.NamedRun, error) {
+		if tests[0] == placeSpec+":299" {
+			return application.NamedRun{Checked: application.Checked{Command: "playwright test", Output: placeFailure}, Ran: true}, nil
+		}
 		return application.NamedRun{Checked: application.Checked{Command: "playwright test", Passed: true}, Ran: true}, nil
 	}}
 	got := aPlaywrightStop(t, placeFailure, aSpecOnMain(t, placeTitle, mainLine), named)
-	if len(named.asked) != 1 || strings.Join(named.asked[0], ",") != placeSpec+":298" {
-		t.Fatalf("expected main asked for line 298, got %q", named.asked)
+	if len(named.asked) != 2 || strings.Join(named.asked[0], ",") != placeSpec+":298" || strings.Join(named.asked[1], ",") != placeSpec+":299" {
+		t.Fatalf("expected main asked for line 298 and then the story's tree for line 299, got %q", named.asked)
 	}
 	if !strings.Contains(got.mail, placeSpec+":299: branch only") {
 		t.Errorf("expected branch only, got:\n%s", got.mail)
