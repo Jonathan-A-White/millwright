@@ -1108,6 +1108,17 @@ func TestACheckJoiningAfterTheClockSteppedBackStillWaitsBehindTheBatchThatResume
 	}
 	cancel()
 	<-taken
+	// The batch's Resume is at work until the running check ends: it must be over
+	// before the deferred Release closes the file it uses.
+	check.Release(ctx)
+	select {
+	case err := <-resumed:
+		if err != nil {
+			t.Fatalf("resuming once the check ended: %v", err)
+		}
+	case <-hangguard.After():
+		t.Fatal("expected the batch to resume once the check ended")
+	}
 }
 
 func TestASlotWaitSaysHowLongItHasWaitedWhileItGoesOn(t *testing.T) {

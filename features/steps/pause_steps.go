@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
@@ -20,6 +21,12 @@ import (
 // (its notes are keyed by host), a fake git, and in-memory stand-ins for the
 // cloud, the config, the vault's book, the timer and mw retry.
 type pauseContext struct {
+	// mw pause asks the hosts side by side, and every host's pause reads the one
+	// clock and waits on it: nowMu guards now, and sleepMu makes one wait at a
+	// time of the Builders' answers.
+	nowMu   sync.Mutex
+	sleepMu sync.Mutex
+
 	now    time.Time
 	home   string
 	hosts  []string
@@ -148,12 +155,20 @@ func InitializePauseScenario(ctx *godog.ScenarioContext) {
 	ctx.Then(`^with ([0-9.]+) hours left the reserve is ([0-9.]+) percent$`, c.reserveIs)
 }
 
-func (c *pauseContext) clock() time.Time { return c.now }
+func (c *pauseContext) clock() time.Time {
+	c.nowMu.Lock()
+	defer c.nowMu.Unlock()
+	return c.now
+}
 
 // sleep is the wait between looks: the clock moves, and each Builder that
 // answers a PAUSE line does so.
 func (c *pauseContext) sleep(ctx context.Context, d time.Duration) error {
+	c.sleepMu.Lock()
+	defer c.sleepMu.Unlock()
+	c.nowMu.Lock()
 	c.now = c.now.Add(d)
+	c.nowMu.Unlock()
 	for id, b := range c.builders {
 		if b.answered {
 			continue

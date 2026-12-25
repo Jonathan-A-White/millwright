@@ -61,7 +61,8 @@ func InitializeEventGristSpringScenario(ctx *godog.ScenarioContext) {
 	ctx.When(`^a message record for the mill key reaches the postern backend$`, func() error { c.addRecord("message", springMillKey); return nil })
 	ctx.When(`^the follower runs a cycle$`, c.cycle)
 	ctx.When(`^the mill's pass is let go$`, func() error {
-		c.held = false
+		// held is left as it is: a pass still reads it, and a closed release
+		// holds no later pass.
 		close(c.release)
 		for c.done < c.started {
 			select {
