@@ -135,7 +135,7 @@ event `on` by `windows-unlock` within a couple of seconds of the unlock, with a 
 
 | Windows event | Task that fires | What the host does |
 |---|---|---|
-| unlock | unlock | freezes (or shuts WSL down) |
+| unlock | unlock | freezes (or shuts WSL down). An out-of-date unlock (it began before the newest lock or logoff `off`) stops nothing and only logs that (below the table) |
 | lock | lock | goes on (or starts WSL, then goes on) |
 | logon (any user) | unlock | as unlock |
 | logoff (any user) | logoff | goes on at once, unless a session of another user is still at the screen (then it stays frozen and the tick keeps it so) |
@@ -147,7 +147,21 @@ event `on` by `windows-unlock` within a couple of seconds of the unlock, with a 
 | a person under another account, no session of the owner | none can run | see "What is NOT covered": WSL is down then, and nothing is frozen because nothing runs |
 | unlock with WSL down | unlock | nothing is called, WSL is not started, nothing is frozen |
 | sleep, wake | none | nothing. Windows holds WSL still while asleep; after wake the lock screen asks for the password and unlock fires, or the tick renews if the session is still active |
-| a restart | none (logon fires the unlock task after it) | WSL comes back with the marker file still on disk; the next `mw dispatch` tick lifts it when it is older than `giveway_stale` |
+| a restart | none (logon fires the unlock task after it) | WSL comes back with the marker file still on disk; the next `mw dispatch` tick lifts it when it is older than `giveway_stale`. A quick sign-in and lock right after it no longer leaves the host frozen (below) |
+
+**An out-of-date unlock (mw-2891blf.33).** After a restart the unlock's script is slow (18 seconds were seen), so
+a sign-in and a lock within seconds can end with the lock's `off` first and the unlock's `on` after it, and nobody
+at the screen. `mw giveway on --by windows-unlock` with a `windows_ms` note works out when its unlock began (now
+less `windows_ms`). When the newest `off` by `windows-lock` or `windows-logoff` in `giveway.log` is later than that,
+it stops nothing, writes no marker and no note for the home, logs one `on` line with `out_of_date: true`, and exits
+0. An `off` by anyone else and an `expired` line do not count. With no `windows_ms`, a log that cannot be read, or
+any other caller, `on` freezes as before. Two cases it does not decide:
+
+- A lock and then an unlock within the time the lock's script takes to reach `mw giveway off` (the `off` line says
+  when `mw` ran, not when the screen was locked): the new unlock looks out of date, and the host stays unfrozen until
+  the next tick, at most 5 minutes.
+- An `on` that runs while the lock's `off` is still continuing processes or clearing the home's note (up to 5
+  seconds) finds no `off` line yet and freezes as before.
 
 ## What the home shows
 

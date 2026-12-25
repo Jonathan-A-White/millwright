@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +20,21 @@ const DefaultGiveWayStale = 15 * time.Minute
 // stopped parent could not fork and a mid-fork child escaped: a bound, for a
 // table that never stops changing.
 const giveWayPasses = 50
+
+// The callers contrib/windows/giveway.ps1 names with --by that On tells apart,
+// and the note its unlock carries: the milliseconds since the unlock's script
+// started.
+const (
+	giveWayByUnlock = "windows-unlock"
+	giveWayByLock   = "windows-lock"
+	giveWayByLogoff = "windows-logoff"
+	giveWayUnlockMs = "windows_ms"
+)
+
+// giveWayUnlockLines is how many of giveway.log's last lines an unlock's on reads
+// for a lock's off: that off is seconds old when it matters, and the freeze waits
+// for this read.
+const giveWayUnlockLines = 50
 
 // GiveWayProcess is one process of the host's table, as give way sees it. Start
 // is the kernel's start time of the process (an opaque string): with Pid it
@@ -150,6 +166,9 @@ type GiveWayEntry struct {
 	// failure ("failed: ..."), which changes nothing else.
 	Note  string            `json:"note,omitempty"`
 	Notes map[string]string `json:"notes,omitempty"`
+	// OutOfDate marks an unlock's on that began before the screen was locked
+	// again: it did nothing.
+	OutOfDate bool `json:"out_of_date,omitempty"`
 }
 
 // GiveWay is mw giveway: a host gives way to the person at its screen. On
@@ -554,7 +573,39 @@ func (g GiveWay) panes(ctx context.Context) ([]GiveWayPane, error) {
 	return g.Panes.Panes(ctx)
 }
 
-// On makes the host give way. It refuses on the home unless sessions are named.
+// outOfDate says whether an on at now is a Windows unlock's that began before a
+// lock or a logoff whose off is logged already (mw-2891blf.33): after a restart
+// the unlock's script is slow, and a quick sign-in and lock lets its on land
+// after the lock's off, with nobody at the screen. Anything that cannot be told
+// (another caller, no windows_ms, a log that cannot be read) is not out of date:
+// the person at the screen comes first.
+func (g GiveWay) outOfDate(ctx context.Context, req GiveWayRequest, now time.Time) bool {
+	if g.by() != giveWayByUnlock {
+		return false
+	}
+	took, err := strconv.ParseInt(req.Notes[giveWayUnlockMs], 10, 32)
+	if err != nil || took < 0 {
+		return false
+	}
+	began := now.Add(-time.Duration(took) * time.Millisecond)
+	lines, err := g.Log.Tail(ctx, giveWayUnlockLines)
+	if err != nil {
+		return false
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		var entry GiveWayEntry
+		if json.Unmarshal([]byte(lines[i]), &entry) != nil || entry.Event != "off" {
+			continue
+		}
+		if entry.By == giveWayByLock || entry.By == giveWayByLogoff {
+			return entry.At.After(began)
+		}
+	}
+	return false
+}
+
+// On makes the host give way. It refuses on the home unless sessions are named. A
+// Windows unlock's on that is out of date (outOfDate) does nothing but log that.
 func (g GiveWay) On(ctx context.Context, req GiveWayRequest) error {
 	start := g.now()
 	if len(req.Sessions) == 0 && g.Home != nil {
@@ -567,6 +618,13 @@ func (g GiveWay) On(ctx context.Context, req GiveWayRequest) error {
 		}
 	}
 	scoped := len(req.Sessions) > 0
+	if g.outOfDate(ctx, req, start) {
+		if err := g.append(ctx, GiveWayEntry{Event: "on", At: start.UTC(), By: g.by(), Notes: req.Notes, Scoped: req.Sessions, OutOfDate: true}); err != nil {
+			return err
+		}
+		g.say("%s: this unlock is out of date, the screen was locked after it began: nothing stopped", g.Host)
+		return nil
+	}
 
 	var marker GiveWayMarker
 	renewing := false

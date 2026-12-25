@@ -708,3 +708,148 @@ func TestGiveWayOnLowersTheScorerAndTheTimerServicesAndStopsNoneOfThem(t *testin
 		}
 	}
 }
+
+// anOffLine puts an off (or other) line of giveway.log in the host's log.
+func anOffLine(host *apptest.FakeGiveWayHost, event, by string, at time.Time) {
+	host.Lines = append(host.Lines, fmt.Sprintf(`{"event":%q,"at":%q,"by":%q,"no_marker":true}`, event, at.Format(time.RFC3339Nano), by))
+}
+
+// aWindowsUnlock is mw giveway on --by windows-unlock --note windows_ms=<ms>,
+// run the given time after a lock's off was logged.
+func aWindowsUnlock(t *testing.T, event, offBy, onBy string, notes map[string]string, after time.Duration) (*apptest.FakeGiveWayHost, *recordingNotes, string) {
+	t.Helper()
+	way, host, out, now := aGiveWayWorld()
+	store := &recordingNotes{host: host}
+	way.Notes, way.By = store, onBy
+	anOffLine(host, event, offBy, *now)
+	*now = now.Add(after)
+	if err := way.On(context.Background(), application.GiveWayRequest{Notes: notes}); err != nil {
+		t.Fatal(err)
+	}
+	return host, store, out.String()
+}
+
+// mw-2891blf.33: he signed in and locked within seconds after a restart. The
+// unlock's script began before the lock, but its `on` ran after the lock's `off`,
+// and the desktop stood frozen with nobody at the screen.
+func TestAWindowsUnlockThatBeganBeforeTheLocksOffFreezesNothing(t *testing.T) {
+	host, store, out := aWindowsUnlock(t, "off", "windows-lock", "windows-unlock", map[string]string{"windows_ms": "17766"}, 5*time.Second)
+	if len(host.Calls) != 0 {
+		t.Errorf("signals sent = %v, want none", host.Calls)
+	}
+	if host.Marker != nil {
+		t.Errorf("a marker was written: %+v", *host.Marker)
+	}
+	if store.sets != 0 {
+		t.Errorf("a home note was written: %v", store.values)
+	}
+	if len(host.Lines) != 2 {
+		t.Fatalf("log = %v, want the off and one line of the on", host.Lines)
+	}
+	entry := logEntry(t, host.Lines[1])
+	if entry["event"] != "on" || entry["by"] != "windows-unlock" || entry["out_of_date"] != true {
+		t.Errorf("log line = %s, want event on said out of date", host.Lines[1])
+	}
+	if !strings.Contains(out, "out of date") {
+		t.Errorf("said %q, want it to say the unlock is out of date", out)
+	}
+}
+
+// froze says whether the on did what an on does: stops, a marker and a note.
+func froze(host *apptest.FakeGiveWayHost, store *recordingNotes) bool {
+	return len(host.Stopped()) > 0 && host.Marker != nil && store.sets == 1
+}
+
+func TestAWindowsUnlockThatBeganAfterTheLocksOffFreezes(t *testing.T) {
+	host, store, out := aWindowsUnlock(t, "off", "windows-lock", "windows-unlock", map[string]string{"windows_ms": "17766"}, 30*time.Second)
+	if !froze(host, store) {
+		t.Errorf("did not freeze: stopped %v, marker %v, notes %d; said %q", host.Stopped(), host.Marker, store.sets, out)
+	}
+	if entry := logEntry(t, host.Lines[len(host.Lines)-1]); entry["out_of_date"] != nil {
+		t.Errorf("log line says out of date: %v", entry)
+	}
+}
+
+func TestAWindowsOnThatCannotBeToldOutOfDateFreezes(t *testing.T) {
+	for _, tc := range []struct {
+		name, by string
+		notes    map[string]string
+	}{
+		{"no windows_ms", "windows-unlock", nil},
+		{"windows_ms is not a number", "windows-unlock", map[string]string{"windows_ms": "soon"}},
+		{"windows_ms is below zero", "windows-unlock", map[string]string{"windows_ms": "-5"}},
+		{"the tick's renew", "windows-tick", map[string]string{"windows_ms": "17766"}},
+		{"a person's on", "", map[string]string{"windows_ms": "17766"}},
+	} {
+		host, store, out := aWindowsUnlock(t, "off", "windows-lock", tc.by, tc.notes, 5*time.Second)
+		if !froze(host, store) {
+			t.Errorf("%s: did not freeze: stopped %v, marker %v; said %q", tc.name, host.Stopped(), host.Marker, out)
+		}
+	}
+}
+
+// unreadableLog is a giveway.log that can be appended to and not read.
+type unreadableLog struct{ *apptest.FakeGiveWayHost }
+
+func (unreadableLog) Tail(context.Context, int) ([]string, error) {
+	return nil, errors.New("input/output error")
+}
+
+func TestAWindowsUnlockWithNoLogToReadFreezes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		log   func(*apptest.FakeGiveWayHost) application.GiveWayLog
+	}{
+		{"no log", nil, func(h *apptest.FakeGiveWayHost) application.GiveWayLog { return h }},
+		{"a log that is not JSON", []string{"not a line of it"}, func(h *apptest.FakeGiveWayHost) application.GiveWayLog { return h }},
+		{"a log that cannot be read", nil, func(h *apptest.FakeGiveWayHost) application.GiveWayLog { return unreadableLog{h} }},
+	} {
+		way, host, _, _ := aGiveWayWorld()
+		host.Lines, way.Log, way.By = tc.lines, tc.log(host), "windows-unlock"
+		if err := way.On(context.Background(), application.GiveWayRequest{Notes: map[string]string{"windows_ms": "17766"}}); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(host.Stopped()) == 0 || host.Marker == nil {
+			t.Errorf("%s: did not freeze: stopped %v, marker %v", tc.name, host.Stopped(), host.Marker)
+		}
+	}
+}
+
+func TestOnlyALocksOrALogoffsOffMakesAWindowsUnlockOutOfDate(t *testing.T) {
+	for _, tc := range []struct {
+		event, by string
+		outOfDate bool
+	}{
+		{"off", "windows-logoff", true},
+		{"off", "windows-lock", true},
+		{"off", "mw@desktop", false},
+		{"off", "windows-uninstall", false},
+		{"off", "windows-tick", false},
+		{"expired", "windows-lock", false},
+		{"expired", "mw@desktop", false},
+	} {
+		host, store, _ := aWindowsUnlock(t, tc.event, tc.by, "windows-unlock", map[string]string{"windows_ms": "17766"}, 5*time.Second)
+		if froze(host, store) == tc.outOfDate {
+			t.Errorf("after %s by %s: froze=%v, want %v", tc.event, tc.by, froze(host, store), !tc.outOfDate)
+		}
+	}
+}
+
+// The lock's off is looked for past the lines that follow it: a dead session's
+// retry, a mark, and a later off by another caller, which does not undo it.
+func TestAWindowsUnlockFindsTheLocksOffBehindLaterLines(t *testing.T) {
+	way, host, _, now := aGiveWayWorld()
+	way.By = "windows-unlock"
+	anOffLine(host, "off", "windows-lock", *now)
+	anOffLine(host, "dead_pane", "windows-lock", *now)
+	anOffLine(host, "mark", "windows-unlock", *now)
+	anOffLine(host, "off", "mw@desktop", now.Add(time.Second))
+	*now = now.Add(5 * time.Second)
+	if err := way.On(context.Background(), application.GiveWayRequest{Notes: map[string]string{"windows_ms": "17766"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(host.Calls) != 0 || host.Marker != nil {
+		t.Errorf("froze: %v, marker %v", host.Calls, host.Marker)
+	}
+}

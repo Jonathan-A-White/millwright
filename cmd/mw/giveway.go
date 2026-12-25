@@ -236,6 +236,8 @@ func newGiveWayCmd() *cobra.Command {
 			"                     sessions and processes stopped, MemAvailable and load1 and every --note k=v. Before the\n" +
 			"                     last stop it makes no beads call, no ssh and no network call. A second `on` only renews\n" +
 			"                     the marker's seen time and stops what is new (event renew).\n" +
+			"                     An `on --by windows-unlock` whose windows_ms note says its unlock began before the newest off by\n" +
+			"                     windows-lock or windows-logoff does nothing but log out_of_date (the screen was locked again).\n" +
 			"  mw giveway off     continues (SIGCONT) every process the marker names, matched by pid and start time, and any\n" +
 			"                     Builder-session process still stopped; logs event off with took_ms and how long the host\n" +
 			"                     gave way (gave_way_ms), then removes the marker. A whole mw check's waits do not count that\n" +

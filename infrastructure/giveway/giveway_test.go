@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +190,29 @@ func TestPanesSaysWhenTmuxIsNotFound(t *testing.T) {
 	}
 	if noted != 1 {
 		t.Fatalf("giveway.log = %q, want one note that tmux was not found on the PATH", lines)
+	}
+}
+
+// Tail reads from the end of the log: the lines come out whole and oldest first
+// however many of the reads they span.
+func TestTailReadsTheLastLinesOfALongLog(t *testing.T) {
+	store := Store{Dir: t.TempDir()}
+	var wrote []string
+	for i := range 3000 {
+		line := fmt.Sprintf("line %d %s", i, strings.Repeat("x", i%97))
+		wrote = append(wrote, line)
+		if err := store.Append(context.Background(), line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []int{0, 1, 2, 50, 2000, 3000, 4000} {
+		lines, err := store.Tail(context.Background(), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := wrote[len(wrote)-min(n, len(wrote)):]
+		if !slices.Equal(lines, want) {
+			t.Errorf("Tail(%d) = %d lines, want the last %d whole", n, len(lines), len(want))
+		}
 	}
 }

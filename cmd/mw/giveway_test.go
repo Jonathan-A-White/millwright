@@ -205,3 +205,26 @@ func TestTheGateMwNextAndMwLandReadTheHostsMarkerThrough(t *testing.T) {
 		}
 	}
 }
+
+// mw-2891blf.33: the unlock's on that lands after the lock's off says it is out of
+// date and exits 0, over the host's own giveway.log. --session keeps this test's on
+// away from the sessions of the host it runs on, whatever it decides.
+func TestAWindowsUnlockOutOfDateThroughTheCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MW_GIVEWAY_DIR", dir)
+	t.Setenv("MW_HOST", "desktop")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MW_GIVEWAY_TMUX_SOCKETS", "")
+	line := `{"event":"off","at":"` + time.Now().UTC().Add(-5*time.Second).Format(time.RFC3339Nano) + `","by":"windows-lock","no_marker":true}`
+	if err := (giveway.Store{Dir: dir}).Append(context.Background(), line); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runGiveWay("giveway", "on", "--by", "windows-unlock", "--note", "windows_ms=17766", "--session", "mw-no-such-session")
+	if err != nil || !strings.Contains(out, "out of date") {
+		t.Fatalf("on: %v %q, want it to say the unlock is out of date and exit 0", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "giveway.log"))
+	if err != nil || !strings.Contains(string(raw), `"out_of_date":true`) {
+		t.Fatalf("log = %q, %v", raw, err)
+	}
+}
