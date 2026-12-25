@@ -358,6 +358,12 @@ func (b BatchLand) fix(ctx context.Context, dir, rigDir string, rules domain.Epi
 	if err != nil {
 		f.Trouble = fmt.Sprintf("could not be waited on: %v", err)
 		report.Held = fmt.Sprintf("its fixer %s %s", f.Name, f.Trouble)
+		// A held batch's fixer is given up on, so its session is not left
+		// behind in tmux; a ctx that ended the wait must not stop the close
+		// (mw-gq6.2211).
+		if cerr := n.Runner.Close(context.WithoutCancel(ctx), spec.Name); cerr != nil {
+			report.Held += fmt.Sprintf("; its session %s may still be running, as it could not be closed: %v", spec.Name, cerr)
+		}
 		return false
 	}
 	if err := n.Runner.Close(ctx, spec.Name); err != nil {
