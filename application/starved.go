@@ -635,7 +635,8 @@ func (s DamperSurvey) readStarved(ctx context.Context, now time.Time) ([]Starved
 const StarvedMailedKey = "starved.mailed"
 
 // StarvedClaimKey is the lease, shared by every host, that a doctor holds while
-// it reads and writes what the Mayor was mailed of the starved rigs
+// it reads and writes what the Mayor was mailed of the starved rigs and of the
+// stories refused open
 // (mw-gq6.2182): two hosts that both read the notes before either wrote each
 // mailed him. StarvedClaimTTL is how long the lease lasts, so that a doctor cut
 // off while it held it keeps it no longer; StarvedClaimPatience is how long a

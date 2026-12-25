@@ -1439,7 +1439,9 @@ func newMeeting() *meeting {
 // it; a claim is read back only when both have written one; and a host that
 // waits for the other's claim waits until it is given back.
 type theNotesBothRead struct {
-	tracker            *apptest.FakeTracker
+	tracker *apptest.FakeTracker
+	// mailedKey is the note of what was mailed that both must have read.
+	mailedKey          string
 	readMailed         *meeting
 	readClaim          *meeting
 	wroteClaim         *meeting
@@ -1456,7 +1458,7 @@ type oneHostsNotes struct {
 func (n *oneHostsNotes) Note(ctx context.Context, key string) (string, error) {
 	value, err := n.shared.tracker.Note(ctx, key)
 	switch key {
-	case application.StarvedMailedKey:
+	case n.shared.mailedKey:
 		n.readMailed.Do(n.shared.readMailed.left.Done)
 	case application.StarvedClaimKey:
 		n.readClaim.Do(n.shared.readClaim.left.Done)
@@ -1466,7 +1468,7 @@ func (n *oneHostsNotes) Note(ctx context.Context, key string) (string, error) {
 
 func (n *oneHostsNotes) SetNote(ctx context.Context, key, value string) error {
 	switch key {
-	case application.StarvedMailedKey:
+	case n.shared.mailedKey:
 		<-n.shared.readMailed.open
 	case application.StarvedClaimKey:
 		<-n.shared.readClaim.open
@@ -1498,7 +1500,7 @@ func (n *oneHostsNotes) wait(context.Context, time.Duration) error {
 
 // cureAtOnce runs the cures of two checks, each having probed, so that both read
 // the notes before either writes them.
-func cureAtOnce(t *testing.T, tracker *apptest.FakeTracker, checks ...*application.StarvedRigCheck) (errs []error) {
+func cureAtOnce(t *testing.T, tracker *apptest.FakeTracker, checks ...*application.StarvedRigCheck) []error {
 	t.Helper()
 	ctx := context.Background()
 	for _, c := range checks {
@@ -1506,8 +1508,14 @@ func cureAtOnce(t *testing.T, tracker *apptest.FakeTracker, checks ...*applicati
 			t.Fatalf("%s: expected a faulty probe, got %v %q", c.Host, verdict, reason)
 		}
 	}
-	shared := &theNotesBothRead{tracker: tracker, readMailed: newMeeting(), readClaim: newMeeting(), wroteClaim: newMeeting(), givenBack: make(chan struct{})}
-	errs = make([]error, len(checks))
+	return atOnce(tracker, application.StarvedMailedKey, checks, func(c *application.StarvedRigCheck) error { return c.Cure(ctx) })
+}
+
+// atOnce runs run for two hosts' checks at once over the shared notes, neither
+// writing mailedKey until both have read it.
+func atOnce(tracker *apptest.FakeTracker, mailedKey string, checks []*application.StarvedRigCheck, run func(*application.StarvedRigCheck) error) []error {
+	shared := &theNotesBothRead{tracker: tracker, mailedKey: mailedKey, readMailed: newMeeting(), readClaim: newMeeting(), wroteClaim: newMeeting(), givenBack: make(chan struct{})}
+	errs := make([]error, len(checks))
 	var done sync.WaitGroup
 	for i, c := range checks {
 		notes := &oneHostsNotes{shared: shared}
@@ -1515,7 +1523,7 @@ func cureAtOnce(t *testing.T, tracker *apptest.FakeTracker, checks ...*applicati
 		done.Add(1)
 		go func() {
 			defer done.Done()
-			errs[i] = c.Cure(ctx)
+			errs[i] = run(c)
 		}()
 	}
 	done.Wait()
