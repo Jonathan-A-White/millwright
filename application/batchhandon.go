@@ -46,15 +46,15 @@ const (
 )
 
 // ErrRunHandedOn is how a nightly or shadow run on another host ended that was
-// asked to hand itself on while it still waited for the gate lock: no test ran
-// and nothing was kept. It is ErrHandedOn to errors.Is, and so exits
+// asked to hand itself on while it still waited, for a calm host or for the gate
+// lock, before its first test: no test ran and nothing was kept. It is ErrHandedOn to errors.Is, and so exits
 // BatchHandedOnExit as a landing does (mw-gq6.2153).
 var ErrRunHandedOn error = runHandedOn{}
 
 type runHandedOn struct{}
 
 func (runHandedOn) Error() string {
-	return "the run was handed on to a host with room before it took the gate lock: no test ran and nothing was kept"
+	return "the run was handed on to a host with room while it still waited to begin: no test ran and nothing was kept"
 }
 
 func (runHandedOn) Is(target error) bool { return target == ErrHandedOn }

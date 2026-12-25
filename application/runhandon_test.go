@@ -139,3 +139,75 @@ func TestANightlyRunThatIsNotWaitingOnAnotherHostIsNotAskedToHandOn(t *testing.T
 		}
 	}
 }
+
+// mw-gq6.2171: a run handed to another host that waits for that host to calm,
+// its gate lock free, is asked to hand on and reads the ask there.
+func TestARunWaitingForCalmOnAnotherHostMovesWhenAThirdHasRoom(t *testing.T) {
+	// calmingThere is the host's wait for calm: it lasts until the follower's
+	// ask is read, and fails the test when none comes.
+	calmingThere := func(t *testing.T) func(context.Context, time.Duration) error {
+		return func(ctx context.Context, _ time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(hangGuard):
+				t.Error("expected the run to read the ask while it waited for calm")
+				return errors.New("never asked")
+			}
+		}
+	}
+	// busyAfterwards is a host book where held is calm when the run is handed to
+	// it and busy at every later look, its gate lock free all along.
+	busyAfterwards := func(held, third string) func(int) []application.BatchRoom {
+		return func(call int) []application.BatchRoom {
+			first := free(held, 0.5)
+			if call > 1 {
+				first = free(held, 20)
+			}
+			return []application.BatchRoom{first, free(third, 2)}
+		}
+	}
+
+	t.Run("the follower asks", func(t *testing.T) {
+		a := newNightlySuite(t)
+		a.load.Reading = busyHome()
+		a.elsewhere.RoomsAt = busyAfterwards("cloud9", "cloud14")
+		a.elsewhere.Goes = waitsThere(a.elsewhere, "cloud9")
+		a.run()
+		if got, want := a.elsewhere.Ran(), []string{"cloud9 suite lampas", "cloud14 suite lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected the suite moved from cloud9 to cloud14, got %v", got)
+		}
+		if got, want := a.elsewhere.HandOnAsks(), []string{"cloud9 suite lampas"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected cloud9 asked once to hand on, got %v", got)
+		}
+	})
+	t.Run("the suite reads it", func(t *testing.T) {
+		w := newSuiteBesideTheGateLock(t, nil)
+		asks := &apptest.FakeBatchHandOn{}
+		mustDo(t, asks.Ask(context.Background(), "lampas"))
+		suite := w.suite()
+		suite.HandOn, suite.HandOnPoll = asks, time.Millisecond
+		suite.Load, suite.LoadWait = &apptest.FakeHostLoad{Reading: busyHome()}, calmingThere(t)
+		_, err := suite.Run(context.Background(), "lampas")
+		if !errors.Is(err, application.ErrRunHandedOn) {
+			t.Fatalf("expected the run handed on, got %v", err)
+		}
+		if ran := w.runner.Ran(); len(ran) != 0 {
+			t.Fatalf("expected nothing run, got %+v", ran)
+		}
+	})
+	t.Run("the timing run reads it", func(t *testing.T) {
+		f := newTimingNight(t)
+		asks := &apptest.FakeBatchHandOn{}
+		mustDo(t, asks.Ask(context.Background(), "lampas"))
+		f.load.Reading = busyHome()
+		f.night.LoadWait = calmingThere(t)
+		f.night.HandOn, f.night.HandOnPoll = asks, time.Millisecond
+		if _, err := f.night.RunNow(context.Background(), "lampas"); !errors.Is(err, application.ErrRunHandedOn) {
+			t.Fatalf("expected the timing run handed on, got %v", err)
+		}
+		if ran := f.runner.Ran(); len(ran) != 0 {
+			t.Fatalf("expected no tests run, got %+v", ran)
+		}
+	})
+}
