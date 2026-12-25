@@ -54,7 +54,7 @@ Feature: One rig gate runs at a time on a host
     And the rig has a named-tests command that fails on main alone unless the target holds the fix, saying "--- FAIL: TestTogether"
     And "main" at the origin gets the fix while the gate lock is asked for the 3rd time and found held
     When mw closes out "mw-gq6.1"
-    Then the named-tests command was run once, given: TestTogether
+    Then the named-tests command was run on main alone and on the merged tree, given: TestTogether
     And the last ledger line holds:
       | main alone passes TestTogether (checked in |
     And the last ledger line does not say "main is red"

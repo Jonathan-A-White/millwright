@@ -1226,16 +1226,31 @@ Feature: Closing out a finished story and carrying on
     And the story "mw-gq6.1" does not wait on that open bug
     And the report says "mw-gq6.1" could not be made to wait on that open bug
 
+  # mw-gq6.2209: a test only slow under load passes alone on both trees, so it is
+  # no verdict on the story: the gate is run again and the story lands.
+  Scenario: A merged result whose failing test passes alone on main and on the merged tree is run again and lands
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only the first time "main" is merged in
+    And the rig has a named-tests command that passes on main alone
+    And the session of "mw-gq6.1" reported a plain success
+    When mw closes out "mw-gq6.1"
+    Then the work of "mw-gq6.1" is on "main" at the rig's origin
+    And the story "mw-gq6.1" is closed
+    And the named-tests command was run on main alone and on the merged tree, given: TestTogether
+    And the last ledger line holds:
+      | and so does the merged tree alone |
+      | passed alone on the merged tree |
+
   Scenario: A merged result that fails a test main passes alone is sent back as before
     Given the other host landed its own work on "main" while "mw-gq6.1" was worked
     And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)", only once "main" is merged in
-    And the rig has a named-tests command that passes on main alone
+    And the rig has a named-tests command that passes on main alone and fails on the merged tree of "mw-gq6.1", saying "--- FAIL: TestTogether"
     And the session of "mw-gq6.1" was the first that dispatch started for it
     And the session of "mw-gq6.1" reported a plain success
     And mw next is running in the session of "mw-gq6.1"
     When mw closes out "mw-gq6.1"
     Then nothing was landed on "main"
-    And the named-tests command was run once, given: TestTogether
+    And the named-tests command was run on main alone and on the merged tree, given: TestTogether
     And a fresh session is running for "mw-gq6.1" in its worktree, told to fix the merged tests
     And the story "mw-gq6.1" is recorded as sent back to fix the merged tests
     And the report says "mw-gq6.1" was sent back to fix the merged tests
@@ -1248,7 +1263,7 @@ Feature: Closing out a finished story and carrying on
   Scenario: A merged result that fails a test in a package the story did not touch is not put down to the story (mw-gq6.861)
     Given the other host landed its own work on "main" while "mw-gq6.1" was worked
     And the rig's tests fail, saying "--- FAIL: TestTogether (0.01s)\nFAIL\texample.com/rig/contrib", only once "main" is merged in
-    And the rig has a named-tests command that passes on main alone
+    And the rig has a named-tests command that passes on main alone and fails on the merged tree of "mw-gq6.1", saying "--- FAIL: TestTogether"
     And the session of "mw-gq6.1" was the first that dispatch started for it
     And the session of "mw-gq6.1" reported a plain success
     And mw next is running in the session of "mw-gq6.1"

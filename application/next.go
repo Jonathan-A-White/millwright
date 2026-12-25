@@ -900,6 +900,7 @@ type closeOut struct {
 	// result, from which the failing tests are named (mw-gq6.645); the zero
 	// Checked when none did.
 	mergedFailed Checked
+	alone        aloneOnTheTree // the failing tests run alone on the merged tree (mainredmerged.go)
 
 	dataState // what the close-out knows of the story's data scope (datascope.go)
 
@@ -1539,33 +1540,9 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 	s.base, s.branch = StartPoint(n.remote(), c.target), c.branch
 	t.walk(readsOn(c.target), s)
 
-	// Only one close-out at a time may touch a rig's target branch: this host's
-	// own slot keeps this host's out, and inside it the rig's slot across hosts
-	// keeps the other host's (mw-gq6.359). The slot across hosts is the wider,
-	// so it is taken last and given back first: a close-out waiting in line on
-	// this host never keeps the other host waiting too (mw-gq6.421), nor does
-	// one whose gate on the merged result waits for this host's gate lock or
-	// calm, which gives it back while it waits (mw-gq6.422). Whatever race gets
-	// past both is settled by the remote itself, below.
-	holding, err := slotOn(n.Slot, c.target).Take(byPriority(ctx, c), c.rigDir, Holders(n.Seat, n.Host, c.id))
-	if errors.Is(err, ErrSlotCap) {
-		// Waited the overall most, on a live holder or a queue of them: the
-		// work is not at fault, so only the close-out is run again (mw-gq6.467).
-		return n.handBack(ctx, c, report, ReasonMergeSlot, fmt.Sprintf("the merge slot of %s could not be taken: %v", c.slotName(), err))
-	}
-	if err != nil {
-		return n.stop(ctx, c, report, ReasonMergeSlot, fmt.Sprintf("the merge slot of %s could not be taken: %v", c.slotName(), err), "")
-	}
-	n.takeCrossSlot(ctx, c, report)
-	landed, landErr := n.mergeYielding(ctx, c, report, holding)
-	report.Notes = append(report.Notes, c.cross.Release(ctx)...)
-	c.cross = nil
-	if c.merged.lock != nil {
-		n.giveTheGateLockBack(report, c.merged.lock)
-	}
-	if err := holding.Release(ctx); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the merge slot of %s could not be given back: %v", c.slotName(), err))
-	}
+	// The slots are taken, the landing made and they are given back, and a failed
+	// gate on the merged result is looked at first (mainredmerged.go).
+	landed, red, landErr := n.landJudged(ctx, c, report)
 	if landErr != nil {
 		// A landing cut off by its caller failed for the caller, not the
 		// story: it is neither sent back nor stopped (mw-gq6.441).
@@ -1595,7 +1572,7 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 		case reasonOf(landErr) == ReasonMergedTestsFail:
 			// The tests that failed on the merged result may fail on the target
 			// branch alone: that is main's red, not the story's (mw-gq6.645).
-			if red := n.mainAlone(ctx, c, report, c.mergedFailed, StartPoint(n.remote(), c.target)); red != nil {
+			if red != nil {
 				if rep, held := n.holdOnMainRed(ctx, c, report, red, kept); held {
 					return rep, nil
 				}
@@ -1988,6 +1965,10 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 	}
 	if was == MergedTestsSentBack {
 		return "it was sent back once to fix the merged tests already, and a story is sent back only once. The failure is a person's to resolve now"
+	}
+
+	if why := c.alone.keepsTheSendBack(); why != "" {
+		return why
 	}
 
 	onto := StartPoint(n.remote(), c.target)
@@ -3151,7 +3132,7 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 				dir, checked.Command, checked.Tail(CheckLines)))
 		}
 		if !checked.Passed && !n.codemapBandLetsIn(c, report, checked) {
-			c.mergedFailed = checked
+			c.mergedFailed, c.alone.tree = checked, &mergedTree{landed.Before, union}
 			ran := ""
 			if gate.Said != "" {
 				ran = " (" + gate.Said + ")"
