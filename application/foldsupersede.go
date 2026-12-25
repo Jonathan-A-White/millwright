@@ -315,8 +315,8 @@ func (f FoldSupersede) moveToFold(ctx context.Context, id string, d StoryDetail)
 		}
 	}
 	// A passing fault is tried again after a pause, as mw file does (mw-gq6.1864);
-	// the error kept is the last the tracker gave, whole, so a fault that holds
-	// the word cycle is not read as a cycle.
+	// the error kept is the last the tracker gave, whole, so that cycleRefused
+	// reads all of it.
 	var addErr error
 	writeWaits(ctx, lastWaitError{tracker: f.Tracker, err: &addErr}, f.Pause, f.sayRetry, id, []string{f.Fold})
 	if held {
@@ -325,7 +325,7 @@ func (f FoldSupersede) moveToFold(ctx context.Context, id string, d StoryDetail)
 		}
 	}
 	if addErr != nil {
-		if !passingDepFault(addErr) && strings.Contains(addErr.Error(), "cycle") {
+		if cycleRefused(addErr) {
 			return true, nil
 		}
 		return false, fmt.Errorf("making %s wait on %s: %w", id, f.Fold, addErr)

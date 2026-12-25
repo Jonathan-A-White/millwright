@@ -855,11 +855,58 @@ func (g *Gateway) RemoveLabel(ctx context.Context, id, label string) error {
 	return err
 }
 
-// AddBlocker implements application.WorkTracker: one bd dep add, which takes
-// the blocked bead first, and leaves a dependency already there as it is.
+// AddBlocker implements application.WorkTracker: one bd dep add, which leaves a
+// dependency already there as it is. The link goes in a file of one line of
+// JSON, with --no-cycle-check: the two-id form reads every link of the database
+// once for each step of the blocker's chain, past bd's fixed 10 s read deadline
+// on a grown home (mw-gq6.1964, docs/bd-timeouts.md). bd's check before its
+// commit still refuses a cycle and names the chain; the flag leaves out only the
+// slow read. The error names both beads, since the command no longer does, and
+// is one line, since mw's notes keep only the first and bd gives its reason for
+// refusing a file on the second.
 func (g *Gateway) AddBlocker(ctx context.Context, blocked, blocker string) error {
-	_, err := g.call(ctx, "dep", "add", blocked, blocker)
-	return err
+	file, err := writeLinkFile(blocked, blocker)
+	if err == nil {
+		defer os.Remove(file)
+		_, err = g.call(ctx, "dep", "add", "--file", file, "--no-cycle-check")
+	}
+	if err != nil {
+		return oneLine{fmt.Errorf("adding %s as a blocker of %s: %w", blocker, blocked, err)}
+	}
+	return nil
+}
+
+// oneLine is err with its words on one line; errors.Is and errors.As still see
+// all that it wraps.
+type oneLine struct{ err error }
+
+func (e oneLine) Error() string {
+	lines := strings.Split(e.err.Error(), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return strings.Join(lines, " ")
+}
+
+func (e oneLine) Unwrap() error { return e.err }
+
+// writeLinkFile writes the wait of blocked on blocker to a temp file of its own,
+// as the line bd dep add --file reads, and returns the file's name.
+func writeLinkFile(blocked, blocker string) (string, error) {
+	file, err := os.CreateTemp("", "mw-dep-*.jsonl")
+	if err != nil {
+		return "", fmt.Errorf("making the file for bd dep add: %w", err)
+	}
+	link := struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}{blocked, blocker}
+	err = errors.Join(json.NewEncoder(file).Encode(link), file.Close())
+	if err != nil {
+		os.Remove(file.Name())
+		return "", fmt.Errorf("writing the file for bd dep add: %w", err)
+	}
+	return file.Name(), nil
 }
 
 // Gateway satisfies the narrowed port mw fold supersede writes through.

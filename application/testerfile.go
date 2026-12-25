@@ -382,14 +382,24 @@ func writeWaits(ctx context.Context, tracker interface {
 	return written, unwritten
 }
 
+// cycleRefused says err is bd's refusal of a wait because it would make a cycle,
+// in either of its wordings: dep add --file says "dependency cycle would be
+// created" and names the chain, the two-id form "would create a cycle". The word
+// cycle alone says nothing, since the command named in the error holds
+// --no-cycle-check (mw-gq6.1964).
+func cycleRefused(err error) bool {
+	said := strings.ToLower(err.Error())
+	return strings.Contains(said, "would create a cycle") || strings.Contains(said, "dependency cycle would be created")
+}
+
 // passingDepFault says err is a dependency write that failed on the server and
 // not on a refusal: a cycle check whose read timed out. A cycle bd found is a
 // refusal and is not tried again.
 func passingDepFault(err error) bool {
-	said := strings.ToLower(err.Error())
-	if strings.Contains(said, "would create a cycle") {
+	if cycleRefused(err) {
 		return false
 	}
+	said := strings.ToLower(err.Error())
 	for _, fault := range append([]string{"invalid connection", "failed to check for dependency cycle", "timeout"}, bdPassingFaults...) {
 		if strings.Contains(said, fault) {
 			return true

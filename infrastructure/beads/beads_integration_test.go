@@ -1697,6 +1697,43 @@ func TestGatewayReportsWhatBeadsRefused(t *testing.T) {
 	}
 }
 
+// mw-gq6.1964: AddBlocker writes its link by bd dep add --file
+// --no-cycle-check. The real bd still refuses a cycle there, through a closed
+// bead too, and names the chain; and it refuses an id that does not exist,
+// writing nothing, so AddBlocker fails and names it.
+func TestGatewayAddBlockerIsRefusedACycleAndAnIdThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	vault := throwawayVault(t)
+	ctx, cancel := realBdContext(t)
+	defer cancel()
+
+	a := bdRun(t, vault, beads.Program, "create", "A", "--silent")
+	b := bdRun(t, vault, beads.Program, "create", "B", "--silent")
+	c := bdRun(t, vault, beads.Program, "create", "C", "--silent")
+	gateway := beads.New(vault)
+	for _, link := range [][2]string{{a, b}, {b, c}, {a, b}} {
+		if err := gateway.AddBlocker(ctx, link[0], link[1]); err != nil {
+			t.Fatalf("making %s wait on %s: %v", link[0], link[1], err)
+		}
+	}
+	bdRun(t, vault, beads.Program, "close", b, "--force", "--reason", "done")
+
+	err := gateway.AddBlocker(ctx, c, a)
+	if err == nil || !strings.Contains(err.Error(), "dependency cycle would be created: "+c+" → "+a+" → "+b+" → "+c) {
+		t.Errorf("expected bd to refuse the cycle and name its chain, got %v", err)
+	}
+
+	for _, link := range [][2]string{{a, "t-nothere"}, {"t-nothere", a}} {
+		err := gateway.AddBlocker(ctx, link[0], link[1])
+		if err == nil || !strings.Contains(err.Error(), `no issue found matching "t-nothere"`) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("expected making %s wait on %s to fail and name t-nothere, got %v", link[0], link[1], err)
+		}
+	}
+	if said := bdRun(t, vault, beads.Program, "show", a, "--json"); strings.Contains(said, "t-nothere") {
+		t.Errorf("expected nothing written for the id that does not exist, got %s", said)
+	}
+}
+
 // A brief reads an epic's status and priority beside its stories, and the
 // comments of any bead, whole and oldest first. Reading writes nothing.
 func TestGatewayReadsAnEpicsStatusPriorityAndComments(t *testing.T) {

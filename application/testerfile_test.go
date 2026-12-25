@@ -863,6 +863,27 @@ func TestAFindingsWaitThatWouldMakeACycleIsNotTriedAgain(t *testing.T) {
 	}
 }
 
+// bd's wording for a refused cycle by dep add --file (mw-gq6.1964).
+func TestAFindingsWaitRefusedAsACycleByTheFileFormIsNotTriedAgain(t *testing.T) {
+	base, rules := testerFileEpic(t)
+	tracker := newSlowDepsTracker(base, -1)
+	// "timeout" in the file's path must not make the refusal a passing fault
+	tracker.err = errors.New("bd dep add --file /tmp/timeout/mw-dep-1.jsonl --no-cycle-check: exit status 1: Error: dependency cycle would be created: mw-e.10 → mw-e.4 → mw-e.10 (no edges added)")
+	filer := application.TesterFiler{Tracker: tracker, Rules: rules,
+		Pause: func(context.Context, time.Duration) error {
+			t.Error("a refused cycle must not be waited on")
+			return nil
+		}}
+
+	_, err := filer.File(context.Background(), "mw-e.2", testerFinding())
+	if err == nil || !strings.Contains(err.Error(), "dependency cycle would be created: mw-e.10 → mw-e.4 → mw-e.10") {
+		t.Fatalf("expected the refusal with its chain, got %v", err)
+	}
+	if tracker.adds["mw-e.4"] != 1 {
+		t.Errorf("expected one try at mw-e.4, got %d", tracker.adds["mw-e.4"])
+	}
+}
+
 // A story filed from a Tester's finding runs on the factory's default route,
 // not on the landed story's (mw-gq6.1551, folded into mw-gq6.1640).
 func TestAStoryFiledFromAFindingGetsItsOwnModelAndEffortNotTheLandedStorys(t *testing.T) {

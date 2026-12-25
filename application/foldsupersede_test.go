@@ -468,3 +468,61 @@ func TestFoldDoesNotHoldAStoryARunningBatchHolds(t *testing.T) {
 		t.Errorf("expected mw-b.2 still superseded by the fold")
 	}
 }
+
+// depAddFailure is what Gateway.AddBlocker gives back when bd dep add says said
+// (mw-gq6.1964): the command named in it holds the word cycle itself.
+func depAddFailure(said string) string {
+	return "adding mw-f as a blocker of mw-d.1: bd dep add --file /tmp/mw-dep-1.jsonl --no-cycle-check: exit status 1: Error: " + said
+}
+
+func TestFoldSupersedeReadsEachWordingOfARefusedCycleAsACycle(t *testing.T) {
+	for _, said := range []string{
+		"dependency cycle would be created: C → A → B → C (no edges added; run 'bd dep cycles' for analysis)",
+		"adding dependency would create a cycle",
+	} {
+		tracker := &flakyFoldTracker{FakeTracker: supersedeTracker(t), fault: depAddFailure(said), left: 100}
+		var out bytes.Buffer
+		_, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &out,
+			Pause: func(context.Context, time.Duration) error {
+				t.Errorf("a refused cycle was waited on: %s", said)
+				return nil
+			}}.Run(context.Background())
+		if err != nil {
+			t.Fatalf("%q was not read as a cycle: %v\n%s", said, err, out.String())
+		}
+		if tracker.tries != 1 {
+			t.Errorf("%q: tries %d, want 1", said, tracker.tries)
+		}
+		if line := lineWith(out.String(), "mw-b.2"); !strings.Contains(line, "cycle") || !strings.Contains(line, "mw-d.1") {
+			t.Errorf("%q: the line does not say the edge was left out: %q", said, line)
+		}
+	}
+}
+
+func TestFoldSupersedeDoesNotReadTheNoCycleCheckFlagAsACycle(t *testing.T) {
+	tracker := &flakyFoldTracker{FakeTracker: supersedeTracker(t),
+		fault: depAddFailure("bulk dependency validation failed: line 1: cannot add dependency: mw-d.1 is already a child of mw-f"), left: 100}
+	_, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f",
+		Pause: func(context.Context, time.Duration) error { return nil }}.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "already a child") {
+		t.Fatalf("expected the refusal as an error, got %v", err)
+	}
+	if status(t, tracker.FakeTracker, "mw-b.2") == apptest.StatusClosed {
+		t.Errorf("mw-b.2 was superseded with its dependent's wait unmoved")
+	}
+}
+
+func TestFoldSupersedeRetriesAPassingFaultOfTheFileForm(t *testing.T) {
+	for _, said := range []string{"invalid connection", "read tcp 10.0.0.2:3307: i/o timeout"} {
+		tracker := &flakyFoldTracker{FakeTracker: supersedeTracker(t), fault: depAddFailure("final cycle check failed (no edges added): " + said), left: 2}
+		var out bytes.Buffer
+		_, err := application.FoldSupersede{Tracker: tracker, Fold: "mw-f", Out: &out,
+			Pause: func(context.Context, time.Duration) error { return nil }}.Run(context.Background())
+		if err != nil {
+			t.Fatalf("%q: a passing fault stopped the supersede: %v\n%s", said, err, out.String())
+		}
+		if tracker.tries != 3 {
+			t.Errorf("%q: tries %d, want 3", said, tracker.tries)
+		}
+	}
+}
