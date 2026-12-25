@@ -133,6 +133,7 @@ type Dispatch struct {
 	CloseOuts CloseOutMarks // this host's close-out marks: one waiting for calm holds lower-priority stories back (calmwait.go)
 	JoinFolds bool          // as Next.JoinFolds, for the findings of a close-out finished late (closeoutrecord.go)
 	Paced     PacedReleaser // as Next.Paced, for the lists a late finish releases (closeoutrecord.go)
+	Deployed  BuiltMarks    // as Next.Deployed: a late mail asks it whether a landing is deployed (closeoutrecord.go)
 
 	// Grist is what the mill is doing on this host, read once a pass (mw-t0z3fu.4):
 	// while a tutor is in use (a grind running or one answered lately) the host
@@ -2721,13 +2722,7 @@ func (d Dispatch) ledgeredAsLanded(ctx context.Context, detail StoryDetail) (by 
 		return "", false
 	}
 	id := detail.Story.ID
-	newest := ""
-	for _, line := range lines {
-		if LedgerNamesStory(line, id) {
-			newest = line
-		}
-	}
-	if !LedgerLandsStory(newest, id) {
+	if !LedgerLandsStory(newestLedgerLine(lines, id), id) {
 		return "", false
 	}
 	if d.Landing != nil {
@@ -2756,9 +2751,9 @@ func (d Dispatch) target(detail StoryDetail) string {
 // (mw-gq6.345). Otherwise the claim is never given back. A close that fails leaves the claim exactly as it was, counted
 // running, for the next tick to try again; nothing else is written until it
 // has gone through, so a server that stays unreachable is not written to over
-// and over. A story closed here, and a demo held here, has its findings filed
-// and its Landed mail sent, if its close-out never did (closeoutrecord.go,
-// mw-gq6.2162, mw-gq6.2177); a demo that could not be held keeps its claim and
+// and over. A story closed here, and a demo held here, has its ledger line
+// written, its findings filed and its Landed mail sent, if its close-out never
+// did (closeoutrecord.go, mw-gq6.2162, mw-gq6.2177, mw-gq6.2178); a demo that could not be held keeps its claim and
 // that record for the next tick, as a failed close does.
 func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session string, found LandedAlready, report *DispatchReport) bool {
 	id := detail.Story.ID

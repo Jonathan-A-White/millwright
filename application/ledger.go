@@ -145,6 +145,18 @@ func LedgerNamesStory(line, id string) bool {
 	return story == id || strings.HasSuffix(story, "("+id+")")
 }
 
+// newestLedgerLine is the last of a ledger's lines that is this story's, empty
+// when none is.
+func newestLedgerLine(lines []string, id string) string {
+	newest := ""
+	for _, line := range lines {
+		if LedgerNamesStory(line, id) {
+			newest = line
+		}
+	}
+	return newest
+}
+
 // NotLanded is the outcome of a close-out that landed nothing: "not landed",
 // the code it is filed under in brackets, and why. A ledger holds lines written
 // before there were codes, "not landed: ...", and LedgerLandsStory reads both.

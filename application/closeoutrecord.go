@@ -177,7 +177,9 @@ func (d Dispatch) replayUnrecorded(ctx context.Context, detail StoryDetail, repo
 // given one by the dispatch that closes the story (oweFoundLanded,
 // mw-gq6.2162). It is this host's alone, as the mark is, since only here can it
 // be told that the process is gone. A batch landing keeps one for each story
-// before it closes it (mw-gq6.2176, batchowed.go).
+// before it closes it (mw-gq6.2176, batchowed.go). The close-out that ended
+// before its record may have ended before its ledger line too, which the late
+// finish then writes (ledgerFound, mw-gq6.2178).
 type owedMail struct {
 	Attempt int `json:"attempt"`
 	// Tested is the Tester story's verdict, empty for any other story.
@@ -191,6 +193,11 @@ type owedMail struct {
 	// Batch names the mark of the batch landing that wrote the record, empty
 	// for a single close-out, which is told by the story's own mark.
 	Batch string `json:"batch,omitempty"`
+	// Found is that mw dispatch made the record, the close-out having left none.
+	Found bool `json:"found,omitempty"`
+	// Unledgered is that the seat's ledger held no line saying the story landed
+	// when mw dispatch came to finish it: its close-out ended before the line.
+	Unledgered bool `json:"unledgered,omitempty"`
 }
 
 // oweMail keeps the record of the mail c still owes. One that cannot be kept is
@@ -207,12 +214,17 @@ func (n Next) keepMailRecord(ctx context.Context, c *closeOut, report *NextRepor
 	if of, ok := n.CloseOuts.(batchMarks); ok {
 		record.Batch = of.mark
 	}
+	n.keepOwed(ctx, c.id, record, report)
+}
+
+// keepOwed writes the record of what id's close-out still owes.
+func (n Next) keepOwed(ctx context.Context, id string, record owedMail, report *NextReport) {
 	text, err := json.Marshal(record)
 	if err == nil {
-		err = n.CloseOuts.Owe(ctx, c.id, string(text))
+		err = n.CloseOuts.Owe(ctx, id, string(text))
 	}
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("that the mail of %s is still to be sent, or has gone, could not be kept: %v", c.id, err))
+		report.Notes = append(report.Notes, fmt.Sprintf("that the mail of %s is still to be sent, or has gone, could not be kept: %v", id, err))
 	}
 }
 
@@ -276,7 +288,8 @@ func (d Dispatch) oweFoundLanded(ctx context.Context, detail StoryDetail, found 
 		return
 	}
 	said := NextReport{StoryID: id, Host: d.Host, Title: detail.Story.Title, Target: found.Target, LandedEarlier: true}
-	d.owedCloser().oweMail(ctx, &closeOut{id: id, detail: detail}, &said)
+	attempt := (&closeOut{id: id, detail: detail}).attempt()
+	d.owedCloser().keepOwed(ctx, id, owedMail{Attempt: attempt, Report: said, Found: true}, &said)
 	report.Notes = append(report.Notes, said.Notes...)
 }
 
@@ -296,6 +309,56 @@ func (d Dispatch) sendFoundLanded(ctx context.Context, id string, report *Dispat
 			d.releaseOwedPaced(ctx, []string{id}, report)
 		}
 	}
+}
+
+// ledgerFound writes and commits, for a story whose record mw dispatch made,
+// the ledger line its close-out never wrote, and adds to the mail what that
+// close-out did not run. A line that is there already stands, and is committed
+// in case the close-out ended before committing it. Dispatch runs none of what
+// was missed: the home's own tick runs a missed deploy, and a smoke pages the
+// Governor.
+func (d Dispatch) ledgerFound(ctx context.Context, c *closeOut, owed *owedMail, said *NextReport) error {
+	n := d.owedCloser()
+	lines, err := n.Vault.ReadLedger(ctx, n.Seat)
+	if err != nil {
+		return fmt.Errorf("the %s seat's ledger could not be read: %w", n.Seat, err)
+	}
+	if !LedgerLandsStory(newestLedgerLine(lines, c.id), c.id) {
+		// Recorded before the line is, so that a later tick, finding the line,
+		// still says what was not run.
+		owed.Unledgered = true
+		n.keepOwed(ctx, c.id, *owed, said)
+		if printed, err := n.Vault.ReadRunFile(ctx, c.id, ResultFileNameForAttempt(c.attempt())); err == nil {
+			c.result, _ = ReadSessionResult(printed)
+		}
+		c.docsNote = closingDocs(c.comments).LedgerNote()
+		late := NextReport{Notes: []string{"line written late by mw dispatch: the close-out ended before it"}}
+		if err := n.ledger(ctx, c, &late, fmt.Sprintf("landed on %s already, found by mw dispatch", landedOn(c.target))); err != nil {
+			return err
+		}
+		said.Ledger = late.Ledger
+	}
+	n.commit(ctx, c, said)
+	if owed.Unledgered {
+		said.Notes = append(said.Notes, d.notRunSaid(ctx, c))
+	}
+	return nil
+}
+
+// notRunSaid is the line of a late mail for what the close-out ended before.
+// The after-landing command is left out of it when this host's deployed mark
+// holds the story's commits: whoever ran it, they are deployed.
+func (d Dispatch) notRunSaid(ctx context.Context, c *closeOut) string {
+	const ended = "its close-out ended before its ledger line: "
+	if d.Deployed != nil && d.Landing != nil {
+		if mark, err := d.Deployed.Built(ctx, deployedMark(c.path.Rig)); err == nil && mark != "" {
+			if _, holds, err := d.Landing.MergedInto(ctx, c.rigDir, c.branch, mark); err == nil && holds {
+				return ended + "the smoke and the Tester story were not run by its close-out " +
+					"(this host's deployed mark of " + c.path.Rig + " holds its commits, so they are deployed)"
+			}
+		}
+	}
+	return ended + "the after-landing command, the smoke and the Tester story were not run by its close-out"
 }
 
 // finishOwedMail does, for each story whose close-out on this host ended after
@@ -356,7 +419,8 @@ func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
 	d.releaseOwedPaced(ctx, finished, report)
 }
 
-// sendOwedMail is finishOwedMail for one story. A story not closed yet (nor a
+// sendOwedMail is finishOwedMail for one story, the ledger line written first
+// where it is mw dispatch's to write. A story not closed yet (nor a
 // demo left waiting for the Governor) keeps its record: whatever closes it, a
 // later tick finds it closed. A record of an earlier attempt is dropped. It
 // returns whether the story is closed and mailed, so that all that is left is
@@ -421,6 +485,12 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	if owed.Sent {
 		return done(noted + 1)
 	}
+	if owed.Found {
+		if err := d.ledgerFound(ctx, c, &owed, &said); err != nil {
+			left("its ledger line could not be written", err)
+			return false
+		}
+	}
 	// As a close-out run again: what cannot be checked against the beads there are is not filed twice.
 	verdict, block := n.closingMail(ctx, c, &said, true)
 	if err := n.sendMayorMail(ctx, c, &said, n.mayorMail(c, &said, verdict, block), verdict); err != nil {
@@ -462,6 +532,7 @@ func (d Dispatch) owedCloser() Next {
 		Tracker: d.Tracker, Vault: d.Boot.Vault, Mailbox: d.Mailbox, Events: d.Events, CloseOuts: d.CloseOuts,
 		Host: d.Host, Seat: d.Boot.Seat, Rigs: d.Rigs, Now: d.Now, PushWait: d.PushWait, JoinFolds: d.JoinFolds,
 	}
+	n.Files, _ = d.Boot.Vault.(VaultFiles)
 	n.RigFacts, _ = d.Boot.Vault.(RigFactFiles)
 	n.Errors, _ = d.Boot.Vault.(ErrorFiles)
 	n.GateRecords, _ = d.Boot.Vault.(CheckRecords)
