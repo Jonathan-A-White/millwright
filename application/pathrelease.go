@@ -62,6 +62,12 @@ func (s PathSet) rigReleasesOnPath(ctx context.Context, rig string) (bool, error
 	return required.ReleaseOnPath, nil
 }
 
+// staysHeldAfterLine is the line on stderr of a path set --after on a held story
+// whose rig has no release_on_path: the story stays held.
+func staysHeldAfterLine(id string) string {
+	return fmt.Sprintf("held: %s is still held: --after does not release it on a rig without release_on_path; release it with: mw release %s", id, id)
+}
+
 // releaseOnPathSet releases the held story that mw path set has just completed,
 // by the one-story release of mw release, unless it is held on purpose: then it
 // stays held and one held: line says why. It never releases over a hold, and

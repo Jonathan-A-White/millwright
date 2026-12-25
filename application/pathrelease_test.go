@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -598,5 +599,47 @@ func TestPathSetOnlyWarnsOfFilesOnARigThatDoesNotReleaseOnPath(t *testing.T) {
 	}
 	if comments, _ := tracker.StoryComments(context.Background(), "mw-gq6.2"); len(comments) != 0 {
 		t.Errorf("expected no comment, got %+v", comments)
+	}
+}
+
+// mw-gq6.2174: on a rig without release_on_path, mw path set <held story>
+// --after wrote the wait, printed nothing and exited 0, so the seat took the
+// story to be released.
+func TestPathSetAfterOnARigThatDoesNotReleaseSaysTheStoryIsStillHeld(t *testing.T) {
+	const line = "held: mw-gq6.2 is still held: --after does not release it on a rig without release_on_path; release it with: mw release mw-gq6.2\n"
+	for name, after := range map[string][]string{
+		"after none":  {},
+		"after an id": {"mw-gq6.3"},
+	} {
+		tracker, _ := aReleasingRig(t)
+		var errOut strings.Builder
+		if _, err := (application.PathSet{Tracker: tracker, Rules: apptest.NewFakeEpicRules(), Err: &errOut, After: after}).
+			Run(context.Background(), "mw-gq6.2", "mw-gq6.1", nil); err != nil {
+			t.Fatalf("%s: setting the path: %v", name, err)
+		}
+		if got := errOut.String(); got != line {
+			t.Errorf("%s: expected stderr to be the one line %q, got %q", name, line, got)
+		}
+		detail, err := tracker.ShowStory(context.Background(), "mw-gq6.2")
+		mustDo(t, err)
+		if !detail.Held() {
+			t.Errorf("%s: expected the story still held, got %s", name, detail.Status)
+		}
+		if len(after) > 0 && !slices.Contains(detail.Needs, "mw-gq6.3") {
+			t.Errorf("%s: expected the story to wait on mw-gq6.3, got needs %v", name, detail.Needs)
+		}
+	}
+}
+
+func TestPathSetAfterOnAnOpenStorySaysNothingOfAHold(t *testing.T) {
+	tracker, _ := aReleasingRig(t)
+	mustDo(t, tracker.SetStatus("mw-gq6.2", apptest.StatusOpen))
+	var errOut strings.Builder
+	if _, err := (application.PathSet{Tracker: tracker, Rules: apptest.NewFakeEpicRules(), Err: &errOut, After: []string{"mw-gq6.3"}}).
+		Run(context.Background(), "mw-gq6.2", "mw-gq6.1", nil); err != nil {
+		t.Fatalf("setting the path: %v", err)
+	}
+	if got := errOut.String(); got != "" {
+		t.Errorf("expected nothing on stderr for an open story, got %q", got)
 	}
 }

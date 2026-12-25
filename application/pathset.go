@@ -415,6 +415,11 @@ func (s PathSet) Run(ctx context.Context, id, from string, pairs []string) (doma
 			fmt.Fprintln(s.Err, StaysHeldNoAfterLine)
 		}
 	}
+	// On a rig that does not release on path set, --after only writes the waits:
+	// say so, or the seat takes the held story to be released (mw-gq6.2174).
+	if !releasing && !holding && s.After != nil && story.Held() && s.Err != nil {
+		fmt.Fprintln(s.Err, staysHeldAfterLine(id))
+	}
 	if holding {
 		if err := s.holdOnPathSet(ctx, id, story); err != nil {
 			return path, err

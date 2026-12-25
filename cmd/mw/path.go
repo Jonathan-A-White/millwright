@@ -109,7 +109,8 @@ func newPathSetCmd() *cobra.Command {
 			"with no Sweep: line, a Tester story with no Landed story: line), or, for a story labelled model-story, the pace of\n" +
 			"mw release-paced: usage over 60% of the week, missing or stale, or 3 model stories of its epic open\n" +
 			"or running. With no --after nothing is released, and on a release_on_path rig one 'held:' line on stderr says so; on a rig\n" +
-			"without the key --after only adds the dependencies.\n" +
+			"without the key --after only adds the dependencies, and one 'held:' line on stderr says a held story is still held and\n" +
+			"names mw release <id>.\n" +
 			"--hold \"<why>\" keeps a held story held, and holds an open one, and writes HELD: <why> on it, so a hold always has a\n" +
 			"written reason; it releases nothing, with or without --after (mw-gq6.1904).\n" +
 			"--hold or --after given alone, with no key=value and no --from, does its own job on a story that has a path: it\n" +
