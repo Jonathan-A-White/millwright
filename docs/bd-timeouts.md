@@ -24,6 +24,9 @@ on 2026-11-07.
 - [An unbounded `bd list --parent` of a big parent (mw-gq6.1504)](#an-unbounded-bd-list---parent-of-a-big-parent-mw-gq61504)
   - [The same refusal for a plain list and for `ready --parent` (mw-gq6.1916)](#the-same-refusal-for-a-plain-list-and-for-ready---parent-mw-gq61916)
 - [Does the cycle check grow with a chain's depth or an epic's size? (mw-gq6.1857)](#does-the-cycle-check-grow-with-a-chains-depth-or-an-epics-size-mw-gq61857)
+  - [What mw runs instead: `bd dep add --file --no-cycle-check`](#what-mw-runs-instead-bd-dep-add---file---no-cycle-check)
+  - [The other bd calls that make a link](#the-other-bd-calls-that-make-a-link)
+  - [The first measurement, on a few hundred links](#the-first-measurement-on-a-few-hundred-links)
   - [Every place mw runs `bd dep add`](#every-place-mw-runs-bd-dep-add)
 
 <!-- /toc -->
@@ -83,8 +86,8 @@ naming the same file and the held findings of the landing) that way, so a busy s
 nothing, 4 tries of 4 on mw-rl10piw.48. It now files the finding held with no waits, then adds each
 with one `bd dep add`, trying a wait again after 3 s, 6 s and 12 s when the failure is a passing
 fault (`i/o timeout`, `invalid connection`); a wait that still fails is named in the error, which
-exits non-zero, and the finding stays filed and held. `mw file` still creates a plan's stories with
-`--deps` (a plan's waits are on its own stories, filed a moment before).
+exits non-zero, and the finding stays filed and held. `mw file` writes its plan's waits the same way
+(mw-gq6.1495).
 
 ## An unbounded `bd list --parent` of a big parent (mw-gq6.1504)
 
@@ -125,11 +128,64 @@ check for dependency cycle: invalid connection` above, at Laptop load 23-26 on 2
 same path set with `--after none` passed at once. The question was whether the cycle check grows
 with the chain's depth or the epic's size past the 10 s read deadline.
 
-**It does not.** Measured on 2026-12-05 on a scratch database (never the served one), at a host
-load of 1.5-2.5 on 8 cores, with the real `bd` 1.3.0 binary and not the `mw bd` wrapper (which
-waits for a quiet host and would be timed with it). One chain was built link by link under one
-epic and each `bd dep add <story n> <story n-1>` was timed, so link n is the check at a chain of
-n stories:
+**The epic's size hardly matters; the chain's depth does, once the database has grown.** The first
+measurement, on 2026-12-05, found no growth with depth. It was right about the query on a small
+database and wrong about the home's, so both are kept here.
+
+The query goes over every link of the database once for each step of the blocker's chain
+(mw-gq6.1964). Measured on 2026-12-25 on a scratch database of 133,071 links (57,031 `blocks`,
+76,040 `parent-child`; 19,000 closed molecules and one open epic holding a chain of 32), a private
+Dolt 2.9.1 server on loopback, the real `bd` 1.3.0, host load 1.4-2.6 at the start of each run on 8
+cores:
+
+| `bd dep add <a> <b>`, blocker at chain depth | whole command | the cycle read alone |
+| --- | --- | --- |
+| 1 | 2.9 s | 0.7 s |
+| 8 | 5.4 s | 3.3 s |
+| 16 | 8.2 s | 5.9 s |
+| 24 | 12.3 s | 9.9 s |
+| 28 | failed, 23.3 s | over 10 s, twice |
+| 32 | failed, 22.6 s | over 10 s, twice |
+
+Each step of depth costs 0.35-0.4 s, so past a depth of about 25 on a calm host, and sooner on a
+loaded one, the read passes the fixed 10 s deadline and the wait is not written.
+
+### What mw runs instead: `bd dep add --file --no-cycle-check`
+
+`Gateway.AddBlocker` writes the one link as a line of JSON, `{"from":"<blocked>","to":"<blocker>"}`,
+to a temp file and runs `bd dep add --file <file> --no-cycle-check`. That is the one form that leaves
+the recursive cycle read out. In the two-id form the same flag drops only the warning sweep after
+the write, and a blocker at depth 32 still failed after 25.5 s.
+
+On the same database the `--file` form took 1.9 s at depth 7, 5.1 s at depth 8 (the host was
+busier; the slowest single read 2.2 s) and 1.6-2.9 s at depth 32 (four runs; the slowest single
+read 1.2 s in the one whose reads were logged). Its cost did not grow with depth there. It still
+reads the whole table (two ancestor reads and one plain read of every link), so a slow enough home
+can still time it out, and the retries stay.
+
+bd's check before its commit still refuses a cycle, closed beads included, and names the chain:
+`dependency cycle would be created: C → A → B → C (no edges added; ...)`. The two-id form says
+`adding dependency would create a cycle`; mw reads both as a refusal and does not try again. An id
+that does not exist is refused too, exit 1 and nothing written:
+`resolving issue ID <id>: no issue found matching "<id>"`.
+
+### The other bd calls that make a link
+
+Timed on the same database. None of them has a flag that leaves the cycle read out.
+
+| call | time | |
+| --- | --- | --- |
+| `bd create --deps blocked-by:` | 13.8 s at depth 5 at load 4.8 (3.5 s calmer); failed at depth 32 after 29.5 s | the same cycle read and the ancestor reads; create first, then `AddBlocker`, as `mw file` and `mw tester file` do |
+| `bd create --parent` | 0.6 s calm, 2.5 s busy (the read 1.7 s) | one cycle read from the epic, so it follows the epic's own depth |
+| `bd update --parent` | 0.5 s calm, 2.1 s busy (the read 1.6 s) | the same |
+| `bd mol pour`, a formula of 2 steps | 3.4 s calm, 14.4 s busy (the slowest read 3.2 s) | cycle and ancestor reads, seemingly for each link of the formula; a longer formula was not timed |
+
+### The first measurement, on a few hundred links
+
+A scratch database (never the served one), at a host load of 1.5-2.5 on 8 cores, with the real `bd`
+1.3.0 binary and not the `mw bd` wrapper (which waits for a quiet host and would be timed with it).
+One chain was built link by link under one epic and each `bd dep add <story n> <story n-1>` was
+timed, so link n is the check at a chain of n stories:
 
 | chain of | epic of 40 children | epic of 600 children |
 | --- | --- | --- |
@@ -139,20 +195,10 @@ n stories:
 | 16 | 0.48 s | 0.64 s |
 | 32 | 0.49 s | 0.71 s |
 
-Depth adds about 0.001 s a link (0.46 s at 2 to 0.49 s at 32 of the small epic; 0.62 s at 9 to
-0.71 s at 32 of the big one, whose first link, 0.78 s, was its slowest); the size of the epic adds about 0.15-0.2 s between 40 and 600
-children. The slowest link of either run was 0.78 s, over 12 times under the 10 s deadline, and a
-chain of 15 costs the same as a chain of 9. So the 9th link of the Clerk's chain did not fail for
-its depth or for the epic's size: it failed for the load and the served Dolt, the cause this page already
-gives (a link is slow when the server is, and the earlier 8 were answered inside 10 s). The 7 tries of the Clerk's own run (over 20 minutes) all failed, so a retry would not have helped there;
-`mw path set --after` now retries a passing fault as `mw file` does (mw-gq6.1858), for the one that clears.
-
-What the measurement is not: it ran against bd's embedded Dolt, since no `dolt` binary is on this
-host to serve a scratch database, so it times the query and not the TCP read deadline. What it
-settles is that the query's own cost is far from 10 s; it cannot show how the served Dolt behaves
-at load 23, and the Mayor's graph (`--from` links, the lampas epic's other edges) may hold a
-neighbourhood of `.580` that the scratch chain does not. If a link of a short chain fails again at
-a low load, run the same `bd dep add` against a copy of that epic and look at the server's log.
+Here depth added about 0.001 s a link and the size of the epic about 0.15-0.2 s between 40 and 600
+children, with the slowest link 0.78 s. What it did not show is that each step of the chain reads
+the whole table: on a few hundred links that read is too small to see. So a scratch database times
+`bd`'s query only when it holds about as many links as the home's.
 
 To rerun it (about 10 minutes for 600 children, most of it `bd create`; use the real bd binary, and
 unset the server's variables so the scratch database is embedded and cannot reach the served one):
@@ -174,7 +220,7 @@ The same run with `seq 1 40` in place of `seq 1 600` is the small epic.
 
 ### Every place mw runs `bd dep add`
 
-All of them go through `WorkTracker.AddBlocker` (one `bd dep add <blocked> <blocker>`,
+All of them go through `WorkTracker.AddBlocker` (one `bd dep add --file <file> --no-cycle-check`,
 `infrastructure/beads/beads.go`), found with `grep -rn 'AddBlocker\|dep add' application/ cmd/`.
 Retried when the failure is a passing fault (a timeout, `invalid connection`):
 
@@ -182,6 +228,8 @@ Retried when the failure is a passing fault (a timeout, `invalid connection`):
   4 tries, after 3 s, 6 s and 12 s, as above;
 - `mw path set --after` (`application/pathset.go`, `writeWaits`), before anything else is written:
   the same 4 tries;
+- keeping an epic's last story last when a story is filed into it (`application/tester.go`,
+  `writeWaits`): the same 4 tries, then a note in the report;
 - `mw ice` rewiring a story's waits (`application/icerewire.go`, `writeWaits`): the same 4 tries of each
   `bd dep add` (the `bd dep remove` is not retried);
 - `mw hands add --after` (`application/hands.go`, `writeWaits`), before the step is kept: the same
@@ -195,6 +243,4 @@ Retried when the failure is a passing fault (a timeout, `invalid connection`):
 Left as they are, each returns the error (or notes it) and the command is run again when the host
 is calmer, as above:
 
-- keeping an epic's last story last when a story is filed into it (`application/tester.go`, a note
-  in the report);
 - a bare `mw bd dep add`, which is bd itself.
