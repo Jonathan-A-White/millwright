@@ -199,6 +199,8 @@ type owedMail struct {
 	// Unledgered is that the seat's ledger held no line saying the story landed
 	// when mw dispatch came to finish it: its close-out ended before the line.
 	Unledgered bool `json:"unledgered,omitempty"`
+	// After is which of a batch's steps after the close are done (batchafter.go).
+	After *batchAfter `json:"after,omitempty"`
 }
 
 // oweMail keeps the record of the mail c still owes. One that cannot be kept is
@@ -213,7 +215,14 @@ func (n Next) keepMailRecord(ctx context.Context, c *closeOut, report *NextRepor
 	}
 	record := owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report, Sent: sent}
 	if of, ok := n.CloseOuts.(batchMarks); ok {
-		record.Batch = of.mark
+		record.Batch, record.After = of.mark, of.after
+		// A record written again keeps the steps it says are done.
+		if owed, err := of.Owed(ctx); err == nil {
+			var had owedMail
+			if json.Unmarshal([]byte(owed[c.id]), &had) == nil && had.After != nil {
+				record.After = had.After
+			}
+		}
 	}
 	n.keepOwed(ctx, c.id, record, report)
 }
@@ -351,15 +360,16 @@ func (d Dispatch) ledgerFound(ctx context.Context, c *closeOut, owed *owedMail, 
 // holds the story's commits: whoever ran it, they are deployed.
 func (d Dispatch) notRunSaid(ctx context.Context, c *closeOut) string {
 	const ended = "its close-out ended before its ledger line: "
+	const also = "; the backend stage and the live check may not have run either"
 	if d.Deployed != nil && d.Landing != nil {
 		if mark, err := d.Deployed.Built(ctx, deployedMark(c.path.Rig)); err == nil && mark != "" {
 			if _, holds, err := d.Landing.MergedInto(ctx, c.rigDir, c.branch, mark); err == nil && holds {
 				return ended + "the smoke and the Tester story were not run by its close-out " +
-					"(this host's deployed mark of " + c.path.Rig + " holds its commits, so they are deployed)"
+					"(this host's deployed mark of " + c.path.Rig + " holds its commits, so they are deployed)" + also
 			}
 		}
 	}
-	return ended + "the after-landing command, the smoke and the Tester story were not run by its close-out"
+	return ended + "the after-landing command, the smoke and the Tester story were not run by its close-out" + also
 }
 
 // finishOwedMail does, for each story whose close-out on this host ended after
@@ -374,6 +384,7 @@ func (d Dispatch) finishOwedMail(ctx context.Context, report *DispatchReport) {
 	if !d.sendsOwedMail() {
 		return
 	}
+	d.beginOwedSmokes(ctx, report)
 	owed, err := d.CloseOuts.Owed(ctx)
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the mails close-outs still owe could not be read: %v", err))
@@ -475,6 +486,7 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		what = "was tested"
 	}
 	n.closeFormula(ctx, c, &said, what)
+	d.springLateTester(ctx, c, &owed, &said)
 	// A demo left waiting is not closed, so it names no paced list and is done.
 	done := func(from int) (listsLeft bool) {
 		if demo {
@@ -483,8 +495,16 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		report.Notes = append(report.Notes, said.Notes[from:]...)
 		return !demo
 	}
+	notRun := stepsNotRunSaid(owed)
 	if owed.Sent {
+		// No second mail: the tick's report is what says it.
+		if notRun != "" {
+			report.Notes = append(report.Notes, id+": "+notRun)
+		}
 		return done(noted + 1)
+	}
+	if notRun != "" {
+		said.Notes = append(said.Notes, notRun)
 	}
 	if owed.Found {
 		if err := d.ledgerFound(ctx, c, &owed, &said); err != nil {
@@ -499,7 +519,8 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		return false
 	}
 	// Kept as sent until the lists are run, should this tick end before then.
-	n.keepMailRecord(ctx, c, &said, true)
+	owed.Report, owed.Sent = said, true
+	n.keepOwed(ctx, id, owed, &said)
 	listsLeft = done(noted)
 	report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out ended before its mail, so its findings were filed and its %s mail sent now", id, verdict))
 	return listsLeft
@@ -508,18 +529,42 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 // releaseOwedPaced is the landed tail's step stepPacedLists for a late finish:
 // it runs, once, the paced lists the stories just found closed are on, and then
 // settles their records, not before, so that a tick ending in the lists leaves
-// them to the next.
+// them to the next. A batch's record that says its lists are run names none, and
+// one whose grist smoke is still to be begun is kept for it.
 func (d Dispatch) releaseOwedPaced(ctx context.Context, closed []string, report *DispatchReport) {
 	if len(closed) == 0 {
 		return
 	}
-	if d.Paced != nil {
-		report.Notes = append(report.Notes, d.Paced.ReleaseAfter(ctx, closed)...)
+	owed, err := d.CloseOuts.Owed(ctx)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the records of the stories finished late could not be read, so their paced lists are run next tick: %v", err))
+		return
+	}
+	records := map[string]owedMail{}
+	var listed []string
+	for _, id := range closed {
+		var record owedMail
+		if json.Unmarshal([]byte(owed[id]), &record) == nil {
+			records[id] = record
+		}
+		if !records[id].pacedListsRun() {
+			listed = append(listed, id)
+		}
+	}
+	if d.Paced != nil && len(listed) > 0 {
+		report.Notes = append(report.Notes, d.Paced.ReleaseAfter(ctx, listed)...)
 	}
 	n := d.owedCloser()
 	for _, id := range closed {
 		var said NextReport
-		n.settleMail(ctx, id, &said)
+		if record := records[id]; record.smokeStillOwed() {
+			if !record.pacedListsRun() {
+				record.After.Done = append(record.After.Done, stepPacedLists)
+				n.keepOwed(ctx, id, record, &said)
+			}
+		} else {
+			n.settleMail(ctx, id, &said)
+		}
 		report.Notes = append(report.Notes, said.Notes...)
 	}
 }
@@ -532,6 +577,10 @@ func (d Dispatch) owedCloser() Next {
 	n := Next{
 		Tracker: d.Tracker, Vault: d.Boot.Vault, Mailbox: d.Mailbox, Events: d.Events, CloseOuts: d.CloseOuts,
 		Host: d.Host, Seat: d.Boot.Seat, Rigs: d.Rigs, Now: d.Now, PushWait: d.PushWait, JoinFolds: d.JoinFolds,
+		Tester: d.Tester, Rules: d.Rules,
+	}
+	if n.Rules == nil {
+		n.Rules, _ = d.Boot.Vault.(EpicRules)
 	}
 	n.Files, _ = d.Boot.Vault.(VaultFiles)
 	n.RigFacts, _ = d.Boot.Vault.(RigFactFiles)

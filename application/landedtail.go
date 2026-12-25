@@ -537,6 +537,9 @@ func (t *tail) take(step tailStep, s *tailStory) {
 		t.n.tailTrace(said)
 	}
 	step.run(t, s)
+	if t.batch != nil {
+		t.keepStepDone(step, s)
+	}
 }
 
 // singleTail is the walk of a single landing of c.
@@ -570,6 +573,8 @@ func (t *tail) walkBatch() {
 			}
 		}
 	}
+	// Not before the grist smoke: a record still there is what says it is owed.
+	t.settleBatchMail()
 }
 
 // story is the i'th story the batch merged, as the tail walks it, made the

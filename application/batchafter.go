@@ -1,0 +1,234 @@
+package application
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// A batch takes steps after it has closed its stories: the Tester, the
+// after-landing command, the backend stage, the live check and the grist smoke.
+// It keeps which of them are done with the records of the mails it owes, so that
+// a late finish (closeoutrecord.go) knows what a dead mw land left: it files the
+// Tester and begins the smoke, and names, without running them, the steps that
+// deploy or read the deploy (mw-gq6.2190).
+
+// batchAfter is what a batch's record keeps of the steps after the close. A
+// record without one is a single close-out's, which has taken its steps before
+// its record, or one an earlier mw wrote, whose steps are not known.
+type batchAfter struct {
+	// Done names the rows of the landed tail taken, of those keptSteps lists.
+	Done []string `json:"done,omitempty"`
+	// Number is the batch's, Newest the newest story it had merged, and Commit
+	// the commit the target branch held when the story landed.
+	Number int    `json:"number"`
+	Newest string `json:"newest"`
+	Commit string `json:"commit"`
+	// Apps are the apps whose grist the story changed, to be smoked.
+	Apps []string `json:"apps,omitempty"`
+}
+
+func (a *batchAfter) done(step string) bool { return slices.Contains(a.Done, step) }
+
+// keptSteps are the steps after the close a batch's records say are done.
+var keptSteps = []string{stepSpringTester, stepAfterLanding, stepStageBackend, stepCheckLive, stepGristSmoke, stepPacedLists}
+
+// batchAfterOf is what the record of s starts with: no step done.
+func (t *tail) batchAfterOf(s *tailStory) *batchAfter {
+	report := t.batch.report
+	return &batchAfter{
+		Number: report.Number, Newest: report.Merged[len(report.Merged)-1].ID,
+		Commit: s.atTarget, Apps: s.c.smokeApps,
+	}
+}
+
+// keepStepDone writes on the batch's records that step has been taken: on the
+// record of s for a step taken for each story, on all of them for a step taken
+// once.
+func (t *tail) keepStepDone(step tailStep, s *tailStory) {
+	if !slices.Contains(keptSteps, step.name) {
+		return
+	}
+	keeper := t.keeper()
+	if keeper.CloseOuts == nil || keeper.Mailbox == nil {
+		return
+	}
+	stories := t.batch.stories
+	if step.scope == perStory && s != nil {
+		stories = []*tailStory{s}
+	}
+	owed, err := keeper.CloseOuts.Owed(t.ctx)
+	if err != nil {
+		t.batch.nr.Notes = append(t.batch.nr.Notes, fmt.Sprintf("that %s did %q could not be kept: %v", t.batch.report.Label(), step.name, err))
+		return
+	}
+	for _, story := range stories {
+		if story == nil {
+			continue
+		}
+		var record owedMail
+		if json.Unmarshal([]byte(owed[story.c.id]), &record) != nil || record.After == nil {
+			continue
+		}
+		record.After.Done = append(record.After.Done, step.name)
+		// What the step left for the mail, should a late one be sent.
+		switch step.name {
+		case stepSpringTester:
+			record.Report.TesterFiled = story.testerFiled
+		case stepAfterLanding:
+			record.Report.AfterLandingSkipped = t.once.AfterLandingSkipped
+		}
+		keeper.keepOwed(t.ctx, story.c.id, record, t.batch.nr)
+	}
+}
+
+// stepsNotRunSaid is the line for what a late finish does not run and the batch
+// may not have: empty for a single close-out's record, and for a batch that took
+// all three.
+func stepsNotRunSaid(owed owedMail) string {
+	if owed.Batch == "" {
+		return ""
+	}
+	if owed.After == nil {
+		return "which of its batch's steps after the close ran is not known: the after-landing command, the backend stage, " +
+			"the live check, the Tester story and the grist smoke may not have run, and none of them is run, filed or made late"
+	}
+	var left []string
+	for _, step := range []struct{ row, name string }{
+		{stepAfterLanding, "the after-landing command"},
+		{stepStageBackend, "the backend stage"},
+		{stepCheckLive, "the live check"},
+	} {
+		if !owed.After.done(step.row) {
+			left = append(left, step.name)
+		}
+	}
+	if len(left) == 0 {
+		return ""
+	}
+	return "its batch ended before these were done, so they may not have run, and mw dispatch does not run them: " + strings.Join(left, ", ")
+}
+
+// springLateTester files the Tester story of a landed story whose batch ended
+// before it did, at the commit the batch landed, and keeps that it has at once,
+// so that a tick whose mail cannot go files no second.
+func (d Dispatch) springLateTester(ctx context.Context, c *closeOut, owed *owedMail, said *NextReport) {
+	if owed.After == nil || owed.After.done(stepSpringTester) {
+		return
+	}
+	n := d.owedCloser()
+	var sprung NextReport
+	n.springTester(ctx, c, &sprung, Landed{Commit: owed.After.Commit})
+	said.Notes = append(said.Notes, sprung.Notes...)
+	if sprung.TesterFiled == "" {
+		return
+	}
+	said.TesterFiled = sprung.TesterFiled
+	owed.After.Done = append(owed.After.Done, stepSpringTester)
+	owed.Report.TesterFiled = sprung.TesterFiled
+	n.keepOwed(ctx, c.id, *owed, said)
+}
+
+// deadBatchRecords are the owed records whose batch's mw land has ended, of
+// those that say which steps were done.
+func (d Dispatch) deadBatchRecords(ctx context.Context, report *DispatchReport) map[string]owedMail {
+	owed, err := d.CloseOuts.Owed(ctx)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the grist smokes batches still owe could not be read: %v", err))
+		return nil
+	}
+	dead := map[string]owedMail{}
+	for id, text := range owed {
+		var record owedMail
+		if json.Unmarshal([]byte(text), &record) != nil || record.After == nil {
+			continue
+		}
+		if _, running := d.batchOwing(ctx, text); !running {
+			dead[id] = record
+		}
+	}
+	if len(dead) == 0 {
+		return nil
+	}
+	// Read again: a batch that ended as its mark was read has settled them.
+	still, err := d.CloseOuts.Owed(ctx)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the grist smokes batches still owe could not be read: %v", err))
+		return nil
+	}
+	maps.DeleteFunc(dead, func(id string, _ owedMail) bool { _, kept := still[id]; return !kept })
+	return dead
+}
+
+// beginOwedSmokes begins, apart and once for each batch, the grist smoke of
+// every batch whose mw land ended before it made it, and writes on that batch's
+// records that it is begun. A smoke that cannot be begun is tried again on the
+// next tick. A tick never makes a smoke itself: it would wait for minutes.
+func (d Dispatch) beginOwedSmokes(ctx context.Context, report *DispatchReport) {
+	dead := d.deadBatchRecords(ctx, report)
+	batches := map[string][]string{}
+	for _, id := range slices.Sorted(maps.Keys(dead)) {
+		if !dead[id].After.done(stepGristSmoke) {
+			batches[dead[id].Batch] = append(batches[dead[id].Batch], id)
+		}
+	}
+	for _, batch := range slices.Sorted(maps.Keys(batches)) {
+		ids := batches[batch]
+		var apps []string
+		for _, id := range ids {
+			apps = appendNew(apps, dead[id].After.Apps...)
+		}
+		if len(apps) == 0 {
+			continue
+		}
+		slices.Sort(apps)
+		last := dead[ids[len(ids)-1]]
+		rig, err := d.rigOfStory(ctx, ids[0])
+		if err == nil && d.Apart == nil {
+			err = fmt.Errorf("this dispatch begins none apart")
+		}
+		if err == nil {
+			err = d.Apart.Begin(ctx, LandedSmoke{
+				Rig: rig, Number: last.After.Number, Target: last.Report.Target, Commit: last.After.Commit,
+				Story: last.After.Newest, Apps: apps,
+			})
+		}
+		if err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("%s: the grist smoke its mw land ended before could not be begun, tried again next tick: %v", batch, err))
+			continue
+		}
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: its mw land ended before its grist smoke, begun apart now for %s", batch, strings.Join(apps, ", ")))
+		n := d.owedCloser()
+		var said NextReport
+		for _, id := range ids {
+			record := dead[id]
+			record.After.Done = append(record.After.Done, stepGristSmoke)
+			n.keepOwed(ctx, id, record, &said)
+		}
+		report.Notes = append(report.Notes, said.Notes...)
+	}
+}
+
+// rigOfStory is the rig of the story's path.
+func (d Dispatch) rigOfStory(ctx context.Context, id string) (string, error) {
+	detail, err := d.Tracker.ShowStory(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	path, err := detail.Path()
+	if err != nil {
+		return "", err
+	}
+	return path.Rig, nil
+}
+
+// smokeStillOwed says the record waits for a grist smoke not yet begun.
+func (o owedMail) smokeStillOwed() bool {
+	return o.After != nil && len(o.After.Apps) > 0 && !o.After.done(stepGristSmoke)
+}
+
+// pacedListsRun says the batch, or an earlier tick, ran the lists naming it.
+func (o owedMail) pacedListsRun() bool { return o.After != nil && o.After.done(stepPacedLists) }

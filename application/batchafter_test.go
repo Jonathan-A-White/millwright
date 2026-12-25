@@ -1,0 +1,353 @@
+package application_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/application/apptest"
+)
+
+// mw-gq6.2190: a mw land that ended after its batch closed its stories lost the
+// batch's Tester stories and grist smoke, and the mail mw dispatch sent late said
+// nothing of the steps that may not have run.
+
+const (
+	theCommandName = "the after-landing command"
+	theStageName   = "the backend stage"
+	theCheckName   = "the live check"
+)
+
+// smokesBegun is the SmokeApart that only keeps what it was asked to begin.
+type smokesBegun struct{ asked []application.LandedSmoke }
+
+func (s *smokesBegun) Begin(_ context.Context, smoke application.LandedSmoke) error {
+	s.asked = append(s.asked, smoke)
+	return nil
+}
+
+// downMailbox is a mailbox nothing can be sent to.
+type downMailbox struct{ *apptest.FakeMailbox }
+
+func (downMailbox) Send(context.Context, application.NewMessage) (string, error) {
+	return "", errors.New("the mailbox is down")
+}
+
+// currentCheckout is a landing whose rig checkout holds what it landed, without
+// which a batch smokes nothing.
+type currentCheckout struct{ application.Landing }
+
+func (currentCheckout) Advance(context.Context, string, string, string) (application.Advanced, error) {
+	return application.Advanced{Level: true}, nil
+}
+
+// newALateBatch is a batch of two stories on a rig in the Tester trial, whose
+// stories change grist, and the dispatch of the host that runs it.
+func newALateBatch(t *testing.T) (*aBatchThatLands, *smokesBegun) {
+	t.Helper()
+	s, begun := newABatchThatLands(t), &smokesBegun{}
+	for id, finding := range batchFindings {
+		mustDo(t, s.batch.tracker.CommentOnStory(context.Background(), id, "Done.\n"+aBatchTesterSteps+
+			"Found, not fixed:\n"+finding+". AC: go test ./a passes. Size: S. By design? no\nFor the rig memory: nothing"))
+	}
+	trial := application.TesterTrial{Rigs: []string{"millwright"}, Until: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}
+	n := &s.batch.land.Next
+	n.Tester, s.tick.Tester = trial, trial
+	n.Landing = currentCheckout{n.Landing}
+	n.Smoke = application.GristSmokeAfter{Touches: touchedAll{}, Smoke: smokeNeverMade{t},
+		Apps: map[string]string{"millwright": "/rigs/millwright"}, Rigs: n.Rigs}
+	s.batch.land.Apart, s.tick.Apart = begun, begun
+	return s, begun
+}
+
+// smokeNeverMade fails the test: every smoke here is begun apart.
+type smokeNeverMade struct{ t *testing.T }
+
+func (s smokeNeverMade) Run(context.Context, string, string) (application.GristSmokeReport, error) {
+	s.t.Error("expected the grist smoke begun apart, never made here")
+	return application.GristSmokeReport{NoGrinds: true}, nil
+}
+
+// expectSaid wants each mail to name the steps of named and none of the others.
+func expectSaid(t *testing.T, mails []application.Message, named ...string) {
+	t.Helper()
+	if len(mails) == 0 {
+		t.Fatal("expected a late mail to read")
+	}
+	for _, mail := range mails {
+		for _, step := range []string{theCommandName, theStageName, theCheckName} {
+			if got, want := strings.Contains(mail.Body, step), slices.Contains(named, step); got != want {
+				t.Errorf("expected %q named in the mail to be %v, got:\n%s", step, want, mail.Body)
+			}
+		}
+		if len(named) == 0 && strings.Contains(mail.Body, "may not have run") {
+			t.Errorf("expected no step said not to have run, got:\n%s", mail.Body)
+		}
+	}
+}
+
+func TestALateBatchMailSaysTheAfterLandingCommandMayNotHaveRun(t *testing.T) {
+	t.Run("a batch that ends at its after-landing command", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		s.endingAt(t, "run the after-landing command")
+		s.processGoneNow(t)
+
+		s.dispatch(t)
+
+		expectSaid(t, s.expectEachFiledAndMailedOnce(t), theCommandName, theStageName, theCheckName)
+		s.expectNothingLeftOwed(t)
+	})
+
+	t.Run("a batch that ends at its mails has only the live check to run", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+
+		s.dispatch(t)
+
+		expectSaid(t, s.expectEachFiledAndMailedOnce(t), theCheckName)
+	})
+
+	// The mails have gone by then, so there is no late one to say it in.
+	t.Run("a batch that ends at its live check says so in the tick's report", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		endingAtAnyStep(t, s, "check the live site")
+		s.processGoneNow(t)
+
+		report, err := s.tick.Run(context.Background())
+		mustDo(t, err)
+
+		said := strings.Join(report.Notes, "\n")
+		if !strings.Contains(said, theCheckName) || strings.Contains(said, theStageName) {
+			t.Errorf("expected the tick to say the live check alone may not have run, got:\n%s", said)
+		}
+		s.expectEachFiledAndMailedOnce(t)
+		s.expectNothingLeftOwed(t)
+	})
+
+	// A story that could not be closed and whose mail could not go is still owed
+	// its mail after the live check, the last of the three.
+	t.Run("a batch that ends after them", func(t *testing.T) {
+		s, begun := newALateBatch(t)
+		n := &s.batch.land.Next
+		n.Tracker, n.Mailbox = refusesClose{s.batch.tracker}, downMailbox{s.mailbox}
+		*n = n.WithTailTrace(func(step string) {
+			if strings.HasPrefix(step, "make the grist smoke") {
+				panic(processGone)
+			}
+		})
+		func() {
+			defer func() {
+				if got := recover(); got != processGone {
+					panic(got)
+				}
+			}()
+			s.land(t)
+			t.Fatal("expected mw land to end at its grist smoke")
+		}()
+		s.processGoneNow(t)
+		for id := range batchFindings {
+			mustDo(t, s.batch.tracker.CloseStory(context.Background(), id, "closed by hand"))
+		}
+
+		s.dispatch(t)
+
+		expectSaid(t, s.expectEachFiledAndMailedOnce(t))
+		if len(begun.asked) != 1 {
+			t.Errorf("expected the smoke the batch never made begun once, got %+v", begun.asked)
+		}
+		s.expectNothingLeftOwed(t)
+	})
+}
+
+// testersOf counts the Tester stories filed for each landed story of the batch.
+func (s *aBatchThatLands) testersOf(t *testing.T) map[string]int {
+	t.Helper()
+	filed := map[string]int{}
+	for _, id := range s.batch.tracker.Stories() {
+		detail, err := s.batch.tracker.ShowStory(context.Background(), id)
+		mustDo(t, err)
+		if !slices.Contains(detail.Labels, application.LabelTester) {
+			continue
+		}
+		for landed := range batchFindings {
+			if strings.HasPrefix(detail.Description, application.TesterLandedLine+landed+" ") {
+				filed[landed]++
+				if !strings.Contains(detail.Description, "at batchcom") {
+					t.Errorf("expected the Tester to drive the batch's commit, got %s", detail.Description)
+				}
+			}
+		}
+	}
+	return filed
+}
+
+func TestALateFinishSpringsTheTester(t *testing.T) {
+	expectOneEach := func(t *testing.T, s *aBatchThatLands) {
+		t.Helper()
+		if got := s.testersOf(t); got["mw-e.1"] != 1 || got["mw-e.2"] != 1 || len(got) != 2 {
+			t.Errorf("expected one Tester story for each story, got %v", got)
+		}
+	}
+	for name, at := range map[string]string{
+		"the batch had filed neither": "spring the Tester mw-e.2",
+		"the batch had filed both":    "mail the Mayor",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newALateBatch(t)
+			s.endingAt(t, at)
+			before := s.testersOf(t)
+			s.processGoneNow(t)
+
+			s.dispatch(t)
+			s.dispatch(t)
+
+			expectOneEach(t, s)
+			want := 2
+			if at == "spring the Tester mw-e.2" {
+				want = 1 // mw-e.1's was filed before the batch ended
+			}
+			if len(before) != want {
+				t.Fatalf("expected %d Tester stories filed by the batch, got %v", want, before)
+			}
+			for _, mail := range s.landedMails(t) {
+				if !strings.Contains(mail.Body, "  tester  ") {
+					t.Errorf("expected the late mail to name the Tester story, got:\n%s", mail.Body)
+				}
+			}
+		})
+	}
+
+	t.Run("a tick whose mail cannot go does not file a second", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		s.endingAt(t, "spring the Tester mw-e.2")
+		s.processGoneNow(t)
+		s.tick.Mailbox = downMailbox{s.mailbox}
+		s.dispatch(t)
+		s.tick.Mailbox = s.mailbox
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOneEach(t, s)
+		s.expectEachFiledAndMailedOnce(t)
+		s.expectNothingLeftOwed(t)
+	})
+}
+
+func TestABatchThatEndsBeforeItsSmokeStillHasItMade(t *testing.T) {
+	expectOne := func(t *testing.T, begun *smokesBegun) {
+		t.Helper()
+		if len(begun.asked) != 1 {
+			t.Fatalf("expected one grist smoke begun for the batch, got %+v", begun.asked)
+		}
+		got := begun.asked[0]
+		if got.Rig != "millwright" || got.Number != 7 || got.Target != "main" || got.Commit != "batchcommit1" ||
+			got.Story != "mw-e.2" || strings.Join(got.Apps, ",") != "millwright" {
+			t.Errorf("expected the smoke of batch 7 at its commit, got %+v", got)
+		}
+	}
+	for _, at := range []string{"run the after-landing command", "mail the Mayor", "release the paced lists", "make the grist smoke"} {
+		t.Run("a batch that ends at: "+at, func(t *testing.T) {
+			s, begun := newALateBatch(t)
+			endingAtAnyStep(t, s, at)
+			if len(begun.asked) != 0 {
+				t.Fatalf("expected no smoke begun by the batch, got %+v", begun.asked)
+			}
+			s.processGoneNow(t)
+
+			s.dispatch(t)
+			s.dispatch(t)
+
+			expectOne(t, begun)
+			s.expectEachFiledAndMailedOnce(t)
+			s.expectNothingLeftOwed(t)
+		})
+	}
+
+	t.Run("none when the batch had made it", func(t *testing.T) {
+		s, begun := newALateBatch(t)
+		s.land(t)
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOne(t, begun)
+		s.expectNothingLeftOwed(t)
+	})
+}
+
+// endingAtAnyStep is endingAt for a step that may come after the mails.
+func endingAtAnyStep(t *testing.T, s *aBatchThatLands, at string) {
+	t.Helper()
+	s.batch.land.Next = s.batch.land.Next.WithTailTrace(func(step string) {
+		if strings.HasPrefix(step, at) {
+			panic(processGone)
+		}
+	})
+	defer func() {
+		if got := recover(); got != processGone {
+			panic(got)
+		}
+	}()
+	s.land(t)
+	t.Fatal("expected mw land to end at " + at)
+}
+
+// mw-gq6.2190: a record an earlier mw wrote says nothing of the steps, so
+// nothing is filed or smoked on a guess.
+func TestALateFinishOfARecordWithNoStepsSaysTheyAreNotKnown(t *testing.T) {
+	ctx := context.Background()
+	s, begun := newALateBatch(t)
+	s.endingAt(t, "spring the Tester mw-e.2")
+	before := s.testersOf(t)
+	s.processGoneNow(t)
+	owed, err := s.marks.Owed(ctx)
+	mustDo(t, err)
+	for id, record := range owed {
+		var fields map[string]any
+		mustDo(t, json.Unmarshal([]byte(record), &fields))
+		delete(fields, "after")
+		old, err := json.Marshal(fields)
+		mustDo(t, err)
+		mustDo(t, s.marks.Owe(ctx, id, string(old)))
+	}
+
+	s.dispatch(t)
+	s.dispatch(t)
+
+	for _, mail := range s.expectEachFiledAndMailedOnce(t) {
+		if !strings.Contains(mail.Body, "is not known") {
+			t.Errorf("expected the mail to say the steps are not known, got:\n%s", mail.Body)
+		}
+	}
+	if got := s.testersOf(t); len(got) != len(before) || len(begun.asked) != 0 {
+		t.Errorf("expected nothing filed or smoked, got Testers %v and smokes %+v", got, begun.asked)
+	}
+	s.expectNothingLeftOwed(t)
+}
+
+// mw-gq6.2190, the sweep: a story dispatch finds landed already has its stage and
+// live check named too.
+func TestAStoryFoundLandedAlreadySaysTheStageAndTheLiveCheckMayNotHaveRun(t *testing.T) {
+	s := newALandedStory(t)
+	s.closeOutEndingAfterThePush(t)
+	s.processGoneNow(t)
+	s.leaseLapsed(t)
+
+	s.dispatch(t)
+
+	mails := s.landedMails(t)
+	if len(mails) != 1 {
+		t.Fatalf("expected one Landed mail, got %+v", mails)
+	}
+	for _, step := range []string{theCommandName, theStageName, theCheckName} {
+		if !strings.Contains(mails[0].Body, step) {
+			t.Errorf("expected the mail to name %q, got:\n%s", step, mails[0].Body)
+		}
+	}
+}
