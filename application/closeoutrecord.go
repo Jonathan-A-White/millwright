@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // UnrecordedFileName is the file in a story's run that a close-out leaves when
@@ -345,11 +347,12 @@ func (d Dispatch) sendFoundLanded(ctx context.Context, id string, report *Dispat
 }
 
 // ledgerFound writes and commits, for a story whose record mw dispatch made,
-// the ledger line its close-out never wrote, and adds to the mail what that
-// close-out did not run. A line that is there already stands, and is committed
-// in case the close-out ended before committing it. Dispatch runs none of what
-// was missed: the home's own tick runs a missed deploy, and a smoke pages the
-// Governor.
+// the ledger line its close-out never wrote, queues the chain stamp it never
+// queued, and adds to the mail what that close-out did not run. A line that is
+// there already stands, and is committed in case the close-out ended before
+// committing it. Dispatch runs none of the rest that was missed: the home's own
+// tick runs a missed deploy and stages a backend change it finds on main, and a
+// smoke pages the Governor.
 func (d Dispatch) ledgerFound(ctx context.Context, c *closeOut, owed *owedMail, said *NextReport) error {
 	n := d.owedCloser()
 	lines, err := n.Vault.ReadLedger(ctx, n.Seat)
@@ -373,26 +376,110 @@ func (d Dispatch) ledgerFound(ctx context.Context, c *closeOut, owed *owedMail, 
 	}
 	n.commit(ctx, c, said)
 	if owed.Unledgered {
+		d.queueLateStamp(ctx, c, said)
 		said.Notes = append(said.Notes, d.notRunSaid(ctx, c))
 	}
 	return nil
 }
 
+// queueLateStamp queues the chain stamp of a story whose close-out ended before
+// its ledger line, unless one of its own is queued or sent already: the
+// close-out queues it early in its tail, so it may well have. The commit stamped
+// is the story branch's tip, which the target holds. One that cannot be queued
+// is a note on the mail.
+func (d Dispatch) queueLateStamp(ctx context.Context, c *closeOut, said *NextReport) {
+	if d.Stamps == nil {
+		return
+	}
+	has, err := d.Stamps.HasStamp(ctx, c.path.Rig, c.id, c.detail.ClaimedAt)
+	if err != nil {
+		said.Notes = append(said.Notes, fmt.Sprintf("chain stamp: not queued: whether one was queued already could not be read: %s", firstLine(err.Error())))
+		return
+	}
+	if has {
+		return
+	}
+	tip, _, landed := d.landedBranch(ctx, c.detail)
+	if !landed {
+		said.Notes = append(said.Notes, fmt.Sprintf("chain stamp: not queued: what %s landed could not be read on this host", c.branch))
+		return
+	}
+	n := d.owedCloser()
+	n.Stamps = d.Stamps
+	n.queueStamp(ctx, c, said, Landed{Commit: tip})
+}
+
 // notRunSaid is the line of a late mail for what the close-out ended before.
-// The after-landing command is left out of it when this host's deployed mark
-// holds the story's commits: whoever ran it, they are deployed.
+// The after-landing command is left out of it when the story's commits are
+// deployed, whoever ran it.
 func (d Dispatch) notRunSaid(ctx context.Context, c *closeOut) string {
 	const ended = "its close-out ended before its ledger line: "
-	const also = "; the backend stage and the live check may not have run either"
-	if d.Deployed != nil && d.Landing != nil {
-		if mark, err := d.Deployed.Built(ctx, deployedMark(c.path.Rig)); err == nil && mark != "" {
-			if _, holds, err := d.Landing.MergedInto(ctx, c.rigDir, c.branch, mark); err == nil && holds {
-				return ended + "the smoke and the Tester story were not run by its close-out " +
-					"(this host's deployed mark of " + c.path.Rig + " holds its commits, so they are deployed)" + also
-			}
-		}
+	also := d.stageAndCheckSaid(ctx, c)
+	if by := d.deployedBy(ctx, c); by != "" {
+		return ended + "the smoke and the Tester story were not run by its close-out (" + by + ", so they are deployed)" + also
 	}
 	return ended + "the after-landing command, the smoke and the Tester story were not run by its close-out" + also
+}
+
+// deployedBy is what says the story's commits are live: this host's deployed
+// mark, or the record another host's deploy wrote (DeployClaim.Record). Empty
+// when neither holds them, or neither can be read.
+func (d Dispatch) deployedBy(ctx context.Context, c *closeOut) string {
+	if d.Landing == nil {
+		return ""
+	}
+	rig := c.path.Rig
+	if d.Deployed != nil {
+		if mark, err := d.Deployed.Built(ctx, deployedMark(rig)); err == nil && d.commitHolds(ctx, c, mark) {
+			return "this host's deployed mark of " + rig + " holds its commits"
+		}
+	}
+	if commit, host := d.DeployClaim.Deployed(ctx, rig); d.commitHolds(ctx, c, commit) {
+		return fmt.Sprintf("%s put %s live at %s, which holds its commits", host, rig, shortCommit(commit))
+	}
+	return ""
+}
+
+// commitHolds says whether commit holds the story branch's work. Another host's
+// deploy may be of a commit this checkout has not fetched: it is fetched for,
+// once.
+func (d Dispatch) commitHolds(ctx context.Context, c *closeOut, commit string) bool {
+	if commit == "" {
+		return false
+	}
+	_, holds, err := d.Landing.MergedInto(ctx, c.rigDir, c.branch, commit)
+	if err != nil && d.Worktrees != nil && d.Worktrees.Fetch(ctx, c.rigDir) == nil {
+		_, holds, err = d.Landing.MergedInto(ctx, c.rigDir, c.branch, commit)
+	}
+	return err == nil && holds
+}
+
+// stageAndCheckSaid ends the late mail's line with what else did not run: the
+// live check, and the backend stage, which a close-out makes and dispatch does
+// not. The stage is named as not made for a story that changed the backend and
+// left out for one that did not (nothing is staged on a landing on an epic
+// branch). A host that names no backend for the rig, or cannot read what the
+// story changed, cannot tell, and says the stage may not have run.
+func (d Dispatch) stageAndCheckSaid(ctx context.Context, c *closeOut) string {
+	const (
+		check   = "; the live check may not have run either"
+		unknown = "; the backend stage and the live check may not have run either"
+	)
+	rig := c.path.Rig
+	if domain.IsEpicBranch(c.target) {
+		return check
+	}
+	if !d.LandedBackend.Wants(rig) {
+		return unknown
+	}
+	changed, err := d.LandedBackend.TouchedByLanded(ctx, rig, c.branch)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s (whether its commits changed the backend of %s could not be read: %s)", unknown, rig, firstLine(err.Error()))
+	case changed:
+		return fmt.Sprintf("; nor did it stage the backend of %s, which its commits change%s", rig, check)
+	}
+	return check
 }
 
 // finishOwedMail does, for each story whose close-out on this host ended after
@@ -503,7 +590,9 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	}
 	said.Closed, said.DemoHeld = !demo, demo
 	// Sent by another host's close-out or dispatch, which this record cannot say.
-	owed.Sent = owed.Sent || detail.LandedMailed == owed.Attempt
+	// That mail knew nothing of this host's batch (mw-gq6.2262).
+	sentElsewhere := !owed.Sent && detail.LandedMailed == owed.Attempt
+	owed.Sent = owed.Sent || sentElsewhere
 	noted := len(said.Notes)
 	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended before this mail", d.Host))
 	what := "landed"
@@ -522,7 +611,16 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	}
 	notRun := stepsNotRunSaid(owed)
 	if owed.Sent {
-		// No second mail: the tick's report is what says it.
+		// No second Landed mail: the tick's report says what was not run, and
+		// where only another host's mail has gone, one short mail does too.
+		if notRun != "" && sentElsewhere {
+			if err := n.mailStepsNotRun(ctx, c, &said, notRun, said.Notes[noted+1:]); err != nil {
+				left("the mail of the steps not run could not be sent", err)
+				return false
+			}
+			// Kept as sent, so that a later tick sends no second one.
+			n.keepOwed(ctx, id, owed, &said)
+		}
 		if notRun != "" {
 			report.Notes = append(report.Notes, id+": "+notRun)
 		}

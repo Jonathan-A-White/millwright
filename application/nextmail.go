@@ -193,6 +193,33 @@ func (n Next) mailTheMayor(ctx context.Context, c *closeOut, report *NextReport,
 	return err
 }
 
+// MailStepsNotRun is the verdict of the short mail a late finish sends for a
+// batch's steps not run, when another host has sent the story's Landed mail.
+const MailStepsNotRun = "Steps not run"
+
+// mailStepsNotRun tells the Mayor of the steps notRun names, and of what else
+// the late finish noted, since no Landed mail of this host's will.
+func (n Next) mailStepsNotRun(ctx context.Context, c *closeOut, report *NextReport, notRun string, noted []string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "next on %s: %s\n", n.Host, c.id)
+	fmt.Fprintf(&b, "  note    %s\n", notRun)
+	b.WriteString("  note    its Landed mail was sent by another host, which did not know this\n")
+	if report.TesterFiled != "" {
+		fmt.Fprintf(&b, "  tester  %s filed to drive this landing on a phone-sized screen\n", report.TesterFiled)
+	}
+	for _, note := range noted {
+		fmt.Fprintf(&b, "  note    %s\n", note)
+	}
+	title := strings.Join(strings.Fields(c.detail.Story.Title), " ")
+	if title == "" {
+		title = c.id
+	}
+	return n.sendMayorMail(ctx, c, report, NewMessage{
+		From: SeatIdentity(MwSeat, n.Host), To: MayorMailbox,
+		Subject: MailStepsNotRun + ": " + title, Body: b.String(),
+	}, MailStepsNotRun)
+}
+
 // mayorMail is the mail mailTheMayor sends: what it says is settled by the
 // report as it stands.
 func (n Next) mayorMail(c *closeOut, report *NextReport, verdict, said string) NewMessage {

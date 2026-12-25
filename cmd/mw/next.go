@@ -239,7 +239,7 @@ func newNextCmd() *cobra.Command {
 				// The room the timer's dispatch reads, through the same constructor
 				// (mw-gq6.1469): a Builder started straight after a close-out meets
 				// the load, memory and WSL drive floors and the grist room too.
-				dispatcher = withHostDispatchLocks(withHostRoom(withHostRechecks(application.Dispatch{
+				dispatch := withHostDispatchLocks(withHostRoom(withHostRechecks(application.Dispatch{
 					Tracker:       gateway,
 					Worktrees:     worktrees,
 					Landing:       worktrees,
@@ -269,6 +269,7 @@ func newNextCmd() *cobra.Command {
 					Rebases:         worktrees,
 					HasGristTestKey: hostHasGristTestKey,
 				}, recheckSuite), room), dir)
+				dispatcher = withHostLateMail(dispatch, gateway, host, hostBackend(gateway, files, host, rigs, nil), cmd.ErrOrStderr())
 			}
 
 			// A stamp queue that cannot be placed is said, and queues nothing: no

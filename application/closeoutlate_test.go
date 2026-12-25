@@ -1,0 +1,317 @@
+package application_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/domain"
+)
+
+// mw-gq6.2234: what the late finish of a close-out that ended after its push
+// still missed: the backend stage, the chain stamp, another host's deploy, and
+// (mw-gq6.2262) a batch's steps not run when another host mailed first.
+
+// aStoryFoundLanded is a story whose close-out ended after its push, ready for
+// the tick that finds it landed.
+func aStoryFoundLanded(t *testing.T) *aLandedStory {
+	t.Helper()
+	s := newALandedStory(t)
+	s.tick.Landing = &fakeRetryLanding{MergedTip: landedTip}
+	s.closeOutEndingAfterThePush(t)
+	s.leaseLapsed(t)
+	return s
+}
+
+// theLateMail ticks once and returns the body of the one Landed mail.
+func (s *aLandedStory) theLateMail(t *testing.T) string {
+	t.Helper()
+	s.dispatch(t)
+	mails := s.landedMails(t)
+	if len(mails) != 1 {
+		t.Fatalf("expected one Landed mail, got %+v", mails)
+	}
+	return mails[0].Body
+}
+
+func TestTheLateMailSaysTheBackendWasNotStaged(t *testing.T) {
+	const (
+		said    = "nor did it stage the backend of millwright, which its commits change"
+		unknown = "the backend stage and the live check may not have run either"
+	)
+	ways := map[string]struct {
+		settings bool
+		changes  bool
+		err      error
+		want     string
+	}{
+		"its commits changed the backend":     {settings: true, changes: true, want: said},
+		"its commits left the backend alone":  {settings: true},
+		"this host cannot tell, naming none":  {changes: true, want: unknown},
+		"what it changed cannot be read here": {settings: true, err: errors.New("no such branch"), want: "whether its commits changed the backend of millwright could not be read"},
+	}
+	for name, way := range ways {
+		t.Run(name, func(t *testing.T) {
+			s := aStoryFoundLanded(t)
+			builds := &fakeBuilds{Changes: way.changes, ChangeEr: way.err}
+			s.tick.LandedBackend = application.BackendStage{
+				Rigs: map[string]string{"millwright": "/rigs/millwright"}, Builds: builds,
+				Tracker: s.tracker, Notes: s.tracker, Host: "laptop",
+			}
+			if way.settings {
+				s.tick.LandedBackend.Settings = map[string]application.BackendRig{"millwright": {Dir: "server"}}
+			}
+
+			body := s.theLateMail(t)
+
+			if way.want == "" && strings.Contains(body, "backend") {
+				t.Errorf("expected nothing said of the backend, got:\n%s", body)
+			}
+			if way.want != "" && !strings.Contains(body, way.want) {
+				t.Errorf("expected the mail to say %q, got:\n%s", way.want, body)
+			}
+			// Dispatch stages nothing itself.
+			kept, err := s.tracker.NotesWithPrefix(context.Background(), application.BackendPendingPrefix)
+			mustDo(t, err)
+			if len(builds.Built) != 0 || len(kept) != 0 {
+				t.Errorf("expected nothing built or left to stage, got %+v and %v", builds.Built, kept)
+			}
+		})
+	}
+}
+
+func TestAStoryFoundLandedAlreadyHasItsChainStamp(t *testing.T) {
+	// twice ticks with the mail out of reach, then with it back, so that the
+	// late finish is run a second time.
+	twice := func(t *testing.T, s *aLandedStory) {
+		t.Helper()
+		s.mailbox.Err = errors.New("the mailbox is out of reach")
+		s.dispatch(t)
+		s.mailbox.Err = nil
+		s.theLateMail(t)
+		s.dispatch(t)
+	}
+	stampOf := func(at time.Time) domain.Stamp {
+		return domain.Stamp{Rig: "millwright", Branch: "main", Commit: "0123456789abcdef", Story: "mw-x.1", At: at}
+	}
+
+	t.Run("none was queued", func(t *testing.T) {
+		s := aStoryFoundLanded(t)
+		stamps := apptest.NewFakeStampQueue()
+		s.tick.Stamps = stamps
+
+		twice(t, s)
+
+		queued := stamps.Queued()
+		if len(queued) != 1 {
+			t.Fatalf("expected one stamp queued, got %+v", queued)
+		}
+		got := queued[0].Stamp
+		if got.Rig != "millwright" || got.Branch != "main" || got.Commit != landedTip || got.Story != "mw-x.1" || got.Title != "A story" || got.Host != "laptop" {
+			t.Errorf("expected the stamp of the landed commit, got %+v", got)
+		}
+	})
+
+	t.Run("its close-out had queued one", func(t *testing.T) {
+		s := aStoryFoundLanded(t)
+		stamps := apptest.NewFakeStampQueue()
+		mustDo(t, stamps.Append(context.Background(), stampOf(time.Now())))
+		s.tick.Stamps = stamps
+
+		twice(t, s)
+
+		if queued := stamps.Queued(); len(queued) != 1 {
+			t.Errorf("expected the close-out's stamp alone, got %+v", queued)
+		}
+	})
+
+	t.Run("its close-out's stamp had been sent", func(t *testing.T) {
+		s := aStoryFoundLanded(t)
+		stamps := apptest.NewFakeStampQueue()
+		mustDo(t, stamps.Append(context.Background(), stampOf(time.Now())))
+		mustDo(t, stamps.MarkSent(context.Background(), stamps.Queued()[0].Stamp, "a-txid", time.Now()))
+		s.tick.Stamps = stamps
+
+		twice(t, s)
+
+		if queued := stamps.Queued(); len(queued) != 0 {
+			t.Errorf("expected no second stamp, got %+v", queued)
+		}
+	})
+}
+
+// fetchedLate is a checkout that does not have the other host's deployed commit
+// until it has fetched.
+type fetchedLate struct {
+	*fakeRetryLanding
+	worktrees *fakeWorktrees
+}
+
+func (f fetchedLate) MergedInto(_ context.Context, _, _, base string) (string, bool, error) {
+	if base == deployedAt && len(f.worktrees.fetched) == 0 {
+		return "", false, errors.New("unknown commit")
+	}
+	return landedTip, base == "main" || base == "origin/main" || base == deployedAt, nil
+}
+
+func TestTheLateMailAsksTheDeployClaimOfAnotherHost(t *testing.T) {
+	ways := map[string]struct {
+		record    string
+		unfetched bool
+		deployed  bool
+	}{
+		"the home deployed a commit that holds it": {record: deployedAt + " desktop", deployed: true},
+		"a commit this checkout had not fetched":   {record: deployedAt + " desktop", unfetched: true, deployed: true},
+		"the home deployed an older commit":        {record: "0000000000000000 desktop"},
+		"no host has recorded a deploy":            {},
+	}
+	for name, way := range ways {
+		t.Run(name, func(t *testing.T) {
+			s := newALandedStory(t)
+			s.tick.Landing = deployedBranch{&fakeRetryLanding{}}
+			if way.unfetched {
+				worktrees := &fakeWorktrees{}
+				s.tick.Worktrees = worktrees
+				s.tick.Landing = fetchedLate{&fakeRetryLanding{}, worktrees}
+			}
+			s.tick.Deployed = marksInMemory{}
+			s.tick.DeployClaim = application.DeployClaim{Notes: s.tracker, Host: "laptop"}
+			if way.record != "" {
+				mustDo(t, s.tracker.SetNote(context.Background(), application.DeployedAtKey("millwright"), way.record))
+			}
+			s.closeOutEndingAfterThePush(t)
+			s.leaseLapsed(t)
+
+			body := s.theLateMail(t)
+
+			if got := strings.Contains(body, "the after-landing command"); got == way.deployed {
+				t.Errorf("expected the mail to name the after-landing command: %v, got:\n%s", !way.deployed, body)
+			}
+			if way.deployed && !strings.Contains(body, "desktop put millwright live") {
+				t.Errorf("expected the mail to say which host deployed it, got:\n%s", body)
+			}
+		})
+	}
+}
+
+// notRunMails is the mails to the Mayor that name a batch's steps not run.
+func (s *aBatchThatLands) notRunMails(t *testing.T) []application.Message {
+	t.Helper()
+	inbox, err := s.mailbox.Inbox(context.Background(), application.MayorMailbox)
+	mustDo(t, err)
+	return slices.DeleteFunc(inbox, func(m application.Message) bool {
+		return !strings.HasPrefix(m.Subject, "Steps not run:")
+	})
+}
+
+// anotherHostMailed writes on each story what a host that sent its Landed mail
+// writes.
+func (s *aBatchThatLands) anotherHostMailed(t *testing.T) {
+	t.Helper()
+	for id := range batchFindings {
+		mustDo(t, s.batch.tracker.SetStoryMetadata(context.Background(), id, map[string]string{application.LandedMailedField: "1"}))
+	}
+}
+
+// editOwed rewrites each owed record as change leaves it.
+func (s *aBatchThatLands) editOwed(t *testing.T, change func(record map[string]any)) {
+	t.Helper()
+	ctx := context.Background()
+	owed, err := s.marks.Owed(ctx)
+	mustDo(t, err)
+	for id, text := range owed {
+		var record map[string]any
+		mustDo(t, json.Unmarshal([]byte(text), &record))
+		change(record)
+		changed, err := json.Marshal(record)
+		mustDo(t, err)
+		mustDo(t, s.marks.Owe(ctx, id, string(changed)))
+	}
+}
+
+func TestABatchStepNotRunReachesTheMayorWhenAnotherHostSentTheMail(t *testing.T) {
+	// dead is a batch that ended after its closes and before its after-landing
+	// command.
+	dead := func(t *testing.T) *aBatchThatLands {
+		t.Helper()
+		s := newABatchThatLands(t)
+		s.endingAt(t, "advance the rig")
+		s.processGoneNow(t)
+		return s
+	}
+	expectNone := func(t *testing.T, s *aBatchThatLands) {
+		t.Helper()
+		s.dispatch(t)
+		s.dispatch(t)
+		if mails := s.notRunMails(t); len(mails) != 0 {
+			t.Errorf("expected no mail of steps not run, got %+v", mails)
+		}
+		if mails := s.landedMails(t); len(mails) != 0 {
+			t.Errorf("expected no Landed mail sent again, got %+v", mails)
+		}
+	}
+	expectOneEach := func(t *testing.T, s *aBatchThatLands) {
+		t.Helper()
+		mails := s.notRunMails(t)
+		if len(mails) != len(batchFindings) {
+			t.Fatalf("expected one mail for each story, got %+v", mails)
+		}
+		for id := range batchFindings {
+			of := slices.DeleteFunc(slices.Clone(mails), func(m application.Message) bool { return m.Subject != "Steps not run: The story "+id })
+			if len(of) != 1 || !strings.Contains(of[0].Body, id) || !strings.Contains(of[0].Body, "the after-landing command, the backend stage, the live check") {
+				t.Errorf("expected one short mail naming %s and its steps not run, got %+v", id, of)
+			}
+		}
+		if mails := s.landedMails(t); len(mails) != 0 {
+			t.Errorf("expected no Landed mail sent again, got %+v", mails)
+		}
+		s.expectNothingLeftOwed(t)
+	}
+
+	t.Run("another host sent the Landed mail", func(t *testing.T) {
+		s := dead(t)
+		s.anotherHostMailed(t)
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOneEach(t, s)
+	})
+
+	t.Run("its own mail cannot go at first", func(t *testing.T) {
+		s := dead(t)
+		s.anotherHostMailed(t)
+		s.mailbox.Err = errors.New("the mailbox is out of reach")
+		s.dispatch(t)
+		s.mailbox.Err = nil
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOneEach(t, s)
+	})
+
+	t.Run("no step was left", func(t *testing.T) {
+		s := dead(t)
+		s.anotherHostMailed(t)
+		s.editOwed(t, func(record map[string]any) {
+			record["after"].(map[string]any)["done"] = []string{"run the after-landing command", "stage the backend", "check the live site"}
+		})
+
+		expectNone(t, s)
+	})
+
+	t.Run("this host's record was marked sent", func(t *testing.T) {
+		s := dead(t)
+		s.anotherHostMailed(t)
+		s.editOwed(t, func(record map[string]any) { record["sent"] = true })
+
+		expectNone(t, s)
+	})
+}

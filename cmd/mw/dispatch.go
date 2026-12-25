@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -172,6 +173,20 @@ func withHostRechecks(d application.Dispatch, suite application.Suite) applicati
 	if way, ok := hostGiveWay(d.Host); ok {
 		d.GiveWay = way
 	}
+	return d
+}
+
+// withHostLateMail wires what a close-out finished late asks or queues
+// (application/closeoutrecord.go): the chain stamp queue, this host's backend
+// tables and the deploy record the other hosts write. A stamp queue that cannot
+// be placed is said, and queues nothing.
+func withHostLateMail(d application.Dispatch, gateway *beads.Gateway, host string, backend application.BackendStage, errs io.Writer) application.Dispatch {
+	if stamps, err := stampQueue(); err != nil {
+		fmt.Fprintf(errs, "chain stamp: not queued for a close-out finished late: %v\n", err)
+	} else {
+		d.Stamps = stamps
+	}
+	d.LandedBackend, d.DeployClaim = backend, hostDeployClaim(gateway, host)
 	return d
 }
 
@@ -543,6 +558,9 @@ func newDispatchCmd() *cobra.Command {
 				HasGristTestKey: hostHasGristTestKey,
 			}, recheckSuite), room)
 			dispatch.CloudBook, dispatch.CloudPlan = cloudStatus(dir, host)
+			if !dryRun {
+				dispatch = withHostLateMail(dispatch, gateway, host, hostBackend(gateway, files, host, rigs, nil), cmd.ErrOrStderr())
+			}
 			// [stuck] thawable = false turns off the mail to the Mayor of a host that has had
 			// room for 15 minutes with nothing to start (mw-gq6.1645).
 			if dispatch.IdleHostMail, err = config.StuckThawable(); err != nil {
