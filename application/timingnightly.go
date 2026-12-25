@@ -647,20 +647,22 @@ func (n *NightlyTiming) run(ctx context.Context) error {
 
 // runHere makes one rig's timing run on the home, or, while the home is busy and
 // another host has room, on that host (mw-gq6.1617): its result is kept there,
-// and its bugs filed there, as mw timing <rig> does.
+// and its bugs filed there, as mw timing <rig> does. A run that began on the home
+// and waits at its gate lock is moved on too (mw-gq6.2170).
 func (n *NightlyTiming) runHere(ctx context.Context, due TimingDue) (skipped string, err error) {
+	place := theHome
 	if host, elsewhere := n.Where.Choose(ctx, NightlyTimingKind, due.Rig); elsewhere {
-		// A result a run of an earlier day left owed is not today's (mw-gq6.1639).
-		day := n.now()
-		since := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-		err := n.Where.RunOnOrHere(WithRunNotBefore(ctx, since), host, NightlyTimingKind, due.Rig, func(context.Context) error {
-			var err error
-			skipped, err = n.runRig(ctx, due)
-			return err
-		})
-		return skipped, err
+		place = host
 	}
-	return n.runRig(ctx, due)
+	// A result a run of an earlier day left owed is not today's (mw-gq6.1639).
+	day := n.now()
+	since := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	err = n.Where.RunOnOrHere(WithRunNotBefore(ctx, since), place, NightlyTimingKind, due.Rig, func(ctx context.Context) error {
+		var err error
+		skipped, err = n.runRig(ctx, due)
+		return err
+	})
+	return skipped, err
 }
 
 // RunNow makes the timing run of rig now, on this host, whether or not it is due:

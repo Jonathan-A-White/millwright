@@ -33,6 +33,8 @@ func nightlyTimingSpringJob(host string, suiteHour int, out io.Writer) (applicat
 		return application.SpringJob{}, err
 	}
 	timing.Where.Rules = timing.Rules
+	// The run it makes in the follower reads the ask to hand on too (mw-gq6.2170).
+	timing.HandOn = timing.Where.HomeHandOns[application.NightlyTimingKind]
 	return timing.Job(), nil
 }
 

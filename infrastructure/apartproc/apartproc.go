@@ -40,6 +40,17 @@ type Processes struct {
 	// name: "the suite of " when empty. The nightly timing run's state is kept by
 	// a Processes of its own, labelled "the timing run of ".
 	Label string
+	// ReadsHandOn says a run begun here (not one on another host) is told to read
+	// the follower's ask to hand itself on (application.HandOnEnv, mw-gq6.2170).
+	ReadsHandOn bool
+}
+
+// command is args, run so that the run reads the ask to hand on, when it is to.
+func (p *Processes) command(args ...string) []string {
+	if !p.ReadsHandOn {
+		return args
+	}
+	return append([]string{"env", application.HandOnEnv + "=" + application.HandOnRead}, args...)
 }
 
 var _ application.SuiteProcesses = (*Processes)(nil)
@@ -57,7 +68,7 @@ func (p *Processes) apart() apart {
 
 // Begin implements application.SuiteProcesses.
 func (p *Processes) Begin(ctx context.Context, rig string) error {
-	return p.apart().begin(ctx, rig, "the suite of "+rig, p.Program, "suite", rig, "--file")
+	return p.apart().begin(ctx, rig, "the suite of "+rig, p.command(p.Program, "suite", rig, "--file")...)
 }
 
 // BeginOn is Begin for a run on another host: remote is the ssh command that runs

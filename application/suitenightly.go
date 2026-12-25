@@ -308,14 +308,19 @@ func (n *NightlySuite) run(ctx context.Context) error {
 }
 
 // runOne runs the suite of rig: on the home, or, when it is the home's own
-// nightly and the home is busy, on another host with room (mw-gq6.1617).
+// nightly and the home is busy, on another host with room (mw-gq6.1617). The
+// home's own nightly is moved on too when it waits at the home's gate lock after
+// it began (mw-gq6.2170).
 func (n *NightlySuite) runOne(ctx context.Context, rig string, homes bool) error {
-	if homes {
-		if host, elsewhere := n.Where.Choose(ctx, NightlySuiteKind, rig); elsewhere {
-			return n.Where.RunOnOrHere(ctx, host, NightlySuiteKind, rig, func(ctx context.Context) error { return n.Run(ctx, rig) })
-		}
+	here := func(ctx context.Context) error { return n.Run(ctx, rig) }
+	if !homes {
+		return here(ctx)
 	}
-	return n.Run(ctx, rig)
+	place := theHome
+	if host, elsewhere := n.Where.Choose(ctx, NightlySuiteKind, rig); elsewhere {
+		place = host
+	}
+	return n.Where.RunOnOrHere(ctx, place, NightlySuiteKind, rig, here)
 }
 
 // SuiteProcesses is the port a nightly suite's process is begun and waited for
