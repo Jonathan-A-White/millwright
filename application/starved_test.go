@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -642,8 +645,12 @@ func aStarvedRigCheckOnHost(host string, at time.Time, tracker *apptest.FakeTrac
 		Alarms: func(ctx context.Context) ([]application.DamperAlarm, error) { return survey.Starved(ctx, at) },
 		Mail:   func(ctx context.Context, m application.NewMessage) error { _, err := mailbox.Send(ctx, m); return err },
 		Mailed: tracker,
+		Claim:  application.CrossSlot{Wait: noClaimWait},
 	}
 }
+
+// noClaimWait is the claim's wait where one host runs after another: none.
+func noClaimWait(context.Context, time.Duration) error { return nil }
 
 func runDoctorsOfTwoHosts(t *testing.T, tracker *apptest.FakeTracker, mailbox *apptest.FakeMailbox) {
 	t.Helper()
@@ -1410,5 +1417,227 @@ func TestAStarvedRigHeldForACalmCloseOutBesideAFaultIsJudgedAsNoRoom(t *testing.
 	}
 	if calm, room := judge(calmHold("desktop", 4*time.Hour)), judge(noRoom); calm != room {
 		t.Errorf("expected the calm hold to be judged as no room is (wait=%v), got wait=%v", room, calm)
+	}
+}
+
+// theNotesBothRead is the shared notes as two hosts' doctors see them: once
+// armed, no host writes until both have read what the Mayor was mailed.
+type theNotesBothRead struct {
+	tracker *apptest.FakeTracker
+	unread  sync.WaitGroup
+	read    chan struct{}
+}
+
+func newTheNotesBothRead(tracker *apptest.FakeTracker) *theNotesBothRead {
+	n := &theNotesBothRead{tracker: tracker, read: make(chan struct{})}
+	n.unread.Add(2)
+	go func() { n.unread.Wait(); close(n.read) }()
+	return n
+}
+
+type oneHostsNotes struct {
+	shared *theNotesBothRead
+	once   *sync.Once
+}
+
+func (n oneHostsNotes) Note(ctx context.Context, key string) (string, error) {
+	value, err := n.shared.tracker.Note(ctx, key)
+	if key == application.StarvedMailedKey {
+		n.once.Do(n.shared.unread.Done)
+	}
+	return value, err
+}
+
+func (n oneHostsNotes) SetNote(ctx context.Context, key, value string) error {
+	select {
+	case <-n.shared.read:
+	case <-time.After(10 * time.Second): //mw:realclock fails the test rather than hang it
+		return errors.New("the other host never read the notes")
+	}
+	return n.shared.tracker.SetNote(ctx, key, value)
+}
+
+func (n oneHostsNotes) ClearNote(ctx context.Context, key string) error {
+	return n.shared.tracker.ClearNote(ctx, key)
+}
+
+// aShortWait is the claim's wait in the tests of two hosts at once: real, so
+// that the other host's write lands within it, and short.
+func aShortWait(context.Context, time.Duration) error {
+	time.Sleep(100 * time.Millisecond) //mw:realclock two goroutines stand for two hosts
+	return nil
+}
+
+// cureAtOnce runs the cures of two checks, each having probed, so that both read
+// the notes before either writes them.
+func cureAtOnce(t *testing.T, tracker *apptest.FakeTracker, checks ...*application.StarvedRigCheck) (errs []error) {
+	t.Helper()
+	ctx := context.Background()
+	for _, c := range checks {
+		c.Claim.Wait = aShortWait
+		if verdict, reason := c.Probe(ctx); verdict != application.DoctorFaulty {
+			t.Fatalf("%s: expected a faulty probe, got %v %q", c.Host, verdict, reason)
+		}
+	}
+	shared := newTheNotesBothRead(tracker)
+	errs = make([]error, len(checks))
+	var done sync.WaitGroup
+	for i, c := range checks {
+		c.Mailed = oneHostsNotes{shared: shared, once: &sync.Once{}}
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			errs[i] = c.Cure(ctx)
+		}()
+	}
+	done.Wait()
+	return errs
+}
+
+func mailedIdentities(t *testing.T, tracker *apptest.FakeTracker) []string {
+	t.Helper()
+	note, err := tracker.Note(context.Background(), application.StarvedMailedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(note, "\n")
+}
+
+func TestTwoHostsThatReadBeforeEitherWritesMailTheStarvedAlarmOnce(t *testing.T) {
+	tracker := starvedFixture(t, 4*time.Hour)
+	mailbox := apptest.NewFakeMailbox()
+	for _, err := range cureAtOnce(t, tracker,
+		aStarvedRigCheckOnHost("laptop", statusNow, tracker, mailbox),
+		aStarvedRigCheckOnHost("yoga", statusNow.Add(8*time.Second), tracker, mailbox)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 1 {
+		t.Fatalf("expected one mail for the one alarm two hosts raised at once, got %d: %+v", len(inbox), inbox)
+	}
+}
+
+// aCheckOfOneAlarm is host's check when it finds only the alarm of rig.
+func aCheckOfOneAlarm(host, rig string, tracker *apptest.FakeTracker, mailbox *apptest.FakeMailbox) *application.StarvedRigCheck {
+	c := aStarvedRigCheckOnHost(host, statusNow, tracker, mailbox)
+	c.Alarms = func(context.Context) ([]application.DamperAlarm, error) {
+		return []application.DamperAlarm{{Text: rig + ": 1 ready", Identity: rig}}, nil
+	}
+	return c
+}
+
+func TestAClaimOfOneStarvedAlarmKeepsAnotherHostsClaim(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	mailbox := apptest.NewFakeMailbox()
+	for _, err := range cureAtOnce(t, tracker,
+		aCheckOfOneAlarm("laptop", "lampas", tracker, mailbox),
+		aCheckOfOneAlarm("yoga", "trade-tracker", tracker, mailbox)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := mailedIdentities(t, tracker); !slices.Equal(got, []string{"lampas", "trade-tracker"}) {
+		t.Errorf("expected both hosts' claims kept, got %q", got)
+	}
+	if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 2 {
+		t.Errorf("expected a mail for each alarm, got %d: %+v", len(inbox), inbox)
+	}
+}
+
+func TestAStarvedMailThatFailsOnOneHostIsSentByTheOtherThatReadAtTheSameMoment(t *testing.T) {
+	tracker := starvedFixture(t, 4*time.Hour)
+	mailbox := apptest.NewFakeMailbox()
+	var tried atomic.Int32
+	firstFails := func(ctx context.Context, m application.NewMessage) error {
+		if tried.Add(1) == 1 {
+			return errors.New("the mail is down")
+		}
+		_, err := mailbox.Send(ctx, m)
+		return err
+	}
+	laptop := aStarvedRigCheckOnHost("laptop", statusNow, tracker, mailbox)
+	yoga := aStarvedRigCheckOnHost("yoga", statusNow, tracker, mailbox)
+	laptop.Mail, yoga.Mail = firstFails, firstFails
+	errs := cureAtOnce(t, tracker, laptop, yoga)
+	if (errs[0] == nil) == (errs[1] == nil) {
+		t.Errorf("expected one host's cure to fail with its mail, got %v", errs)
+	}
+	if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 1 {
+		t.Fatalf("expected the other host to send the mail, got %d: %+v", len(inbox), inbox)
+	}
+	if got := mailedIdentities(t, tracker); len(got) != 1 {
+		t.Errorf("expected the sent alarm kept as mailed, got %q", got)
+	}
+}
+
+func TestAStarvedClaimNobodyGivesBackDoesNotLoseTheMail(t *testing.T) {
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	mailbox := apptest.NewFakeMailbox()
+	now := statusNow
+	gone := application.CrossSlotLease{Holder: "a doctor that was cut off", Host: "desktop", Token: "gone", Taken: now, Expires: now.Add(time.Hour)}
+	if err := tracker.SetNote(ctx, application.StarvedClaimKey, gone.Note()); err != nil {
+		t.Fatal(err)
+	}
+	c := aCheckOfOneAlarm("laptop", "lampas", tracker, mailbox)
+	c.Claim.Now = func() time.Time { return now }
+	c.Claim.Wait = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
+	c.Probe(ctx)
+	if err := c.Cure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 1 {
+		t.Fatalf("expected the alarm mailed past a claim nobody gives back, got %d", len(inbox))
+	}
+	if waited := now.Sub(statusNow); waited > application.StarvedClaimTTL {
+		t.Errorf("expected the doctor not held over %s, it waited %s", application.StarvedClaimTTL, waited)
+	}
+}
+
+// notesWithAHook runs before each write of key.
+type notesWithAHook struct {
+	*apptest.FakeTracker
+	key    string
+	before func()
+}
+
+func (n notesWithAHook) SetNote(ctx context.Context, key, value string) error {
+	if key == n.key {
+		n.before()
+	}
+	return n.FakeTracker.SetNote(ctx, key, value)
+}
+
+func TestPruningAClearedStarvedAlarmKeepsAnotherHostsClaim(t *testing.T) {
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	mailbox := apptest.NewFakeMailbox()
+	yoga := aCheckOfOneAlarm("yoga", "trade-tracker", tracker, mailbox)
+	yoga.Claim.Wait = aShortWait
+	done := make(chan error, 1)
+	var once sync.Once
+	// yoga claims as the laptop is about to write the pruned note.
+	other := func() {
+		once.Do(func() {
+			go func() { done <- yoga.Cure(ctx) }()
+			time.Sleep(500 * time.Millisecond) //mw:realclock yoga's claim has this long to get in between
+		})
+	}
+	if verdict, reason := yoga.Probe(ctx); verdict != application.DoctorFaulty {
+		t.Fatalf("expected a faulty probe, got %v %q", verdict, reason)
+	}
+	if err := tracker.SetNote(ctx, application.StarvedMailedKey, "cleared\nlampas"); err != nil {
+		t.Fatal(err)
+	}
+	laptop := aCheckOfOneAlarm("laptop", "lampas", tracker, mailbox)
+	laptop.Claim.Wait = aShortWait
+	laptop.Mailed = notesWithAHook{FakeTracker: tracker, key: application.StarvedMailedKey, before: other}
+	laptop.Probe(ctx)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := mailedIdentities(t, tracker); !slices.Equal(got, []string{"lampas", "trade-tracker"}) {
+		t.Errorf("expected the cleared alarm dropped and yoga's claim kept, got %q", got)
 	}
 }
