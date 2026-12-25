@@ -1420,51 +1420,79 @@ func TestAStarvedRigHeldForACalmCloseOutBesideAFaultIsJudgedAsNoRoom(t *testing.
 	}
 }
 
-// theNotesBothRead is the shared notes as two hosts' doctors see them: once
-// armed, no host writes until both have read what the Mayor was mailed.
+// meeting is what two hosts' doctors running at once pass through: it opens
+// when both have arrived.
+type meeting struct {
+	left sync.WaitGroup
+	open chan struct{}
+}
+
+func newMeeting() *meeting {
+	m := &meeting{open: make(chan struct{})}
+	m.left.Add(2)
+	go func() { m.left.Wait(); close(m.open) }()
+	return m
+}
+
+// theNotesBothRead is the shared notes as two hosts' doctors see them: no host
+// writes what the Mayor was mailed, or the claim on it, until both have read
+// it; a claim is read back only when both have written one; and a host that
+// waits for the other's claim waits until it is given back.
 type theNotesBothRead struct {
-	tracker *apptest.FakeTracker
-	unread  sync.WaitGroup
-	read    chan struct{}
+	tracker            *apptest.FakeTracker
+	readMailed         *meeting
+	readClaim          *meeting
+	wroteClaim         *meeting
+	givenBack          chan struct{}
+	givingBackHappened sync.Once
 }
 
-func newTheNotesBothRead(tracker *apptest.FakeTracker) *theNotesBothRead {
-	n := &theNotesBothRead{tracker: tracker, read: make(chan struct{})}
-	n.unread.Add(2)
-	go func() { n.unread.Wait(); close(n.read) }()
-	return n
-}
-
+// oneHostsNotes is the shared notes of one of the two hosts.
 type oneHostsNotes struct {
-	shared *theNotesBothRead
-	once   *sync.Once
+	shared                                       *theNotesBothRead
+	readMailed, readClaim, wroteClaim, hasWaited sync.Once
 }
 
-func (n oneHostsNotes) Note(ctx context.Context, key string) (string, error) {
+func (n *oneHostsNotes) Note(ctx context.Context, key string) (string, error) {
 	value, err := n.shared.tracker.Note(ctx, key)
-	if key == application.StarvedMailedKey {
-		n.once.Do(n.shared.unread.Done)
+	switch key {
+	case application.StarvedMailedKey:
+		n.readMailed.Do(n.shared.readMailed.left.Done)
+	case application.StarvedClaimKey:
+		n.readClaim.Do(n.shared.readClaim.left.Done)
 	}
 	return value, err
 }
 
-func (n oneHostsNotes) SetNote(ctx context.Context, key, value string) error {
-	select {
-	case <-n.shared.read:
-	case <-time.After(10 * time.Second): //mw:realclock fails the test rather than hang it
-		return errors.New("the other host never read the notes")
+func (n *oneHostsNotes) SetNote(ctx context.Context, key, value string) error {
+	switch key {
+	case application.StarvedMailedKey:
+		<-n.shared.readMailed.open
+	case application.StarvedClaimKey:
+		<-n.shared.readClaim.open
+		defer n.wroteClaim.Do(n.shared.wroteClaim.left.Done)
 	}
 	return n.shared.tracker.SetNote(ctx, key, value)
 }
 
-func (n oneHostsNotes) ClearNote(ctx context.Context, key string) error {
-	return n.shared.tracker.ClearNote(ctx, key)
+func (n *oneHostsNotes) ClearNote(ctx context.Context, key string) error {
+	err := n.shared.tracker.ClearNote(ctx, key)
+	if key == application.StarvedClaimKey {
+		n.shared.givingBackHappened.Do(func() { close(n.shared.givenBack) })
+	}
+	return err
 }
 
-// aShortWait is the claim's wait in the tests of two hosts at once: real, so
-// that the other host's write lands within it, and short.
-func aShortWait(context.Context, time.Duration) error {
-	time.Sleep(100 * time.Millisecond) //mw:realclock two goroutines stand for two hosts
+// wait is the claim's wait: its first is the settle before the read back, and
+// any after it is for the other host's claim.
+func (n *oneHostsNotes) wait(context.Context, time.Duration) error {
+	first := false
+	n.hasWaited.Do(func() { first = true })
+	if first {
+		<-n.shared.wroteClaim.open
+		return nil
+	}
+	<-n.shared.givenBack
 	return nil
 }
 
@@ -1474,16 +1502,16 @@ func cureAtOnce(t *testing.T, tracker *apptest.FakeTracker, checks ...*applicati
 	t.Helper()
 	ctx := context.Background()
 	for _, c := range checks {
-		c.Claim.Wait = aShortWait
 		if verdict, reason := c.Probe(ctx); verdict != application.DoctorFaulty {
 			t.Fatalf("%s: expected a faulty probe, got %v %q", c.Host, verdict, reason)
 		}
 	}
-	shared := newTheNotesBothRead(tracker)
+	shared := &theNotesBothRead{tracker: tracker, readMailed: newMeeting(), readClaim: newMeeting(), wroteClaim: newMeeting(), givenBack: make(chan struct{})}
 	errs = make([]error, len(checks))
 	var done sync.WaitGroup
 	for i, c := range checks {
-		c.Mailed = oneHostsNotes{shared: shared, once: &sync.Once{}}
+		notes := &oneHostsNotes{shared: shared}
+		c.Mailed, c.Claim.Wait = notes, notes.wait
 		done.Add(1)
 		go func() {
 			defer done.Done()
@@ -1595,18 +1623,26 @@ func TestAStarvedClaimNobodyGivesBackDoesNotLoseTheMail(t *testing.T) {
 	}
 }
 
-// notesWithAHook runs before each write of key.
-type notesWithAHook struct {
+// notesWithHooks runs before each write of the starved rigs mailed, and after a
+// claim is given back.
+type notesWithHooks struct {
 	*apptest.FakeTracker
-	key    string
-	before func()
+	beforeMailedWrite, afterGiveBack func()
 }
 
-func (n notesWithAHook) SetNote(ctx context.Context, key, value string) error {
-	if key == n.key {
-		n.before()
+func (n notesWithHooks) SetNote(ctx context.Context, key, value string) error {
+	if key == application.StarvedMailedKey {
+		n.beforeMailedWrite()
 	}
 	return n.FakeTracker.SetNote(ctx, key, value)
+}
+
+func (n notesWithHooks) ClearNote(ctx context.Context, key string) error {
+	err := n.FakeTracker.ClearNote(ctx, key)
+	if key == application.StarvedClaimKey {
+		n.afterGiveBack()
+	}
+	return err
 }
 
 func TestPruningAClearedStarvedAlarmKeepsAnotherHostsClaim(t *testing.T) {
@@ -1614,15 +1650,15 @@ func TestPruningAClearedStarvedAlarmKeepsAnotherHostsClaim(t *testing.T) {
 	tracker := apptest.NewFakeTracker()
 	mailbox := apptest.NewFakeMailbox()
 	yoga := aCheckOfOneAlarm("yoga", "trade-tracker", tracker, mailbox)
-	yoga.Claim.Wait = aShortWait
-	done := make(chan error, 1)
-	var once sync.Once
-	// yoga claims as the laptop is about to write the pruned note.
-	other := func() {
-		once.Do(func() {
-			go func() { done <- yoga.Cure(ctx) }()
-			time.Sleep(500 * time.Millisecond) //mw:realclock yoga's claim has this long to get in between
-		})
+	waiting, givenBack, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var waits, gives, claims sync.Once
+	yoga.Claim.Wait = func(context.Context, time.Duration) error {
+		note, _ := tracker.Note(ctx, application.StarvedClaimKey)
+		if held, ok := application.ReadCrossSlotLease(note); ok && held.Host == "laptop" {
+			waits.Do(func() { close(waiting) })
+			<-givenBack
+		}
+		return nil
 	}
 	if verdict, reason := yoga.Probe(ctx); verdict != application.DoctorFaulty {
 		t.Fatalf("expected a faulty probe, got %v %q", verdict, reason)
@@ -1630,12 +1666,27 @@ func TestPruningAClearedStarvedAlarmKeepsAnotherHostsClaim(t *testing.T) {
 	if err := tracker.SetNote(ctx, application.StarvedMailedKey, "cleared\nlampas"); err != nil {
 		t.Fatal(err)
 	}
+	var yogaErr error
 	laptop := aCheckOfOneAlarm("laptop", "lampas", tracker, mailbox)
-	laptop.Claim.Wait = aShortWait
-	laptop.Mailed = notesWithAHook{FakeTracker: tracker, key: application.StarvedMailedKey, before: other}
+	laptop.Mailed = notesWithHooks{
+		FakeTracker: tracker,
+		// yoga claims as the laptop is about to write the pruned note: it either
+		// gets as far as waiting for the laptop's claim, or writes first.
+		beforeMailedWrite: func() {
+			claims.Do(func() {
+				go func() { defer close(done); yogaErr = yoga.Cure(ctx) }()
+				select {
+				case <-waiting:
+				case <-done:
+				}
+			})
+		},
+		afterGiveBack: func() { gives.Do(func() { close(givenBack) }) },
+	}
 	laptop.Probe(ctx)
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	<-done
+	if yogaErr != nil {
+		t.Fatal(yogaErr)
 	}
 	if got := mailedIdentities(t, tracker); !slices.Equal(got, []string{"lampas", "trade-tracker"}) {
 		t.Errorf("expected the cleared alarm dropped and yoga's claim kept, got %q", got)
