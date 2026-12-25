@@ -1432,7 +1432,7 @@ func (h GristSmokeHold) Fix(detail StoryDetail) string {
 // mail's title is its story's, and it stays open until read), a molecule or one
 // of its steps (mw-gq6.806).
 func FilesSmokeExample(kind, id string) bool {
-	return kind != TypeMail && kind != "molecule" && !strings.Contains(id, "-mol-")
+	return kind != TypeMail && kind != "molecule" && !IsPouredID(id)
 }
 
 // NamesSmokeExample says text names example, <app>/<kind>/<example>: it holds the

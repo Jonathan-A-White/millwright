@@ -14,9 +14,10 @@ import (
 // TesterStories is the tracker narrowed to what mw tester report reads: every
 // story touched since a moment, closed ones included, and their comments.
 type TesterStories interface {
-	// StoriesSince lists every story, closed ones included and epics left out,
-	// filed, changed or closed at since or later, each with its own epic's
-	// defaults overlaid. A story the tracker gives no times for is listed.
+	// StoriesSince lists every story filed, changed or closed at since or later,
+	// closed ones included, epics and the steps of a poured formula left out,
+	// each with its own epic's defaults overlaid. A story the tracker gives no
+	// times for is listed.
 	StoriesSince(ctx context.Context, since time.Time) ([]StoryDetail, error)
 	StoriesComments(ctx context.Context, ids []string) (map[string][]Comment, error)
 }

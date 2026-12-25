@@ -1075,7 +1075,7 @@ func InversionsOf(beads []domain.GraphBead) []Inversion {
 	var found []Inversion
 	for _, b := range beads {
 		open, held := strings.EqualFold(b.Status, StatusOpen), strings.EqualFold(b.Status, StatusHeld)
-		if b.Type == "epic" || strings.Contains(b.ID, "-mol-") || !(open || held) || len(dependents[b.ID]) == 0 {
+		if b.Type == "epic" || IsPouredID(b.ID) || !(open || held) || len(dependents[b.ID]) == 0 {
 			continue
 		}
 		raise, waiter := b.Priority, ""

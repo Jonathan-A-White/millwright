@@ -185,7 +185,7 @@ func (l *liveListing) ready() []application.StoryDetail {
 func (l *liveListing) blockedForHost(host string) []application.StoryDetail {
 	var waiting []bead
 	for _, b := range l.beads {
-		if b.Type == TypeEpic || b.Status != StatusOpen || b.Assignee != "" || isPouredStep(b.ID) || !l.waiting(b) {
+		if b.Type == TypeEpic || b.Status != StatusOpen || b.Assignee != "" || application.IsPouredID(b.ID) || !l.waiting(b) {
 			continue
 		}
 		waiting = append(waiting, b)

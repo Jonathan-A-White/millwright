@@ -69,7 +69,7 @@ func ClosedEpicsWithOpenChildren(ctx context.Context, stories TesterStories, tra
 	for _, b := range beads {
 		// A molecule is a formula run: mw closes its steps, the Mayor never moves
 		// them, and one read mid-close shows a step open under a closed root.
-		if b.Closed() && b.Type != "molecule" && !strings.Contains(b.Story.ID, "-mol-") {
+		if b.Closed() && b.Type != "molecule" && !IsPouredID(b.Story.ID) {
 			found = append(found, ClosedEpic{ID: b.Story.ID, Open: open[b.Story.ID], Reason: b.CloseReason})
 		}
 	}

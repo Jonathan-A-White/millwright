@@ -542,7 +542,7 @@ func (g *Gateway) BlockedForHost(ctx context.Context, host string) ([]applicatio
 	var wanted []string
 	stillOpen := map[string][]string{}
 	for _, candidate := range candidates {
-		if candidate.Type == TypeEpic || candidate.Status != StatusOpen || candidate.Assignee != "" || isPouredStep(candidate.ID) {
+		if candidate.Type == TypeEpic || candidate.Status != StatusOpen || candidate.Assignee != "" || application.IsPouredID(candidate.ID) {
 			continue
 		}
 		wanted = append(wanted, candidate.ID)
@@ -575,12 +575,6 @@ func (g *Gateway) BlockedForHost(ctx context.Context, host string) ([]applicatio
 		}
 	}
 	return blocked, nil
-}
-
-// isPouredStep says whether a bead's id is that of a bead bd made by pouring a
-// formula: a molecule's root or one of its steps, which bd names <prefix>-mol-<id>.
-func isPouredStep(id string) bool {
-	return strings.Contains(id, "-mol-")
 }
 
 // ReleaseClaim implements application.WorkTracker. The story goes back to open

@@ -85,7 +85,7 @@ func GristLevelJob(heartbeat time.Duration, run func(context.Context) error) Spr
 		RunsAgent: true,
 		Run:       run,
 		Wants: func(e events.Event) (string, bool) {
-			if e.Kind == events.KindBeadChanged && e.To == events.BeadLanded && e.From != e.To && !strings.Contains(e.Bead, "-mol-") {
+			if e.Kind == events.KindBeadChanged && e.To == events.BeadLanded && e.From != e.To && !IsPouredID(e.Bead) {
 				return "bead " + e.Bead + " landed", true
 			}
 			return "", false
