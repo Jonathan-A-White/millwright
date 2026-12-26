@@ -997,7 +997,7 @@ func (v PosternView) needs(ctx context.Context, b *viewBuild, notes map[string]s
 			steps := viewHandsSteps(id, notes)
 			// A demo bead is labelled hitl only to keep it from dispatch; it
 			// is his demo card alone unless it also carries a hands step.
-			demoOnly := hasLabel(d.Labels, LabelDemo) && len(steps) == 0
+			demoOnly := isHisDemo(d) && len(steps) == 0
 			if !demoOnly && !allStepsSettled(steps) {
 				// A retired step is not his to take: it stays off the need.
 				steps = withoutRetired(steps)
@@ -1136,7 +1136,7 @@ func (v PosternView) needs(ctx context.Context, b *viewBuild, notes map[string]s
 			continue
 		}
 		d := e.detail
-		if hasLabel(d.Labels, LabelDemo) {
+		if isHisDemo(d) {
 			need := b.need(PosternNeedDemo, e, firstKnown(d.Created, d.Updated), viewSummary(d.Description))
 			b.markNotReady(&need, e, false)
 			needs = append(needs, need)
