@@ -701,6 +701,10 @@ against the 3, so the next held one of its list is released if the usage allows.
 What each list did, or why it released none, is a `release-paced <list>:` note of
 the landing. See `application/pacedafterlanding_test.go`.
 
+A close that is no landing runs the same release for the story it closed: the
+Governor's taps, `mw verify confirm`, `mw close-fixed`, and `mw dispatch`'s close
+of a bug found fixed on main (`application/pacedclosers_test.go`).
+
 `mw postern inbox` does the same when the Governor's word closes a story (his
 "Looks good" on a demo or on the weekly digest, or his close tap), and prints what
 each list did among its lines.
@@ -4515,7 +4519,8 @@ finds applied and does not match again. The steps are in `features/verify_realti
 vault's `bin/mayor-unverified`. `mw verify confirm <bead> --txid <txid> [--as mayor|deputy] [--shows "<text>"] [--force "<reason>"]` reads
 the `PROPOSED` comment for that txid and writes the standing record, whose first word is `VERIFIED`: `VERIFIED by
 the Governor's use, inferred by the <Mayor|Deputy> from <txid>: <what it shows> (proposed by mw verify match, run
-<id>)`. A bead that carries the label `demo` and is open or deferred is then closed on that reason, and its card is
+<id>)`. A demo (the label `demo`, or a title that starts `Demo`) that is open or deferred is then closed on that
+reason, each paced list that names it is run again, and its card is
 cleared as `mw postern clear` does, with one reply in the card's thread; a landing already closed gets the comment
 only. A bead with no `PROPOSED` comment for the txid is refused unless `--shows` says what shows it, and then the
 comment ends `(by hand)`. A demo whose title, description or epic touches money, keys, secrets or a charter is listed

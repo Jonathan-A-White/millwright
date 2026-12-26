@@ -94,6 +94,10 @@ func (d Dispatch) settlePassedBug(ctx context.Context, detail StoryDetail, rig s
 	}
 	report.FixedOnMain = append(report.FixedOnMain, one)
 	d.passOnFixedBug(ctx, detail, one, report)
+	// The bug no longer counts against its paced list's 3 (mw-gq6.2237).
+	if d.Paced != nil {
+		report.Notes = append(report.Notes, d.Paced.ReleaseAfter(ctx, []string{id})...)
+	}
 	return "", true
 }
 
