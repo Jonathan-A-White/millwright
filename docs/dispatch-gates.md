@@ -53,6 +53,7 @@ A refused story's kept claim (`run=blocked`) holds its files at `shared-files` u
 - [The smoke-hold gate, and the gates that cannot hold their own fix](#the-smoke-hold-gate-and-the-gates-that-cannot-hold-their-own-fix)
 - [The starved-rig alarm](#the-starved-rig-alarm)
 - [Who runs the rig's tests, and under which lock](#who-runs-the-rigs-tests-and-under-which-lock)
+- [A close-out tries the merge before the gate](#a-close-out-tries-the-merge-before-the-gate)
 - [The stop floor, before any gate](#the-stop-floor-before-any-gate)
 
 <!-- /toc -->
@@ -869,6 +870,22 @@ Every place mw runs the rig's tests, and what it takes (for a step of an epic br
 | `mw epic level` (application/epiclevel.go): the related-tests line, or the tests of a rig with none, on an epic branch with main merged in | its branch's, alone, for the push only, once the gate lock is given back | yes | yes |
 | a landing's after-landing command (deploy, shots) | its own after-landing slot | no | no: it is not the rig's tests; the shots run after the landing's gate has ended |
 | `mw grist eval` and `mw grist smoke` | no | no | not the rig's tests: they run the mill, under its own grind slots (`hostlock.GrindSlots`) |
+
+## A close-out tries the merge before the gate
+
+A close-out (`mw next`) goes in this order (`application/nexttrial.go`, mw-gq6.2249):
+
+1. The cheap refusals: commits, signatures, lockfiles, formula steps, the closing comment and the rest.
+2. The trial merge: the target is fetched and the story's branch merged into it in a throwaway landing worktree, by
+   the rig's merge rules as the landing uses them (union, trim-safe, the generated files the rig lists), then the
+   worktree is taken away. Nothing is committed to the branch or pushed. A branch that holds all of the target is not
+   tried, nor is a rig that lands in batches (`mw land` has its own rule for a conflict, mw-gq6.1833).
+3. The rig's gate, under the gate lock, then the landing, whose own merge still decides.
+
+A branch that conflicts goes from step 2 straight to what a `merge-conflict` does: sent back to rebase, within the
+send-back limits, or, on a host with no room or that gives way, handed back for its close-out alone. No gate runs, so a
+story handed back for room costs one trial merge a tick. A trial that could not be made for another reason is a note,
+and the close-out goes on to the gate. `mw check` makes no trial.
 
 ## The stop floor, before any gate
 

@@ -936,6 +936,34 @@ Feature: Closing out a finished story and carrying on
     And 2 sessions were ever started for "mw-gq6.1"
     And the attempts counted on "mw-gq6.1" come to 2
 
+  Scenario: A branch that conflicts with the moved target is sent back without a run of the rig's tests
+    Given the other host landed a change to the same file as "mw-gq6.1" on "main"
+    And the session of "mw-gq6.1" was the first that dispatch started for it
+    And the session of "mw-gq6.1" reported a plain success
+    And mw next is running in the session of "mw-gq6.1"
+    When mw closes out "mw-gq6.1"
+    Then nothing was landed on "main"
+    And the story "mw-gq6.1" is recorded as sent back to rebase
+    And the rig's tests were run 0 times
+
+  Scenario: A conflicted branch on a host with no room is handed back without a run of the rig's tests
+    Given the other host landed a change to the same file as "mw-gq6.1" on "main"
+    And the session of "mw-gq6.1" was the first that dispatch started for it
+    And the session of "mw-gq6.1" reported a plain success
+    And mw next is running in the session of "mw-gq6.1"
+    And the host has 1500 MB of memory free
+    When mw closes out "mw-gq6.1"
+    Then nothing was landed on "main"
+    And the story "mw-gq6.1" carries a comment quoting: handed mw-gq6.1 back (host-busy)
+    And the rig's tests were run 0 times
+    And 1 sessions were ever started for "mw-gq6.1"
+    Given the host has 8000 MB of memory free
+    When mw closes out "mw-gq6.1" a second time
+    Then a fresh session is running for "mw-gq6.1" in its worktree, told to rebase onto "origin/main"
+    And the story "mw-gq6.1" is recorded as sent back to rebase
+    And the rig's tests were run 0 times
+    And 2 sessions were ever started for "mw-gq6.1"
+
   Scenario: A story sent back to rebase lands once its branch is rebased cleanly
     Given the other host landed a change to the same file as "mw-gq6.1" on "main"
     And the session of "mw-gq6.1" reported a plain success
