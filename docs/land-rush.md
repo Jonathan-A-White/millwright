@@ -127,6 +127,11 @@ batch to the host of the book with room and the lowest load for its cores (a roo
 with its gate lock held, or gates queued for it, is no room: mw-gq6.1918), among
 the rig's `batch_hosts` when it names any, else its `data_hosts` when it names any
 (`mw land <rig> --room` asks each host);
+a host whose disk guard would refuse a new Builder (a WSL host blind to its
+Windows drive, or a drive or root disk under its floor) says `disk: <why>` there,
+takes no batch or nightly run from another host, and is named with that why, since
+the same guard would refuse the lone runs and the fixer of a batch that failed on
+it (mw-gq6.2299);
 with no host that has room it lands at home and waits at the gate, as before.
 
 `batch_hosts` (mw-gq6.2009) is an optional key of the rig's file, a list of host

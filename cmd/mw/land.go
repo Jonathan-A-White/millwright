@@ -82,7 +82,7 @@ func newLandCmd() *cobra.Command {
 			"nothing and says whose it is. A lease that ran out unrenewed, a host that died, is taken back.\n" +
 			"When its host is busy, the follower hands a due batch to another host that has the rig and room\n" +
 			"(--room says whether this one has: the rig checked out, the gate lock free, the load under\n" +
-			"the cores) and runs mw land there over ssh.",
+			"the cores and no disk guard of its own refusing a new Builder) and runs mw land there over ssh.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if handOn != "" {

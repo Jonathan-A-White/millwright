@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/apartproc"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostload"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
@@ -223,5 +225,63 @@ func TestMwLandHandOnWritesTheAskTheLandingHereReadsAndRemovesIt(t *testing.T) {
 		if err := run(args...); err == nil {
 			t.Errorf("expected %v refused", args)
 		}
+	}
+}
+
+// mw-gq6.2299: a WSL host that cannot see its Windows drive starts no Builder, so
+// it says so in its room and the home hands it no batch.
+func TestMwLandRoomSaysWhyThisHostsDiskGuardRefusesABuilder(t *testing.T) {
+	for _, c := range []struct {
+		name, config, report string
+		disk                 bool
+	}{
+		{name: "no current report", disk: true},
+		{name: "a current report over the floor", report: fmt.Sprintf("D: %d %d\n", int64(100)<<30, time.Now().Unix())},
+		{name: "the drive guard off", config: "[dispatch]\nmin_drive_free_gb = 0\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			cfg := filepath.Join(home, ".config", "mw")
+			if err := os.MkdirAll(cfg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			version, report := filepath.Join(home, "version"), filepath.Join(home, "drive-free")
+			files := map[string]string{
+				filepath.Join(cfg, "config.toml"): "[rigs]\nlampas = \"" + home + "/lampas\"\n" + c.config,
+				version:                           "Linux version 6.6.87.2-microsoft-standard-WSL2\n",
+			}
+			if c.report != "" {
+				files[report] = c.report
+			}
+			for path, text := range files {
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			was := landRoomLoad
+			t.Cleanup(func() { landRoomLoad = was })
+			landRoomLoad = hostload.Proc{VersionFile: version, DriveFile: report,
+				RootFree: func() (int64, error) { return 100 << 30, nil }}
+			var out strings.Builder
+			cmd := newLandCmd()
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"lampas", "--room"})
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if !c.disk {
+				if strings.Contains(out.String(), "disk: ") {
+					t.Fatalf("expected no disk line, got %q", out.String())
+				}
+				return
+			}
+			// NoRoom's own words for a host that cannot see its drive and is
+			// short of nothing else.
+			words := application.LoadReading{WSL: true}.NoRoom(application.RoomLimits{})
+			if !strings.Contains(out.String(), "\ndisk: "+words+"\n") {
+				t.Fatalf("expected the line %q, got %q", "disk: "+words, out.String())
+			}
+		})
 	}
 }

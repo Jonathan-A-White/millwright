@@ -697,6 +697,46 @@ func TestABatchHandedOnDoesNotGoToABoxDrainedSinceTheAsk(t *testing.T) {
 	}
 }
 
+// Nor to the host that had room at the ask and says a disk is short by the time
+// the batch is handed on (mw-gq6.2299).
+func TestABatchHandedOnDoesNotGoToAHostDiskShortSinceTheAsk(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	held := application.BatchRoom{Host: "cloud9", HasRig: true, GateHeldBy: "mw-x.1 check", Load: application.LoadReading{Load: 1, Cores: 8}}
+	short := roomFromText(t, "cloud1", 0.1, desktopIsBlind)
+	a.elsewhere.RoomsAt = func(call int) []application.BatchRoom {
+		switch call {
+		case 1:
+			return []application.BatchRoom{free("cloud9", 1)}
+		case 2:
+			return []application.BatchRoom{held, free("cloud1", 0.1)}
+		}
+		return []application.BatchRoom{held, short}
+	}
+	a.landings.HandOn = &apptest.FakeBatchHandOn{}
+	a.landings.HandOnEvery = time.Millisecond
+	a.elsewhere.Run = func(ctx context.Context, host, rig string, _ application.LandScope) error {
+		if host != "cloud9" {
+			return nil
+		}
+		for !a.elsewhere.HandOnAsked(host, rig) {
+			select {
+			case <-a.elsewhere.Changed():
+			case <-hangguard.After():
+				return errors.New("never asked to hand on")
+			}
+		}
+		return application.ErrHandedOn
+	}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected nothing begun on the disk-short cloud1, got %v", got)
+	}
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the batch taken back to the home, got %v", a.local)
+	}
+}
+
 // The box is idle all along, though a batch falls due: it is destroyed.
 func TestADrainedIdleBoxIsDestroyedThoughABatchFallsDue(t *testing.T) {
 	a := newBatchWithRoomElsewhere(t)
@@ -731,5 +771,93 @@ func TestADrainedIdleBoxIsDestroyedThoughABatchFallsDue(t *testing.T) {
 	check()
 	if len(book.State.Boxes) != 0 {
 		t.Fatalf("expected the drained idle cloud1 destroyed after %s, got %+v", cloudPlan.Idle, book.State.Boxes)
+	}
+}
+
+// mw-gq6.2299: a host whose disk guard would refuse a new Builder takes no batch
+// from another host: its lone runs and its fixer are refused by that guard, so a
+// flake there holds the batch.
+
+const desktopIsBlind = "this WSL host cannot see its Windows drive"
+
+// roomFromText is a room as the far end says it, with a disk line when why is
+// not empty.
+func roomFromText(t *testing.T, host string, load float64, why string) application.BatchRoom {
+	t.Helper()
+	text := free(host, load).String()
+	if why != "" {
+		text += "disk: " + why + "\n"
+	}
+	room, err := application.ParseBatchRoom(host, text)
+	mustDo(t, err)
+	return room
+}
+
+func TestABatchRoomWithADiskLineIsNotFree(t *testing.T) {
+	if room := roomFromText(t, "desktop", 0.5, desktopIsBlind); room.Free() {
+		t.Fatalf("expected a disk-short host to have no room, got %+v", room)
+	}
+	if room := roomFromText(t, "desktop", 0.5, ""); !room.Free() {
+		t.Fatalf("expected the same room without the disk line to be free, got %+v", room)
+	}
+}
+
+func TestABatchRoomWithADiskLineSaysItAgainAsItIsRead(t *testing.T) {
+	room := roomFromText(t, "desktop", 0.5, desktopIsBlind)
+	again, err := application.ParseBatchRoom("desktop", room.String())
+	mustDo(t, err)
+	if !reflect.DeepEqual(again, room) {
+		t.Fatalf("expected %+v read back, got %+v", room, again)
+	}
+}
+
+func TestADueBatchPassesOverTheDiskShortHostForTheNextOneAndSaysWhyOnce(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	var out bytes.Buffer
+	a.landings.Out = &out
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{roomFromText(t, "cloud1", 0.1, desktopIsBlind), free("cloud9", 4)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the batch landed on cloud9, not on the freer disk-short cloud1, got %v", got)
+	}
+	if want, n := "lampas: cloud1 takes no batch: "+desktopIsBlind, strings.Count(out.String(), "cloud1 takes no batch"); n != 1 || !strings.Contains(out.String(), want) {
+		t.Errorf("expected %q said once, got %q", want, out.String())
+	}
+}
+
+func TestADueBatchWithOnlyADiskShortHostIsLandedByTheHome(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	var out bytes.Buffer
+	a.landings.Out = &out
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{roomFromText(t, "cloud1", 0.1, desktopIsBlind)}
+	a.run()
+	if got := a.elsewhere.Landed(); len(got) != 0 {
+		t.Fatalf("expected nothing begun on the disk-short cloud1, got %v", got)
+	}
+	if want := []string{"lampas"}; !reflect.DeepEqual(a.local, want) {
+		t.Fatalf("expected the home to land it itself, got %v", a.local)
+	}
+	if n := strings.Count(out.String(), "lampas: cloud1 takes no batch: "+desktopIsBlind); n != 1 {
+		t.Errorf("expected the reason said once, got %q", out.String())
+	}
+}
+
+// The nightly runs read the same rooms, so they pass over a disk-short host too.
+func TestANightlyRunPassesOverADiskShortHostAndSaysWhy(t *testing.T) {
+	var out bytes.Buffer
+	place := application.NightlyPlace{
+		Elsewhere: &apptest.FakeNightlyElsewhere{Hosts: []application.BatchRoom{roomFromText(t, "cloud1", 0.1, desktopIsBlind), free("cloud9", 4)}},
+		Load:      &apptest.FakeHostLoad{Reading: application.LoadReading{Load: 26, Cores: 20}},
+		Host:      "laptop",
+		Out:       &out,
+	}
+	host, ok := place.Choose(context.Background(), application.NightlySuiteKind, "lampas")
+	if !ok || host != "cloud9" {
+		t.Fatalf("expected the nightly suite on cloud9, got %q %v", host, ok)
+	}
+	if want := "cloud1 takes no nightly suite of lampas: " + desktopIsBlind; !strings.Contains(out.String(), want) {
+		t.Errorf("expected %q said, got %q", want, out.String())
 	}
 }

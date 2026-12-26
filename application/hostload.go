@@ -213,6 +213,20 @@ func (r LoadReading) NoRoom(limits RoomLimits) string {
 	if floor := limits.minFreeMB(); r.MemKnown && r.MemAvailableMB < floor {
 		why = append(why, fmt.Sprintf("%d MB free, under %d MB", r.MemAvailableMB, floor))
 	}
+	why = append(why, r.disksShort(limits)...)
+	return strings.Join(why, "; ")
+}
+
+// DiskShortWhy is the reasons NoRoom gives that are a disk's guard, in its words,
+// or "" when no disk is short. Unlike a load, such a reason lasts hours or days,
+// so a host with one takes no batch from another host (mw-gq6.2299).
+func (r LoadReading) DiskShortWhy(limits RoomLimits) string {
+	return strings.Join(r.disksShort(limits), "; ")
+}
+
+// disksShort is what NoRoom says of each disk's guard that refuses.
+func (r LoadReading) disksShort(limits RoomLimits) []string {
+	var why []string
 	if floor := limits.minDriveFreeGB(); r.driveUnderFloor(limits) {
 		why = append(why, fmt.Sprintf("%s has %.1f GB free, under %d GB: the WSL disk cannot grow", r.DriveName, float64(r.DriveFreeBytes)/(1<<30), floor))
 	}
@@ -222,7 +236,7 @@ func (r LoadReading) NoRoom(limits RoomLimits) string {
 	if r.rootUnderFloor(limits) {
 		why = append(why, r.rootSaid(limits))
 	}
-	return strings.Join(why, "; ")
+	return why
 }
 
 // driveUnderFloor is whether the Windows drive of a WSL host has less free than

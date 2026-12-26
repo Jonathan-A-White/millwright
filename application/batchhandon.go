@@ -225,21 +225,24 @@ func (b *BatchLandings) roomBeside(ctx context.Context, d batchDue, at string, f
 
 // nextPlace is where a batch that was just handed on is begun again: the home,
 // when it has not handed it on and is not busy; else the freest host with room
-// now; else asked, the one that had room at the ask. A landing that ended handed
+// now; else asked, the one that had room at the ask, unless it is drained or says
+// a disk is short now. A landing that ended handed
 // on with no ask of this follower's (asked nil) and no host with room now is
 // landed at home again.
 func (b *BatchLandings) nextPlace(ctx context.Context, d batchDue, from map[string]bool, asked *string) string {
 	if !from[theHome] && b.homeBusy(ctx) == "" {
 		return theHome
 	}
+	var short bool
 	if b.Elsewhere != nil && !d.adopted {
 		if rooms, err := b.Elsewhere.Rooms(ctx, d.rig); err == nil {
 			if host, ok := b.freestBut(ctx, d, rooms, from, theHome); ok {
 				return host
 			}
+			short = asked != nil && diskShortAmong(rooms, *asked)
 		}
 	}
-	if asked != nil && !from[*asked] {
+	if asked != nil && !from[*asked] && !short {
 		// The cloud may have been drained since the ask.
 		if _, drained := ReadDrainedHold(ctx, b.Notes, *asked); !drained {
 			return *asked

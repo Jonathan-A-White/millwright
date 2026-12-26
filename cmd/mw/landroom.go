@@ -16,6 +16,9 @@ import (
 	"github.com/Jonathan-A-White/millwright/infrastructure/peekremote"
 )
 
+// landRoomLoad reads this host's room for mw land --room; a test names its own.
+var landRoomLoad application.HostLoad = hostload.Proc{}
+
 // runLandRoom is mw land <rig> --room: it prints whether this host could land the
 // rig's batch now, in the lines application.ParseBatchRoom reads, and lands
 // nothing. It is what the home asks over ssh of each other host when it is busy
@@ -28,9 +31,15 @@ func runLandRoom(ctx context.Context, rigName string, out io.Writer) error {
 	_, has := rigs[rigName]
 	// This mw is one that has mw timing: an older one prints no timing line.
 	room := application.BatchRoom{HasRig: has, HasTiming: true}
+	// The limits a dispatch here judges its own room by.
+	limits, err := config.Room()
+	if err != nil {
+		return err
+	}
 	// A load that cannot be read leaves the cores at 0, which is no room.
-	if reading, err := (hostload.Proc{}).Load(ctx); err == nil {
+	if reading, err := landRoomLoad.Load(ctx); err == nil {
 		room.Load = reading
+		room.DiskShort = reading.DiskShortWhy(roomLimits(limits))
 	}
 	if holder := hostGateHolder(); holder != nil {
 		room.GateHeldBy = holder()

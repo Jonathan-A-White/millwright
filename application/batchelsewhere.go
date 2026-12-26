@@ -11,7 +11,8 @@ import (
 
 // BatchRoom is what another host says when asked whether it could land a rig's
 // batch now (mw land <rig> --room, over ssh): it has the rig checked out, its
-// gate lock is free, and its load is under its cores (mw-gq6.1616).
+// gate lock is free, its load is under its cores (mw-gq6.1616), and no disk
+// guard of its own refuses a new Builder (mw-gq6.2299).
 type BatchRoom struct {
 	Host string
 	// HasRig says the rig is checked out there.
@@ -27,16 +28,37 @@ type BatchRoom struct {
 	GateQueue      int
 	GateQueueFirst string
 	Load           LoadReading
+	// DiskShort is why the host's own disk guard would refuse a new Builder
+	// (LoadReading.DiskShortWhy), empty when it would not. That guard refuses a
+	// landing's lone runs and its fixer too, so such a host takes no batch
+	// (mw-gq6.2299). An mw from before prints no disk line.
+	DiskShort string
 	// Trouble is why the host could not be asked, when it could not: such a host
 	// has no room, whatever else the room says.
 	Trouble string
 }
 
 // Free says the host can land the batch: asked, the rig checked out, the gate
-// lock free and no gate queued for it, and the load, with the part workers' share left in it as the host
-// reads it, under the cores. A host whose load was not read has no room.
+// lock free and no gate queued for it, the load, with the part workers' share left in it as the host
+// reads it, under the cores, and no disk short. A host whose load was not read has no room.
 func (r BatchRoom) Free() bool {
-	return r.Trouble == "" && r.HasRig && r.GateHeldBy == "" && r.GateQueue == 0 && r.Load.Cores > 0 && r.Load.Load < float64(r.Load.Cores)
+	return r.DiskShort == "" && r.Trouble == "" && r.HasRig && r.GateHeldBy == "" && r.GateQueue == 0 && r.Load.Cores > 0 && r.Load.Load < float64(r.Load.Cores)
+}
+
+// sayDiskShort tells passedOver of each host of rooms that would have room but
+// for its disk (mw-gq6.2299), as notDrained does of a drained box.
+func sayDiskShort(rooms []BatchRoom, passedOver func(host, why string)) {
+	for _, r := range rooms {
+		why := r.DiskShort
+		if r.DiskShort = ""; why != "" && r.Free() {
+			passedOver(r.Host, why)
+		}
+	}
+}
+
+// diskShortAmong says whether rooms has host saying a disk of its own is short.
+func diskShortAmong(rooms []BatchRoom, host string) bool {
+	return slices.ContainsFunc(rooms, func(r BatchRoom) bool { return r.Host == host && r.DiskShort != "" })
 }
 
 // share is the load per core, which picks the freest of the hosts with room.
@@ -59,6 +81,9 @@ const (
 	// batchRoomQueue is "queue: <n> <whose gate waits first>", printed only when a
 	// gate is queued for the lock (mw-gq6.1918).
 	batchRoomQueue = "queue: "
+	// batchRoomDisk is "disk: <why>", printed only when a disk's guard would
+	// refuse a new Builder (mw-gq6.2299).
+	batchRoomDisk = "disk: "
 
 	batchRoomGateFree = "free"
 	batchRoomHeldBy   = "held by "
@@ -86,6 +111,9 @@ func (r BatchRoom) String() string {
 		timing = "yes"
 	}
 	fmt.Fprintf(&b, "%s%s\n", batchRoomTiming, timing)
+	if r.DiskShort != "" {
+		fmt.Fprintf(&b, "%s%s\n", batchRoomDisk, r.DiskShort)
+	}
 	return b.String()
 }
 
@@ -108,6 +136,8 @@ func ParseBatchRoom(host, text string) (BatchRoom, error) {
 			gate = true
 		case strings.HasPrefix(line, batchRoomTiming):
 			room.HasTiming = strings.TrimPrefix(line, batchRoomTiming) == "yes"
+		case strings.HasPrefix(line, batchRoomDisk):
+			room.DiskShort = strings.TrimPrefix(line, batchRoomDisk)
 		case strings.HasPrefix(line, batchRoomQueue):
 			n, first, _ := strings.Cut(strings.TrimPrefix(line, batchRoomQueue), " ")
 			if count, err := strconv.Atoi(n); err == nil && count > 0 {
@@ -218,8 +248,9 @@ func (b *BatchLandings) freeHostBut(ctx context.Context, d batchDue, from map[st
 }
 
 // freestBut is the freest host of rooms with room that the rig's batch may be
-// landed on, but the home, but (when it names one), those in from and a drained
-// box, which is said (notDrained). A rig whose file cannot be read has none.
+// landed on, but the home, but (when it names one), those in from, a drained
+// box and a disk-short host, the last two of which are said (notDrained,
+// sayDiskShort). A rig whose file cannot be read has none.
 func (b *BatchLandings) freestBut(ctx context.Context, d batchDue, rooms []BatchRoom, from map[string]bool, but string) (string, bool) {
 	rooms, err := b.onDataHosts(ctx, d.rig, rooms)
 	if err != nil {
@@ -231,9 +262,11 @@ func (b *BatchLandings) freestBut(ctx context.Context, d batchDue, rooms []Batch
 			left = append(left, r)
 		}
 	}
-	left = notDrained(ctx, b.Notes, left, func(host, why string) {
+	passedOver := func(host, why string) {
 		b.say("%s: %s takes no batch: %s", d.rig, host, why)
-	})
+	}
+	left = notDrained(ctx, b.Notes, left, passedOver)
+	sayDiskShort(left, passedOver)
 	return freestHost(left, b.Host)
 }
 

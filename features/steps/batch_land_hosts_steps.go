@@ -23,6 +23,7 @@ type batchHostsContext struct {
 	elsewhere *apptest.FakeBatchElsewhere
 	load      *apptest.FakeHostLoad
 	local     []string
+	out       strings.Builder
 	now       time.Time
 }
 
@@ -37,7 +38,9 @@ func InitializeBatchLandHostsScenario(ctx *godog.ScenarioContext) {
 	ctx.Given(`^lampas lands in batches, its file naming data_hosts "([^"]*)" and batch_hosts "([^"]*)", with two stories queued$`, c.lampasNamesHosts)
 	ctx.Given(`^the home "laptop" is at a load of (\d+) on (\d+) cores$`, c.theHomeIsBusy)
 	ctx.Given(`^these hosts say they have room, each at a load of its own: (.+)$`, c.theseHostsHaveRoom)
+	ctx.Given(`^"([^"]*)" says a disk of its own is short: "([^"]*)"$`, c.saysDiskShort)
 	ctx.When(`^the batch-land job runs on the busy home$`, c.theJobRuns)
+	ctx.Then(`^the follower said once "([^"]*)"$`, c.saidOnce)
 	ctx.Then(`^the batch was landed on "([^"]*)", and not on the home$`, c.landedOn)
 	ctx.Then(`^no batch was landed on "([^"]*)"$`, c.noBatchOn)
 }
@@ -93,6 +96,26 @@ func (c *batchHostsContext) theseHostsHaveRoom(list string) error {
 	return nil
 }
 
+// saysDiskShort reads host's room back from its own words with a disk line.
+func (c *batchHostsContext) saysDiskShort(host, why string) error {
+	for i, r := range c.elsewhere.Hosts {
+		if r.Host != host {
+			continue
+		}
+		read, err := application.ParseBatchRoom(host, r.String()+"disk: "+why+"\n")
+		c.elsewhere.Hosts[i] = read
+		return err
+	}
+	return fmt.Errorf("no host %q has said it has room", host)
+}
+
+func (c *batchHostsContext) saidOnce(line string) error {
+	if n := strings.Count(c.out.String(), line); n != 1 {
+		return fmt.Errorf("expected %q said once, said %d times in %q", line, n, c.out.String())
+	}
+	return nil
+}
+
 func (c *batchHostsContext) theJobRuns() error {
 	landings := &application.BatchLandings{
 		Rigs:    map[string]string{"lampas": "/rigs/lampas"},
@@ -108,6 +131,7 @@ func (c *batchHostsContext) theJobRuns() error {
 		Now:       func() time.Time { return c.now },
 		Elsewhere: c.elsewhere,
 		Load:      c.load,
+		Out:       &c.out,
 	}
 	return landings.Job().Run(context.Background())
 }

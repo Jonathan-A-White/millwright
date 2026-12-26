@@ -764,3 +764,15 @@ Feature: mw land lands a batch rig's queue under one gate run
     Then the batch was landed on "cloud2", and not on the home
     And no batch was landed on "desktop"
     And no batch was landed on "cloud3"
+
+  # mw-gq6.2299: a host whose disk guard would refuse a new Builder cannot run the
+  # failing tests alone or start a fixer, so it takes no batch from another host.
+  Scenario: A busy home passes over a disk-short host and says why once (mw-gq6.2299)
+    Given lampas lands in batches, its file naming data_hosts "laptop,desktop" and batch_hosts "cloud1,desktop", with two stories queued
+    And the home "laptop" is at a load of 26 on 20 cores
+    And these hosts say they have room, each at a load of its own: desktop at 0.1, cloud1 at 4
+    And "desktop" says a disk of its own is short: "this WSL host cannot see its Windows drive"
+    When the batch-land job runs on the busy home
+    Then the batch was landed on "cloud1", and not on the home
+    And no batch was landed on "desktop"
+    And the follower said once "lampas: desktop takes no batch: this WSL host cannot see its Windows drive"

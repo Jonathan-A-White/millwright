@@ -94,8 +94,9 @@ func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, boo
 }
 
 // freest is the freest host of rooms with room that the nightly kind of rig may
-// be run on, but the home, those in but and a drained box, which is said
-// (notDrained). A rig whose file cannot be read has none.
+// be run on, but the home, those in but, a drained box and a disk-short host, the
+// last two of which are said (notDrained, sayDiskShort). A rig whose file cannot
+// be read has none.
 func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []BatchRoom, but map[string]bool) (string, bool) {
 	if kind == NightlyTimingKind {
 		rooms = withMwTiming(rooms)
@@ -110,9 +111,11 @@ func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []Batc
 			left = append(left, r)
 		}
 	}
-	left = notDrained(ctx, p.Notes, left, func(host, why string) {
+	passedOver := func(host, why string) {
 		p.say("  %s takes no nightly %s of %s: %s\n", host, kind, rig, why)
-	})
+	}
+	left = notDrained(ctx, p.Notes, left, passedOver)
+	sayDiskShort(left, passedOver)
 	return freestHost(left, p.Host)
 }
 
@@ -374,17 +377,20 @@ func (p NightlyPlace) roomBeside(ctx context.Context, at, kind, rig string, from
 
 // nextPlace is where a run that was just handed on is made again: the home, when
 // it has not handed it on and is not busy; else the freest host with room now;
-// else asked, the one that had room at the ask; else the home.
+// else asked, the one that had room at the ask, unless it is drained or says a
+// disk is short now; else the home.
 func (p NightlyPlace) nextPlace(ctx context.Context, kind, rig string, from map[string]bool, asked *string) string {
 	if !from[theHome] && p.homeBusy(ctx) == "" {
 		return theHome
 	}
+	var short bool
 	if rooms, err := p.Elsewhere.Rooms(ctx, rig); err == nil {
 		if host, ok := p.freest(ctx, kind, rig, rooms, from); ok {
 			return host
 		}
+		short = asked != nil && diskShortAmong(rooms, *asked)
 	}
-	if asked != nil && !from[*asked] {
+	if asked != nil && !from[*asked] && !short {
 		// The cloud may have been drained since the ask.
 		if _, drained := ReadDrainedHold(ctx, p.Notes, *asked); !drained {
 			return *asked
