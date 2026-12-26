@@ -374,7 +374,7 @@ func (n Next) springTester(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	comments, err := n.Tracker.StoryComments(ctx, c.id)
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("no Tester story was filed: the comments on %s could not be read: %v", c.id, err))
+		report.stepFailed(fmt.Sprintf("no Tester story was filed: the comments on %s could not be read: %v", c.id, err))
 		return
 	}
 	howTo := howToCheck(comments)
@@ -409,14 +409,14 @@ func (n Next) springTester(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	id, err := n.Tracker.CreateStory(ctx, story)
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("no Tester story was filed for %s: %v", c.id, err))
+		report.stepFailed(fmt.Sprintf("no Tester story was filed for %s: %v", c.id, err))
 		return
 	}
 	if err := n.Tracker.ReleaseStory(ctx, id); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the Tester story %s was filed and is still held: %v", id, err))
+		report.stepFailed(fmt.Sprintf("the Tester story %s was filed and is still held: %v", id, err))
 	}
 	report.TesterFiled = id
-	report.Notes = append(report.Notes, HoldDemosForTester(ctx, n.Tracker, n.Rules, c.path.Rig, c.detail.EpicID, id)...)
+	report.stepFailed(HoldDemosForTester(ctx, n.Tracker, n.Rules, c.path.Rig, c.detail.EpicID, id)...)
 }
 
 // HoldDemosForTester makes the epic's last story wait on the Tester story just

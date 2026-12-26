@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -272,15 +273,28 @@ func (b BackendStage) TouchedByLanded(ctx context.Context, rig, branch string) (
 // failure is kept as a pending note for the next tick to try again. Anywhere else
 // it keeps the pending note and names the home.
 func (b BackendStage) Landed(ctx context.Context, l BackendLanding) []string {
+	lines, _ := b.landed(ctx, l)
+	return lines
+}
+
+// landed is Landed, with those of its lines that say the stage did not go well.
+// One left for the home, or for another process staging here, went well.
+func (b BackendStage) landed(ctx context.Context, l BackendLanding) (lines, failed []string) {
 	if !b.Wants(l.Rig) || b.Notes == nil || b.Tracker == nil || b.Hands == nil {
-		return nil
+		return nil, nil
 	}
 	home, err := b.homeHost(ctx)
 	if err != nil {
-		return b.keep(ctx, l, "the backend of "+l.Rig+" landed at "+updatedRevision(l.Commit)+" and this host cannot tell which host is home ("+firstLine(err.Error())+"): left for the home's next tick")
+		lines = b.keep(ctx, l, "the backend of "+l.Rig+" landed at "+updatedRevision(l.Commit)+" and this host cannot tell which host is home ("+firstLine(err.Error())+"): left for the home's next tick")
+		return lines, lines
 	}
 	if home != b.Host {
-		return b.keep(ctx, l, fmt.Sprintf("the backend of %s changed in %s: the home, %s, stages it on its next tick", l.Rig, l.Story, home))
+		lines = b.keep(ctx, l, fmt.Sprintf("the backend of %s changed in %s: the home, %s, stages it on its next tick", l.Rig, l.Story, home))
+		// A second line says it could not be kept, so the first does not hold.
+		if len(lines) > 1 {
+			failed = lines
+		}
+		return lines, failed
 	}
 	return b.attempt(ctx, l, home)
 }
@@ -316,7 +330,8 @@ func (b BackendStage) Pending(ctx context.Context) []string {
 		if l.Tries >= BackendTries {
 			continue
 		}
-		notes = append(notes, b.attempt(ctx, l, home)...)
+		lines, _ := b.attempt(ctx, l, home)
+		notes = append(notes, lines...)
 	}
 	notes = append(notes, b.findUnstaged(ctx, home)...)
 	return append(notes, b.swapStaged(ctx)...)
@@ -376,7 +391,8 @@ func (b BackendStage) findUnstaged(ctx context.Context, home string) []string {
 			}
 		}
 		notes = append(notes, fmt.Sprintf("backend: %s's main changed the backend at %s and no host told the home: staging it", name, updatedRevision(newest.Commit)))
-		notes = append(notes, b.attempt(ctx, l, home)...)
+		lines, _ := b.attempt(ctx, l, home)
+		notes = append(notes, lines...)
 	}
 	return notes
 }
@@ -412,28 +428,33 @@ func (b BackendStage) save(ctx context.Context, l BackendLanding) error {
 
 // attempt is one try at staging l on the home, and what became of it: done and
 // the note cleared, or the failure counted, kept and, on the last try, written
-// on the landed story.
-func (b BackendStage) attempt(ctx context.Context, l BackendLanding, home string) []string {
+// on the landed story. failed is those of lines that say it did not go well.
+func (b BackendStage) attempt(ctx context.Context, l BackendLanding, home string) (lines, failed []string) {
 	words := fmt.Sprintf("backend: %s at %s", l.Rig, updatedRevision(l.Commit))
 	staged, err := b.stage(ctx, &l, home)
 	if errors.Is(err, errStagingHeld) {
 		// Not tried, so not counted: kept for the next tick, which finds the other's bead.
-		lines := []string{words + " waits: " + err.Error()}
+		lines = []string{words + " waits: " + err.Error()}
 		if err := b.save(ctx, l); err != nil {
 			lines = append(lines, "backend: the landing could not be kept for the next tick: "+firstLine(err.Error()))
 		}
-		return lines
+		return lines, lines[1:]
 	}
 	if err == nil {
-		if err := b.Notes.ClearNote(ctx, backendKey(l)); err != nil {
-			return append(staged, "backend: the pending note of "+l.Rig+" could not be cleared: "+firstLine(err.Error()))
+		// stageStandby's line says it staged none when there is no way to copy.
+		if b.Settings[l.Rig].Standby() && b.Ship == nil {
+			failed = staged[len(staged)-1:]
 		}
-		return staged
+		if err := b.Notes.ClearNote(ctx, backendKey(l)); err != nil {
+			line := "backend: the pending note of " + l.Rig + " could not be cleared: " + firstLine(err.Error())
+			return append(staged, line), append(slices.Clip(failed), line)
+		}
+		return staged, failed
 	}
 
 	l.Tries++
 	l.Why = firstLine(err.Error())
-	lines := []string{fmt.Sprintf("%s was not staged (try %d of %d): %s", words, l.Tries, BackendTries, l.Why)}
+	lines = []string{fmt.Sprintf("%s was not staged (try %d of %d): %s", words, l.Tries, BackendTries, l.Why)}
 	if err := b.save(ctx, l); err != nil {
 		lines = append(lines, "backend: the failure could not be kept for the next tick: "+firstLine(err.Error()))
 	}
@@ -444,7 +465,7 @@ func (b BackendStage) attempt(ctx context.Context, l BackendLanding, home string
 			lines = append(lines, "backend: giving up could not be written on "+l.Story+": "+firstLine(err.Error()))
 		}
 	}
-	return lines
+	return lines, lines
 }
 
 // stagingClaim keeps the stagings of one process one at a time from the moment a

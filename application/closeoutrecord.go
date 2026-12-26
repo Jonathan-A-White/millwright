@@ -599,7 +599,6 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	// Sent by another host's close-out or dispatch, which this record cannot say.
 	// That mail knew nothing of this host's batch (mw-gq6.2262).
 	sentElsewhere := !owed.Sent && detail.LandedMailed == owed.Attempt
-	owed.Sent = owed.Sent || sentElsewhere
 	noted := len(said.Notes)
 	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended before this mail", d.Host))
 	what := "landed"
@@ -610,7 +609,11 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		what = "was tested"
 	}
 	n.closeFormula(ctx, c, &said, what)
-	d.springLateTester(ctx, c, &owed, &said)
+	failed := failuresSaid(said)
+	lateFailed := d.springLateTester(ctx, c, &owed, &said)
+	// Only now: a record springLateTester keeps is not yet one whose mail the
+	// next tick may leave out (mw-gq6.2277).
+	owed.Sent = owed.Sent || sentElsewhere
 	// A demo left waiting is not closed, so it names no paced list and is done.
 	done := func(from int) (listsLeft bool) {
 		if demo {
@@ -623,7 +626,7 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	if owed.Sent {
 		// No second Landed mail: the tick's report says what was not run, and one
 		// short mail says what the Landed mail that went could not.
-		if err := d.mailWhatTheMailCouldNotSay(ctx, c, &owed, sentElsewhere, &said, said.Notes[noted+1:]); err != nil {
+		if err := d.mailWhatTheMailCouldNotSay(ctx, c, &owed, sentElsewhere, &said, failed, lateFailed, said.Notes[noted+1:]); err != nil {
 			left("the mail of the steps not run could not be sent", err)
 			return false
 		}

@@ -901,11 +901,19 @@ func (n Next) stageBackend(ctx context.Context, c *closeOut, report *NextReport,
 	if !c.backendChanged {
 		return
 	}
-	report.Notes = append(report.Notes, n.Backend.Landed(ctx, BackendLanding{
+	lines, failed := n.Backend.landed(ctx, BackendLanding{
 		Rig:    c.path.Rig,
 		Story:  c.id,
 		Title:  c.detail.Story.Title,
 		Epic:   c.detail.EpicID,
 		Commit: commit,
-	})...)
+	})
+	report.Notes = append(report.Notes, lines...)
+	report.StepFailures = append(report.StepFailures, failed...)
+}
+
+// stepFailed notes lines, and keeps them as a step's that did not go well.
+func (r *NextReport) stepFailed(lines ...string) {
+	r.Notes = append(r.Notes, lines...)
+	r.StepFailures = append(r.StepFailures, lines...)
 }

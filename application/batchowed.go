@@ -69,6 +69,9 @@ func (t *tail) batchMail(s *tailStory) NextReport {
 	if t.once != nil {
 		carryAfterLanding(&mailed, t.once)
 	}
+	for _, step := range keptSteps {
+		mailed.stepFailed(s.failed[step]...)
+	}
 	mailed.Notes = slices.Clip(mailed.Notes)
 	return mailed
 }
@@ -81,6 +84,7 @@ func carryAfterLanding(mailed, once *NextReport) {
 	mailed.AfterLandingSkipped = once.AfterLandingSkipped
 	mailed.AfterLandingStopped = once.AfterLandingStopped
 	mailed.UnitRestartFailed = once.UnitRestartFailed
+	mailed.AfterLandingFailed = once.AfterLandingFailed
 	if once.AfterLandingFailed != "" {
 		mailed.Notes = append(mailed.Notes, once.AfterLandingFailed)
 	}

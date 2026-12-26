@@ -795,6 +795,10 @@ type NextReport struct {
 	// UnitRestartFailed holds a line for each long-running unit that could not be
 	// restarted on the new build, which the mail to the Mayor says first.
 	UnitRestartFailed []string
+	// StepFailures holds the notes of the backend stage and the Tester story
+	// that did not go well, which are among Notes too (stepFailed). A batch's
+	// mail, and a late finish's, are told them from here.
+	StepFailures []string
 
 	// Tested is the landed story a Tester story tested, when this close-out
 	// closed one, and Findings what the Tester found. TesterFiled is the
