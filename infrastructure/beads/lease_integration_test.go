@@ -308,3 +308,33 @@ func TestAStoryAnotherHostClaimedIsTakenOverAndClosedInARealBd(t *testing.T) {
 		t.Fatalf("expected %s closed and held by mw@laptop, got %q held by %q", storyID, detail.Status, detail.Assignee)
 	}
 }
+
+// A held story, which bd update --claim refuses, is put in progress under this
+// actor's name by ResumeClaim, and its claim then takes a heartbeat's lease
+// (mw-gq6.2222).
+func TestAHeldStoryIsResumedUnderThisActorsClaimInARealBd(t *testing.T) {
+	t.Parallel()
+	vault := throwawayVault(t)
+	ctx, cancel := realBdContext(t)
+	defer cancel()
+
+	storyID := bdRun(t, vault, beads.Program, "create", "A story held by the Mayor", "--silent")
+	laptop := beads.New(vault, beads.WithActor("mw@laptop"))
+	if err := laptop.HoldStory(ctx, storyID); err != nil {
+		t.Fatalf("holding %s: %v", storyID, err)
+	}
+
+	if err := laptop.ResumeClaim(ctx, storyID); err != nil {
+		t.Fatalf("resuming the claim on %s: %v", storyID, err)
+	}
+	if err := laptop.HeartbeatClaim(ctx, storyID); err != nil {
+		t.Fatalf("heartbeating %s: %v", storyID, err)
+	}
+	detail, err := laptop.ShowStory(ctx, storyID)
+	if err != nil {
+		t.Fatalf("showing %s: %v", storyID, err)
+	}
+	if detail.Status != beads.StatusInProgress || detail.Assignee != "mw@laptop" || detail.LeaseExpires.IsZero() {
+		t.Fatalf("expected %s in progress under mw@laptop with a lease, got %q held by %q until %v", storyID, detail.Status, detail.Assignee, detail.LeaseExpires)
+	}
+}

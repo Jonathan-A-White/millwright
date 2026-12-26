@@ -2205,6 +2205,11 @@ a note, so that the Mayor can release it. When the run on the merged tree cannot
 room, cut at its bound), the story is blamed as before and a note says why. A batch's gate
 makes no such run: the branch of a batch is set aside or fixed by its own rules.
 
+A send-back's claim (mw-gq6.2222). Once the session a story is sent back to has started (to fix
+the merged tests, or to rebase a conflict), a story that is not in progress, as a held story
+landed by hand is, is put in progress under this host's claim, so that `mw note --to-builder`
+reaches the session. A closed story, and one held over its claim since, are left as they are.
+
 A gate in parts (mw-gq6.567). A Builder's tool call is cut off after 600 seconds by default, and
 `mw check`'s whole-gate run, or a gate waited on in the background, can outrun that
 on a loaded host. A host names such a rig's gate as parts in `[test_parts.<rig>]`
@@ -4889,6 +4894,14 @@ runs only on a WSL host, and the faulty verdict is the home's DAMPERS line
 `doctor: <host>: clock-steps faulty: ...`, with the likely cause (Hyper-V's implicit time sync
 and the distro's own NTP client both setting the clock) and the setting that ends it.
 It changes nothing on the host. Test: `go test ./infrastructure/doctor -run ClockSteps`.
+
+**A suite on such a host (mw-gq6.2296).** `mw suite` watches the same clock while its
+command lines run. Over 20 steps back in an hour of them, a file that failed in the whole
+run and passed alone is set aside: kept in the result, not filed or commented on, and the
+night is not a pass (`mw status` SUITE says how many, and whose clock). A file that failed
+alone too is filed as ever. The home's nightly suite is also not started on a host whose
+last doctor run named `clock-steps` or `windows-state` faulty while another can take it.
+Test: `go test ./application -run 'ClockKeepsStepping|TheDoctorNames'`.
 
 **Restart or compact WSL with no visit to the desk (mw-gq6.1039).** WSL on the
 desktop is sealed from Windows, so nothing inside it can start a Windows program;

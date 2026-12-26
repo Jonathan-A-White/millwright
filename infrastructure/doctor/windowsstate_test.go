@@ -420,3 +420,70 @@ func TestWindowsStateSystemDriveCheckIsInertWithoutAReading(t *testing.T) {
 		}
 	}
 }
+
+// On the desktop (2026-12-25) the give way tick ended with 267014 (0x41306: the
+// task was terminated) with 0.55 GB of Windows memory free. It is said as
+// stopped before it ended, and no paste mends it (mw-gq6.2210).
+func TestWindowsStateSaysATerminatedTaskWasStoppedBeforeItEnded(t *testing.T) {
+	m := goodWindowsState()
+	m["task1"] = "millwright give way (tick)|Ready|267014|Interactive"
+	m["memory_free"] = "550000000"
+	verdict, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background())
+	if verdict != application.DoctorFaulty {
+		t.Fatalf("expected faulty, got %v %q", verdict, reason)
+	}
+	for _, want := range []string{"millwright give way (tick)", "stopped before it ended", "267014", "short of memory", "look at Windows' memory first", "0.55 GB"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("expected %q in %q", want, reason)
+		}
+	}
+	if strings.Contains(reason, "install-line") {
+		t.Errorf("a stopped task is given no install line, got %q", reason)
+	}
+	if got := application.WindowsStateCure(reason); got != application.HostFitCureMemory {
+		t.Errorf("expected the memory cure of mw host fit, got %q", got)
+	}
+}
+
+// mw host fit reads the cure from this check's own words.
+func TestWindowsStateFailedTaskWordsGiveTheCureOfTheTask(t *testing.T) {
+	m := goodWindowsState()
+	m["task1"] = "millwright give way (tick)|Ready|1|Interactive"
+	_, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background())
+	if got := application.WindowsStateCure(reason); got != application.HostFitCureGiveWay {
+		t.Errorf("a give way task: cure %q of %q", got, reason)
+	}
+	m["task1"] = "millwright give way (tick)|Disabled|0|Interactive"
+	_, reason = windowsStateCheck(t, "wsl", m).Probe(context.Background())
+	if got := application.WindowsStateCure(reason); got != application.HostFitCureGiveWay {
+		t.Errorf("a disabled give way task: cure %q of %q", got, reason)
+	}
+}
+
+func TestWindowsStateOldFileSaysWindowsWasShortOfMemoryAtThatReading(t *testing.T) {
+	old := func(free string) string {
+		m := goodWindowsState()
+		m["time"] = windowsStateNow.Add(-17 * time.Minute).Format("2006-01-02T15:04:05Z")
+		m["memory_free"] = free
+		verdict, reason := windowsStateCheck(t, "wsl", m).Probe(context.Background())
+		if verdict != application.DoctorFaulty || !strings.Contains(reason, "17 minutes old") {
+			t.Fatalf("memory_free %q: expected faulty saying 17 minutes old, got %v %q", free, verdict, reason)
+		}
+		if got := application.WindowsStateCure(reason); got != application.HostFitCureWindows {
+			t.Errorf("memory_free %q: an old file keeps the watcher's paste, got %q", free, got)
+		}
+		return reason
+	}
+	short := old("550000000")
+	memory := strings.Index(short, "Windows was short of memory at that reading (0.55 GB free)")
+	line := strings.Index(short, "mw host wsl-flag --install-line")
+	if memory < 0 || line < 0 || memory > line {
+		t.Errorf("expected the memory and its figure said before the install line, got %q", short)
+	}
+	for _, free := range []string{"8000000000", "1000000000", "unknown"} {
+		reason := old(free)
+		if strings.Contains(reason, "memory") || !strings.Contains(reason, "the Windows task has stopped, or the PC is asleep or off") {
+			t.Errorf("memory_free %q: expected the line as before, got %q", free, reason)
+		}
+	}
+}

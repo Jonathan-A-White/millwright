@@ -59,7 +59,9 @@ func newSuiteCmd() *cobra.Command {
 			"and each failing file with its first failing test, the first lines of its error, and\n" +
 			"whether it is flaky; and, when the host's wall clock stepped back by over 100 ms while a command\n" +
 			"line ran, a clock_steps_back key with how many, the largest and the first 200 (the bug, comment and\n" +
-			"mail then say so in one line; nothing filed or counted as failed changes for it). Both are\n" +
+			"mail then say so in one line). Over 20 such steps in an hour of command lines, a file that passed\n" +
+			"alone is set aside (set_aside_for_clock): not filed or commented on, and the run is not passed; one\n" +
+			"that failed alone too is filed as ever. Both are\n" +
 			"committed in the vault, not pushed; mw sync carries them. A\n" +
 			"second run on the same UTC day replaces the first's files.\n\n" +
 			"With --file, what it found is then written down in the tracker: each failing file gets one\n" +

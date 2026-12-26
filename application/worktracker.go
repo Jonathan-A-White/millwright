@@ -1074,6 +1074,12 @@ type WorkTracker interface {
 	// behind it is never taken.
 	TakeOverClaim(ctx context.Context, id, holder string) error
 
+	// ResumeClaim puts a story in progress under this actor's name in one
+	// write, whatever it was, held included, which ClaimStory refuses: for a
+	// story a session of this host already works (mw-gq6.2222). The claim
+	// carries no lease until HeartbeatClaim renews it.
+	ResumeClaim(ctx context.Context, id string) error
+
 	// StaleClaims lists the claimed stories whose lease had expired by now
 	// with no heartbeat since — the sessions that went away without closing or
 	// handing back, which ReclaimStory may give back. A claim that carries no

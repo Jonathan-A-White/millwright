@@ -1,6 +1,7 @@
 package rig
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -20,4 +21,10 @@ func SetTermGraceForTest(t *testing.T, d time.Duration) {
 func LeaveWritersAloneForTest(w *Worktrees) {
 	w.endProcess = func(int) error { return nil }
 	w.writersWait = 100 * time.Millisecond
+}
+
+// SetRunBoundForTest has c bound a run (application.WithRunBound) by bound, not
+// by the real clock.
+func SetRunBoundForTest(c *Checks, bound func(context.Context, time.Duration) (context.Context, context.CancelFunc)) {
+	c.boundRun = bound
 }

@@ -219,3 +219,213 @@ func TestADataScopePartThatTakesTheSlotEndsItsCallInsideTenMinutes(t *testing.T)
 		t.Errorf("expected the part run once by one process, ran %d time(s) in %d process(es)", gate.ranCount(), starter.startedCount())
 	}
 }
+
+// mw-gq6.2271: `mw check mw-ev7oyy.114 --part 8` was cut off by the Bash tool's
+// ten minutes seven times with nothing said, while other rigs' tests held every
+// test-runner slot of the host: the wait for a slot had no bound.
+
+// otherRun is who holds the host's one test-runner slot in these tests.
+const otherRun = "tests of millwright for mw-other"
+
+// slottedPartRig is a host of one test-runner slot and a story whose part is a
+// real shell line run by rig.Checks, which takes that slot around it. ran counts
+// the runs by the lines the command wrote.
+type slottedPartRig struct {
+	clock   *listingClock
+	runs    *rig.TestRuns
+	records *mapRecords
+	out     *strings.Builder
+	rigDir  string
+	check   application.Check
+}
+
+// aSlottedPart is that host, with the part's command command followed by nothing:
+// each run adds a line to the file ran in the worktree first. The clock stops at
+// the call's own wait: a wait with no end of its own is cut off there, as the
+// Bash tool cuts the call off, and a bounded one ends.
+func aSlottedPart(t *testing.T, command string) *slottedPartRig {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "One"})
+	rigDir := filepath.Join(t.TempDir(), "rigs", "millwright")
+	if err := os.MkdirAll(application.WorktreeDir(rigDir, "mw-x.1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clock := newListingClock(application.CheckPartSlotWait)
+	runs := rig.NewTestRuns(t.TempDir(), 1, rig.WithTestRunsClock(clock.now, clock.sleep))
+	checks := rig.NewChecks(rig.WithTestRuns(runs), rig.WithParts(map[string][]application.GatePart{
+		"millwright": {{Name: "lint", Command: "echo ran >> ran; " + command}},
+	}))
+	s := &slottedPartRig{clock: clock, runs: runs, records: &mapRecords{}, out: &strings.Builder{}, rigDir: rigDir}
+	s.check = application.Check{
+		Tracker: tracker, Landing: &headedLanding{fakeRetryLanding: &fakeRetryLanding{AheadCount: 1}, head: "abc1234abc1234abc1234abc1234abc1234abc12"},
+		Checks: &scriptedChecks{passes: []bool{true}},
+		Parts:  checks, Records: s.records, Part: 1,
+		CallNow: clock.now, CallBegan: clock.start,
+		CallBudget: application.CheckCallBudget, PartSlotWait: application.CheckPartSlotWait, KeepPlace: application.CheckKeepPlace,
+		Host: "laptop", Remote: "origin",
+		Rigs: map[string]string{"millwright": rigDir},
+		Out:  s.out,
+	}
+	return s
+}
+
+// takeTheSlot is another story's run taking the host's one slot.
+func (s *slottedPartRig) takeTheSlot(t *testing.T) (free func()) {
+	t.Helper()
+	release, err := s.runs.Take(context.Background(), otherRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func (s *slottedPartRig) run() error {
+	_, err := s.check.Run(context.Background(), "mw-x.1")
+	return err
+}
+
+func (s *slottedPartRig) ranCount() int {
+	text, _ := os.ReadFile(filepath.Join(application.WorktreeDir(s.rigDir, "mw-x.1"), "ran"))
+	return strings.Count(string(text), "ran\n")
+}
+
+// expectHandedBack is what every hand-back on the slots must say and leave.
+func (s *slottedPartRig) expectHandedBack(t *testing.T, err error, more ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected the part to be handed back\n%s", s.out.String())
+	}
+	line := err.Error()
+	for _, want := range append([]string{"part 1 of 1 (lint)", otherRun, "nothing", "`mw check mw-x.1 --part 1`"}, more...) {
+		if !strings.Contains(line, want) {
+			t.Errorf("expected the last line to say %q, got %q", want, line)
+		}
+	}
+	if strings.Contains(line, "\n") {
+		t.Errorf("expected one last line, got %q", line)
+	}
+	if passed := s.clock.passed(); passed > application.CheckPartSlotWait {
+		t.Errorf("expected the call's wait to end after %s, it ended %s after it began", application.CheckPartSlotWait, passed)
+	}
+	if record, rerr := s.records.ReadRunFile(context.Background(), "mw-x.1", application.CheckPartFileName(1, 1)); rerr == nil {
+		t.Errorf("expected no record of the part, neither running nor a result, got %q", record)
+	}
+}
+
+func TestCheckPartHandsBackWhenNoTestRunnerSlotComesInsideItsCall(t *testing.T) {
+	s := aSlottedPart(t, "true")
+	s.takeTheSlot(t)
+
+	err := s.run()
+
+	s.expectHandedBack(t, err, "did not start")
+	if got := s.ranCount(); got != 0 {
+		t.Errorf("expected the part not to run, it ran %d time(s)", got)
+	}
+
+	// Handed back again in the same attempt, it is the one wait it is.
+	s.check.CallBegan = s.clock.now()
+	s.clock.start = s.clock.now()
+	s.expectHandedBack(t, s.run(), "counted once for this attempt", "not a failure of the part")
+}
+
+// slotTakingLoad is a host far over its cores when a part has just failed, which
+// calms afterwards; another story's run takes the slot as that failure is read.
+type slotTakingLoad struct {
+	reads int
+	take  func()
+}
+
+func (l *slotTakingLoad) Load(context.Context) (application.LoadReading, error) {
+	l.reads++
+	switch l.reads {
+	case 1:
+		return calm(), nil
+	case 2:
+		l.take()
+		return farOver(), nil
+	}
+	return calm(), nil
+}
+
+func TestAPartRunAgainAfterABusyFailureHandsBackWhenNoTestRunnerSlotComesInsideItsCall(t *testing.T) {
+	s := aSlottedPart(t, "exit 1")
+	load := &slotTakingLoad{take: func() { s.takeTheSlot(t) }}
+	s.check.Load = load
+	s.check.LoadPoll = 30 * time.Second
+	s.check.LoadWait = s.clock.sleep
+
+	err := s.run()
+
+	s.expectHandedBack(t, err, "failed once while laptop was busy", "the first failure is not counted")
+	if got := s.ranCount(); got != 1 {
+		t.Errorf("expected the part run once and not again, it ran %d time(s)", got)
+	}
+}
+
+// A wait for a test-runner slot is no part of how long the part took, in the call
+// or in the process a call started for the part.
+func TestAPartThatWaitedForATestRunnerSlotKeepsADurationWithoutTheWait(t *testing.T) {
+	for _, worker := range []bool{false, true} {
+		name := map[bool]string{false: "in the call", true: "in a worker"}[worker]
+		t.Run(name, func(t *testing.T) {
+			s := aSlottedPart(t, "true")
+			free := s.takeTheSlot(t)
+			s.clock.polls = func(passed time.Duration) {
+				if passed >= 3*time.Minute {
+					free()
+				}
+			}
+			if worker {
+				s.check.PartWorker, s.check.CallBudget, s.check.KeepPlace = true, 0, 0
+			}
+
+			if err := s.run(); err != nil {
+				t.Fatalf("expected the part to pass once the slot was free, got %v\n%s", err, s.out.String())
+			}
+
+			if s.clock.passed() < 3*time.Minute || s.ranCount() != 1 {
+				t.Fatalf("expected the part run once after 3m of waiting, ran %d time(s) after %s", s.ranCount(), s.clock.passed())
+			}
+			text, err := s.records.ReadRunFile(context.Background(), "mw-x.1", application.CheckPartTimeFileName(1, 1))
+			if err != nil {
+				t.Fatalf("expected the part's time kept: %v", err)
+			}
+			if !strings.Contains(text, "seconds 0\n") {
+				t.Errorf("expected a time without the 3m wait, got %q", text)
+			}
+			if !strings.Contains(s.out.String(), otherRun) {
+				t.Errorf("expected the wait to say whom it waited for, got %q", s.out.String())
+			}
+		})
+	}
+}
+
+// A part the wait for a slot left no room for in its call is not started.
+func TestAPartThatTheTestRunnerSlotWaitLeftNoRoomForInItsCallIsNotStartedAndSaysSo(t *testing.T) {
+	s := aSlottedPart(t, "true")
+	free := s.takeTheSlot(t)
+	s.clock.polls = func(passed time.Duration) {
+		if passed >= 6*time.Minute {
+			free()
+		}
+	}
+	s.check.PartExpected = func(context.Context, string, int) time.Duration { return 4 * time.Minute }
+
+	err := s.run()
+
+	if err == nil {
+		t.Fatalf("expected the part not to start with 3m left of its call and 4m needed\n%s", s.out.String())
+	}
+	for _, want := range []string{"did not start", "needs about 4m", "test-runner slot", "`mw check mw-x.1 --part 1`"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the line to say %q, got %q", want, err)
+		}
+	}
+	if got := s.ranCount(); got != 0 {
+		t.Errorf("expected nothing to run, ran %d time(s)", got)
+	}
+}

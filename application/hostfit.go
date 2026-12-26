@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,7 +43,75 @@ const (
 	HostFitCureWindows  = "his hands: paste the line `mw host wsl-flag --install-line` prints, in an admin PowerShell"
 	HostFitCureTrim     = "his hands: paste the line `mw host trim-setup` prints, in a Windows PowerShell"
 	HostFitCureGiveWay  = "his hands: paste the line `mw host giveway --install-line` prints, in an admin PowerShell"
+	HostFitCureMemory   = "look at Windows' memory on that PC first: no paste mends a task stopped before it ended"
+	HostFitCureAsSaid   = "no paste mends it: see to what the line names, on that PC"
 )
+
+// The words the windows-state check says a fault in, which WindowsStateCure
+// reads: each task is named as WindowsStateTaskSaid and its quoted name, a
+// stopped one followed by WindowsStateTaskStopped.
+const (
+	WindowsStateTaskSaid    = "the scheduled task "
+	WindowsStateTaskStopped = " was stopped before it ended"
+	WindowsStateScriptSaid  = "the installed watcher script"
+	WindowsStateStandbySaid = "the AC standby timeout"
+	WindowsStateDiskSaid    = "the disk "
+	WindowsStateDriveSaid   = "the system drive C:"
+	WindowsStateFilledSaid  = "the drive filled"
+)
+
+// windowsStateGiveWayTasks begins the name of each task that
+// `mw host giveway --install-line` registers.
+const windowsStateGiveWayTasks = "millwright give way"
+
+// WindowsStateCure is the cure of what the windows-state check says (mw-gq6.2210):
+// the paste follows the task that failed, a task stopped before it ended has
+// none, and nor has a fault of the PC itself. Anything else (no file, an old or
+// unreadable one) is the watcher's paste.
+func WindowsStateCure(text string) string {
+	var giveWay, watcher, stopped bool
+	for rest := text; ; {
+		_, after, found := strings.Cut(rest, WindowsStateTaskSaid)
+		if !found {
+			break
+		}
+		rest = after
+		quoted, err := strconv.QuotedPrefix(after)
+		if err != nil {
+			continue
+		}
+		name, err := strconv.Unquote(quoted)
+		switch {
+		case err != nil:
+		case strings.HasPrefix(after[len(quoted):], WindowsStateTaskStopped):
+			stopped = true
+		case strings.HasPrefix(name, windowsStateGiveWayTasks):
+			giveWay = true
+		default:
+			watcher = true
+		}
+	}
+	watcher = watcher || strings.Contains(text, WindowsStateScriptSaid)
+	var cures []string
+	if giveWay {
+		cures = append(cures, HostFitCureGiveWay)
+	}
+	if watcher {
+		cures = append(cures, HostFitCureWindows)
+	}
+	if stopped {
+		cures = append(cures, HostFitCureMemory)
+	}
+	if len(cures) > 0 {
+		return strings.Join(cures, "; and ")
+	}
+	for _, said := range []string{WindowsStateStandbySaid, WindowsStateDiskSaid, WindowsStateDriveSaid, WindowsStateFilledSaid} {
+		if strings.Contains(text, said) {
+			return HostFitCureAsSaid
+		}
+	}
+	return HostFitCureWindows
+}
 
 // HostFitItem is one thing a fit Boost has: its name, whether it is so, what is
 // true of it, and, when it is not, the cure.
@@ -251,7 +320,7 @@ func (h HostFit) wslItems(ctx context.Context, now time.Time) []HostFitItem {
 	case err != nil:
 		items = append(items, unread("windows-state", err, HostFitCureWindows))
 	case !ok:
-		items = append(items, HostFitItem{Name: "windows-state", Detail: text, Cure: HostFitCureWindows})
+		items = append(items, HostFitItem{Name: "windows-state", Detail: text, Cure: WindowsStateCure(text)})
 	default:
 		items = append(items, HostFitItem{Name: "windows-state", OK: true, Detail: text})
 	}

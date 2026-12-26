@@ -291,6 +291,11 @@ func (s ShadowSuite) Run(ctx context.Context, rig string, batch BatchMetric) (Sh
 	for _, skipped := range report.Result.SkippedForLoad {
 		record.NotTold = append(record.NotTold, ShadowFinding{File: skipped.File, Why: skipped.String()})
 	}
+	// A flaky file of a host whose clock was stepping (mw-gq6.2296) is no false
+	// alarm of the short gate: the run could not tell.
+	for _, file := range report.Result.SetAsideForClock {
+		record.NotTold = append(record.NotTold, ShadowFinding{File: file.File, Test: file.Test, Why: report.Result.SetAsideSaid()})
+	}
 	if len(again) > 0 {
 		s.fileMisses(ctx, series, batch, report, again, &record)
 	}

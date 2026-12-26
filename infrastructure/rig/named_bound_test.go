@@ -31,30 +31,55 @@ func TestARunOfNamedTestsIsCutAtItsBoundOnceItHasStarted(t *testing.T) {
 	}
 }
 
+// The clock of this test is its own, for the slot's wait and for the bound
+// alike, so how long a loaded host takes to start the command is no part of
+// either (mw-gq6.2272).
 func TestAWaitForATestRunnerSlotIsNotCountedInTheBoundOfARun(t *testing.T) {
 	dir := t.TempDir()
 	holder, err := rig.NewTestRuns(dir, 1).Take(context.Background(), "a run going")
 	if err != nil {
 		t.Fatalf("taking the one slot: %v", err)
 	}
-	// The slot is given back after longer than the bound.
-	time.AfterFunc(1500*time.Millisecond, holder)
+	defer holder()
+
+	began := time.Now()
+	at := began
+	var boundEnds time.Time
+	var cut context.CancelFunc
+	var bounds []time.Duration
+	// Each poll of the wait moves the clock, past a bound that had started, and
+	// the slot is given back after longer than the bound.
+	sleep := func(ctx context.Context, d time.Duration) error {
+		at = at.Add(d)
+		if cut != nil && !at.Before(boundEnds) {
+			cut()
+		}
+		if at.Sub(began) >= 1500*time.Millisecond {
+			holder()
+		}
+		return ctx.Err()
+	}
 
 	checks := rig.NewChecks(
-		rig.WithTestRuns(rig.NewTestRuns(dir, 1, rig.WithTestRunsClock(time.Now, func(ctx context.Context, d time.Duration) error {
-			select {
-			case <-time.After(20 * time.Millisecond):
-				return nil
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}))),
+		rig.WithTestRuns(rig.NewTestRuns(dir, 1, rig.WithTestRunsClock(func() time.Time { return at }, sleep))),
 		rig.WithNamedCommands(map[string]string{"lampas": "true"}))
+	rig.SetRunBoundForTest(checks, func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+		bounds = append(bounds, d)
+		runCtx, cancel := context.WithCancel(ctx)
+		boundEnds, cut = at.Add(d), cancel
+		return runCtx, cancel
+	})
 	run, err := checks.RunNamed(application.WithRunBound(context.Background(), time.Second), "lampas", t.TempDir(), []string{"a.test.ts"})
 	if err != nil {
-		t.Fatalf("expected a run that waited 1.5s for its slot to run inside a bound of 1s, got %v", err)
+		t.Fatalf("expected a run that waited for its slot longer than its bound of 1s to run inside it, got %v", err)
 	}
 	if !run.Ran || !run.Passed {
 		t.Errorf("expected the run to have been made and passed, got %+v", run)
+	}
+	if waited := at.Sub(began); waited < time.Second {
+		t.Errorf("expected the run to have waited past its bound for the slot, it waited %s", waited)
+	}
+	if len(bounds) != 1 || bounds[0] != time.Second {
+		t.Errorf("expected the run to have been bounded once, at 1s, got %v", bounds)
 	}
 }

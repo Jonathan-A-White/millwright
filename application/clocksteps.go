@@ -92,6 +92,20 @@ func WatchClockSteps(ctx context.Context, clock HostClock) (stop func() []ClockS
 	}
 }
 
+// SuiteClockStepsAnHour is the line over which a suite's host is one whose clock
+// is stepping (mw-gq6.2296): more steps back than this in an hour of the command
+// lines watched, and the run stands behind no file that passed when run alone.
+// The desktop stepped back 352 times in 5.1 hours and failed 28 files on their
+// time limits, each passing alone; the Laptop 31 times in 10 hours and failed none.
+const SuiteClockStepsAnHour = 20
+
+// clockStepping reports whether steps back over watched are over
+// SuiteClockStepsAnHour. A watch of under an hour is counted as an hour, so that
+// a few steps in a short run are not read as many an hour.
+func clockStepping(steps int, watched time.Duration) bool {
+	return float64(steps) > SuiteClockStepsAnHour*max(watched.Hours(), 1)
+}
+
 // SuiteClockStepsListed is how many of a run's steps back its result lists: the
 // first of them. The count is of them all.
 const SuiteClockStepsListed = 200
@@ -129,12 +143,38 @@ func suiteClockSteps(steps []ClockStep) *SuiteClockSteps {
 }
 
 // Said is the one line a bug, a comment and the mail carry when the clock stepped
-// back while the suite ran, or "" when it did not. The clock is said, never used
-// to excuse a failure.
+// back while the suite ran, or "" when it did not. A file that failed twice is
+// never excused by the clock (SetAsideSaid is what the clock excuses).
 func (c *SuiteClockSteps) Said() string {
 	if c == nil || c.Count == 0 {
 		return ""
 	}
 	return fmt.Sprintf("The host's wall clock stepped back %d %s while the suite ran, the largest %.1f s: a failure of order, or of what is due now, may be the clock's and not the app's.",
 		c.Count, plural(c.Count, "time", "times"), float64(c.LargestMs)/1000)
+}
+
+// setAsideFlaky moves the failing files that passed when run alone out of what
+// failed and into what is set aside for the clock. A file that failed alone too,
+// and one whose run alone said nothing, stay.
+func (r *SuiteResult) setAsideFlaky() {
+	failing := []SuiteFile{}
+	for _, file := range r.Failing {
+		if file.Flaky {
+			r.SetAsideForClock = append(r.SetAsideForClock, file)
+		} else {
+			failing = append(failing, file)
+		}
+	}
+	r.Failing = failing
+}
+
+// SetAsideSaid is the one line the report and the mail carry of the files set
+// aside for the clock, or "" when none were.
+func (r SuiteResult) SetAsideSaid() string {
+	n := len(r.SetAsideForClock)
+	if n == 0 || r.ClockSteps == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s's wall clock stepped back %d %s while the suite ran, over %d an hour: %d %s that failed and passed alone set aside, not filed",
+		r.Host, r.ClockSteps.Count, plural(r.ClockSteps.Count, "time", "times"), SuiteClockStepsAnHour, n, plural(n, "file", "files"))
 }

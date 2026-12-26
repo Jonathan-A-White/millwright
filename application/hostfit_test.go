@@ -326,3 +326,54 @@ func TestHostFitPrintsAGapWithItsCure(t *testing.T) {
 		t.Fatalf("output:\n%s", out.String())
 	}
 }
+
+// The paste follows the task that failed (mw-gq6.2210): the give way tasks are
+// installed by mw host giveway --install-line, the watcher's by mw host wsl-flag.
+func TestHostFitWindowsStateCureFollowsTheTaskThatFailed(t *testing.T) {
+	const (
+		tick    = `the scheduled task "millwright give way (tick)" last ended with result 1 (0x1), a failure`
+		unlock  = `the scheduled task "millwright give way (unlock)" is disabled; cure: in an admin PowerShell, Enable-ScheduledTask -TaskName "millwright give way (unlock)"`
+		watcher = `the scheduled task "millwright-wsl-flag-watch" last ended with result 1 (0x1), a failure`
+		stopped = `the scheduled task "millwright give way (tick)" was stopped before it ended (result 267014, 0x41306), which a PC short of memory causes; cure: look at Windows' memory first, not a paste`
+		script  = "the installed watcher script (SHA-256 000000000000) is not the one this mw carries (ABCDEF012345): paste `mw host wsl-flag --install-line` again"
+		standby = "the AC standby timeout is 900 seconds, not 0: the PC sleeps on power and WSL goes with it; cure: in an admin PowerShell, `powercfg /change standby-timeout-ac 0`"
+		disk    = `the disk "Samsung SSD 980" (SSD) is Warning, not Healthy`
+		drive   = "the system drive C: has 12.0 GB free, under its 15.0 GB margin: cure: free space on C:"
+		filled  = "the drive filled and was freed at 2026-11-22T09:00:00Z (vhdx 305.0 GB -> 140.0 GB): find what filled it"
+		absent  = "there is no windows-state at /h/windows-state: `mw host wsl-flag --install-line` prints the line that installs or updates the task"
+	)
+	join := func(faults ...string) string { return strings.Join(faults, "; ") }
+	both := application.HostFitCureGiveWay + "; and " + application.HostFitCureWindows
+	for _, c := range []struct{ name, text, want string }{
+		{"a give way task", tick, application.HostFitCureGiveWay},
+		{"a give way task disabled", unlock, application.HostFitCureGiveWay},
+		{"two give way tasks give one paste", join(tick, unlock), application.HostFitCureGiveWay},
+		{"the watcher's task", watcher, application.HostFitCureWindows},
+		{"both", join(tick, watcher), both},
+		{"a give way task and the watcher's script", join(tick, script), both},
+		{"a give way task stopped before it ended", stopped, application.HostFitCureMemory},
+		{"a task stopped and the watcher's failed", join(stopped, watcher), application.HostFitCureWindows + "; and " + application.HostFitCureMemory},
+		{"the standby timeout", standby, application.HostFitCureAsSaid},
+		{"a disk that is not healthy", disk, application.HostFitCureAsSaid},
+		{"the system drive", drive, application.HostFitCureAsSaid},
+		{"a drive that filled", filled, application.HostFitCureAsSaid},
+		{"a give way task and the standby timeout", join(standby, tick), application.HostFitCureGiveWay},
+		{"no file", absent, application.HostFitCureWindows},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := fitHost()
+			p.wsl, p.winOK, p.winText, p.trimAt = true, false, c.text, fitNow
+			if g := gapNamed(t, runFit(p), "windows-state"); g.Cure != c.want {
+				t.Fatalf("cure:\n got %q\nwant %q", g.Cure, c.want)
+			}
+		})
+	}
+	t.Run("a state that could not be read", func(t *testing.T) {
+		p := fitHost()
+		p.wsl, p.trimAt = true, fitNow
+		p.errs["windows"] = errors.New("permission denied")
+		if g := gapNamed(t, runFit(p), "windows-state"); g.Cure != application.HostFitCureWindows {
+			t.Fatalf("cure: %q", g.Cure)
+		}
+	})
+}

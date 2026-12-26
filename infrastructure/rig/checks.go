@@ -63,6 +63,9 @@ type Checks struct {
 	runs      *TestRuns
 	read      func() (GateLines, error)
 	now       func() time.Time
+	// boundRun puts a run's own bound on its context: context.WithTimeout, but
+	// for a test that keeps the bound by a clock of its own (mw-gq6.2272).
+	boundRun func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 }
 
 // Checks satisfies the port.
@@ -161,7 +164,7 @@ func WithTimingTests(timing map[string][]string) CheckOption {
 // NewChecks returns the checks of a rig whose tests are DefaultCommand, unless
 // an option says otherwise.
 func NewChecks(opts ...CheckOption) *Checks {
-	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now}
+	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now, boundRun: context.WithTimeout}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -279,7 +282,7 @@ func (c *Checks) runLineWith(ctx context.Context, rig, dir, command string, extr
 	runCtx := ctx
 	if bound := application.RunBoundOf(ctx); bound > 0 {
 		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, bound)
+		runCtx, cancel = c.boundRun(ctx, bound)
 		defer cancel()
 	}
 	output, err := runLine(runCtx, c.shell, command, dir, c.nice, env)

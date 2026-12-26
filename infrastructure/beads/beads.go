@@ -1263,6 +1263,18 @@ func (g *Gateway) TakeOverClaim(ctx context.Context, id, holder string) error {
 	return err
 }
 
+// ResumeClaim implements application.WorkTracker. `bd update --claim` refuses
+// a held story ("issue not claimable: status deferred"), so the status and the
+// assignee are written together, which leaves it in no state between held and
+// claimed for a dispatcher to take it in.
+func (g *Gateway) ResumeClaim(ctx context.Context, id string) error {
+	if g.actor == "" {
+		return fmt.Errorf("claiming %s: mw acts under no name of its own here", id)
+	}
+	_, err := g.call(ctx, "update", id, "--status", StatusInProgress, "--assignee", g.actor)
+	return err
+}
+
 // StaleClaims implements application.WorkTracker. It reads what is claimed,
 // as RunningStories does, and keeps the claims whose lease bd says had run out
 // by now. A claim bd shows no lease for is never listed: one made before bd
