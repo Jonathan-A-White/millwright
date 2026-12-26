@@ -790,11 +790,22 @@ taken away for the wait and opened again after it.
 |-|-|-|-|
 | every one new | none | all of them | no verdict, and the gate is run again whole; each is labelled "not on main: the branch added it, passes alone on ...", and nothing says main passed it |
 | main passes the rest, some new | the rest | all of them | as above; a note says which main passes and which the branch added |
-| main fails some | the ones main has | the ones main does not fail, new or not | they are labelled "passes alone on ...", not "branch only", and no second gate is run: what main fails stays main's |
+| main fails some | the ones main has | the ones main does not fail, new or not | they are labelled "passes alone on ...", not "branch only", no second gate is run, and the story is held on main's red for the ones main fails (below) |
 
 Failing there too, or not run there, each keeps its label ("not on main: the branch added it" or
-"branch only") and today's words. Where main fails some and the rest pass alone, the stop itself is
-as before; only the note and the labels differ.
+"branch only") and today's words.
+
+A story whose failures are partly main's and partly not shown to be its own, main failing some and
+every other one passing alone on the tree, is held on main's red (mw-gq6.2256), as when main fails
+them all: it is not refused or sent back and no attempt is counted, and its close-out runs again,
+alone, once the bead that carries main's red is closed. That run judges the others afresh. The bead
+names only the tests main fails, by main's own names; on a host that is not the home, the home is
+asked for those alone before it is called main's red rather than the host's gap. A batch is held on
+main's red the same way, its stories queued and none left out for the others. Where the story cannot
+be held (no carrier found or filed, or the wait not written), the close-out goes on as before but
+the send-back is kept, and the reason names main's tests and those that passed alone. One failing
+alone on the tree too, or not run there, leaves the story refused or sent back as before. Where main
+fails none of the story's failing tests (it fails others), nothing is held.
 
 | The gate that failed | The tree the tests are run alone on | A second failure |
 |-|-|-|
