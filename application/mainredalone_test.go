@@ -90,7 +90,7 @@ func aMergedResultThatFailsSaying(t *testing.T, gate *aHostLoadedByTheMergedGate
 	return aMergedResultClosedOut(t, gate, named, nil, out)
 }
 
-func aMergedResultClosedOut(t *testing.T, gate *aHostLoadedByTheMergedGate, named []func() (application.NamedRun, error), more func(*apptest.FakeTracker), out io.Writer) mergedAlone {
+func aMergedResultClosedOut(t *testing.T, gate *aHostLoadedByTheMergedGate, named []func() (application.NamedRun, error), more func(*apptest.FakeTracker), out io.Writer, set ...func(*application.Next)) mergedAlone {
 	t.Helper()
 	ctx := context.Background()
 	tracker := apptest.NewFakeTracker()
@@ -109,7 +109,7 @@ func aMergedResultClosedOut(t *testing.T, gate *aHostLoadedByTheMergedGate, name
 	}
 	landing := &aLandingAt{aMainLanding: aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}, dir: gate.mainDir}
 	mailbox := apptest.NewFakeMailbox()
-	got.report, got.err = application.Next{
+	next := application.Next{
 		Tracker: tracker, Vault: vault, Worktrees: landing, Landing: landing,
 		Checks: gate, Slot: aSlot{}, Mailbox: mailbox,
 		Runner:      apptest.NewFakeRunner(),
@@ -118,7 +118,11 @@ func aMergedResultClosedOut(t *testing.T, gate *aHostLoadedByTheMergedGate, name
 		Seat: "builder", Host: "laptop",
 		Rigs: map[string]string{"millwright": "/rigs/millwright"},
 		Out:  out, Err: io.Discard,
-	}.Run(ctx, "mw-x.1")
+	}
+	for _, change := range set {
+		change(&next)
+	}
+	got.report, got.err = next.Run(ctx, "mw-x.1")
 	inbox, err := mailbox.Inbox(ctx, application.MayorMailbox)
 	if err != nil {
 		t.Fatal(err)
@@ -636,6 +640,152 @@ func TestANewTestBesideOneMainPassesIsNotSaidToHavePassedOnMain(t *testing.T) {
 	}
 }
 
+// mw-gq6.2256: main failing TestRed and the merged tree passing TestSlow alone
+// was noted and then treated as nothing known: the story was refused and its one
+// send-back spent on failures that are not its own.
+
+const redBesideSlow = "--- FAIL: TestRed (0.01s)\n" + slowUnderLoad
+
+func namedFailsRed() (application.NamedRun, error) {
+	return failedOnMain("--- FAIL: TestRed (0.01s)\nFAIL\n"), nil
+}
+
+// aGateRedBesideSlow is a merged result that fails TestRed and TestSlow, main
+// alone failing TestRed only and the merged tree alone answering alone.
+func aGateRedBesideSlow(t *testing.T, alone func() (application.NamedRun, error), more func(*apptest.FakeTracker), set ...func(*application.Next)) mergedAlone {
+	t.Helper()
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: redBesideSlow}
+	return aMergedResultClosedOut(t, gate, []func() (application.NamedRun, error){namedFailsRed, alone}, more, io.Discard, set...)
+}
+
+// namesOnlyTestRed fails when text does not name TestRed, or names TestSlow.
+func namesOnlyTestRed(t *testing.T, what, text string) {
+	t.Helper()
+	if !strings.Contains(text, "TestRed") || strings.Contains(text, "TestSlow") {
+		t.Errorf("expected %s to name TestRed and not TestSlow, got:\n%s", what, text)
+	}
+}
+
+func theCarrierOfTestRed(t *testing.T, tracker *apptest.FakeTracker, before []string) {
+	t.Helper()
+	filed := theTestersFiled(t, tracker, before)
+	if len(filed) != 1 {
+		t.Fatalf("expected 1 bug filed, got %d: %+v", len(filed), filed)
+	}
+	namesOnlyTestRed(t, "the title", filed[0].Story.Title)
+	namesOnlyTestRed(t, "the description", filed[0].Description)
+	namesOnlyTestRed(t, "the acceptance", filed[0].Acceptance)
+}
+
+func TestMainRedBesideASlowTestHoldsTheStory(t *testing.T) {
+	var before []string
+	got := aGateRedBesideSlow(t, namedPasses, func(tracker *apptest.FakeTracker) { before = tracker.Stories() })
+
+	if got.report.Reason != application.ReasonMainRed {
+		t.Fatalf("expected the story held on main's red, got %q (%v), notes %q", got.report.Reason, got.err, got.report.Notes)
+	}
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Errorf("expected no send-back, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+	if got.report.Refused || got.report.Landed || got.gate.runs != 2 {
+		t.Errorf("expected a hold with no second gate, got refused %v, landed %v, %d gate runs", got.report.Refused, got.report.Landed, got.gate.runs)
+	}
+	if detail, err := got.tracker.ShowStory(context.Background(), "mw-x.1"); err != nil || detail.Attempts != 0 {
+		t.Errorf("expected no attempt counted, got %d (%v)", detail.Attempts, err)
+	}
+	theCarrierOfTestRed(t, got.tracker, before)
+	if got.report.MainRed == nil || strings.Join(got.report.MainRed.Tests, ",") != "TestRed" {
+		t.Errorf("expected main's red to be TestRed alone, got %+v", got.report.MainRed)
+	}
+	if state, err := got.tracker.StoryState(context.Background(), "mw-x.1", application.MainRedState); err != nil || state != got.report.MainRed.Bug {
+		t.Errorf("expected the story held on the carrier %q, got %q (%v)", got.report.MainRed.Bug, state, err)
+	}
+	for _, want := range []string{"TestRed: fails on main too", "TestSlow: passes alone on the merged tree", "TestSlow passes alone on the merged tree, so the failing tests are not shown to be the story's"} {
+		if !strings.Contains(got.notes(), want) {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+	}
+}
+
+// aTrackerThatFilesNothing refuses every bead.
+type aTrackerThatFilesNothing struct{ *apptest.FakeTracker }
+
+func (aTrackerThatFilesNothing) CreateStory(context.Context, application.NewStory) (string, error) {
+	return "", errors.New("the database is read only")
+}
+
+func TestMainRedBesideASlowTestKeepsTheSendBack(t *testing.T) {
+	got := aGateRedBesideSlow(t, namedPasses, nil, func(n *application.Next) {
+		n.Tracker = aTrackerThatFilesNothing{n.Tracker.(*apptest.FakeTracker)}
+	})
+
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Fatalf("expected the send-back kept, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+	if got.report.Reason != application.ReasonMergedTestsFail || got.report.Landed {
+		t.Errorf("expected the story refused as today, got reason %q, landed %v", got.report.Reason, got.report.Landed)
+	}
+	want := "TestRed fails on main alone too and TestSlow passed alone on the merged tree"
+	if !strings.Contains(got.mail, want) {
+		t.Errorf("expected the mail to say %q, got:\n%s", want, got.mail)
+	}
+}
+
+func TestMainRedBesideASlowTestKeepsTheSendBackWhenTheWaitIsNotWritten(t *testing.T) {
+	got := aGateRedBesideSlow(t, namedPasses, func(tracker *apptest.FakeTracker) {
+		tracker.FailOn("AddBlocker", errors.New("refused"))
+	})
+
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Fatalf("expected the send-back kept, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+}
+
+func TestMainRedBesideATestThatFailsAloneIsTheStorysAsBefore(t *testing.T) {
+	got := aGateRedBesideSlow(t, namedFails, nil)
+
+	if got.report.SentBack == "" || got.report.Reason != application.ReasonMergedTestsFail {
+		t.Fatalf("expected the story sent back, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+	if got.report.MainRed != nil {
+		t.Errorf("expected no hold on main's red, got %+v", got.report.MainRed)
+	}
+}
+
+func TestMainRedBesideASlowTestHoldsTheBatch(t *testing.T) {
+	a := aBatchThatFailsUnderLoad(t, []bool{false, true}, true, namedFailsRed, namedPasses)
+	a.gate.outputs = []string{redBesideSlow}
+	a.run(t)
+
+	r := a.report
+	if !r.HeldOnMainRed {
+		t.Fatalf("expected the batch held on main's red, got landed %v, held %q, notes %s", r.Landed, r.Held, a.notes())
+	}
+	namesOnlyTestRed(t, "why the batch is held", r.Held)
+	if len(r.SetAside) != 0 || len(a.runner.Started()) != 0 || a.gate.runs != 1 {
+		t.Errorf("expected none left out, no fixer and one gate, got %+v, %v, %d runs", r.SetAside, a.runner.Started(), a.gate.runs)
+	}
+}
+
+func TestMainRedBesideASlowTestIsAHostGapOfWhatMainFailsAlone(t *testing.T) {
+	home := apptest.NewFakeNamedElsewhere()
+	home.Runs("desktop", passedOnMain())
+	var before []string
+	got := aGateRedBesideSlow(t, namedPasses, func(tracker *apptest.FakeTracker) { before = tracker.Stories() }, func(n *application.Next) {
+		n.NamedElsewhere = home
+		n.Home = &apptest.FakeHomeFile{Text: "desktop 2026-09-29T00:10:00Z mw@desktop"}
+	})
+
+	if got.report.Reason != application.ReasonHostGap {
+		t.Fatalf("expected the story held on the host's gap, got %q (%v), notes %q", got.report.Reason, got.err, got.report.Notes)
+	}
+	asked := home.Asked()
+	if len(asked) != 1 || strings.Join(asked[0].Tests, ",") != "TestRed" {
+		t.Errorf("expected the home asked for TestRed alone, got %+v", asked)
+	}
+	theCarrierOfTestRed(t, got.tracker, before)
+}
+
 // mw-gq6.2244: a changed spec that failed in a busy gate and passed alone was
 // still the story's: it was run again only when the host was at twice its cores,
 // and was never run alone on the tree that failed.
@@ -1058,5 +1208,34 @@ func TestAWaitBeforeARunOnMainThatIsMadeStillNamesIt(t *testing.T) {
 	}
 	if !got.report.Landed || len(got.named.asked) != 2 {
 		t.Errorf("expected the story landed after a run on main and one on the merged tree, got %q, why %q", got.named.asked, got.report.Why)
+	}
+}
+
+// mw check says of a mixed failure what main fails and what passed alone, and
+// claims nothing of main for the latter.
+func TestCheckSaysWhichTestPassedAloneBesideMainsRed(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
+	gate := &aGateLoadedAsItFails{passes: []bool{false}}
+	gate.load, gate.output = 2, redBesideSlow
+	named := &namedRunsIn{answers: []func() (application.NamedRun, error){namedFailsRed, namedPasses}}
+	landing := &aFastForwardLanding{aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}}
+	report, err := application.Check{
+		Tracker: tracker, Landing: landing, Checks: gate,
+		NamedChecks: named, Load: gate, LoadWait: gate.wait,
+		Host: "laptop", Remote: "origin",
+		Rigs: map[string]string{"millwright": "/rigs/millwright"},
+		Out:  io.Discard,
+	}.Run(context.Background(), "mw-x.1")
+
+	if len(report.Refusals) != 1 {
+		t.Fatalf("expected one refusal, got err %v, refusals %v", err, report.Refusals)
+	}
+	got := report.Refusals[0]
+	for _, want := range []string{"main is red: TestRed fail on", "TestSlow passed alone on the story's tree"} {
+		if got.Reason != application.ReasonMainRed || !strings.Contains(got.Why, want) {
+			t.Errorf("expected a main-red refusal that says %q, got %q: %s", want, got.Reason, got.Why)
+		}
 	}
 }

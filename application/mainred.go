@@ -254,6 +254,12 @@ type MainRed struct {
 	// (mw-gq6.1750).
 	Sha string
 
+	// Others are the failing tests main does not fail, which passed alone on the
+	// tree OthersPassedOn names (mw-gq6.2256): Tests are only those main fails.
+	// Both are empty when main fails every failing test.
+	Others         []string
+	OthersPassedOn string
+
 	// Gap is set when the home runs the same tests and passes them: the failure
 	// is this host's, and Bug is the bug filed against the host (mw-gq6.1395).
 	Gap *HostGap
@@ -313,10 +319,14 @@ func (m MainRed) RefusedWhy(target, command string) string {
 	if m.Unchecked != "" {
 		return m.uncheckedWhy()
 	}
-	if g := m.Gap; g != nil {
-		return fmt.Sprintf("host gap: %s: %s; %s fail on %s alone on %s too (`%s`) and pass on %s, so the failure is not this branch's", g.Host, g.Line, m.tests(), target, g.Host, command, g.Home)
+	var others string
+	if len(m.Others) > 0 {
+		others = fmt.Sprintf("; %s passed alone on %s", strings.Join(m.Others, ", "), m.OthersPassedOn)
 	}
-	return fmt.Sprintf("main is red: %s fail on %s alone too (`%s`), so the failure is not this branch's", m.tests(), target, command)
+	if g := m.Gap; g != nil {
+		return fmt.Sprintf("host gap: %s: %s; %s fail on %s alone on %s too (`%s`) and pass on %s, so the failure is not this branch's%s", g.Host, g.Line, m.tests(), target, g.Host, command, g.Home, others)
+	}
+	return fmt.Sprintf("main is red: %s fail on %s alone too (`%s`), so the failure is not this branch's%s", m.tests(), target, command, others)
 }
 
 // HeldOn is whose fix a story held on this finding waits for.
@@ -812,18 +822,30 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			others = append(others, test)
 		}
 	}
-	// Main fails them all on this host. When this host is not the home, the home is
-	// asked to run them too before main is called red from this host's run alone: a
-	// tool a cloud box lacks fails them there and nowhere else (mw-gq6.1395).
-	var gap *HostGap
-	if allOnMain {
-		gap = n.hostGap(ctx, report, c.path.Rig, base, asked, run, bound, slotWait)
-	}
 	// What main does not fail is run alone on the tree that failed. No second
 	// gate comes of it: what main fails stays main's and would fail it again.
 	othersPass := false
 	if !allOnMain {
 		othersPass, _ = n.passesOnTheFailedTree(ctx, c, report, c.alone.tree, others, runIn)
+	}
+	// What main fails is main's red where main fails them all, or where every
+	// other one passes alone on the tree, which shows none of them to be the
+	// story's (mw-gq6.2256): the story is held on those alone, and the run after
+	// the hold judges the others afresh.
+	var mains, mainNames []string // the tests main fails, and main's names for them
+	for _, test := range tests {
+		if failsOnMain(test) {
+			mains, mainNames = append(mains, test), append(mainNames, onTarget[test])
+		}
+	}
+	isRed := allOnMain || (othersPass && len(mains) > 0)
+	// Main fails them on this host. When this host is not the home, the home is
+	// asked to run them too before main is called red from this host's run alone: a
+	// tool a cloud box lacks fails them there and nowhere else (mw-gq6.1395).
+	var gap *HostGap
+	if isRed {
+		onHome := slices.DeleteFunc(slices.Clone(asked), func(name string) bool { return !slices.Contains(mainNames, name) })
+		gap = n.hostGap(ctx, report, c.path.Rig, base, onHome, run, bound, slotWait)
 	}
 	labelMain(report, labelNote(tests, at, func(test string) string {
 		if failsOnMain(test) {
@@ -848,16 +870,17 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			said = whose()
 		}
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone fails other tests than %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), said))
-		return nil
+		if !isRed {
+			return nil
+		}
 	}
 	// The bug that carries main's red names the tests by main's own lines, which
 	// a branch that moved a test does not change: a later story that fails the
 	// same test at another line finds the same bug (mw-gq6.967).
-	onMainNames := make([]string, len(tests))
-	for i, test := range tests {
-		onMainNames[i] = onTarget[test]
+	red := &MainRed{Tests: mainNames, Command: run.Command, Took: took, Gap: gap, Titles: titlesOnMain(mains, mainNames, titles), Sha: landedAt}
+	if !allOnMain {
+		red.Others, red.OthersPassedOn = others, c.alone.tree.name()
 	}
-	red := &MainRed{Tests: onMainNames, Command: run.Command, Took: took, Gap: gap, Titles: titlesOnMain(tests, onMainNames, titles), Sha: landedAt}
 	if gap != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone fails %s on %s (checked in %s), and %s passes them by name: host gap, not main's red", red.tests(), gap.Host, took.Round(time.Second), gap.Home))
 		return red
@@ -1453,11 +1476,17 @@ func (n Next) tellPassedOver(ctx context.Context, c *closeOut, report *NextRepor
 // It holds only a story it can name the carrying bead for and make wait on it:
 // when the bead could not be found or filed (the Mayor is mailed), or the
 // tracker refused or failed the wait (a note says so), the story is not held,
-// held is false, and the close-out goes on as it would have.
+// held is false, and the close-out goes on as it would have, keeping the
+// send-back where only some of the failing tests are main's (mw-gq6.2256).
 func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport, red *MainRed, kept string) (rep NextReport, held bool) {
 	if ctx.Err() != nil {
 		return NextReport{}, false
 	}
+	defer func() {
+		if !held {
+			c.alone.mainRedBeside(red)
+		}
+	}()
 	n.carriedBy(ctx, c, report, red)
 	carrier := red.Bug
 	if carrier == "" {
