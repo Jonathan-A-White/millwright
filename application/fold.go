@@ -6,7 +6,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"time"
 )
 
 // DefaultFoldMin is the size a group of bugs must reach to be listed.
@@ -23,7 +22,7 @@ const FoldRule = "Fold rule: a folded bug's check is copied into the fold's acce
 // story is folded and left out. It runs no model and writes nothing;
 // it is the list the Mayor's weekly fold pass starts from (mw-gq6.588).
 type Fold struct {
-	Tracker TesterStories
+	Tracker UnfinishedLister
 	Rig     string
 	// Min is the smallest group listed; zero takes DefaultFoldMin.
 	Min int
@@ -55,7 +54,7 @@ type FoldReport struct {
 
 const foldScreenPrefix = "screen:"
 
-// Run reads the rig's stories and prints the groups.
+// Run reads the stories not closed and prints the rig's groups.
 func (f Fold) Run(ctx context.Context) (FoldReport, error) {
 	minSize := f.Min
 	if minSize <= 0 {
@@ -65,7 +64,7 @@ func (f Fold) Run(ctx context.Context) (FoldReport, error) {
 	if f.Tracker == nil {
 		return report, fmt.Errorf("folding the bugs of %s: there is no work tracker to read", f.Rig)
 	}
-	stories, err := f.Tracker.StoriesSince(ctx, time.Time{})
+	stories, err := f.Tracker.UnfinishedStories(ctx)
 	if err != nil {
 		return report, fmt.Errorf("reading the bugs of %s: %w", f.Rig, err)
 	}

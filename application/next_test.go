@@ -511,7 +511,7 @@ func aCodemapTracker() *apptest.FakeTracker {
 // closeOutWithMap closes out the finished story id on tracker, its branch
 // merging into a merge commit whose tests then run as gate says; behind is how
 // many commits the target has that the branch was cut before.
-func closeOutWithMap(t *testing.T, tracker *apptest.FakeTracker, id string, behind int, gate *aCodemapGate) (application.NextReport, error) {
+func closeOutWithMap(t *testing.T, tracker application.WorkTracker, id string, behind int, gate *aCodemapGate) (application.NextReport, error) {
 	t.Helper()
 	vault := newFakeVault()
 	vault.written[id+"/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`

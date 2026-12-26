@@ -121,7 +121,7 @@ type SleepGather struct {
 	// Stories is the tracker the folds are read from, once for all the rigs:
 	// what mw fold <rig> reads; nil leaves folds.txt saying there is nothing to
 	// read them from.
-	Stories TesterStories
+	Stories UnfinishedLister
 	// Git reports the git log of the rig checked out at dir since days days
 	// ago.
 	Git func(ctx context.Context, dir string, days int) (string, error)
@@ -429,11 +429,11 @@ func (g SleepGather) folds(ctx context.Context, dump string) []sleepBlock {
 		rigs = append(rigs, rig)
 	}
 	sort.Strings(rigs)
-	read := readStories{TesterStories: g.Stories}
+	var read readStories
 	if g.Stories == nil {
 		err = fmt.Errorf("nothing was given to read the bugs from")
 	} else {
-		read.stories, err = g.Stories.StoriesSince(ctx, time.Time{})
+		read, err = g.Stories.UnfinishedStories(ctx)
 	}
 	blocks := make([]sleepBlock, 0, len(rigs))
 	for _, rig := range rigs {
@@ -447,16 +447,13 @@ func (g SleepGather) folds(ctx context.Context, dump string) []sleepBlock {
 	return blocks
 }
 
-// readStories is a tracker whose listing of the stories is already read, so
-// each rig's Fold is made from the one read.
-type readStories struct {
-	TesterStories
-	stories []StoryDetail
-}
+// readStories is a listing of the stories not closed already read, so each
+// rig's Fold is made from the one read.
+type readStories []StoryDetail
 
-// StoriesSince is the listing already read.
-func (r readStories) StoriesSince(context.Context, time.Time) ([]StoryDetail, error) {
-	return r.stories, nil
+// UnfinishedStories is the listing already read.
+func (r readStories) UnfinishedStories(context.Context) ([]StoryDetail, error) {
+	return r, nil
 }
 
 // sleepBlock is one item of a part made of several: head is the line that names

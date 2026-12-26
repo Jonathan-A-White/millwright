@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,11 @@ type groomSource struct {
 
 func (s *groomSource) StoriesSince(context.Context, time.Time) ([]application.StoryDetail, error) {
 	return s.stories, nil
+}
+
+// UnfinishedStories is what mw fold reads of the same source.
+func (s *groomSource) UnfinishedStories(context.Context) ([]application.StoryDetail, error) {
+	return slices.DeleteFunc(slices.Clone(s.stories), application.StoryDetail.Closed), nil
 }
 
 func (s *groomSource) StoriesComments(_ context.Context, ids []string) (map[string][]application.Comment, error) {

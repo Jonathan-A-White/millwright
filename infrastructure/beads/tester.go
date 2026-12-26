@@ -10,10 +10,13 @@ import (
 	"github.com/Jonathan-A-White/millwright/domain"
 )
 
-// Gateway satisfies the port.
-var _ application.TesterStories = (*Gateway)(nil)
+// Gateway satisfies the ports.
+var (
+	_ application.TesterStories    = (*Gateway)(nil)
+	_ application.UnfinishedLister = (*Gateway)(nil)
+)
 
-// UnfinishedStories implements application.FoldWriter: one bd list of the
+// UnfinishedStories implements application.UnfinishedLister: one bd list of the
 // statuses that are not closed, epics, mail, events, molecules and their steps
 // left out, each story with its epic's defaults and every blocker it names. It
 // is never the list of every bead, which timed out on a loaded host

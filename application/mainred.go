@@ -1329,8 +1329,8 @@ func (n Next) carriedBy(ctx context.Context, c *closeOut, report *NextReport, re
 		// Found by the files each carries (mw-gq6.2029).
 		return
 	}
-	if lister, ok := n.Tracker.(TesterStories); ok {
-		stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.StoriesSince(ctx, time.Time{}) })
+	if lister, ok := n.Tracker.(UnfinishedLister); ok {
+		stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.UnfinishedStories(ctx) })
 		if err != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf("the bug that carries main's red could not be looked for, the open stories being unreadable: %v", err))
 		}

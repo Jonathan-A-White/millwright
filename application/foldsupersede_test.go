@@ -535,7 +535,7 @@ type noReadOfAllStories struct {
 }
 
 func (n noReadOfAllStories) StoriesSince(context.Context, time.Time) ([]application.StoryDetail, error) {
-	n.t.Error("mw fold supersede read every story, closed ones too")
+	n.t.Error("read every story, closed ones too")
 	return nil, fmt.Errorf("bd list --all: read tcp 127.0.0.1:3307: i/o timeout")
 }
 

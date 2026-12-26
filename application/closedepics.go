@@ -42,15 +42,15 @@ func (e ClosedEpic) Line() string {
 // of mw brief and the weighing by vision (mw-gq6.1720). An epic the tracker
 // does not know is passed over, and so is a molecule (a formula run, not an
 // epic).
-func ClosedEpicsWithOpenChildren(ctx context.Context, stories TesterStories, tracker WorkTracker) ([]ClosedEpic, error) {
-	all, err := stories.StoriesSince(ctx, time.Time{})
+func ClosedEpicsWithOpenChildren(ctx context.Context, stories UnfinishedLister, tracker WorkTracker) ([]ClosedEpic, error) {
+	all, err := stories.UnfinishedStories(ctx)
 	if err != nil {
 		return nil, err
 	}
 	open := map[string]int{}
 	var parents []string
 	for _, s := range all {
-		if s.Closed() || s.IsEpic || s.EpicID == "" {
+		if s.IsEpic || s.EpicID == "" {
 			continue
 		}
 		if open[s.EpicID] == 0 {
@@ -88,7 +88,7 @@ func ClosedEpicsWithOpenChildren(ctx context.Context, stories TesterStories, tra
 type ClosedEpicsCheck struct {
 	// Host is this host, named in the mail.
 	Host    string
-	Stories TesterStories
+	Stories UnfinishedLister
 	Tracker WorkTracker
 	// Mail sends the Mayor the message.
 	Mail func(ctx context.Context, message NewMessage) error

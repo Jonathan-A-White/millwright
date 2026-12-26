@@ -195,7 +195,9 @@ type CloudWork interface {
 // re-path the ones a destroyed box leaves pathed to it. It is satisfied by the
 // beads Gateway and the fake tracker.
 type CloudStories interface {
-	StoriesSince(ctx context.Context, since time.Time) ([]StoryDetail, error)
+	UnfinishedLister
+	// ShowStory reads one story by its id, from no list.
+	ShowStory(ctx context.Context, id string) (StoryDetail, error)
 	SetStoryMetadata(ctx context.Context, id string, fields map[string]string) error
 	// ReleaseClaimHeldBy gives back a claim a box's dispatch made.
 	ReleaseClaimHeldBy(ctx context.Context, id, holder string, claimedAt time.Time) error
@@ -1917,12 +1919,8 @@ func (p *cloudPass) saveWorktree(ctx context.Context, box CloudBox, wt CloudKept
 func (p *cloudPass) freeAttempt(ctx context.Context, story string, bundle, patch bool) (int, error) {
 	attempt := 1
 	if p.check.Stories != nil {
-		if stories, err := p.check.Stories.StoriesSince(ctx, time.Time{}); err == nil {
-			for _, s := range stories {
-				if s.Story.ID == story && s.Attempts > attempt {
-					attempt = s.Attempts
-				}
-			}
+		if s, err := p.check.Stories.ShowStory(ctx, story); err == nil && s.Attempts > attempt {
+			attempt = s.Attempts
 		}
 	}
 	for ; attempt < 1000; attempt++ {
@@ -2101,14 +2099,14 @@ func (p *cloudPass) commentHandedBack(ctx context.Context, story StoryDetail, bo
 	}
 }
 
-// pathedStories is every story the tracker holds, to find those pathed to a
-// box; ok is false (and the check failed) when it cannot be read, and when the
-// check has no tracker to re-path with.
+// pathedStories is every story not closed, to find those pathed to a box; ok is
+// false (and the check failed) when it cannot be read, and when the check has no
+// tracker to re-path with.
 func (p *cloudPass) pathedStories(ctx context.Context, name string) (stories []StoryDetail, ok bool) {
 	if p.check.Stories == nil {
 		return nil, false
 	}
-	stories, err := p.check.Stories.StoriesSince(ctx, time.Time{})
+	stories, err := p.check.Stories.UnfinishedStories(ctx)
 	if err != nil {
 		p.fail(fmt.Errorf("reading the stories pathed to %s to re-path them: %w", name, err))
 		return nil, false

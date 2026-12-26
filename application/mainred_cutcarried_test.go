@@ -44,6 +44,13 @@ func aCutRunWithBugs(t *testing.T, bugs ...domain.Story) aCutCloseOut {
 // aCutRunWith is aCutRunWithBugs with the tracker set up further by setup.
 func aCutRunWith(t *testing.T, setup func(*apptest.FakeTracker), bugs ...domain.Story) aCutCloseOut {
 	t.Helper()
+	return aCutRunThrough(t, func(tracker *apptest.FakeTracker) application.WorkTracker { return tracker }, setup, bugs...)
+}
+
+// aCutRunThrough is aCutRunWith with the close-out reading the tracker through
+// what through makes of it.
+func aCutRunThrough(t *testing.T, through func(*apptest.FakeTracker) application.WorkTracker, setup func(*apptest.FakeTracker), bugs ...domain.Story) aCutCloseOut {
+	t.Helper()
 	tracker := apptest.NewFakeTracker()
 	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
 	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
@@ -67,7 +74,7 @@ func aCutRunWith(t *testing.T, setup func(*apptest.FakeTracker), bugs ...domain.
 		return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
 	}}
 	got.report, got.err = application.Next{
-		Tracker: tracker, Vault: vault, Worktrees: landing, Landing: landing,
+		Tracker: through(tracker), Vault: vault, Worktrees: landing, Landing: landing,
 		Checks: twoFailingFiles{}, Slot: aSlot{}, Mailbox: mailbox,
 		NamedChecks: got.named,
 		LoadWait:    func(context.Context, time.Duration) error { return nil },
