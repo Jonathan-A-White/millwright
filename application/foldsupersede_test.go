@@ -526,3 +526,89 @@ func TestFoldSupersedeRetriesAPassingFaultOfTheFileForm(t *testing.T) {
 		}
 	}
 }
+
+// noReadOfAllStories fails the test on any read of every story, closed ones
+// too: on a loaded host that read times out (mw-gq6.2261).
+type noReadOfAllStories struct {
+	*apptest.FakeTracker
+	t *testing.T
+}
+
+func (n noReadOfAllStories) StoriesSince(context.Context, time.Time) ([]application.StoryDetail, error) {
+	n.t.Error("mw fold supersede read every story, closed ones too")
+	return nil, fmt.Errorf("bd list --all: read tcp 127.0.0.1:3307: i/o timeout")
+}
+
+// mw-gq6.2261: `mw fold supersede` of one bug failed twice, about 30 s each,
+// reading every bead the factory ever had.
+func TestFoldSupersedeReadsNoClosedStories(t *testing.T) {
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-e", domain.Path{Rig: "lampas", Branch: "main", Harness: domain.HarnessClaude, Model: domain.ModelSonnet, Effort: domain.EffortHigh, Host: "laptop", Formula: "tdd-feature"})
+	for _, id := range []string{"mw-f", "mw-b.1", "mw-b.2", "mw-w.open", "mw-w.held", "mw-w.run", "mw-w.shut", "mw-g", "mw-c.1"} {
+		tracker.AddStory("mw-e", domain.Story{ID: id, Title: "[bug] lampas: " + id})
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(tracker.SetDescription("mw-f", "Folded bugs:\n\n• mw-b.1: one\n• mw-b.2: two\n"))
+	must(tracker.SetAcceptance("mw-f", "1. Each folded bug's own check passes:\n• mw-b.1: a\n• mw-b.2: b\n"))
+	must(tracker.SetDescription("mw-g", "Folded bugs:\n\n• mw-c.1: three\n"))
+	must(tracker.SetStatus("mw-w.held", apptest.StatusDeferred))
+	must(tracker.SetStatus("mw-w.run", apptest.StatusInProgress))
+	must(tracker.SetStatus("mw-w.shut", apptest.StatusClosed))
+	tracker.Needs("mw-w.open", "mw-b.1")
+	tracker.Needs("mw-w.held", "mw-b.1")
+	tracker.Needs("mw-w.run", "mw-b.2")
+	tracker.Needs("mw-w.shut", "mw-b.2")
+	tracker.Needs("mw-c.1", "mw-g", "mw-b.2")
+
+	_, out := runSupersede(t, noReadOfAllStories{FakeTracker: tracker, t: t}, false)
+
+	for _, id := range []string{"mw-b.1", "mw-b.2"} {
+		if status(t, tracker, id) != apptest.StatusClosed || tracker.SupersededBy(id) != "mw-f" {
+			t.Errorf("%s is not closed as superseded by the fold\n%s", id, out)
+		}
+	}
+	all, err := tracker.StoriesSince(ctx, time.Time{})
+	must(err)
+	needs := map[string]string{}
+	for _, s := range all {
+		needs[s.Story.ID] = strings.Join(s.Needs, ",")
+	}
+	for id, want := range map[string]string{
+		"mw-w.open": "mw-b.1,mw-f",
+		"mw-w.held": "mw-b.1,mw-f",
+		"mw-w.run":  "mw-b.2,mw-f",
+		"mw-w.shut": "mw-b.2",
+		"mw-g":      "mw-f",
+		"mw-c.1":    "mw-g,mw-b.2",
+	} {
+		if needs[id] != want {
+			t.Errorf("%s waits on %q, want %q\n%s", id, needs[id], want, out)
+		}
+	}
+	for id, want := range map[string]string{"mw-w.open": apptest.StatusOpen, "mw-w.held": apptest.StatusDeferred, "mw-w.run": apptest.StatusInProgress} {
+		if got := status(t, tracker, id); got != want {
+			t.Errorf("%s was left %s, want %s", id, got, want)
+		}
+	}
+}
+
+// A folded bug waits on its fold, as the fold rule makes it, and the fold has
+// landed and closed: the link is still taken away before the supersede, for bd
+// holds one link between two beads (mw-gq6.2261).
+func TestFoldSupersedeTakesABugsWaitOnALandedFoldAway(t *testing.T) {
+	tracker := &loggedFoldTracker{FakeTracker: aLandedFold(t)}
+	tracker.Needs("mw-l.2", "mw-f")
+	if err := tracker.SetStoryState(context.Background(), "mw-f", application.RunState, application.RunLanded, "landed"); err != nil {
+		t.Fatal(err)
+	}
+	_, out := runSupersede(t, tracker, false)
+	if log := strings.Join(tracker.log, "|"); !strings.Contains(log, "remove mw-l.2 mw-f|supersede mw-l.2 mw-f") {
+		t.Errorf("the link to the landed fold is not removed before the supersede: %s\n%s", log, out)
+	}
+}

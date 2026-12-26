@@ -484,6 +484,8 @@ waits on the bug now waits on the fold (a bug of the same fold: nothing; a bug o
 one; an edge the tracker would refuse as a cycle is left out and said), an open one held while it is moved, and the
 bug is closed as superseded by the fold (its wait on the fold, if any, removed first). One line per bug.
 `--dry-run` writes nothing and prints the same plan (mw-gq6.606).
+It reads the fold and its bugs by id and, of the rest, only the stories not closed, never every bead, which timed out
+on a loaded host (mw-gq6.2261).
 
 A host has **room** for a story of any host, `auto` or named, only while its
 1-minute load average is under `room_load_per_core` of a core each (default 1.0,

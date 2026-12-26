@@ -2,6 +2,8 @@ package beads
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
@@ -10,6 +12,30 @@ import (
 
 // Gateway satisfies the port.
 var _ application.TesterStories = (*Gateway)(nil)
+
+// UnfinishedStories implements application.FoldWriter: one bd list of the
+// statuses that are not closed, epics, mail, events, molecules and their steps
+// left out, each story with its epic's defaults and every blocker it names. It
+// is never the list of every bead, which timed out on a loaded host
+// (mw-gq6.2261).
+func (g *Gateway) UnfinishedStories(ctx context.Context) ([]application.StoryDetail, error) {
+	out, err := g.call(ctx, "list", "--status", strings.Join(unfinishedStatuses, ","),
+		"--exclude-type", strings.Join([]string{TypeEpic, TypeMail, TypeEvent, TypeMolecule}, ","), "--limit", "0", "--json")
+	if err != nil {
+		return nil, err
+	}
+	all, err := decodeBeads(out)
+	if err != nil {
+		return nil, fmt.Errorf("reading the stories not closed: %w", err)
+	}
+	var stories []bead
+	for _, b := range inFiledOrder(all) {
+		if !application.IsPouredID(b.ID) {
+			stories = append(stories, b)
+		}
+	}
+	return g.overlaid(ctx, stories)
+}
 
 // StoriesSince implements application.TesterStories: one bd list of every
 // bead, closed ones included, read as stories with their parent's defaults
