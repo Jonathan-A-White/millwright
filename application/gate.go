@@ -267,6 +267,9 @@ type gated struct {
 	Checked Checked
 	Err     error
 	Said    string
+	// passedAlone are, on a batch's gate, the failing tests the run alone on the
+	// batch showed to pass (findFailingOwner).
+	passedAlone []string
 }
 
 // gate runs the rig's tests in dir the way a close-out must on a host that may

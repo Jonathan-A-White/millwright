@@ -789,7 +789,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	// not held for a fixer or for the drain to land them in parts
 	// (mw-qqxlwm3.6).
 	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed && report.Fixer == nil {
-		b.findFailingOwner(ctx, rigDir, report)
+		b.findFailingOwner(ctx, rigDir, report, gate.passedAlone)
 		if redo, remade := b.leaveRedStoryOut(ctx, &dir, rigDir, rules, report, nr, report.failingOwner); remade {
 			gate = redo
 		}

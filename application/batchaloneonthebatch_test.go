@@ -441,3 +441,107 @@ func TestAGateOfABatchTheFixerMadeRedUnderLoadIsRunAlone(t *testing.T) {
 	}
 	a.notesNameTheRunAgain(t)
 }
+
+// mw-gq6.2260: the failing tests that passed alone on the batch were still read
+// for the batch's suspect, so a story could be left out for a test just shown to
+// pass, or two stories' test files could leave no suspect at all.
+
+const (
+	// twoStoriesRed fails a test of mw-e.1's test file and one of mw-e.2's.
+	twoStoriesRed = "--- FAIL: TestOne (280.00s)\n    one_test.go:9: Hook timed out in 280000ms\n" +
+		"--- FAIL: TestTwo (1.00s)\n    two_test.go:9: expected 3, got 4\nFAIL\n"
+	twoAlone = "--- FAIL: TestTwo (1.00s)\n    two_test.go:9: expected 3, got 4\nFAIL\n"
+	// oneOwnedRed fails mw-e.1's test and one whose lines name no test file.
+	oneOwnedRed = "--- FAIL: TestOne (280.00s)\n    one_test.go:9: Hook timed out in 280000ms\n" +
+		"--- FAIL: TestTwo (1.00s)\n    helper.go:3: no\nFAIL\n"
+)
+
+// aBatchOfTwoRedStories is a batch whose first gate prints red, main passing the
+// failing tests and the run on the batch answering alone.
+func aBatchOfTwoRedStories(t *testing.T, red string, alone func() (application.NamedRun, error)) aBatchSlowUnderLoad {
+	t.Helper()
+	a := aBatchThatFailsUnderLoad(t, []bool{false, true}, true, namedPasses, alone)
+	a.gate.outputs = []string{red}
+	a.land.Next.Changes = redBranchFiles{
+		"origin/mw/mw-e.1": {"pkg/one_test.go"},
+		"origin/mw/mw-e.2": {"pkg/two_test.go"},
+		"origin/mw/mw-e.3": {"pkg/other.go"},
+	}
+	return a
+}
+
+func namedFailsWith(output string) func() (application.NamedRun, error) {
+	return func() (application.NamedRun, error) {
+		return application.NamedRun{Ran: true, Checked: application.Checked{Command: "make test", Output: output}}, nil
+	}
+}
+
+func TestABatchOwnerIsNotTakenFromATestThatPassesAlone(t *testing.T) {
+	a := aBatchOfTwoRedStories(t, twoStoriesRed, namedFailsWith(twoAlone))
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || len(r.SetAside) != 1 || r.SetAside[0].ID != "mw-e.2" {
+		t.Fatalf("expected mw-e.2 left out and the rest landed, got landed %v, set aside %+v, held %q, notes %s", r.Landed, r.SetAside, r.Held, a.notes())
+	}
+	if got := strings.Join(landedIDs(r), ","); got != "mw-e.1,mw-e.3" {
+		t.Errorf("expected mw-e.1 and mw-e.3 landed, got %s", got)
+	}
+	if got := a.runner.Started(); len(got) != 0 {
+		t.Errorf("expected no fixer started, got %v", got)
+	}
+	if got := strings.Count(a.notes(), "TestOne passed alone on the batch"); got != 1 {
+		t.Errorf("expected the notes to say once that TestOne passed alone on the batch, got %d times:\n%s", got, a.notes())
+	}
+}
+
+// Every failing test with an owner passed alone, and the rest name no file: there
+// is no suspect, and the batch goes to its fixer as one with no owner does.
+func TestABatchWhoseOwnedTestsAllPassedAloneHasNoSuspect(t *testing.T) {
+	a := aBatchOfTwoRedStories(t, oneOwnedRed, namedFailsWith("--- FAIL: TestTwo (1.00s)\n    helper.go:3: no\nFAIL\n"))
+	a.run(t)
+
+	r := a.report
+	if len(r.SetAside) != 0 || len(*a.atFixerIn) != 1 || (*a.atFixerIn)[0] != 1 {
+		t.Fatalf("expected none left out and one fixer after one gate run, got %+v and %v, held %q", r.SetAside, *a.atFixerIn, r.Held)
+	}
+	if m := r.Metric(time.Now()); m.Suspect != "" {
+		t.Errorf("expected no suspect, got %+v", m)
+	}
+}
+
+// With no run alone made, every failing test is read: two stories' test files are
+// no one story's.
+func TestABatchWithNoRunAloneReadsEveryFailingTest(t *testing.T) {
+	cut := func() (application.NamedRun, error) {
+		return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+	}
+	a := aBatchOfTwoRedStories(t, twoStoriesRed, cut)
+	a.run(t)
+
+	if len(a.report.SetAside) != 0 || len(*a.atFixerIn) != 1 {
+		t.Fatalf("expected none left out and the fixer started, got %+v and %v", a.report.SetAside, *a.atFixerIn)
+	}
+	if strings.Contains(a.notes(), "passed alone on the batch") {
+		t.Errorf("expected nothing said to have passed alone, got:\n%s", a.notes())
+	}
+}
+
+// A run on the batch cut short says nothing of the tests it does not name, nor
+// does one that names a test's file in another way.
+func TestABatchRunAloneCutShortShowsNoTestToPass(t *testing.T) {
+	for name, alone := range map[string]string{
+		"build failed": twoAlone + "FAIL\texample.com/app/one [build failed]\n",
+		"panic":        twoAlone + "panic: test timed out after 10m0s\n",
+		"did not run":  twoAlone + "  1 did not run\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := aBatchOfTwoRedStories(t, twoStoriesRed, namedFailsWith(alone))
+			a.run(t)
+
+			if len(a.report.SetAside) != 0 || len(*a.atFixerIn) != 1 {
+				t.Fatalf("expected none left out and the fixer started, got %+v and %v", a.report.SetAside, *a.atFixerIn)
+			}
+		})
+	}
+}

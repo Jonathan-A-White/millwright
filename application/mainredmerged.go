@@ -118,6 +118,9 @@ type aloneOnTheTree struct {
 	// passed are the tests that passed alone on the tree, and on main those of
 	// them main has; added are those of them the branch added.
 	passed, added []string
+	// shown are the tests the run on the tree showed to pass, whether or not it
+	// failed others: passed is set only when the gate is to be run again.
+	shown []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
 }
@@ -385,7 +388,9 @@ func (b BatchLand) judgedGateOnTheBatch(ctx context.Context, dir, rigDir string,
 	}
 	// Failing tests that pass alone on main and on the batch are no verdict yet on
 	// any story (mw-gq6.2232).
-	return b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate, took, redAt), false
+	gate = b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate, took, redAt)
+	gate.passedAlone = bc.alone.shown
+	return gate, false
 }
 
 // gateRerun is a batch's gate run again whole: the load the first run failed at
@@ -438,7 +443,8 @@ func atLoad(reading LoadReading) string {
 // passesOnTheFailedTree runs tests, which main alone did not fail or was not
 // asked, by name on tree, the tree they failed on, alone, by run
 // (runNamedBounded), in the gate turn of the caller. It says whether they passed
-// there, and how long that took. A run that cannot be made (no room, cut at its
+// there, and how long that took, and keeps on c.alone.shown those that did,
+// where others of them failed too. A run that cannot be made (no room, cut at its
 // bound) is false with the reason in a note, and today's label and words stand; so
 // is no tree, with no note.
 func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tree *failedTree, tests []string,
@@ -489,15 +495,18 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 		case got.NotRun:
 			notRun("the command to run them by name did not start: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
 		case len(skipped) > 0:
+			c.alone.shown = slices.DeleteFunc(slices.Clone(tests), func(test string) bool { return slices.Contains(skipped, test) })
 			notRun(strings.Join(skipped, ", ") + " skipped itself on " + tree.name())
 		case !got.Passed:
 			if !slices.ContainsFunc(TestNamesOf(got.Output), func(name string) bool { return slices.Contains(tests, name) }) {
 				notRun("the run failed without naming a test, it ended: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
 				return
 			}
+			c.alone.shown = passedAmongTheFailed(tests, got.Output)
 			report.Notes = append(report.Notes, fmt.Sprintf("%s fails alone on %s too (checked in %s)", names, tree.name(), n.now().Sub(began).Round(time.Second)))
 		default:
 			passed = true
+			c.alone.shown = tests
 		}
 	}); err != nil {
 		return notRun(err.Error())
