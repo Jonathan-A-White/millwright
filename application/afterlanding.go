@@ -648,6 +648,7 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 		}
 	}
 	report.Notes = append(report.Notes, line)
+	report.AfterLandingFailed = line
 	if err == nil && ran.TimedOut > 0 {
 		report.AfterLandingStopped = ran.TimedOut
 		line = AfterLandingStoppedLine + "\n" + line

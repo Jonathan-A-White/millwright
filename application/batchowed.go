@@ -67,10 +67,24 @@ func (t *tail) batchMail(s *tailStory) NextReport {
 		RunFolder: path.Join(BatchDir, report.Rig, strconv.Itoa(report.Number)) + "/",
 	}
 	if t.once != nil {
-		mailed.AfterLandingSkipped = t.once.AfterLandingSkipped
+		carryAfterLanding(&mailed, t.once)
 	}
 	mailed.Notes = slices.Clip(mailed.Notes)
 	return mailed
+}
+
+// carryAfterLanding puts on a batch's mail what the after-landing step, taken
+// once for the batch, left for it: what mayorMail heads the mail by, and the
+// notes of a command or a unit restart that did not go well, which mw next's own
+// mail holds with the rest of its notes (mw-gq6.2252).
+func carryAfterLanding(mailed, once *NextReport) {
+	mailed.AfterLandingSkipped = once.AfterLandingSkipped
+	mailed.AfterLandingStopped = once.AfterLandingStopped
+	mailed.UnitRestartFailed = once.UnitRestartFailed
+	if once.AfterLandingFailed != "" {
+		mailed.Notes = append(mailed.Notes, once.AfterLandingFailed)
+	}
+	mailed.Notes = append(mailed.Notes, once.UnitRestartFailed...)
 }
 
 // oweBatchMail keeps, before the batch closes s, the record of the findings and
