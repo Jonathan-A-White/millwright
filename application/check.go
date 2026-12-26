@@ -372,6 +372,9 @@ type CheckReport struct {
 	// Waiting is the one line a foreground check ends with when a wait ran out
 	// and its place in the queue was kept (mw-gq6.939).
 	Waiting string
+	// FailedOnce says the rig's tests ran and failed in a check that ends
+	// waiting for their run again, so that its log is kept as a failed one's.
+	FailedOnce bool
 	// Tip is the commit the checks were run at: the branch's tip, read before
 	// and after them, with a clean worktree before. Empty when the worktree held
 	// uncommitted work, the tip moved while the checks ran, or it could not be
@@ -428,7 +431,7 @@ func (k Check) Run(ctx context.Context, storyID string) (CheckReport, error) {
 		if _, werr := k.Logs.PutRunFile(ctx, storyID, name, kept.String()); werr != nil && shown != nil {
 			fmt.Fprintf(shown, "  note    the log of this check could not be kept in the run of %s: %v\n", storyID, werr)
 		}
-		if len(report.Refusals) > 0 {
+		if len(report.Refusals) > 0 || report.FailedOnce {
 			k.keepFailedLog(ctx, storyID, report.Attempt, kept.String(), shown)
 		}
 	}
@@ -756,7 +759,13 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		report.Waiting = line
 		kept := report.Refusals[:0]
 		for _, refusal := range report.Refusals {
-			if !strings.Contains(refusal.Why, line) {
+			switch {
+			case strings.HasPrefix(refusal.Said, firstRunHeading):
+				// The tests ran and failed, and only the run again waits: the
+				// wait stands, and what the failed run said is kept (mw-gq6.2285).
+				report.Notes = append(report.Notes, refusal.Why+"\n            "+strings.ReplaceAll(refusal.Said, "\n", "\n            "))
+				report.FailedOnce = true
+			case !strings.Contains(refusal.Why, line):
 				kept = append(kept, refusal)
 			}
 		}

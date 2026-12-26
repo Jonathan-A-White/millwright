@@ -2259,11 +2259,16 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 	said := n.rigsGate(ctx, c, report, all, base)
 	gate, where, mergedRun := said.gate, said.where, said.mergedRun
 	checked, err := gate.Checked, gate.Err
+	// A run again that did not start is told with the run that failed (mw-gq6.2285).
+	first, gave := n.firstRunSaid(ctx, c, report, err, where), "could not be run"
+	if first != "" {
+		gave = "gave no verdict"
+	}
 	switch {
 	case isHostBusy(err):
-		refuse(ReasonHostBusy, fmt.Sprintf("the rig's tests were not counted in %s: %v", c.worktree, err), "")
+		refuse(ReasonHostBusy, fmt.Sprintf("the rig's tests were not counted in %s: %v", c.worktree, err), first)
 	case err != nil:
-		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests could not be run in %s: %v", c.worktree, err), "")
+		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests %s in %s: %v", gave, c.worktree, err), first)
 	case checked.NotRun:
 		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests could not be run in the worktree: `%s` did not start, so this host is missing something the command needs (a toolchain not on its PATH?)", checked.Command),
 			"The last lines of `"+checked.Command+"` in "+c.worktree+":\n\n```\n"+checked.Tail(CheckLines)+"\n```")
@@ -3140,11 +3145,15 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 			return Landed{}, offTheSlot{waits}
 		}
 		checked, err := gate.Checked, gate.Err
+		first, gave := n.firstRunSaid(ctx, c, report, err, dir), "could not be run"
+		if first != "" {
+			first, gave = "\n\n"+first, "gave no verdict"
+		}
 		if isHostBusy(err) {
-			return Landed{}, failedFor(ReasonHostBusy, fmt.Errorf("the rig's tests on the merged result in %s were not counted: %w", dir, err))
+			return Landed{}, failedFor(ReasonHostBusy, fmt.Errorf("the rig's tests on the merged result in %s were not counted: %w%s", dir, err, first))
 		}
 		if err != nil {
-			return Landed{}, failedFor(ReasonTestsNotRun, fmt.Errorf("the rig's tests could not be run on the merged result in %s: %w", dir, err))
+			return Landed{}, failedFor(ReasonTestsNotRun, fmt.Errorf("the rig's tests %s on the merged result in %s: %w%s", gave, dir, err, first))
 		}
 		if checked.NotRun {
 			return Landed{}, failedFor(ReasonTestsNotRun, fmt.Errorf("the rig's tests could not be run on the merged result in %s: `%s` did not start, so nothing was pushed\n\n```\n%s\n```",
