@@ -20,13 +20,17 @@ import (
 // so that nothing is written on the branch or in the story's worktree, and no
 // changelog file of two stories comes to conflict. The command is run there
 // whatever earlier pass of the gate is trusted, for none of them saw the line.
+// At mw check its wait for a test-runner slot is bounded (boundedSlot,
+// mw-gq6.2270): a command that got none is not run, which is a note and no
+// refusal, and the close-out runs it.
 //
 // It is false when the rig names no changelog_check, keeps no changelog or
 // raises no version, when the story lands on an epic branch, where no line is
-// written, when the story says "What's new: none", and when the
-// command passed. A story with no What's new line has its title checked, as the
-// title is what the landing writes. A rig's file that cannot be read is a note:
-// the landing reads it again, and says what is wrong with it there.
+// written, when the story says "What's new: none", when the command passed, and
+// when mw check found no slot for it. A story with no What's new line has its
+// title checked, as the title is what the landing writes. A rig's file that
+// cannot be read is a note: the landing reads it again, and says what is wrong
+// with it there.
 func (n Next) changelogCheckRefusal(ctx context.Context, c *closeOut, report *NextReport, base string) (Refusal, bool) {
 	if n.Rules == nil {
 		return Refusal{}, false
@@ -69,7 +73,16 @@ func (n Next) changelogCheckRefusal(ctx context.Context, c *closeOut, report *Ne
 	}); err != nil {
 		return notRun("the line could not be written into "+strings.Join(rules.ChangelogFiles, ", "), err)
 	}
-	checked, err := n.GateParts.RunLine(WithTestRunFor(ctx, c.id), c.path.Rig, dir, rules.ChangelogCheck)
+	held, release, taken, err := n.boundedSlot(WithTestRunFor(ctx, c.id), c.path.Rig, "the changelog check")
+	if err != nil {
+		return notRun("in "+dir, err)
+	}
+	if !taken {
+		report.Notes = appendNew(report.Notes, fmt.Sprintf("the changelog check `%s` was not run because the host's test-runner slots were taken, and the close-out runs it", rules.ChangelogCheck))
+		return Refusal{}, false
+	}
+	defer release()
+	checked, err := n.GateParts.RunLine(held, c.path.Rig, dir, rules.ChangelogCheck)
 	if err != nil {
 		return notRun("in "+dir, err)
 	}

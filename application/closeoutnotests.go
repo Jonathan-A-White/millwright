@@ -17,22 +17,22 @@ import (
 // test's name, so the branch is continued.
 const ReasonNoTestsToRun Reason = "no-tests-to-run"
 
-// ListingSlotWait is the most mw check waits for test-runner slots before it
-// lists the tests of its acceptance's go test criteria, all of them together
-// (mw-gq6.2245): a check whose gate result is kept has nothing else to run, and a
-// wait without a bound ran past the Builder's call, which was killed with no
-// answer. A close-out waits as long as it takes.
+// ListingSlotWait is the most mw check waits for test-runner slots outside its
+// gate, all the waits together: before the rig's changelog check
+// (mw-gq6.2270) and before it lists the tests of its acceptance's go test
+// criteria (mw-gq6.2245). A check whose gate result is kept has nothing else to
+// run, and a wait without a bound ran past the Builder's call, which was killed
+// with no answer. A close-out waits as long as it takes.
 const ListingSlotWait = time.Minute
 
-// listingWait is mw check's bound on its waits for a slot before a listing: the
-// check whose clock and call they are read by, and how much of ListingSlotWait
-// the listings before have spent.
+// listingWait is mw check's bound on those waits: the check whose clock and call
+// they are read by, and how much of ListingSlotWait the waits before have spent.
 type listingWait struct {
 	check Check
 	spent time.Duration
 }
 
-// left is how long the next listing may wait: what is left of ListingSlotWait, or
+// left is how long the next run may wait: what is left of ListingSlotWait, or
 // of the Builder's call when that is less.
 func (l *listingWait) left() time.Duration {
 	left := ListingSlotWait - l.spent
@@ -42,7 +42,7 @@ func (l *listingWait) left() time.Duration {
 	return max(left, 0)
 }
 
-// slot takes a test-runner slot for a listing, at once when one is free and else
+// slot takes a test-runner slot for a run, at once when one is free and else
 // after a wait of at most what is left. taken is false when the slots stayed
 // taken. A runner that says nothing of its slots takes its own, as before.
 func (l *listingWait) slot(ctx context.Context, runner SuiteRunner, rig string, said func(line string)) (held context.Context, release func(), taken bool, err error) {
@@ -72,27 +72,35 @@ func (l *listingWait) slot(ctx context.Context, runner SuiteRunner, rig string, 
 	return nil, nil, false, err
 }
 
+// boundedSlot takes the test-runner slot a run of rig's is made with when the
+// wait for it is bounded, which is at mw check (listingWait); before is what the
+// notice of a wait says it is before. At a close-out nothing is taken here and
+// the run waits for its own, as long as it takes. held is the context the run is
+// made with, and taken is false when the slots stayed taken.
+func (n Next) boundedSlot(ctx context.Context, rig, before string) (held context.Context, release func(), taken bool, err error) {
+	if n.listing == nil {
+		return ctx, func() {}, true, nil
+	}
+	return n.listing.slot(ctx, n.GateParts, rig, func(line string) {
+		if n.Out != nil {
+			fmt.Fprintf(n.Out, "  wait    before %s, for at most %s: %s\n", before, ListingSlotWait, line)
+		}
+	})
+}
+
 // listTests runs the listing of one criterion's tests. At mw check the wait for a
-// test-runner slot before it is bounded (listingWait), and a listing that got
+// test-runner slot before it is bounded (boundedSlot), and a listing that got
 // none is an error that says so.
 func (n Next) listTests(ctx context.Context, c *closeOut, listing string) (Checked, error) {
-	ctx = WithTestRunFor(ctx, c.id)
-	if n.listing != nil {
-		held, release, taken, err := n.listing.slot(ctx, n.GateParts, c.path.Rig, func(line string) {
-			if n.Out != nil {
-				fmt.Fprintf(n.Out, "  wait    before the acceptance's tests are listed, for at most %s: %s\n", ListingSlotWait, line)
-			}
-		})
-		if err != nil {
-			return Checked{}, err
-		}
-		if !taken {
-			return Checked{}, errors.New("they were not listed because the host's test-runner slots were taken, and the close-out lists them")
-		}
-		defer release()
-		ctx = held
+	held, release, taken, err := n.boundedSlot(WithTestRunFor(ctx, c.id), c.path.Rig, "the acceptance's tests are listed")
+	if err != nil {
+		return Checked{}, err
 	}
-	return n.GateParts.RunLine(ctx, c.path.Rig, c.worktree, listing)
+	if !taken {
+		return Checked{}, errors.New("they were not listed because the host's test-runner slots were taken, and the close-out lists them")
+	}
+	defer release()
+	return n.GateParts.RunLine(held, c.path.Rig, c.worktree, listing)
 }
 
 // goTestName is a line of `go test -list` that names a test `-run` would run: a

@@ -7338,7 +7338,9 @@ story's branch, write the version and the line into it as a landing does (the ti
 there is no `What's new:` line yet), and run the command there. A command that fails stops
 the story as `tests-fail`, naming the line; a new closing comment with another `What's
 new:` line changes it. Nothing is written on the branch. The worktree is fresh, so the
-command installs what it needs first (`npm ci && npx vitest run <file>`). `none`, or a
+command installs what it needs first (`npm ci && npx vitest run <file>`). `mw check` waits
+at most a minute for a test-runner slot for it and then leaves it to the close-out, with a
+note (`docs/dispatch-gates.md`). `none`, or a
 rig without the key, runs nothing. mws older than the key stop on it everywhere but at a
 landing, so update the hosts before adding it.
 

@@ -261,16 +261,19 @@ tests that failed while the host was busy). Each gets what the earlier ones left
 which is one try, not a wait. The tests themselves take as long as they take, and are
 not under it.
 
-One wait of a check is shorter than its deadline: the wait for a test-runner slot
-(`builder_test_runs`) before it lists the tests of the acceptance's `go test ... -run`
-criteria (`no-tests-to-run`, `application/closeoutnotests.go`). `mw check` waits at most
-1 minute in all for those slots, for all the criteria together
-(`application.ListingSlotWait`), and less when less than a minute is left of the Builder's
-call; a free slot is taken at once. When the wait ends with none, the check goes on, is
-not refused for it, and a note names each criterion whose tests were not listed because the
-host's test-runner slots were taken: the close-out lists them. `mw next`'s close-out waits
-as long as it takes, and refuses a criterion that picks no test (mw-gq6.2245: a check whose
-gate result was already kept waited over 9 minutes for a slot, and the call was killed).
+Two waits of a check are shorter than its deadline, the waits for a test-runner slot
+(`builder_test_runs`) outside its gate: before the rig's `changelog_check`
+(`application/changelogcheck.go`) and before it lists the tests of the acceptance's
+`go test ... -run` criteria (`no-tests-to-run`, `application/closeoutnotests.go`).
+`mw check` waits at most 1 minute in all for those slots, for the changelog check and all
+the criteria together (`application.ListingSlotWait`), and less when less than a minute is
+left of the Builder's call; a free slot is taken at once. When the wait ends with none,
+the check goes on and is not refused for it: a note names the changelog command that was
+not run, or each criterion whose tests were not listed, because the host's test-runner
+slots were taken, and the close-out runs or lists them. `mw next`'s close-out waits as
+long as it takes, and refuses a changelog check that fails and a criterion that picks no
+test (mw-gq6.2245, mw-gq6.2270: a check whose gate result was already kept waited over
+9 minutes for a slot, and the call was killed).
 
 **Which slot a step takes.** A story whose branch is an epic branch, `epic/<epic id>`
 (`docs/epic-branch.md`), takes a merge slot of that branch's own, never the rig's

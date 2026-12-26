@@ -641,9 +641,10 @@ type Next struct {
 	// it is taken (landedtail.go): a seam for the tests.
 	tailTrace func(step string)
 
-	// listing bounds mw check's waits for a test-runner slot before it lists the
-	// tests of the acceptance's go test criteria (mw-gq6.2245); nil at a
-	// close-out, which waits as long as it takes.
+	// listing bounds mw check's waits for a test-runner slot outside its gate,
+	// before the rig's changelog check and before it lists the tests of the
+	// acceptance's go test criteria (ListingSlotWait); nil at a close-out, which
+	// waits as long as it takes.
 	listing *listingWait
 }
 

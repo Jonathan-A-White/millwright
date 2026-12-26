@@ -22,6 +22,8 @@ import (
 type listingParts struct {
 	tests []string
 	ran   []string
+	// linesFail fails each command line that is not a listing.
+	linesFail bool
 }
 
 func (l *listingParts) Parts(string) []application.GatePart { return nil }
@@ -29,6 +31,9 @@ func (l *listingParts) Parts(string) []application.GatePart { return nil }
 func (l *listingParts) RunLine(_ context.Context, _, _, command string) (application.Checked, error) {
 	l.ran = append(l.ran, command)
 	words := strings.Fields(command)
+	if !slices.Contains(words, "-list") {
+		return application.Checked{Command: command, Passed: !l.linesFail}, nil
+	}
 	pattern := words[slices.Index(words, "-list")+1]
 	var out string
 	for _, name := range l.tests {
@@ -217,7 +222,7 @@ func (tippedLanding) RefHead(context.Context, string, string) (string, error) {
 
 // aCheckWithItsGateKept is mw check of a story whose tests an earlier call
 // passed at the tip, begun at the clock's start and kept to a call of budget.
-func aCheckWithItsGateKept(t *testing.T, clock *listingClock, began time.Time, budget time.Duration, parts slottedListing, acceptance string) (application.CheckReport, string) {
+func aCheckWithItsGateKept(t *testing.T, clock *listingClock, began time.Time, budget time.Duration, parts slottedListing, acceptance string, with ...func(*application.Check)) (application.CheckReport, string) {
 	t.Helper()
 	ctx := context.Background()
 	tracker := apptest.NewFakeTracker()
@@ -232,13 +237,17 @@ func aCheckWithItsGateKept(t *testing.T, clock *listingClock, began time.Time, b
 	}
 	checks := &scriptedChecks{passes: []bool{true}}
 	var out strings.Builder
-	report, _ := application.Check{
+	check := application.Check{
 		Tracker: tracker, Landing: tippedLanding{&fakeRetryLanding{AheadCount: 1}}, Checks: checks,
 		Parts: parts, Records: records, Host: "laptop", Remote: "origin",
 		CallNow: clock.now, CallBegan: began, CallBudget: budget,
 		Rigs: map[string]string{"millwright": "/rigs/millwright"},
 		Out:  &out,
-	}.Run(ctx, "mw-x.1")
+	}
+	for _, set := range with {
+		set(&check)
+	}
+	report, _ := check.Run(ctx, "mw-x.1")
 	if checks.runs != 0 {
 		t.Fatalf("expected the kept result of the tests, they ran %d time(s)", checks.runs)
 	}
