@@ -272,13 +272,7 @@ func newNextCmd() *cobra.Command {
 				dispatcher = withHostLateMail(dispatch, gateway, host, hostBackend(gateway, files, host, rigs, nil), cmd.ErrOrStderr())
 			}
 
-			// A stamp queue that cannot be placed is said, and queues nothing: no
-			// landing waits on a chain stamp.
-			stamps, err := stampQueue()
-			if err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "chain stamp: not queued for this landing: %v\n", err)
-				stamps = nil
-			}
+			stamps := landingStamps(cmd.ErrOrStderr(), "landing")
 
 			// Without the harness's projects directory no transcript can be read, and
 			// a claim with no session behind it is left alone rather than given back.

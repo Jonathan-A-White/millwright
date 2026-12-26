@@ -167,11 +167,7 @@ func newLandCmd() *cobra.Command {
 			if err := os.Chdir(dir); err != nil {
 				return fmt.Errorf("landing a batch of %s: the vault %s cannot be worked from: %w", args[0], dir, err)
 			}
-			stamps, err := stampQueue()
-			if err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "chain stamp: not queued for this batch: %v\n", err)
-				stamps = nil
-			}
+			stamps := landingStamps(cmd.ErrOrStderr(), "batch")
 
 			gateway := mwGateway(dir, host)
 			files := mwVault(dir, host)
@@ -285,6 +281,19 @@ func newLandCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&one, "one", false,
 		"take only the oldest queued story: how the follower lands what a rig flipped back to landing = each had queued")
 	return cmd
+}
+
+// landingStamps is the chain stamp queue of a landing, what saying which: a
+// batch or a landing. A stamp queue that cannot be placed is said, and queues
+// nothing: no landing waits on a chain stamp. That nothing is a nil interface,
+// never a nil *stampqueue.Queue in one, which Next.Stamps would call into.
+func landingStamps(errw io.Writer, what string) application.StampQueue {
+	stamps, err := stampQueue()
+	if err != nil {
+		fmt.Fprintf(errw, "chain stamp: not queued for this %s: %v\n", what, err)
+		return nil
+	}
+	return stamps
 }
 
 // batchLandFor is the BatchLand mw land runs for the Next it built: the vault's

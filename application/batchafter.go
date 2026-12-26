@@ -85,9 +85,19 @@ func (t *tail) keepStepDone(step tailStep, s *tailStory) {
 	}
 }
 
+// unrunSteps are the steps after the close a late finish does not run.
+var unrunSteps = []struct{ row, name string }{
+	{stepAfterLanding, "the after-landing command"},
+	{stepStageBackend, "the backend stage"},
+	{stepCheckLive, "the live check"},
+}
+
+// batchEnded opens the line naming the steps a dead batch did not take.
+const batchEnded = "its batch ended before these were done, so they may not have run, and mw dispatch does not run them: "
+
 // stepsNotRunSaid is the line for what a late finish does not run and the batch
 // may not have: empty for a single close-out's record, and for a batch that took
-// all three.
+// all of unrunSteps.
 func stepsNotRunSaid(owed owedMail) string {
 	if owed.Batch == "" {
 		return ""
@@ -96,20 +106,81 @@ func stepsNotRunSaid(owed owedMail) string {
 		return "which of its batch's steps after the close ran is not known: the after-landing command, the backend stage, " +
 			"the live check, the Tester story and the grist smoke may not have run, and none of them is run, filed or made late"
 	}
+	return batchEndedBefore(owed.After, unrunSteps)
+}
+
+// stepsAfterTheMailNotRunSaid is stepsNotRunSaid of the steps a batch takes
+// after its Landed mails (batchOrder), which no mail of the batch's own could
+// say: empty when which steps ran is not known.
+func stepsAfterTheMailNotRunSaid(owed owedMail) string {
+	if owed.Batch == "" || owed.After == nil {
+		return ""
+	}
+	order := slices.Concat(batchOrder...)
+	after := order[slices.Index(order, stepLandedMail)+1:]
+	var steps []struct{ row, name string }
+	for _, step := range unrunSteps {
+		if slices.Contains(after, step.row) {
+			steps = append(steps, step)
+		}
+	}
+	return batchEndedBefore(owed.After, steps)
+}
+
+// batchEndedBefore is the line naming those of steps that after does not hold as
+// done, empty when it holds them all.
+func batchEndedBefore(after *batchAfter, steps []struct{ row, name string }) string {
 	var left []string
-	for _, step := range []struct{ row, name string }{
-		{stepAfterLanding, "the after-landing command"},
-		{stepStageBackend, "the backend stage"},
-		{stepCheckLive, "the live check"},
-	} {
-		if !owed.After.done(step.row) {
+	for _, step := range steps {
+		if !after.done(step.row) {
 			left = append(left, step.name)
 		}
 	}
 	if len(left) == 0 {
 		return ""
 	}
-	return "its batch ended before these were done, so they may not have run, and mw dispatch does not run them: " + strings.Join(left, ", ")
+	return batchEnded + strings.Join(left, ", ")
+}
+
+// mailWhatTheMailCouldNotSay sends, for a story whose Landed mail has gone, the
+// one short mail of the batch's steps not run that it did not say, and keeps
+// that it has. A mail another host sent knew of none of this host's batch, so
+// each of its stories has one naming every step left (mw-gq6.2262). This host's
+// own mail said those before it, so one mail speaks for the whole batch of the
+// steps after it (mw-gq6.2264).
+func (d Dispatch) mailWhatTheMailCouldNotSay(ctx context.Context, c *closeOut, owed *owedMail, sentElsewhere bool, said *NextReport, noted []string) error {
+	n := d.owedCloser()
+	notRun, why := stepsAfterTheMailNotRunSaid(*owed), "a batch's Landed mails go before these are due, so none could say this: this one speaks for the whole batch"
+	if sentElsewhere {
+		notRun, why = stepsNotRunSaid(*owed), "its Landed mail was sent by another host, which did not know this"
+	} else if owed.NotRunSaid {
+		return nil
+	}
+	if notRun == "" {
+		return nil
+	}
+	if err := n.mailStepsNotRun(ctx, c, said, notRun, why, noted); err != nil {
+		return err
+	}
+	owed.NotRunSaid = true
+	n.keepOwed(ctx, c.id, *owed, said)
+	if sentElsewhere {
+		return nil
+	}
+	records, err := n.CloseOuts.Owed(ctx)
+	if err != nil {
+		said.Notes = append(said.Notes, fmt.Sprintf("that the steps not run of %s were mailed could not be kept for its whole batch: %v", c.id, err))
+		return nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(records)) {
+		var record owedMail
+		if id == c.id || json.Unmarshal([]byte(records[id]), &record) != nil || record.Batch != owed.Batch {
+			continue
+		}
+		record.NotRunSaid = true
+		n.keepOwed(ctx, id, record, said)
+	}
+	return nil
 }
 
 // springLateTester files the Tester story of a landed story whose batch ended

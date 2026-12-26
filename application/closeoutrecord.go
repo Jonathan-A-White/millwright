@@ -222,6 +222,9 @@ type owedMail struct {
 	Unledgered bool `json:"unledgered,omitempty"`
 	// After is which of a batch's steps after the close are done (batchafter.go).
 	After *batchAfter `json:"after,omitempty"`
+	// NotRunSaid is that a late finish has told the Mayor of the batch's steps
+	// not run, in a mail of this story's or one for its whole batch.
+	NotRunSaid bool `json:"not_run_said,omitempty"`
 }
 
 // oweMail keeps the record of the mail c still owes. One that cannot be kept is
@@ -376,6 +379,7 @@ func (d Dispatch) ledgerFound(ctx context.Context, c *closeOut, owed *owedMail, 
 		said.Ledger = late.Ledger
 	}
 	n.commit(ctx, c, said)
+	n.sayFilesOfALandedStory(ctx, c, said)
 	if owed.Unledgered {
 		d.queueLateStamp(ctx, c, said)
 		said.Notes = append(said.Notes, d.notRunSaid(ctx, c))
@@ -412,9 +416,13 @@ func (d Dispatch) queueLateStamp(ctx context.Context, c *closeOut, said *NextRep
 
 // notRunSaid is the line of a late mail for what the close-out ended before.
 // The after-landing command is left out of it when the story's commits are
-// deployed, whoever ran it.
+// deployed, whoever ran it. A landing on an epic branch runs no command, smoke,
+// stage or live check (epicAfterPush), so its line names the Tester alone.
 func (d Dispatch) notRunSaid(ctx context.Context, c *closeOut) string {
 	const ended = "its close-out ended before its ledger line: "
+	if domain.IsEpicBranch(c.target) {
+		return ended + "the Tester story was not run by its close-out"
+	}
 	also := d.stageAndCheckSaid(ctx, c)
 	if by := d.deployedBy(ctx, c); by != "" {
 		return ended + "the smoke and the Tester story were not run by its close-out (" + by + ", so they are deployed)" + also
@@ -458,18 +466,15 @@ func (d Dispatch) commitHolds(ctx context.Context, c *closeOut, commit string) b
 // stageAndCheckSaid ends the late mail's line with what else did not run: the
 // live check, and the backend stage, which a close-out makes and dispatch does
 // not. The stage is named as not made for a story that changed the backend and
-// left out for one that did not (nothing is staged on a landing on an epic
-// branch). A host that names no backend for the rig, or cannot read what the
-// story changed, cannot tell, and says the stage may not have run.
+// left out for one that did not. A host that names no backend for the rig, or
+// cannot read what the story changed, cannot tell, and says the stage may not
+// have run.
 func (d Dispatch) stageAndCheckSaid(ctx context.Context, c *closeOut) string {
 	const (
 		check   = "; the live check may not have run either"
 		unknown = "; the backend stage and the live check may not have run either"
 	)
 	rig := c.path.Rig
-	if domain.IsEpicBranch(c.target) {
-		return check
-	}
 	if !d.LandedBackend.Wants(rig) {
 		return unknown
 	}
@@ -616,15 +621,11 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	}
 	notRun := stepsNotRunSaid(owed)
 	if owed.Sent {
-		// No second Landed mail: the tick's report says what was not run, and
-		// where only another host's mail has gone, one short mail does too.
-		if notRun != "" && sentElsewhere {
-			if err := n.mailStepsNotRun(ctx, c, &said, notRun, said.Notes[noted+1:]); err != nil {
-				left("the mail of the steps not run could not be sent", err)
-				return false
-			}
-			// Kept as sent, so that a later tick sends no second one.
-			n.keepOwed(ctx, id, owed, &said)
+		// No second Landed mail: the tick's report says what was not run, and one
+		// short mail says what the Landed mail that went could not.
+		if err := d.mailWhatTheMailCouldNotSay(ctx, c, &owed, sentElsewhere, &said, said.Notes[noted+1:]); err != nil {
+			left("the mail of the steps not run could not be sent", err)
+			return false
 		}
 		if notRun != "" {
 			report.Notes = append(report.Notes, id+": "+notRun)
@@ -649,7 +650,7 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	// Another host may hold a record of this mail too.
 	n.markMailed(ctx, c, &said)
 	// Kept as sent until the lists are run, should this tick end before then.
-	owed.Report, owed.Sent = said, true
+	owed.Report, owed.Sent, owed.NotRunSaid = said, true, notRun != ""
 	n.keepOwed(ctx, id, owed, &said)
 	listsLeft = done(noted)
 	report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out ended before its mail, so its findings were filed and its %s mail sent now", id, verdict))
