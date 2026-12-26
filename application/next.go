@@ -1848,7 +1848,7 @@ func (n Next) sendBack(ctx context.Context, c *closeOut, report *NextReport, lan
 		}
 		return fmt.Sprintf("the session %s to rebase it could not be started: %v", spec.Name, err)
 	}
-	report.Aside = aside
+	n.claimSentBack(ctx, c, report, aside)
 
 	// From here the fresh session is running and spending fuel: nothing below
 	// undoes it, and what cannot be recorded is a note.
@@ -2026,7 +2026,7 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 		}
 		return fmt.Sprintf("the session %s to fix the tests could not be started: %v", spec.Name, err)
 	}
-	report.Aside = aside
+	n.claimSentBack(ctx, c, report, aside)
 
 	// From here the fresh session is running and spending fuel: nothing below
 	// undoes it, and what cannot be recorded is a note.

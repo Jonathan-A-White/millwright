@@ -2205,6 +2205,11 @@ a note, so that the Mayor can release it. When the run on the merged tree cannot
 room, cut at its bound), the story is blamed as before and a note says why. A batch's gate
 makes no such run: the branch of a batch is set aside or fixed by its own rules.
 
+A send-back's claim (mw-gq6.2222). Once the session a story is sent back to has started (to fix
+the merged tests, or to rebase a conflict), a story that is not in progress, as a held story
+landed by hand is, is put in progress under this host's claim, so that `mw note --to-builder`
+reaches the session. A closed story, and one held over its claim since, are left as they are.
+
 A gate in parts (mw-gq6.567). A Builder's tool call is cut off after 600 seconds by default, and
 `mw check`'s whole-gate run, or a gate waited on in the background, can outrun that
 on a loaded host. A host names such a rig's gate as parts in `[test_parts.<rig>]`
