@@ -354,3 +354,36 @@ func TestAHomeThatSkippedTheTestsDoesNotMakeTheFailureAHostGap(t *testing.T) {
 		t.Errorf("expected a note that the home skipped the tests, got %q", report.Notes)
 	}
 }
+
+// mw-gq6.2279: vitest names a suite that failed whole, by an import or a hook,
+// as `FAIL  file [ file ]`: the file is the name the line can run alone.
+func TestNamesOfReadsAVitestSuiteFailureAsItsFile(t *testing.T) {
+	for name, output := range map[string]string{
+		"the suite line alone":                     " FAIL  src/a.test.ts [ src/a.test.ts ]\n",
+		"the suite line and a title line":          " FAIL  src/a.test.ts [ src/a.test.ts ]\n FAIL  src/a.test.ts > title\n",
+		"a bracket within the file's own name":     " FAIL  src/a.test.ts [ packages/[id]/src/a.test.ts ]\n",
+		"coloured, as a terminal's reporter draws": "\x1b[31m FAIL \x1b[39m src/a.test.ts\x1b[2m [ src/a.test.ts ]\x1b[22m\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, want := application.TestNamesOf(output), []string{"src/a.test.ts"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("TestNamesOf = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// mw-gq6.2279: a workspace puts a project's label before the file.
+func TestNamesOfReadsAVitestProjectLineAsItsFile(t *testing.T) {
+	for name, output := range map[string]string{
+		"a title":                  " FAIL  |web| src/a.test.ts > title\n",
+		"a suite":                  " FAIL  |web| src/a.test.ts [ src/a.test.ts ]\n",
+		"a label with a space":     " FAIL  |web (chromium)| src/a.test.ts > title\n",
+		"one file in two projects": " FAIL  |web| src/a.test.ts > title\n FAIL  |node| src/a.test.ts > title\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, want := application.TestNamesOf(output), []string{"src/a.test.ts"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("TestNamesOf = %q, want %q", got, want)
+			}
+		})
+	}
+}

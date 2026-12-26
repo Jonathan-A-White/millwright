@@ -78,18 +78,32 @@ const (
 // is optional; the file and the line are kept, the column is not.
 var playwrightFailure = regexp.MustCompile(`^\s*(?:✘\s+\d+|\d+\))\s+(?:\[[^\]]*\]\s+›\s+)?(\S+\.spec\.[cm]?[jt]sx?):(\d+):\d+\s+›(.*)$`)
 
-// vitestFailure is vitest's `FAIL  src/a.test.ts > title`: the file it names.
-var vitestFailure = regexp.MustCompile(`^FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?)\s+>`)
+// vitestFailure is a vitest line that says a test file failed: a test's `FAIL
+// src/a.test.ts > title`, or `FAIL  src/a.test.ts [ src/a.test.ts ]` for a suite
+// that failed whole, by an import or a hook. A workspace puts the project's
+// label, `|web|`, before the file of either.
+var vitestFailure = regexp.MustCompile(`^FAIL\s+(?:\|[^|]*\|\s+)?(\S+\.(?:test|spec)\.[cm]?[jt]sx?)(?:\s+>(.*)|\s+\[\s.*\s\])\s*$`)
+
+// readVitestFailure is the test file a vitest FAIL line names and the title of
+// the test, empty for a suite; ok is false for any other line.
+func readVitestFailure(line string) (file, title string, ok bool) {
+	m := vitestFailure.FindStringSubmatch(line)
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], strings.TrimSpace(m[2]), true
+}
 
 // TestNamesOf is the failing tests of a run's output as a rig's named-tests line
 // takes them, each once, in order: go test's `--- FAIL: TestX/sub` as TestX,
 // Playwright's `[shots] › tests/e2e/x.spec.ts:106:7 › title` as
-// `tests/e2e/x.spec.ts:106` (a retry is the same test), vitest's `FAIL file >
-// test` as the file, which `vitest run <file>` runs alone; any other line as it
-// is, except a title with no file and a name that starts with a dash, which a
-// command would read as an option. A name the line can run alone on the target
-// is what lets main's own red be found (mw-gq6.934). One function names the tests of the story's run and of
-// the run on the target, so the two are compared by one name.
+// `tests/e2e/x.spec.ts:106` (a retry is the same test), a vitest FAIL line
+// (readVitestFailure) as the file, which `vitest run <file>` runs alone; any
+// other line as it is, except a title with no file and a name that starts with a
+// dash, which a command would read as an option. A name the line can run alone
+// on the target is what lets main's own red be found (mw-gq6.934). One function
+// names the tests of the story's run and of the run on the target, so the two
+// are compared by one name.
 func TestNamesOf(output string) []string {
 	failing, _ := FailingTests(output, 1<<30)
 	for _, line := range strings.Split(strings.ReplaceAll(domain.StripANSI(WithoutExpectedFailures(output)), "\r\n", "\n"), "\n") {
@@ -108,7 +122,7 @@ func TestNamesOf(output string) []string {
 			name = strings.Fields(strings.TrimPrefix(name, "--- FAIL: "))[0]
 			name, _, _ = strings.Cut(name, "/")
 		case vitestFailure.MatchString(name):
-			name = vitestFailure.FindStringSubmatch(name)[1]
+			name, _, _ = readVitestFailure(name)
 		case playwrightFailure.MatchString(name):
 			m := playwrightFailure.FindStringSubmatch(name)
 			name = m[1] + ":" + m[2]

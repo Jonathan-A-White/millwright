@@ -820,9 +820,11 @@ var goTestFile = regexp.MustCompile(`^\s+(\S+_test\.go):\d+`)
 // FlakedTests is the tests a run's output says failed as `<file>:<case>`, the
 // ones the Mayor files or folds a flake by: go test's `--- FAIL: TestX` with
 // the file of the first line printed under it, vitest's `FAIL file > test` as
-// `file:test`; a failure whose file is not told is the case alone. A go test
-// whose subtest failed too is named by the subtest. They are joined by "; ",
-// at most flakedListed of them, and empty when the output names none.
+// `file:test` and a suite that failed whole as the file (readVitestFailure),
+// each once though several projects ran it; a failure whose file is not told is
+// the case alone. A go test whose subtest failed too is named by the subtest.
+// They are joined by "; ", at most flakedListed of them, and empty when the
+// output names none.
 func FlakedTests(output string) string {
 	lines := strings.Split(strings.ReplaceAll(domain.StripANSI(output), "\r\n", "\n"), "\n")
 	failing, _ := FailingTests(output, 1<<30)
@@ -832,12 +834,15 @@ func FlakedTests(output string) string {
 		case strings.HasPrefix(line, "--- FAIL: "):
 			named = append(named, strings.Fields(strings.TrimPrefix(line, "--- FAIL: "))[0])
 		case strings.HasPrefix(line, "FAIL "):
-			file, test, ok := strings.Cut(strings.TrimPrefix(line, "FAIL "), " > ")
-			if ok {
-				named = append(named, file+":"+test)
-			} else {
-				named = append(named, file)
+			file, test, ok := readVitestFailure(line)
+			if !ok {
+				// A file that is no .test or .spec one, or a line with no file.
+				file, test, _ = strings.Cut(strings.TrimPrefix(line, "FAIL "), " > ")
 			}
+			if test != "" {
+				file += ":" + test
+			}
+			named = appendNew(named, file)
 		default:
 			named = append(named, line)
 		}

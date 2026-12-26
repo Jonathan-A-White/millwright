@@ -145,3 +145,20 @@ func TestFailingTestsReadsXAsAFailedMarkOfAVerboseReporter(t *testing.T) {
 		t.Errorf("expected %q, got %q (and %d more)", want, names, more)
 	}
 }
+
+// mw-gq6.2279: a flake is named by its file and title whichever shape vitest's
+// FAIL line has, without a project's label or a suite's brackets.
+func TestFlakedTestsReadsEveryVitestFailureLine(t *testing.T) {
+	for _, c := range []struct{ name, output, want string }{
+		{"a title", " FAIL  src/a.test.ts > suite > title\n", "src/a.test.ts:suite > title"},
+		{"a project's title", " FAIL  |web| src/a.test.ts > title\n", "src/a.test.ts:title"},
+		{"a suite", " FAIL  src/a.test.ts [ src/a.test.ts ]\n", "src/a.test.ts"},
+		{"a project's suite", " FAIL  |web| src/a.test.ts [ src/a.test.ts ]\n", "src/a.test.ts"},
+		{"one test in two projects is named once", " FAIL  |web| src/a.test.ts > title\n FAIL  |node| src/a.test.ts > title\n", "src/a.test.ts:title"},
+		{"a file that is no test file is read as before", " FAIL  src/a.ts > title\n", "src/a.ts:title"},
+	} {
+		if got := application.FlakedTests(c.output); got != c.want {
+			t.Errorf("%s: FlakedTests = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
