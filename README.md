@@ -3194,7 +3194,7 @@ claimed story, say) is refused and the Mayor told why. BRC-78 has no replay
 protection, so an action is applied only when the backend vouched for the
 record's signer (the key that delivered it, or signed its transaction);
 otherwise it too is left as text. A message in an open demo bead's channel
-(label `demo`, or a title starting `Demo`) whose whole text is `Looks good` —
+(label `demo`, or a title whose first word is `Demo` or `DEMO`) whose whole text is `Looks good` —
 any case, one final `.` or `!` — closes the demo as the `close` action does,
 the comment quoting him and the Mayor mailed `Closed: <bead> on his Looks good`;
 anything else, or any other bead, is an ordinary comment. See
@@ -4526,7 +4526,7 @@ finds applied and does not match again. The steps are in `features/verify_realti
 vault's `bin/mayor-unverified`. `mw verify confirm <bead> --txid <txid> [--as mayor|deputy] [--shows "<text>"] [--force "<reason>"]` reads
 the `PROPOSED` comment for that txid and writes the standing record, whose first word is `VERIFIED`: `VERIFIED by
 the Governor's use, inferred by the <Mayor|Deputy> from <txid>: <what it shows> (proposed by mw verify match, run
-<id>)`. A demo (the label `demo`, or a title that starts `Demo`) that is open or deferred is then closed on that
+<id>)`. A demo (the label `demo`, or a title whose first word is `Demo` or `DEMO`) that is open or deferred is then closed on that
 reason, each paced list that names it is run again, and its card is
 cleared as `mw postern clear` does, with one reply in the card's thread; a landing already closed gets the comment
 only. A bead with no `PROPOSED` comment for the txid is refused unless `--shows` says what shows it, and then the
