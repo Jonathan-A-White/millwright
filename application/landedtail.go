@@ -275,8 +275,8 @@ var landedTail = []tailStep{
 			switch {
 			case s.again:
 			case s.nothingLanded:
-				// No mail is owed, only the paced lists: the record says so before the close.
-				t.n.keepMailRecord(t.ctx, c, s.report, true)
+				// The record says before the close whether a mail is owed, or only the paced lists.
+				t.n.keepMailRecord(t.ctx, c, s.report, !s.passesOn)
 			case t.batch == nil:
 				t.n.oweMail(t.ctx, c, s.report)
 			default:
@@ -341,10 +341,13 @@ var landedTail = []tailStep{
 			}
 		}},
 	{name: stepLandedMail, scope: perStory,
-		why: "Told once: a single landing run again only to close the story has nothing new for the Mayor, unless an " +
+		why: "A bug closed as fixed on the target is mailed only when its close was made; a close refused leaves it owed. Told once: a single landing run again only to close the story has nothing new for the Mayor, unless an " +
 			"earlier run ended before it sent its mail (closeoutrecord.go). A batch's mail " +
 			"names the batch, and says first that the after-landing command did not run when it did not.",
 		run: func(t *tail, s *tailStory) {
+			if s.nothingLanded && s.closeErr != nil {
+				return
+			}
 			if t.batch == nil {
 				// A run again sends the mail only when an earlier one ended owing it.
 				send := !s.again || t.n.owesMail(t.ctx, s.c)
@@ -408,13 +411,18 @@ var (
 // fixedOnMainFinish is the order a bug closed as fixed on the target branch
 // walks the tail in (Next.closeAsFixedOnMain): the part of singleFinish that
 // follows a close-out with nothing to land. It records no benchmark, for no test
-// of its own was run, mails nobody, for the Mayor is told by the story's closing
-// comment and its close reason, and looks for no abandoned stories, as it never
-// did. It runs the paced lists, since the close moves them on (mw-gq6.2183).
-// This walk owes no mail at any moment: its record is kept as Sent from before
-// the close, so if its close-out ends between the close and the lists, the next
-// tick runs the lists and sends no mail (closeoutrecord.go).
-var fixedOnMainFinish = []string{stepRemoveWorktree, stepLedger, stepCommit, stepClose, stepCloseFormula, stepPacedLists, stepCarryOn}
+// of its own was run, and looks for no abandoned stories, as it never did. It
+// runs the paced lists, since the close moves them on (mw-gq6.2183). It mails
+// nobody, for the Mayor is told by the story's closing comment and its close
+// reason: its record is kept as Sent from before the close, so if its close-out
+// ends between the close and the lists, the next tick runs the lists and sends
+// no mail (closeoutrecord.go). fixedOnMainPassingOn is the walk when the closing
+// comment has something only a mail passes on (hasSomethingToPassOn): the mail
+// is owed from before the close, as a landing's is (mw-gq6.2250).
+var (
+	fixedOnMainFinish    = []string{stepRemoveWorktree, stepLedger, stepCommit, stepClose, stepCloseFormula, stepPacedLists, stepCarryOn}
+	fixedOnMainPassingOn = []string{stepRemoveWorktree, stepLedger, stepCommit, stepClose, stepCloseFormula, stepLandedMail, stepPacedLists, stepCarryOn}
+)
 
 // batchOrder is the order a batch landing walks the tail in, each group taken
 // for each story in turn, or once for the batch. Each story is recorded, its
@@ -469,9 +477,9 @@ type tailStory struct {
 	outcome string
 	// again is a close-out run again on a story an earlier one landed.
 	again bool
-	// nothingLanded is a bug closed as fixed on the target branch: no mail is
-	// owed for it (fixedOnMainFinish).
-	nothingLanded bool
+	// nothingLanded is a bug closed as fixed on the target branch: a mail is owed
+	// for it only when passesOn says so (fixedOnMainFinish).
+	nothingLanded, passesOn bool
 	// base and branch are what the reads compare.
 	base, branch string
 	// merge is the commit that put the story on the target: the pushed commit,

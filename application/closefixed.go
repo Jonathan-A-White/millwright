@@ -48,6 +48,13 @@ type CloseFixed struct {
 	Vault Vault
 	Seat  string
 
+	// Mailbox is where the Mayor is told what an earlier session's closing
+	// comment passes on, its findings filed as bugs (passOn); JoinFolds and
+	// Events are as a close-out's. Without a mailbox nothing is passed on.
+	Mailbox   Mailbox
+	JoinFolds bool
+	Events    EventLog
+
 	// Out is where the report is printed. A nil Out prints nothing.
 	Out io.Writer
 }
@@ -144,6 +151,8 @@ func (c CloseFixed) run(ctx context.Context, storyID, commit string) (CloseFixed
 		worked = c.ranOn(ctx, detail.Story.ID, storyID)
 	} else if err := c.close(ctx, detail, &report); err != nil {
 		return report, err
+	} else {
+		c.passOn(ctx, detail, &report)
 	}
 	if worked != "" && worked != c.Host {
 		report.Elsewhere = worked
@@ -237,6 +246,27 @@ func (c CloseFixed) close(ctx context.Context, detail StoryDetail, report *Close
 		}
 	}
 	return nil
+}
+
+// passOn passes on what the session of the story closed wrote in its closing
+// comment, which no landing will (mw-gq6.2250): its findings are filed and the
+// Mayor mailed. Without a mailbox and a vault nothing is read.
+func (c CloseFixed) passOn(ctx context.Context, detail StoryDetail, report *CloseFixedReport) {
+	if c.Mailbox == nil || c.Vault == nil {
+		return
+	}
+	n := Next{
+		Tracker: c.Tracker, Vault: c.Vault, Mailbox: c.Mailbox, Events: c.Events,
+		Host: c.Host, Seat: c.Seat, Rigs: c.Rigs, JoinFolds: c.JoinFolds,
+	}
+	n.Rules, _ = c.Vault.(EpicRules)
+	n.Files, _ = c.Vault.(VaultFiles)
+	n.RigFacts, _ = c.Vault.(RigFactFiles)
+	n.Errors, _ = c.Vault.(ErrorFiles)
+	why := fmt.Sprintf("already fixed on %s by %s: closed by mw close-fixed", detail.Merged().Branch, report.Commit)
+	said := NextReport{StoryID: report.StoryID, Host: c.Host}
+	n.passOnFromAnEarlierSession(ctx, detail, why, &said)
+	report.Notes = append(report.Notes, said.Notes...)
 }
 
 // tidy takes this host's worktree of the story and its branch away, the
