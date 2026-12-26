@@ -181,15 +181,34 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 		return partAgain{}, nil
 	}
 	if fit != nil && fit.late() {
-		return partAgain{}, fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: it needs about %s and only %s is left in this call%s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d%s`",
-			label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), c.id, n, c.wholeFlag())
+		return partAgain{}, k.lateRerun(c, n, label, fit)
+	}
+	// The first run gave its test-runner slot back, so as to hold none while the
+	// host calmed: the run again waits for one as the first did (mw-gq6.2271).
+	slot, err := k.takeRunSlot(ctx, c, label)
+	if err != nil {
+		return partAgain{}, fmt.Errorf("checking %s: %s could not be run again: %w", c.id, label, err)
+	}
+	if slot.held != "" {
+		return partAgain{}, fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: after %s %s; the first failure is not counted and nothing has been run since, and that is the holders' wait and not a failure of the part: run the same part again with `mw check %s --part %d%s`",
+			label, k.Host, gateWaited(slot.waited), slot.held, c.id, n, c.wholeFlag())
+	}
+	defer slot.release()
+	if slot.waited > 0 && fit != nil && fit.late() {
+		return partAgain{}, k.lateRerun(c, n, label, fit)
 	}
 	from := k.callNow()
-	second, err := runTestsLine(ctx, k.Parts, c.path.Rig, c.worktree, part.Command)
+	second, err := runTestsLine(slot.ctx, k.Parts, c.path.Rig, c.worktree, part.Command)
 	if err != nil {
 		return partAgain{}, fmt.Errorf("checking %s: %s could not be run again: %w", c.id, label, err)
 	}
 	return partAgain{Again: second, Said: ranTwice(label, k.Host, busy, first, second, nil), From: from}, nil
+}
+
+// lateRerun is the hand-back of a run again that no longer ends inside its call.
+func (k Check) lateRerun(c *closeOut, n int, label string, fit *callFit) error {
+	return fmt.Errorf("%s failed once while %s was busy, and the run again that a failure on a busy host gets did not start: it needs about %s and only %s is left in this call%s; the first failure is not counted and nothing has been run since, and that is the host's load and not a failure of the part: run the same part again with `mw check %s --part %d%s`",
+		label, k.Host, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), c.id, n, c.wholeFlag())
 }
 
 // calmPartRerunRefusal is calmPartRefusal for the wait before the run again of a

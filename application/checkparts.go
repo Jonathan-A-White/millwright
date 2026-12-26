@@ -465,7 +465,6 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	if fit != nil && k.Out != nil {
 		fmt.Fprintf(k.Out, "  part    expected about %s, %s left in this call\n", gateWaited(fit.expected), gateWaited(fit.left()))
 	}
-	ranFrom := k.callNow()
 	if k.PartWorker && k.Logs != nil {
 		// What the part prints is copied to a file as it prints it, which is how a
 		// call waiting for this process tells work from a hang.
@@ -474,7 +473,27 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 			ctx = WithRunProgress(ctx, progress)
 		}
 	}
-	checked, err := runTestsLine(WithTestRunFor(ctx, c.id), k.Parts, c.path.Rig, c.worktree, part.Command)
+	// The test-runner slot is taken before the part's clock starts, so that a wait
+	// for it is bounded by the call and is no part of how long the part took
+	// (mw-gq6.2271).
+	slot, err := k.takeRunSlot(WithTestRunFor(ctx, c.id), c, label)
+	if err != nil {
+		return report, fmt.Errorf("checking %s: %s could not be run: %w", c.id, label, err)
+	}
+	if slot.held != "" {
+		earlier := k.earlierPass(ctx, c, report.Attempt, tip)
+		return report, earlier.told(label, fmt.Errorf("checking %s: %w", c.id, k.runSlotRefusal(ctx, c, report.Attempt, k.Part, label, slot)))
+	}
+	if slot.waited > 0 && fit != nil && fit.late() {
+		slot.release()
+		k.keepRefusedLate(ctx, c, report.Attempt)
+		earlier := k.earlierPass(ctx, c, report.Attempt, tip)
+		return report, earlier.told(label, fmt.Errorf("checking %s: %s did not start: the part needs about %s and only %s is left in this call%s, after waiting for a test-runner slot; nothing was run: run the same part again with `mw check %s --part %d%s`",
+			c.id, label, gateWaited(fit.expected), gateWaited(fit.left()), fit.marginSaid(), c.id, k.Part, c.wholeFlag()))
+	}
+	ranFrom := k.callNow()
+	checked, err := runTestsLine(slot.ctx, k.Parts, c.path.Rig, c.worktree, part.Command)
+	slot.release()
 	if err != nil {
 		return report, fmt.Errorf("checking %s: %s could not be run: %w", c.id, label, err)
 	}
@@ -565,6 +584,103 @@ func (k Check) partSlotWait() time.Duration {
 		return k.PartSlotWait
 	}
 	return CheckPartSlotWait
+}
+
+// CheckPartRunSlotFileName is the name of the record of the waits of part n of a
+// story's attempt for one of the host's test-runner slots, in the story's run
+// directory, one file for the part and the attempt (mw-gq6.2271).
+func CheckPartRunSlotFileName(attempt, n int) string {
+	if attempt < 1 {
+		attempt = 1
+	}
+	return fmt.Sprintf("check-%d-part-%d-run.slot", attempt, n)
+}
+
+// runSlotNaming is the least a part in a call waits for a test-runner slot, with
+// nothing left of its wait too: long enough to be told who holds the slots.
+const runSlotNaming = time.Second
+
+// runSlot is what a part's wait for a test-runner slot came to.
+type runSlot struct {
+	// ctx is what the run is made with, so that it takes no second slot, and
+	// release gives the slot back.
+	ctx     context.Context
+	release func()
+	// waited is how long the slot was waited for, zero when one was free.
+	waited time.Duration
+	// held, when it is not empty, says who holds the slots: none came inside the
+	// call's wait, and nothing is held. since is when that wait began.
+	held  string
+	since time.Time
+}
+
+// takeRunSlot takes one of the host's test-runner slots for a run of a part's
+// command line. In a call the wait is what is left of the check's one deadline,
+// which the merge slot and the calm host are waited for in too; a part worker is
+// a process of its own, which no call cuts off, and waits as long as it takes. A
+// runner that says nothing of its slots takes its own, inside the run.
+func (k Check) takeRunSlot(ctx context.Context, c *closeOut, label string) (runSlot, error) {
+	slot := runSlot{ctx: ctx, release: func() {}}
+	slots, ok := k.Parts.(RunSlotHolder)
+	if !ok {
+		return slot, nil
+	}
+	held, release, free, err := slots.TryRunSlot(ctx, c.path.Rig)
+	if err != nil {
+		return slot, err
+	}
+	if free {
+		slot.ctx, slot.release = held, release
+		return slot, nil
+	}
+	wait, cancel := ctx, context.CancelFunc(func() {})
+	if !k.PartWorker {
+		wait, cancel = k.boundByClock(ctx, max(k.partSlotWait()-k.spentSince(ctx, k.began), runSlotNaming))
+	}
+	defer cancel()
+	slot.since = k.callNow()
+	holders := "this host's test-runner slots are all taken"
+	held, release, err = slots.HoldRunSlot(ctx, wait, c.path.Rig, func(line string) {
+		holders = slotHoldersOf(line)
+		if k.Out != nil {
+			fmt.Fprintf(k.Out, "  wait    before %s starts: %s\n", label, line)
+		}
+	})
+	slot.waited = k.callNow().Sub(slot.since)
+	switch {
+	case err == nil:
+		slot.ctx, slot.release = held, release
+	case ctx.Err() == nil && errors.Is(wait.Err(), context.DeadlineExceeded):
+		slot.held = holders
+	default:
+		return slot, err
+	}
+	return slot, nil
+}
+
+// slotHoldersOf is the line a wait for a test-runner slot says, less its last
+// clause, which says that the waiting run starts when a slot ends: a hand-back
+// starts nothing.
+func slotHoldersOf(line string) string {
+	if i := strings.LastIndex(line, "; "); i >= 0 && strings.HasSuffix(line, " and starts when one ends") {
+		return line[:i]
+	}
+	return line
+}
+
+// runSlotRefusal is the one line a part ends with when no test-runner slot came
+// inside its call: who holds them and the same part to run again. A part handed
+// back on them again in the same attempt is counted as the one wait it is.
+func (k Check) runSlotRefusal(ctx context.Context, c *closeOut, attempt, n int, label string, slot runSlot) error {
+	again := fmt.Sprintf("run the same part again with `mw check %s --part %d%s`", c.id, n, c.wholeFlag())
+	earlier := k.noteWait(ctx, c.id, CheckPartRunSlotFileName(attempt, n), slot.held, slot.since)
+	if earlier != "" {
+		k.noteLimit(ctx, c, slot.held, "the test-runner slots")
+		return fmt.Errorf("%s did not start: after %s %s, and nothing was run; they were taken when this part was tried at %s as well, which is counted once for this attempt and is not a failure of the part: %s, and if the slots are taken again, comment on the story naming the part and who holds them, and hand back",
+			label, gateWaited(slot.waited), slot.held, earlier, again)
+	}
+	return fmt.Errorf("%s did not start: after %s %s, and nothing was run; that is the holders' wait and not a failure of the part: %s",
+		label, gateWaited(slot.waited), slot.held, again)
 }
 
 // slotTry is what a check that waits for the merge slot is called in the line it
