@@ -334,7 +334,7 @@ type BatchReport struct {
 	// landing is then the worktree the batch was made again in.
 	leftOutRed bool
 	landing    string
-	// ranAgain says the gate was run again whole (gateAgainOnTheBatch).
+	// ranAgain says a gate was run again whole (gateAgainOnTheBatch).
 	ranAgain bool
 	// green records the stories landed by the first push before the fixer is
 	// given a story set aside (batchgreenfirst.go); nil when none was made.
@@ -778,26 +778,10 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	if b.levelBeforeTheGate(ctx, rigDir, rules, report, nr) {
 		return
 	}
-	gate := b.runGate(ctx, dir, rigDir, report, nr)
-	// A batch whose failing tests fail on the target branch alone is not the
-	// stories' to fix: no fixer is started, and the batch is held on the bead that
-	// carries main's red (mw-gq6.645).
-	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed && report.Fixer == nil {
-		bc, red := b.mainAlone(ctx, dir, rigDir, report, nr, gate.Checked)
-		if red != nil {
-			if n.holdBatchOnMainRed(ctx, bc, nr, red) {
-				report.HeldOnMainRed = true
-				report.keepMainRed(red)
-				report.Held = fmt.Sprintf("main is red: %s, carried by %s; no fixer was started and the stories stay queued", red.tests(), red.Bug)
-				if red.Gap != nil {
-					report.Held = fmt.Sprintf("host gap: %s: %s; %s passes %s by name; carried by %s; no fixer was started and the stories stay queued", red.Gap.Host, red.Gap.Line, red.Gap.Home, red.tests(), red.Bug)
-				}
-				return
-			}
-		}
-		// Failing tests that pass alone on main and on the batch are no verdict yet
-		// on any story (mw-gq6.2232).
-		gate = b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate)
+	// A batch a fixer has already worked on is not held on main's red.
+	gate, onMain := b.judgedGateOnTheBatch(ctx, dir, rigDir, report, nr, report.Fixer == nil)
+	if onMain {
+		return
 	}
 	// A red batch of which one story's branch alone changed the files of the
 	// failing tests lands the rest first: that story is left out, queued with the
@@ -827,7 +811,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		} else if !b.noteFixerMerged(ctx, dir, rigDir, rules, report, nr) {
 			return
 		} else {
-			gate = b.runGate(ctx, dir, rigDir, report, nr)
+			gate, _ = b.judgedGateOnTheBatch(ctx, dir, rigDir, report, nr, false)
 		}
 	}
 	// A gate that ran red and left a story out (leftOutRed) judged a story: a
