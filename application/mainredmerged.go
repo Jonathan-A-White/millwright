@@ -122,6 +122,8 @@ type aloneOnTheTree struct {
 	// shown are the tests the run on the tree showed to pass, whether or not it
 	// failed others: passed is set only when the gate is to be run again.
 	shown []string
+	// failed are the tests a run on the tree showed to fail there too.
+	failed []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
 	// besideMain is why the send-back is kept of a story that could not be held
@@ -520,6 +522,7 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 				return
 			}
 			c.alone.shown = passedAmongTheFailed(tests, got.Output)
+			c.alone.failed = slices.DeleteFunc(slices.Clone(tests), func(test string) bool { return slices.Contains(c.alone.shown, test) })
 			report.Notes = append(report.Notes, fmt.Sprintf("%s fails alone on %s too (checked in %s)", names, tree.name(), n.now().Sub(began).Round(time.Second)))
 		default:
 			passed = true

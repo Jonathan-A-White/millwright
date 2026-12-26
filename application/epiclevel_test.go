@@ -368,3 +368,156 @@ func TestTheJobSaysAnOriginItCouldNotReadAndDoesNotFail(t *testing.T) {
 		t.Errorf("levelled %q", log.seen())
 	}
 }
+
+// levelRuns is the related-tests line run one time after another: passes is what
+// each run in turn comes to. The host is busy once a run has failed, and calm
+// again once waited for. during is done while the second run is made.
+type levelRuns struct {
+	log    *portLog
+	passes []bool
+	output string
+	during func()
+	runs   int
+	load   float64
+}
+
+func (r *levelRuns) RunRelated(context.Context, string, string, application.RelatedSpan) (application.RelatedRun, error) {
+	passed := r.passes[min(r.runs, len(r.passes)-1)]
+	r.runs++
+	r.log.add("test")
+	if r.runs == 2 && r.during != nil {
+		r.during()
+	}
+	checked := application.Checked{Command: "npm run test:reached", Passed: passed}
+	if !passed {
+		checked.Output, r.load = r.output, 6
+	}
+	return application.RelatedRun{Ran: true, Checked: checked}, nil
+}
+
+func (r *levelRuns) Load(context.Context) (application.LoadReading, error) {
+	return application.LoadReading{Load: r.load, Cores: 4}, nil
+}
+
+// aRedLevel is a level whose related tests come to passes in turn, printing output
+// when they fail, and whose tests run alone come to alone.
+func aRedLevel(landing *levelLanding, output string, alone application.NamedRun, passes ...bool) (
+	application.EpicLevel, *levelRuns, *namedTestsThat, *portLog, *apptest.FakeTracker, *apptest.FakeMailbox) {
+	l, log, tracker, box := aLevel(landing, levelRelated{})
+	runs := &levelRuns{log: log, passes: passes, output: output, load: 1}
+	named := &namedTestsThat{run: func(context.Context, []string) (application.NamedRun, error) {
+		log.add("alone")
+		return alone, nil
+	}}
+	l.Next.RelatedChecks, l.Next.NamedChecks, l.Next.Load = runs, named, runs
+	l.Next.LoadWait = func(context.Context, time.Duration) error { runs.load = 1; return nil }
+	return l, runs, named, log, tracker, box
+}
+
+const opensFails = "--- FAIL: TestOpens (0.01s)\nFAIL\n"
+
+func levelCalls(calls []string, prefix string) (n int) {
+	for _, call := range calls {
+		if strings.HasPrefix(call, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// mw-gq6.2274: a test that is only slow under load makes the branch red once. It
+// is run alone on the merged tree, and when it passes there the related tests are
+// run again whole, and only that run counts.
+func TestAnEpicLevelRedUnderLoadIsRunAlone(t *testing.T) {
+	l, _, named, log, tracker, box := aRedLevel(&levelLanding{}, opensFails, passedOnMain(), false, true)
+	reports, err := l.Run(context.Background(), "mw-x", "")
+	if err != nil || len(reports) != 1 {
+		t.Fatalf("got %+v, %v", reports, err)
+	}
+	if reports[0].Outcome != application.EpicLevelled || levelCalls(log.seen(), "push") != 1 || box.Writes() != 0 {
+		t.Errorf("got %s, %d mails, %q", reports[0].Outcome, box.Writes(), log.seen())
+	}
+	if len(named.asked) != 1 || !slices.Equal(named.asked[0], []string{"TestOpens"}) || levelCalls(log.seen(), "test") != 2 {
+		t.Errorf("asked %q by name, calls %q", named.asked, log.seen())
+	}
+	note := func(n string) bool {
+		return strings.Contains(n, "TestOpens failed") && strings.Contains(n, "at load 6.0 of 4 cores") && strings.Contains(n, "at load 1.0 of 4 cores")
+	}
+	if !slices.ContainsFunc(reports[0].Notes, note) {
+		t.Errorf("no note names the test and both loads: %q", reports[0].Notes)
+	}
+	if kept, _ := tracker.Note(context.Background(), application.EpicLevelKey("lampas", "mw-x")); kept != `{"day":"2026-12-23","outcome":"levelled"}` {
+		t.Errorf("kept %q", kept)
+	}
+}
+
+// A red that stands is today's: nothing pushed, one mail, and no third run.
+func TestAnEpicLevelRedThatStandsIsMailedAsBefore(t *testing.T) {
+	for name, c := range map[string]struct {
+		output     string
+		alone      application.NamedRun
+		passes     []bool
+		runs       int
+		asked      int
+		note, mail string
+	}{
+		"the test fails alone": {opensFails, failedOnMain(opensFails), []bool{false, true}, 1, 1,
+			"TestOpens fails alone on the merged tree too", "TestOpens failed when run alone on the merged tree too."},
+		"the run again is red": {opensFails, passedOnMain(), []bool{false, false, true}, 2, 1,
+			"TestOpens passed alone on the merged tree", "TestOpens passed alone on the merged tree, and the tests failed again when run again whole."},
+		"the output names no test": {"exit status 1\n", passedOnMain(), []bool{false, true}, 1, 0,
+			"named no failing test, so none was run alone on the merged tree", "its output names no test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, _, named, log, _, box := aRedLevel(&levelLanding{}, c.output, c.alone, c.passes...)
+			reports, err := l.Run(context.Background(), "mw-x", "")
+			if err != nil || len(reports) != 1 || reports[0].Outcome != application.EpicLevelRed {
+				t.Fatalf("got %+v, %v", reports, err)
+			}
+			if levelCalls(log.seen(), "push") != 0 || levelCalls(log.seen(), "test") != c.runs || len(named.asked) != c.asked {
+				t.Errorf("expected %d runs, %d alone and no push, got %q", c.runs, c.asked, log.seen())
+			}
+			if said := reports[0].String(); !strings.Contains(said, c.note) {
+				t.Errorf("the report says %q, not %q", said, c.note)
+			}
+			inbox, _ := box.Inbox(context.Background(), application.MayorMailbox)
+			if len(inbox) != 1 || !strings.Contains(inbox[0].Body, c.mail) {
+				t.Errorf("expected one mail saying %q, got %+v", c.mail, inbox)
+			}
+		})
+	}
+}
+
+// The landing story may be claimed while the tests are run again: the branch is
+// its to bring level, and nothing is pushed under it.
+func TestALevelRunAgainLeavesABranchToItsLandingStory(t *testing.T) {
+	l, runs, _, log, tracker, box := aRedLevel(&levelLanding{}, opensFails, passedOnMain(), false, true)
+	runs.during = func() {
+		tracker.AddStory("mw-x", domain.Story{ID: "mw-x.9", Overrides: domain.Path{Rig: "lampas", Branch: "main"}})
+		ctx := context.Background()
+		if err := errors.Join(tracker.AddLabel(ctx, "mw-x.9", domain.EpicLandingLabel), tracker.ClaimStory(ctx, "mw-x.9")); err != nil {
+			t.Error(err)
+		}
+	}
+	reports, err := l.Run(context.Background(), "mw-x", "")
+	if err != nil || len(reports) != 1 || reports[0].Outcome != application.EpicLevelLanding {
+		t.Fatalf("got %+v, %v", reports, err)
+	}
+	if levelCalls(log.seen(), "test") != 2 || levelCalls(log.seen(), "push") != 0 || box.Writes() != 0 {
+		t.Errorf("got %d mails, %q", box.Writes(), log.seen())
+	}
+}
+
+// Once at most for each level: a level tried again from a new tip does not run
+// the tests alone a second time.
+func TestALevelRunsItsFailingTestsAloneOnceAtMost(t *testing.T) {
+	refused := fmt.Errorf("git: %w", application.ErrPushRejected)
+	l, _, named, log, _, box := aRedLevel(&levelLanding{pushes: []error{refused}}, opensFails, passedOnMain(), false, true, false, true)
+	reports, err := l.Run(context.Background(), "mw-x", "")
+	if err != nil || len(reports) != 1 || reports[0].Outcome != application.EpicLevelRed {
+		t.Fatalf("got %+v, %v", reports, err)
+	}
+	if len(named.asked) != 1 || levelCalls(log.seen(), "test") != 3 || box.Writes() != 1 {
+		t.Errorf("asked %q by name, %d mails, %q", named.asked, box.Writes(), log.seen())
+	}
+}

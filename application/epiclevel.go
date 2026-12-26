@@ -19,7 +19,10 @@ import (
 // that a branch open for days does not meet all of main at its end. A conflict or
 // a red run pushes nothing and mails the Mayor; the epic's steps go on, and its
 // landing story meets what is left. While that story is at work nothing is pushed
-// under it: it merges main itself, through the gate (mw-svhwiaj.29).
+// under it: it merges main itself, through the gate (mw-svhwiaj.29). A red run
+// that names its tests has them run alone on the merged tree first, and where they
+// pass the tests are run again whole, once, and only that run counts
+// (mw-gq6.2274).
 
 const (
 	// EpicLevelTries is how many times a level merges, tests and pushes: a push
@@ -115,7 +118,12 @@ type EpicLevelReport struct {
 	Files   []string
 	Failing string
 	Tail    string
-	Notes   []string
+	// FailedAlone are the failing tests of a red that stands which failed when run
+	// alone on the merged tree too, and PassedAlone those that passed there before
+	// the tests run again whole failed.
+	FailedAlone []string
+	PassedAlone []string
+	Notes       []string
 }
 
 // NotLevel says whether main could not be brought in: a conflict or a red run.
@@ -378,9 +386,16 @@ func (l EpicLevel) mergeRules(ctx context.Context, rig string) (domain.MergeRule
 
 // tested runs the rig's related-tests line in dir, given the files that differ from
 // the main that was merged, which are the epic's own; its whole tests when it has no
-// line. An error is a run that says nothing of the branch.
+// line. A red run is judged by its failing tests run alone first
+// (runAgainIfAlonePasses). An error is a run that says nothing of the branch.
 func (l EpicLevel) tested(ctx context.Context, c *closeOut, nr *NextReport, r *EpicLevelReport, dir, what string) error {
+	r.FailedAlone, r.PassedAlone = nil, nil // of an earlier try's run
+	ran := c.gate.seconds
 	gate := l.Next.gateOnACalmHost(ctx, c, nr, dir, what, RelatedSpan{Base: r.MainAt})
+	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed {
+		took := time.Duration((c.gate.seconds - ran) * float64(time.Second))
+		gate = l.runAgainIfAlonePasses(ctx, c, nr, r, dir, what, gate, took)
+	}
 	switch checked := gate.Checked; {
 	case gate.Err != nil:
 		return fmt.Errorf("%s could not be run: %w", what, gate.Err)
@@ -395,6 +410,51 @@ func (l EpicLevel) tested(ctx context.Context, c *closeOut, nr *NextReport, r *E
 		}
 	}
 	return nil
+}
+
+// runAgainIfAlonePasses is the rule of mainredmerged.go for a level's red run,
+// failed, which took took (mw-gq6.2274): its failing tests are run alone on the
+// merged tree in dir, and where they pass there the tests are run again whole,
+// after the wait for a calm host, and that run is returned. Otherwise failed is,
+// a note saying why. Main alone is not asked: the level judges the merged tree,
+// and a red that main shares is still not to be pushed. It is done once at most
+// for each level, under the gate lock the caller holds.
+func (l EpicLevel) runAgainIfAlonePasses(ctx context.Context, c *closeOut, nr *NextReport, r *EpicLevelReport, dir, what string, failed gated, took time.Duration) gated {
+	n := l.Next
+	if n.NamedChecks == nil {
+		return failed
+	}
+	tree := &failedTree{worktree: dir, merged: true}
+	if c.alone.tree != nil {
+		nr.Notes = append(nr.Notes, "the failing tests of this level were run alone once already, so this failure counts at once")
+		return failed
+	}
+	tests := TestNamesOf(failed.Checked.Output)
+	if len(tests) == 0 {
+		nr.Notes = append(nr.Notes, fmt.Sprintf("the related tests named no failing test, so none was run alone on %s", tree.name()))
+		return failed
+	}
+	c.alone.tree = tree
+	busy := c.gate.at
+	if passed, _ := n.passesOnTheFailedTree(ctx, c, nr, tree, tests, n.runNamedBounded(ctx, r.Rig)); !passed {
+		r.FailedAlone = c.alone.failed
+		return failed
+	}
+	names := strings.Join(tests, ", ")
+	nr.Notes = append(nr.Notes, fmt.Sprintf("%s passes alone on %s: no verdict on %s, so the tests are run again whole", names, tree.name(), c.id))
+	n.nameBugsThatWait(ctx, c, nr, tests)
+	ran := c.gate.seconds
+	again, before := n.gateRunAgain(ctx, c, nr, dir, what, RelatedSpan{Base: r.MainAt}, busy, failed.Checked, nil)
+	switch {
+	case again.Err != nil || again.Checked.NotRun:
+	case again.Checked.Passed:
+		nr.Notes = append(nr.Notes, passedThenNoVerdict(c.id, names, what, "passed alone on "+tree.name(), busy, before, took,
+			time.Duration((c.gate.seconds-ran)*float64(time.Second))))
+	default:
+		r.PassedAlone = tests
+		nr.Notes = append(nr.Notes, failedThoughPassedAlone(names, tree.name(), what))
+	}
+	return again
 }
 
 // push pushes the merged result to the epic branch under the branch's own merge
@@ -444,6 +504,12 @@ func (l EpicLevel) mail(r EpicLevelReport) NewMessage {
 	found := "Conflicted files: " + strings.Join(r.Files, ", ")
 	if r.Outcome == EpicLevelRed {
 		found = fmt.Sprintf("`%s`, on the files the epic changed: %s\n\n%s", r.Command, r.Failing, fenced(r.Tail))
+		switch {
+		case len(r.FailedAlone) > 0:
+			found += fmt.Sprintf("\n\n%s failed when run alone on the merged tree too.", strings.Join(r.FailedAlone, ", "))
+		case len(r.PassedAlone) > 0:
+			found += fmt.Sprintf("\n\n%s passed alone on the merged tree, and the tests failed again when run again whole.", strings.Join(r.PassedAlone, ", "))
+		}
 	}
 	return NewMessage{
 		From:    SeatIdentity(MwSeat, l.Next.Host),

@@ -875,6 +875,11 @@ when run again, the fixer's work is pushed. Red still, or no verdict, its work i
 the batch landed stands and the stories stay set aside. The landed batch's line is never red for
 this gate, nor is the batch ever held on main's red by it.
 
+A level of an epic branch (`mw epic level`, `EpicLevel.runAgainIfAlonePasses`, mw-gq6.2274) is
+judged on the merged tree alone as well, main not being asked: where the failing tests pass there,
+the tests are run again whole, once for each level, after the wait for a calm host, and only that
+run counts; a red that stands is mailed as before, saying how the tests did alone.
+
 Every place mw runs the rig's tests, and what it takes (for a step of an epic branch, "Merge slot" is its branch's own):
 
 | Where | Merge slot | Gate lock | Follows the rule |

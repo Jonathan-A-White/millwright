@@ -90,30 +90,37 @@ func hostEpicLevel(cmd *cobra.Command) (application.EpicLevel, error) {
 	if err != nil {
 		return application.EpicLevel{}, err
 	}
+	room, err := config.Room()
+	if err != nil {
+		return application.EpicLevel{}, err
+	}
 	gateway := mwGateway(dir, host)
 	worktrees := rig.New()
 	return application.EpicLevel{
-		Next: application.Next{
+		Next: withHostNextRoom(application.Next{
 			Tracker:       gateway,
 			Worktrees:     worktrees,
 			Landing:       worktrees,
 			Checks:        checks,
 			RelatedChecks: checks,
-			Load:          hostload.Proc{SwapSample: benchmarkSwapSample},
-			Slot:          hostSlots(),
-			CrossSlot:     application.CrossSlot{Notes: gateway, Host: host},
-			GateLock:      hostGateLock(),
-			GiveWay:       hostGiveWayGate(host),
-			Rules:         mwVault(dir, host),
-			Mailbox:       gateway,
-			Seat:          application.MwSeat,
-			Host:          host,
-			Rigs:          rigs,
-			PushTries:     pushTries,
-			PushWait:      closePushWait(),
-			Out:           cmd.OutOrStdout(),
-			Err:           cmd.ErrOrStderr(),
-		},
+			// A red level's failing tests are run alone on the merged tree
+			// before the branch is called red (mw-gq6.2274).
+			NamedChecks: checks,
+			Load:        hostload.Proc{SwapSample: benchmarkSwapSample},
+			Slot:        hostSlots(),
+			CrossSlot:   application.CrossSlot{Notes: gateway, Host: host},
+			GateLock:    hostGateLock(),
+			GiveWay:     hostGiveWayGate(host),
+			Rules:       mwVault(dir, host),
+			Mailbox:     gateway,
+			Seat:        application.MwSeat,
+			Host:        host,
+			Rigs:        rigs,
+			PushTries:   pushTries,
+			PushWait:    closePushWait(),
+			Out:         cmd.OutOrStdout(),
+			Err:         cmd.ErrOrStderr(),
+		}, room),
 		Branches: worktrees,
 		Notes:    gateway,
 	}, nil
