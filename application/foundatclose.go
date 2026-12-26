@@ -1474,7 +1474,7 @@ const foundCheckBound = 5 * time.Minute
 // mw-gq6.1740).
 func foundDescription(c *closeOut, bug foundBug, host string, filed domain.Path, failedAt string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s) landed, and its closing comment lists %s under 'Found, not fixed:':\n\n", c.id, c.detail.Story.Title, thisOrThese(len(bug.said())))
+	fmt.Fprintf(&b, "%s (%s) %s, and its closing comment lists %s under 'Found, not fixed:':\n\n", c.id, c.detail.Story.Title, c.ending(), thisOrThese(len(bug.said())))
 	for _, line := range bug.said() {
 		fmt.Fprintf(&b, "> %s\n", line)
 	}
@@ -1570,8 +1570,8 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 		}
 		what := fmt.Sprintf("the bugs for %d findings not fixed in %s could not be filed", len(lines), c.id)
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: %v", what, err))
-		n.mailLostWrite(ctx, c, report, what, fmt.Sprintf("%s landed with these lines under 'Found, not fixed:' and nothing asks for them to be looked at; "+
-			"file each as a held [bug] labelled %s and %s, saying 'Seen by: %s': %v\n- %s", c.id, LabelBug, LabelFoundAtClose, c.id, err, strings.Join(lines, "\n- ")))
+		n.mailLostWrite(ctx, c, report, what, fmt.Sprintf("%s %s with these lines under 'Found, not fixed:' and nothing asks for them to be looked at; "+
+			"file each as a held [bug] labelled %s and %s, saying 'Seen by: %s': %v\n- %s", c.id, c.ending(), LabelBug, LabelFoundAtClose, c.id, err, strings.Join(lines, "\n- ")))
 		block = append(block, "The bugs for them could not be filed (see the lost write mail).")
 	}
 

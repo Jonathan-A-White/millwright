@@ -109,9 +109,14 @@ func (n Next) closeAsFixedOnMain(ctx context.Context, c *closeOut, report *NextR
 	n.writeOrSay(ctx, c, report, "the fixed-on-main comment", fmt.Sprintf("the comment could not be written on %s", c.id),
 		func() error { return n.Tracker.CommentOnStory(ctx, c.id, comment) })
 	// The steps after the comment are the landed tail's (landedtail.go).
+	c.fixedOnMain = true
 	t, s := n.singleTail(ctx, c, report)
 	s.outcome, s.formulaWhat, s.nothingLanded = outcome, "fixed on "+c.target, true
-	t.walk(fixedOnMainFinish, s)
+	order := fixedOnMainFinish
+	if s.passesOn = n.passesOn(ctx, c, report); s.passesOn {
+		order = fixedOnMainPassingOn
+	}
+	t.walk(order, s)
 	if s.closeErr != nil {
 		return *report, true, fmt.Errorf("closing out %s: %s passes on %s, but the story could not be closed, so it is still open: %w", c.id, check, c.target, s.closeErr)
 	}

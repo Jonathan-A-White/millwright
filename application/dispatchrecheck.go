@@ -93,7 +93,19 @@ func (d Dispatch) settlePassedBug(ctx context.Context, detail StoryDetail, rig s
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: it was closed as fixed on main, but the run's tail could not be commented on: %v", id, err))
 	}
 	report.FixedOnMain = append(report.FixedOnMain, one)
+	d.passOnFixedBug(ctx, detail, one, report)
 	return "", true
+}
+
+// passOnFixedBug passes on what an earlier session of a bug this dispatch closed
+// as fixed wrote in its closing comment, which no landing will (mw-gq6.2250).
+func (d Dispatch) passOnFixedBug(ctx context.Context, detail StoryDetail, one FixedOnMain, report *DispatchReport) {
+	if d.Mailbox == nil || d.Boot.Vault == nil {
+		return
+	}
+	said := NextReport{StoryID: detail.Story.ID, Host: d.Host}
+	d.owedCloser().passOnFromAnEarlierSession(ctx, detail, one.reason(), &said)
+	report.Notes = append(report.Notes, said.Notes...)
 }
 
 // holdFlakyBug holds a bug that failed at a sha and passed at the same sha, and

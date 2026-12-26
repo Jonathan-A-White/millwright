@@ -875,6 +875,9 @@ type closeOut struct {
 	noRoom  string // why the host had none, when it was that (nextroom.go)
 	target  string
 	result  SessionResult
+	// fixedOnMain is a bug closed as fixed on the target: nothing of it landed,
+	// and its mail and the bugs filed from it say so.
+	fixedOnMain bool
 
 	// cappedAfterClosing says the harness stopped the session at its turn cap
 	// after it wrote its closing comment, so the close-out judges it as a

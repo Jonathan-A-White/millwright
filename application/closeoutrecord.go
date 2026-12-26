@@ -207,7 +207,8 @@ type owedMail struct {
 	// Report is the close-out's report as it stood before the close.
 	Report NextReport `json:"report"`
 	// Sent is that no mail is left to send: it has gone, the story is closed, or
-	// none was ever owed (a bug closed as fixed on the target branch).
+	// none was ever owed (a bug closed as fixed on the target branch whose
+	// closing comment has nothing to pass on).
 	// Whoever finds the record closes the story's formula and runs its paced
 	// lists, and sends no second mail.
 	Sent bool `json:"sent,omitempty"`
@@ -587,6 +588,7 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 		id: id, detail: detail, path: path, comments: comments,
 		rigDir: rigDir, worktree: WorktreeDir(rigDir, id), branch: StoryBranch(id),
 		target: said.Target, tested: owed.Tested, findings: said.Findings,
+		fixedOnMain: said.FixedOnMain != nil,
 	}
 	said.Closed, said.DemoHeld = !demo, demo
 	// Sent by another host's close-out or dispatch, which this record cannot say.
@@ -596,7 +598,10 @@ func (d Dispatch) sendOwedMail(ctx context.Context, id, record string, report *D
 	noted := len(said.Notes)
 	said.Notes = append(said.Notes, fmt.Sprintf("sent late by mw dispatch on %s: the close-out ended before this mail", d.Host))
 	what := "landed"
-	if c.tested != "" {
+	switch {
+	case c.fixedOnMain:
+		what = "fixed on " + c.target
+	case c.tested != "":
 		what = "was tested"
 	}
 	n.closeFormula(ctx, c, &said, what)

@@ -2545,6 +2545,11 @@ line in the report says which and names the check; a bug that names no check is 
 `no check named: dispatching`. A story that is not a bug is never re-run, nor is a flaky file's bug (one pass
 does not fix a flake), nor is anything in a dry run.
 
+**A bug closed as fixed still passes on its closing comment** (mw-gq6.2250). No landing mails the Mayor of
+it, so when a Builder's comment holds a `Found, not fixed:` line, a rig-memory line or a common-error line,
+the findings are filed held and one mail titled `Closed as fixed on <branch>: <title>` carries all three.
+This is so for `mw next`, this re-check and `mw close-fixed`; a comment with none of them mails nobody.
+
 **The nightly run** (mw-8w7xb7.3). The home's follower (`mw events follow`) springs the job `suite@<host>`:
 from **08:00 UTC** each day (about 3-4 am in the US) it runs `mw suite <rig> --file` for each rig of
 this host's `[rigs]` whose file says `nightly_suite = true`, one after the other, never two at once. It

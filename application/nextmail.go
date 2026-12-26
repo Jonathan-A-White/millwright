@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/domain/events"
@@ -12,6 +13,75 @@ import (
 // closing mail, a lost write's mail, the events-log line) and the report
 // the close-out prints and the mail carries.
 
+// MailClosedFixed begins the verdict, and so the subject, of the mail of a bug
+// closed as fixed on its target branch: 'Closed as fixed on <branch>: <title>'.
+const MailClosedFixed = "Closed as fixed on"
+
+// ending is what became of the story, as a bug or a mail filed at its close says.
+func (c *closeOut) ending() string {
+	if c.fixedOnMain {
+		return "was closed as fixed on " + c.target
+	}
+	return "landed"
+}
+
+// hasSomethingToPassOn is whether the comments hold what only a closing mail
+// passes on: a finding not fixed, a memory line or a common-error line.
+func hasSomethingToPassOn(comments []Comment) bool {
+	if len(closingFoundNotFixed(comments).Lines) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(comments, func(c Comment) bool {
+		return ParseFactProposals(c.Text).saysSomething() || ParseCommonErrors(c.Text).saysSomething()
+	})
+}
+
+// passesOn reads the story's comments and says whether a bug closed as fixed is
+// owed a mail for them (mw-gq6.2250). Comments that cannot be read say yes: a
+// mail with nothing in it has the Mayor look, a mail not sent loses them.
+func (n Next) passesOn(ctx context.Context, c *closeOut, report *NextReport) bool {
+	comments, err := n.Tracker.StoryComments(ctx, c.id)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: what its closing comment has to pass on could not be read: %v", c.id, err))
+		return true
+	}
+	c.comments = comments
+	return hasSomethingToPassOn(comments)
+}
+
+// passOnFromAnEarlierSession is the mail of a bug closed as fixed by no
+// close-out (mw dispatch's re-run on main, mw close-fixed), whose earlier
+// session's closing comment still holds what no mail has passed on: its
+// findings are filed and the Mayor is told, why saying how it was closed. A
+// comment with nothing to pass on mails nobody.
+func (n Next) passOnFromAnEarlierSession(ctx context.Context, detail StoryDetail, why string, report *NextReport) {
+	id := detail.Story.ID
+	path := detail.Merged()
+	rigDir := n.Rigs[path.Rig]
+	c := &closeOut{
+		id: id, detail: detail, path: path, rigDir: rigDir, worktree: WorktreeDir(rigDir, id), branch: StoryBranch(id),
+		target: path.Branch, fixedOnMain: true,
+	}
+	if !n.passesOn(ctx, c, report) {
+		return
+	}
+	verdict, said := n.closingMail(ctx, c, report, false)
+	if said == "" {
+		return
+	}
+	title := strings.Join(strings.Fields(detail.Story.Title), " ")
+	if title == "" {
+		title = id
+	}
+	// A mail that cannot be sent is said on stderr by the send.
+	if err := n.sendMayorMail(ctx, c, report, NewMessage{
+		From: SeatIdentity(MwSeat, n.Host), To: MayorMailbox, Subject: verdict + ": " + title,
+		Body: fmt.Sprintf("next on %s: %s\n  fixed   %s\n\n%s\n", n.Host, id, why, said),
+	}, verdict); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: the mail of what its closing comment passes on could not be sent: %v\n%s", id, err, said))
+	}
+}
+
 // closingMail is the verdict a landing's mail goes under and the block it
 // carries, from the story's closing comments, read once: for a landing whose
 // comment says an acceptance criterion is not met, the criteria marked in the
@@ -20,10 +90,17 @@ import (
 // its rig-memory proposals, a blank line apart. When the comments cannot be
 // read the block is empty, and a landing is never refused for it. A close-out run again (again) files the bug an earlier one could not,
 // and sends nothing.
+//
+// A bug closed as fixed on the target (closeOut.fixedOnMain) goes under
+// MailClosedFixed, and with no landing and no gate of its own nothing is filed
+// for an unmet criterion.
 func (n Next) closingMail(ctx context.Context, c *closeOut, report *NextReport, again bool) (verdict, said string) {
 	verdict = MailLanded
 	if c.tested != "" {
 		verdict = MailTested
+	}
+	if c.fixedOnMain {
+		verdict = MailClosedFixed + " " + c.target
 	}
 	comments := c.comments
 	if comments == nil {
@@ -34,9 +111,11 @@ func (n Next) closingMail(ctx context.Context, c *closeOut, report *NextReport, 
 	}
 	var unmet, found string
 	if c.tested == "" {
-		verdict, unmet = n.landedWithoutACs(ctx, c, report, again, comments)
-		unmet = joinBlocks(unmet, n.landedWithMayorToRun(ctx, c, report, comments))
-		unmet = joinBlocks(unmet, n.landedWithGateLeft(ctx, c, report, comments))
+		if !c.fixedOnMain {
+			verdict, unmet = n.landedWithoutACs(ctx, c, report, again, comments)
+			unmet = joinBlocks(unmet, n.landedWithMayorToRun(ctx, c, report, comments))
+			unmet = joinBlocks(unmet, n.landedWithGateLeft(ctx, c, report, comments))
+		}
 		found = n.filedFromFoundNotFixed(ctx, c, report, again, comments)
 	}
 	return verdict, joinBlocks(unmet, found, n.commonErrors(ctx, c, comments), n.rigMemoryProposals(ctx, c, comments), closingDocs(comments).MailLine())
