@@ -640,6 +640,11 @@ type Next struct {
 	// tailTrace, when set, is told the name of each step of the landed tail as
 	// it is taken (landedtail.go): a seam for the tests.
 	tailTrace func(step string)
+
+	// listing bounds mw check's waits for a test-runner slot before it lists the
+	// tests of the acceptance's go test criteria (mw-gq6.2245); nil at a
+	// close-out, which waits as long as it takes.
+	listing *listingWait
 }
 
 // NextReport is what one close-out did.

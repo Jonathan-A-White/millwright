@@ -73,6 +73,17 @@ type RunSlots interface {
 	AwaitRunSlot(ctx context.Context, rig string, said func(line string)) error
 }
 
+// RunSlotHolder is what a SuiteRunner may also say of the host's test-runner
+// slots to a caller that bounds its own wait for one (mw-gq6.2245).
+type RunSlotHolder interface {
+	RunSlots
+	// HoldRunSlot waits its turn for a slot until wait ends, and keeps it. held is
+	// ctx for a run made with the slot, which takes no second one and is not ended
+	// when wait is, and release gives the slot back. said is told whom it waits
+	// for. A wait that ended with no slot is wait's own error.
+	HoldRunSlot(ctx, wait context.Context, rig string, said func(line string)) (held context.Context, release func(), err error)
+}
+
 // SuiteParts is how a rig's gate is named as parts on the host (GateParts is it
 // and the runner).
 type SuiteParts interface {

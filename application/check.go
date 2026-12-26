@@ -747,6 +747,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		Host:          k.Host,
 		Now:           k.CallNow,
 		Out:           k.Out,
+		listing:       &listingWait{check: k},
 	}.refusals(ctx, c, &read, true)
 	report.Commits, report.Notes = read.Commits, read.Notes
 	// A wait that ran out with the check's place kept is no refusal: nothing was

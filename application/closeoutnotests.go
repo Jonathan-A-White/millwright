@@ -2,10 +2,12 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ReasonNoTestsToRun is a story whose acceptance names a `go test ... -run
@@ -14,6 +16,84 @@ import (
 // contents, the Builder mends it in its worktree, by the criterion or by the
 // test's name, so the branch is continued.
 const ReasonNoTestsToRun Reason = "no-tests-to-run"
+
+// ListingSlotWait is the most mw check waits for test-runner slots before it
+// lists the tests of its acceptance's go test criteria, all of them together
+// (mw-gq6.2245): a check whose gate result is kept has nothing else to run, and a
+// wait without a bound ran past the Builder's call, which was killed with no
+// answer. A close-out waits as long as it takes.
+const ListingSlotWait = time.Minute
+
+// listingWait is mw check's bound on its waits for a slot before a listing: the
+// check whose clock and call they are read by, and how much of ListingSlotWait
+// the listings before have spent.
+type listingWait struct {
+	check Check
+	spent time.Duration
+}
+
+// left is how long the next listing may wait: what is left of ListingSlotWait, or
+// of the Builder's call when that is less.
+func (l *listingWait) left() time.Duration {
+	left := ListingSlotWait - l.spent
+	if k := l.check; k.keptToCall() {
+		left = min(left, k.CallBudget-k.callNow().Sub(k.began))
+	}
+	return max(left, 0)
+}
+
+// slot takes a test-runner slot for a listing, at once when one is free and else
+// after a wait of at most what is left. taken is false when the slots stayed
+// taken. A runner that says nothing of its slots takes its own, as before.
+func (l *listingWait) slot(ctx context.Context, runner SuiteRunner, rig string, said func(line string)) (held context.Context, release func(), taken bool, err error) {
+	slots, ok := runner.(RunSlotHolder)
+	if !ok {
+		return ctx, func() {}, true, nil
+	}
+	held, release, taken, err = slots.TryRunSlot(ctx, rig)
+	if err != nil || taken {
+		return held, release, taken, err
+	}
+	left := l.left()
+	if left <= 0 {
+		return nil, nil, false, nil
+	}
+	began := l.check.callNow()
+	wait, cancel := l.check.boundByClock(ctx, left)
+	defer cancel()
+	held, release, err = slots.HoldRunSlot(ctx, wait, rig, said)
+	l.spent += l.check.spentSince(ctx, began)
+	switch {
+	case err == nil:
+		return held, release, true, nil
+	case ctx.Err() == nil && errors.Is(wait.Err(), context.DeadlineExceeded):
+		return nil, nil, false, nil
+	}
+	return nil, nil, false, err
+}
+
+// listTests runs the listing of one criterion's tests. At mw check the wait for a
+// test-runner slot before it is bounded (listingWait), and a listing that got
+// none is an error that says so.
+func (n Next) listTests(ctx context.Context, c *closeOut, listing string) (Checked, error) {
+	ctx = WithTestRunFor(ctx, c.id)
+	if n.listing != nil {
+		held, release, taken, err := n.listing.slot(ctx, n.GateParts, c.path.Rig, func(line string) {
+			if n.Out != nil {
+				fmt.Fprintf(n.Out, "  wait    before the acceptance's tests are listed, for at most %s: %s\n", ListingSlotWait, line)
+			}
+		})
+		if err != nil {
+			return Checked{}, err
+		}
+		if !taken {
+			return Checked{}, errors.New("they were not listed because the host's test-runner slots were taken, and the close-out lists them")
+		}
+		defer release()
+		ctx = held
+	}
+	return n.GateParts.RunLine(ctx, c.path.Rig, c.worktree, listing)
+}
 
 // goTestName is a line of `go test -list` that names a test `-run` would run: a
 // test, an example or a fuzz target. A benchmark is not run by -run, and the
@@ -71,14 +151,16 @@ func goTestRunCriteria(acceptance string) []noTestsCriterion {
 // compiles and runs nothing; a criterion with none is named with its pattern.
 // A criterion that is not a go test with -run, a rig with no way to run a
 // command line here, and a listing that could not be made are not refused: the
-// check is a net, and the batch's gate runs the suite anyway.
+// check is a net, and the batch's gate runs the suite anyway. So is a listing mw
+// check gave up on because the host's test-runner slots were taken: the close-out
+// lists those tests (mw-gq6.2245).
 func (n Next) noTestsToRunRefusal(ctx context.Context, c *closeOut, report *NextReport) (Refusal, bool) {
 	if n.GateParts == nil || c.worktree == "" {
 		return Refusal{}, false
 	}
 	var empty []noTestsCriterion
 	for _, criterion := range goTestRunCriteria(c.detail.Acceptance) {
-		listed, err := n.GateParts.RunLine(WithTestRunFor(ctx, c.id), c.path.Rig, c.worktree, criterion.list)
+		listed, err := n.listTests(ctx, c, criterion.list)
 		if err != nil || listed.NotRun || !listed.Passed {
 			why := "the listing did not pass"
 			if err != nil {

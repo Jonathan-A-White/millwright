@@ -174,6 +174,20 @@ func (t *TestRuns) TryTake(ctx context.Context, holder string) (held context.Con
 	return context.WithValue(ctx, slotHeldKey{t}, true), release, true, nil
 }
 
+// Hold is Take for a caller that bounds its own wait: it waits under wait, and
+// held is ctx, not wait, for the run made with the slot, which takes no second one
+// (mw-gq6.2245). said is told what the wait says, as Await's is.
+func (t *TestRuns) Hold(ctx, wait context.Context, holder string, said func(line string)) (held context.Context, release func(), err error) {
+	if t.free(ctx) {
+		return ctx, func() {}, nil
+	}
+	release, err = t.take(wait, holder, said)
+	if err != nil {
+		return nil, nil, err
+	}
+	return context.WithValue(ctx, slotHeldKey{t}, true), release, nil
+}
+
 // Await waits in the queue as Take does until holder could have a slot, and
 // gives it straight back: the wait of a start that will try for the slot again
 // once it has what else it needs (mw-gq6.2138). said is told what the wait says,
@@ -344,7 +358,7 @@ func (t *TestRuns) say(ctx context.Context, line string) {
 }
 
 // Checks says of the host's slots what a suite that holds the gate lock asks.
-var _ application.RunSlots = (*Checks)(nil)
+var _ application.RunSlotHolder = (*Checks)(nil)
 
 // TryRunSlot implements application.RunSlots: TestRuns.TryTake under the name a
 // run of rig's tests takes its slot by.
@@ -355,4 +369,9 @@ func (c *Checks) TryRunSlot(ctx context.Context, rig string) (context.Context, f
 // AwaitRunSlot implements application.RunSlots: TestRuns.Await under that name.
 func (c *Checks) AwaitRunSlot(ctx context.Context, rig string, said func(line string)) error {
 	return c.runs.Await(ctx, application.TestRunHolder(ctx, "tests of "+rig), said)
+}
+
+// HoldRunSlot implements application.RunSlotHolder: TestRuns.Hold under that name.
+func (c *Checks) HoldRunSlot(ctx, wait context.Context, rig string, said func(line string)) (context.Context, func(), error) {
+	return c.runs.Hold(ctx, wait, application.TestRunHolder(ctx, "tests of "+rig), said)
 }
