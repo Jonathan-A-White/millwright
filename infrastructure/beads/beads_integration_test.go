@@ -2247,3 +2247,40 @@ func readyInEpic(ctx context.Context, gateway *beads.Gateway, epicID, host strin
 	}
 	return ready, nil
 }
+
+// mw fold supersede reads only the stories not closed (mw-gq6.2261): each with
+// its epic's rig and every blocker it names, a closed one too, and no epic.
+func TestGatewayListsTheStoriesNotClosed(t *testing.T) {
+	t.Parallel()
+	vault := throwawayVault(t)
+	ctx, cancel := realBdContext(t)
+	defer cancel()
+	gateway := beads.New(vault)
+
+	epicID := bdRun(t, vault, beads.Program, "create", "Lampas", "-t", "epic",
+		"--metadata", `{"rig":"lampas","branch":"main","harness":"claude","model":"opus","effort":"high","host":"laptop"}`, "--silent")
+	shut := bdRun(t, vault, beads.Program, "create", "The mic", "--parent", epicID, "--silent")
+	bdRun(t, vault, beads.Program, "close", shut, "--reason", "landed")
+	open := bdRun(t, vault, beads.Program, "create", "The speaker", "--parent", epicID, "--silent")
+	held := bdRun(t, vault, beads.Program, "create", "The screen", "--parent", epicID, "--silent")
+	bdRun(t, vault, beads.Program, "update", held, "--status", beads.StatusDeferred)
+	bdRun(t, vault, beads.Program, "dep", "add", open, shut)
+
+	stories, err := gateway.UnfinishedStories(ctx)
+	if err != nil {
+		t.Fatalf("listing the stories not closed: %v", err)
+	}
+	seen := map[string]application.StoryDetail{}
+	for _, d := range stories {
+		seen[d.Story.ID] = d
+	}
+	if len(seen) != 2 {
+		t.Fatalf("expected %s and %s only, got %q", open, held, apptestIDs(stories))
+	}
+	if d := seen[open]; d.Merged().Rig != "lampas" || strings.Join(d.Needs, ",") != shut {
+		t.Errorf("expected %s on lampas, waiting on the closed %s, got %+v", open, shut, d)
+	}
+	if d := seen[held]; d.Status != beads.StatusDeferred {
+		t.Errorf("expected %s held, got %+v", held, d)
+	}
+}

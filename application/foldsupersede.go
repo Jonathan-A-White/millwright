@@ -12,10 +12,18 @@ import (
 )
 
 // FoldWriter is the tracker narrowed to what mw fold supersede does: it reads
-// every story, moves the stories that wait on a folded bug to wait on the fold,
-// and closes the bug as superseded by the fold.
+// the fold and its bugs by id and the stories not closed, moves the stories that
+// wait on a folded bug to wait on the fold, and closes the bug as superseded by
+// the fold. It reads no closed story but those it is given the id of: the list
+// of every bead timed out on a loaded host (mw-gq6.2261).
 type FoldWriter interface {
-	TesterStories
+	// ShowBeads reads the beads of ids, one the tracker does not hold left out.
+	// Their Needs may be narrowed to the unfinished.
+	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
+	// UnfinishedStories lists every story not closed, epics and the steps of a
+	// poured formula left out, each with its epic's defaults overlaid and every
+	// blocker its links name, a closed one too.
+	UnfinishedStories(ctx context.Context) ([]StoryDetail, error)
 	HoldStory(ctx context.Context, id string) error
 	ReleaseStory(ctx context.Context, id string) error
 	// AddBlocker makes blocker block blocked; the tracker refuses one that would
@@ -142,15 +150,10 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 	if f.Tracker == nil {
 		return report, fmt.Errorf("superseding the bugs of %s: there is no work tracker to read", f.Fold)
 	}
-	stories, err := f.Tracker.StoriesSince(ctx, time.Time{})
-	if err != nil {
-		return report, fmt.Errorf("reading the stories to supersede the bugs of %s: %w", f.Fold, err)
-	}
 	byID := map[string]StoryDetail{}
 	needs := map[string][]string{}
-	for _, d := range stories {
-		byID[d.Story.ID] = d
-		needs[d.Story.ID] = append([]string(nil), d.Needs...)
+	if err := f.showStories(ctx, []string{f.Fold}, byID, needs); err != nil {
+		return report, err
 	}
 	fold, ok := byID[f.Fold]
 	if !ok {
@@ -180,6 +183,19 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 	inAcceptance := map[string]bool{}
 	for _, token := range foldIDToken.FindAllString(fold.Acceptance, -1) {
 		inAcceptance[token] = true
+	}
+	if err := f.showStories(ctx, ids, byID, needs); err != nil {
+		return report, err
+	}
+	stories, err := f.Tracker.UnfinishedStories(ctx)
+	if err != nil {
+		return report, fmt.Errorf("reading the stories not closed to supersede the bugs of %s: %w", f.Fold, err)
+	}
+	// The listing's Needs replace a bead's as read by id: it names the closed
+	// blockers too, as a bug's wait on a fold that landed is.
+	for _, d := range stories {
+		byID[d.Story.ID] = d
+		needs[d.Story.ID] = append([]string(nil), d.Needs...)
 	}
 	// the open folds other than this one, with the bugs each carries
 	otherFold := map[string]string{}
@@ -222,6 +238,23 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 		}
 	}
 	return report, failure
+}
+
+// showStories reads the stories of ids by id into byID and needs. An epic or a
+// step of a poured formula is not a story, and is left out.
+func (f FoldSupersede) showStories(ctx context.Context, ids []string, byID map[string]StoryDetail, needs map[string][]string) error {
+	found, err := f.Tracker.ShowBeads(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("reading %s to supersede the bugs of %s: %w", strings.Join(ids, ", "), f.Fold, err)
+	}
+	for _, d := range found {
+		if d.IsEpic || IsPouredID(d.Story.ID) {
+			continue
+		}
+		byID[d.Story.ID] = d
+		needs[d.Story.ID] = append([]string(nil), d.Needs...)
+	}
+	return nil
 }
 
 // supersede moves what waits on the bug to wait on the fold, then closes the
