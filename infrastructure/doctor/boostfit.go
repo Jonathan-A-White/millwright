@@ -29,9 +29,9 @@ const BoostFitName = "boost-fit"
 const BoostFitEvery = time.Hour
 
 // BoostFitSeenStateName is where the check keeps, between runs, when it last
-// asked (FirstFaulty) and one line a host that was not fit (SeenPaths). It is a
-// key of its own, apart from the episode key Doctor keeps this check's cure
-// state under.
+// asked (FirstFaulty) and, in SeenPaths, one line a host that was not fit and
+// one boostFitBehind entry a host whose mw was behind. It is a key of its own,
+// apart from the episode key Doctor keeps this check's cure state under.
 const BoostFitSeenStateName = "boost-fit-asked"
 
 // The boost-fit check's damper: the cure is a note, so one a day is plenty, and
@@ -60,13 +60,32 @@ const boostFitSSHTimeout = 40 * time.Second
 // reach the host: that is boost-reach's to say.
 const boostFitSSHFailed = 255
 
+// boostFitMwCommit is the item of a host's report that says mw is behind main.
+const boostFitMwCommit = "mw-commit"
+
+// boostFitBehind begins a kept entry "behind=<host>=<commit>": the commit of the
+// host's mw when the last reading it answered found an mw-commit gap. No host's
+// line begins so: a line begins with the host's name.
+const boostFitBehind = "behind="
+
+// boostFitKept is what is kept of one host from the last reading it answered.
+type boostFitKept struct {
+	// line says why the host was not fit, "" when it was.
+	line string
+	// behind is the mw commit of an mw-commit gap, "" when there was none.
+	behind string
+}
+
 // BoostFit is the check, run by the home, that each Boost is fit: it asks every
 // host of [hands_hosts] that is not retired, not a cloud box and not this one
 // for `mw host fit --json` over ssh, at most once an hour, and is faulty naming
 // each host's gaps, each with its cure (mw-6ww.185.9). It adds no fix of its
-// own: it is the list, checked every hour. A host that does not answer ssh is
-// boost-reach's to say, and is left out. A host whose mw has no `host fit` is
-// itself a gap: mw there is behind main. The command runs in a login shell
+// own: it is the list, checked every hour. An mw-commit gap is named only when
+// the reading an hour before found one at the same mw commit, as every landing
+// leaves a Boost behind until it has installed the new mw (mw-gq6.2206). A host
+// that does not answer ssh is boost-reach's to say: it keeps what the last
+// reading it answered found, and has nothing if it never answered. A host whose
+// mw has no `host fit` is itself a gap: mw there is behind main. The command runs in a login shell
 // (bash -lc), as a plain ssh command has no ~/.local/bin on its PATH; an exit
 // 127 says mw was not found there, not that it is behind. On a Boost the check is ok, asked by
 // the home, and so it is where there is no Boost to ask.
@@ -128,6 +147,12 @@ func (b *BoostFit) Probe(ctx context.Context) (application.Verdict, string) {
 		return application.DoctorCannotTell, err.Error()
 	}
 	if len(hosts) == 0 {
+		// A host no longer asked loses its line.
+		if !application.DoctorDryRun(ctx) {
+			if err := b.State.Reset(ctx, BoostFitSeenStateName); err != nil {
+				return application.DoctorCannotTell, fmt.Sprintf("forgetting this check's own state: %v", err)
+			}
+		}
 		return application.DoctorOK, "n/a: there is no Boost to ask"
 	}
 
@@ -135,20 +160,57 @@ func (b *BoostFit) Probe(ctx context.Context) (application.Verdict, string) {
 	if err != nil {
 		return application.DoctorCannotTell, fmt.Sprintf("reading this check's own state: %v", err)
 	}
-	var lines []string
+	held := boostFitRead(kept.SeenPaths)
 	if !kept.FirstFaulty.IsZero() && b.now().Sub(kept.FirstFaulty) >= 0 && b.now().Sub(kept.FirstFaulty) < BoostFitEvery {
-		lines = kept.SeenPaths
-	} else {
-		lines = b.askAll(ctx, hosts)
-		// A dry run changes nothing, the hour's clock included: the next real run
-		// asks again.
-		if !application.DoctorDryRun(ctx) {
-			if err := b.State.Save(ctx, BoostFitSeenStateName, application.DoctorEpisode{FirstFaulty: b.now(), SeenPaths: lines}); err != nil {
-				return application.DoctorCannotTell, fmt.Sprintf("saving this check's own state: %v", err)
+		return b.verdict(boostFitLines(hosts, held))
+	}
+	held = b.askAll(ctx, hosts, held)
+	lines := boostFitLines(hosts, held)
+	// A dry run changes nothing, the hour's clock included: the next real run
+	// asks again.
+	if !application.DoctorDryRun(ctx) {
+		entries := append([]string{}, lines...)
+		for _, host := range hosts {
+			if commit := held[host].behind; commit != "" {
+				entries = append(entries, boostFitBehind+host+"="+commit)
 			}
+		}
+		if err := b.State.Save(ctx, BoostFitSeenStateName, application.DoctorEpisode{FirstFaulty: b.now(), SeenPaths: entries}); err != nil {
+			return application.DoctorCannotTell, fmt.Sprintf("saving this check's own state: %v", err)
 		}
 	}
 	return b.verdict(lines)
+}
+
+// boostFitRead is what the kept entries say of each host.
+func boostFitRead(entries []string) map[string]boostFitKept {
+	held := map[string]boostFitKept{}
+	for _, entry := range entries {
+		if rest, ok := strings.CutPrefix(entry, boostFitBehind); ok {
+			host, commit, _ := strings.Cut(rest, "=")
+			kept := held[host]
+			kept.behind = commit
+			held[host] = kept
+			continue
+		}
+		name, _, _ := strings.Cut(entry, " ")
+		host := strings.TrimSuffix(name, ":")
+		kept := held[host]
+		kept.line = entry
+		held[host] = kept
+	}
+	return held
+}
+
+// boostFitLines are the lines of hosts, in their order.
+func boostFitLines(hosts []string, held map[string]boostFitKept) []string {
+	var lines []string
+	for _, host := range hosts {
+		if line := held[host].line; line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 func (b *BoostFit) verdict(lines []string) (application.Verdict, string) {
@@ -181,56 +243,65 @@ func (b *BoostFit) targets(ctx context.Context) ([]string, error) {
 	return hosts, nil
 }
 
-// askAll asks every host together and returns one line for each that is not
-// fit, in name order: "<host>: <gap> (cure: <cure>); <gap> (cure: ...)".
-func (b *BoostFit) askAll(ctx context.Context, hosts []string) []string {
-	said := make([]string, len(hosts))
+// askAll asks every host together and returns what is now to be kept of each:
+// what it answered, or what was kept before when it did not.
+func (b *BoostFit) askAll(ctx context.Context, hosts []string, before map[string]boostFitKept) map[string]boostFitKept {
+	said := make([]boostFitKept, len(hosts))
 	var wg sync.WaitGroup
 	for i, host := range hosts {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			said[i] = b.askOne(ctx, host)
+			said[i] = b.askOne(ctx, host, before[host])
 		}()
 	}
 	wg.Wait()
-	var lines []string
-	for _, line := range said {
-		if line != "" {
-			lines = append(lines, line)
-		}
+	held := map[string]boostFitKept{}
+	for i, host := range hosts {
+		held[host] = said[i]
 	}
-	return lines
+	return held
 }
 
-// askOne is the one line for a host, "" when it is fit or does not answer.
-func (b *BoostFit) askOne(ctx context.Context, host string) string {
+// askOne is what to keep of a host. Its line is "" when it is fit, else
+// "<host> is not fit, N gaps: <gap> (cure: <cure>); <gap> (cure: ...)" or one
+// saying why it could not be asked. A host that does not answer keeps before:
+// ssh could not be run, could not connect, or the ask was cut (exit below 0).
+func (b *BoostFit) askOne(ctx context.Context, host string, before boostFitKept) boostFitKept {
 	argv := append(append([]string{}, strings.Fields(b.Reach[host])...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 	argv = append(append(argv, application.SSHKeepalive()...), "bash -lc "+fitQuote(boostFitCommand))
 	out, exit, err := b.ask(ctx, argv)
-	if err != nil || exit == boostFitSSHFailed {
-		return ""
+	if err != nil || exit < 0 || exit == boostFitSSHFailed {
+		return before
 	}
 	if exit == boostFitShellNotFound {
-		return fmt.Sprintf("%s: mw not found on PATH over ssh (`%s` ended with exit 127) (cure: %s)", host, boostFitCommand, boostFitNotOnPathCure)
+		return boostFitKept{line: fmt.Sprintf("%s: mw not found on PATH over ssh (`%s` ended with exit 127) (cure: %s)", host, boostFitCommand, boostFitNotOnPathCure)}
 	}
 	if exit != 0 {
 		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0])
-		return fmt.Sprintf("%s: `%s` did not run there (exit %d: %s) (cure: %s)", host, boostFitCommand, exit, fitOneLine(first), application.HostFitCureUpdate)
+		return boostFitKept{line: fmt.Sprintf("%s: `%s` did not run there (exit %d: %s) (cure: %s)", host, boostFitCommand, exit, fitOneLine(first), application.HostFitCureUpdate)}
 	}
 	var report application.HostFitReport
 	if err := json.Unmarshal(out, &report); err != nil {
-		return fmt.Sprintf("%s: `%s` printed what could not be read (%v) (cure: %s)", host, boostFitCommand, err, application.HostFitCureUpdate)
+		return boostFitKept{line: fmt.Sprintf("%s: `%s` printed what could not be read (%v) (cure: %s)", host, boostFitCommand, err, application.HostFitCureUpdate)}
 	}
-	gaps := report.Gaps()
-	if len(gaps) == 0 {
-		return ""
+	var kept boostFitKept
+	var parts []string
+	for _, gap := range report.Gaps() {
+		if commit := fitOneLine(report.Commit); gap.Name == boostFitMwCommit && commit != "" {
+			kept.behind = commit
+			// The commit moved, or this is the first reading of it: the host
+			// may be updating itself.
+			if commit != before.behind {
+				continue
+			}
+		}
+		parts = append(parts, fitOneLine(gap.Name+": "+gap.Detail)+" (cure: "+fitOneLine(gap.Cure)+")")
 	}
-	parts := make([]string, len(gaps))
-	for i, gap := range gaps {
-		parts[i] = fitOneLine(gap.Name+": "+gap.Detail) + " (cure: " + fitOneLine(gap.Cure) + ")"
+	if len(parts) > 0 {
+		kept.line = fmt.Sprintf("%s is not fit, %d gaps: %s", host, len(parts), strings.Join(parts, "; "))
 	}
-	return fmt.Sprintf("%s is not fit, %d gaps: %s", host, len(gaps), strings.Join(parts, "; "))
+	return kept
 }
 
 // fitQuote is s as one word of a POSIX shell.

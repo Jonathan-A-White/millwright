@@ -6827,8 +6827,14 @@ box, over ssh (`<prefix> -o BatchMode=yes -o ConnectTimeout=10 mw host fit --jso
 **boost-reach** uses), at most once an hour; between asks it says again what it last found. It is
 faulty with one line for each host that is not fit, `<host> is not fit, N gaps: <gap> (cure: ...); ...`,
 and `mw status` names it under DAMPERS. A cure is a command the Mayor may run, or `his hands` and
-which paste. A host that does not answer ssh is **boost-reach**'s to say, and boost-fit is silent
-for it; one whose mw has no `host fit` (exit 1, not ssh's 255) is itself a gap, mw behind main,
+which paste. An mw behind main is named only when two readings an hour apart find that host
+behind at the same mw commit: the first says nothing, since every landing leaves a Boost behind
+until it has installed the new mw, and a commit that moved between the two is a host updating
+itself (mw-gq6.2206). Every other gap is named on the first reading, as is an mw-commit gap whose
+report names no commit. A host that does not answer ssh (or whose ask was cut by the time limit)
+is **boost-reach**'s to say: boost-fit keeps what that host's last answered reading found, the
+line and the held commit, and is silent for one that had none; a host no longer asked loses both.
+A host whose mw has no `host fit` (exit 1, not ssh's 255) is itself a gap, mw behind main,
 with `git pull --ff-only` and `make build` as the cure. The check adds no fix of its own: its
 cure is one note to the Mayor, and the fault stands after it. On a Boost it is ok, `asked by the
 home`, and where there is no Boost to ask it is ok. `mw host fit [--json]` is what each Boost
