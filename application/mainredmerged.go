@@ -17,7 +17,9 @@ import (
 // When it passes there as well, the failure is no verdict on the story, and the
 // gate is run again whole, once. A batch's red gate is judged the same way, its
 // tree being the batch's own landing worktree (mw-gq6.2232), before a story is
-// left out or a fixer is started for it.
+// left out or a fixer is started for it. A story's changed specs are judged the
+// same way too, main not being asked first (specsRunAgainIfAlonePasses,
+// mw-gq6.2244).
 
 // mergedAloneRun, treeAloneRun and batchAloneRun name the run of the failing
 // tests on the tree that failed, alone, in the waits for a calm host and the
@@ -41,8 +43,11 @@ type failedTree struct {
 	// own, or a batch's landing; else empty.
 	worktree string
 	batch    bool
-	base     string
-	merge    func(ctx context.Context, report *NextReport, dir string) error
+	// merged says the worktree holds a merged result, not a story's own branch:
+	// the landing worktree the changed specs have just failed in.
+	merged bool
+	base   string
+	merge  func(ctx context.Context, report *NextReport, dir string) error
 }
 
 // name is the tree as the labels and notes say it.
@@ -50,7 +55,7 @@ func (t *failedTree) name() string {
 	if t.batch {
 		return "the batch"
 	}
-	if t.worktree != "" {
+	if t.worktree != "" && !t.merged {
 		return "the story's tree"
 	}
 	return "the merged tree"
@@ -61,7 +66,7 @@ func (t *failedTree) aloneRun() string {
 	if t.batch {
 		return batchAloneRun
 	}
-	if t.worktree != "" {
+	if t.worktree != "" && !t.merged {
 		return treeAloneRun
 	}
 	return mergedAloneRun
@@ -392,15 +397,14 @@ func atLoad(reading LoadReading) string {
 	return fmt.Sprintf("at load %.1f of %d cores", reading.Load, reading.Cores)
 }
 
-// passesOnTheFailedTree runs tests, which main alone did not fail, by name on the
-// tree whose gate failed, alone, by run (main's own run, with its bound), in the
-// gate turn of the run on main. It says whether they passed there, and how long
-// that took. A run that cannot be made (no room, cut at its bound) is false with
-// the reason in a note, and today's label and words stand; so is a gate with no
-// tree (a batch's), with no note.
-func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tests []string,
+// passesOnTheFailedTree runs tests, which main alone did not fail or was not
+// asked, by name on tree, the tree they failed on, alone, by run
+// (runNamedBounded), in the gate turn of the caller. It says whether they passed
+// there, and how long that took. A run that cannot be made (no room, cut at its
+// bound) is false with the reason in a note, and today's label and words stand; so
+// is no tree, with no note.
+func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tree *failedTree, tests []string,
 	run func(dir string, names []string) (NamedRun, error, string)) (bool, time.Duration) {
-	tree := c.alone.tree
 	if tree == nil {
 		return false, 0
 	}

@@ -86,3 +86,25 @@ func TestDetachedSpecsThatFailFarOverOnAHostThatNeverCalmsAreRecordedNotRun(t *t
 		t.Fatalf("expected notrun after one run, got %q after %d", kept.Result, host.runs)
 	}
 }
+
+// The run again after the failing spec passed alone is the second whole run, so
+// the process that makes it makes no third (mw-gq6.2244).
+func TestDetachedSpecsRunAgainAfterTheSpecPassedAloneAreNotRunAThirdTime(t *testing.T) {
+	w := newWholeCheckBesideTheGateLock(t, &slowChecks{pass: true})
+	records := &logRecords{dir: t.TempDir()}
+	host := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), passedSpecs()}, loads: farOverAfterTheFirstRun(3, false)}
+	if _, err := records.PutRunFile(context.Background(), "mw-x.1", application.CheckSpecsResultFileName(1), `{"tip":"-","result":"running","passed_alone":["TestA"]}`); err != nil {
+		t.Fatal(err)
+	}
+	k := application.Check{
+		Tracker: aStoryOnTheLaptop(), Landing: aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"},
+		Checks: &slowChecks{pass: true}, SpecChecks: host, Records: records, Logs: records,
+		Load: host, LoadWait: host.wait, SpecsWorker: true, Host: "laptop", Remote: "origin",
+		Rigs: map[string]string{"millwright": w.rigDir}, Out: writerOf(&lockedBuffer{}),
+	}
+	_, _ = k.Run(context.Background(), "mw-x.1")
+
+	if host.runs != 1 {
+		t.Errorf("expected the run again made once, got %d runs", host.runs)
+	}
+}

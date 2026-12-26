@@ -905,6 +905,7 @@ type closeOut struct {
 	// Checked when none did.
 	mergedFailed Checked
 	alone        aloneOnTheTree // the failing tests run alone on the tree that failed (mainredmerged.go)
+	specsAlone   aloneOnTheTree // the same for the changed specs, when they failed again whole (specs.go)
 
 	dataState // what the close-out knows of the story's data scope (datascope.go)
 
@@ -1971,7 +1972,7 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 		return "it was sent back once to fix the merged tests already, and a story is sent back only once. The failure is a person's to resolve now"
 	}
 
-	if why := c.alone.keepsTheSendBack(); why != "" {
+	if why := cmp.Or(c.alone.keepsTheSendBack(), c.specsAlone.keepsTheSendBack()); why != "" {
 		return why
 	}
 

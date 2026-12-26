@@ -540,6 +540,43 @@ func (n Next) waitForRoomFor(ctx context.Context, c *closeOut, report *NextRepor
 	return reading.NoRoomBesidesPartWorkers(n.Room)
 }
 
+// mainAloneBounds is the bound a run of tests by name is cut at, and the most it
+// may wait for a test-runner slot besides.
+func (n Next) mainAloneBounds() (bound, slotWait time.Duration) {
+	bound = n.MainAloneBound
+	if bound <= 0 {
+		bound = DefaultMainAloneBound
+	}
+	slotWait = n.MainAloneSlotWait
+	if slotWait <= 0 {
+		slotWait = DefaultMainAloneSlotWait
+	}
+	return bound, slotWait
+}
+
+// runNamedBounded runs tests by name in dir as rig's named-tests line does, and
+// says why when the run was cut at its bound (mainAloneBounds): what a run cut
+// there printed is not an answer (mw-gq6.1421).
+func (n Next) runNamedBounded(ctx context.Context, rig string) func(dir string, names []string) (NamedRun, error, string) {
+	bound, slotWait := n.mainAloneBounds()
+	// The run is cut at its bound, which an adapter that waits for a test-runner
+	// slot starts counting after the wait (WithRunBound); the wait and the run
+	// together are cut at the bound and the most the wait may take.
+	return func(dir string, names []string) (run NamedRun, err error, cut string) {
+		bounded, cancel := context.WithTimeout(ctx, slotWait+bound)
+		defer cancel()
+		run, err = n.NamedChecks.RunNamed(WithRunBound(bounded, bound), rig, dir, names)
+		var ended *RunCutError
+		switch {
+		case errors.As(err, &ended):
+			return run, err, fmt.Sprintf("the run did not end in %s", ended.Bound)
+		case ctx.Err() == nil && bounded.Err() != nil:
+			return run, err, fmt.Sprintf("the run did not end in %s, a wait of up to %s for a test-runner slot not counted", bound, slotWait)
+		}
+		return run, err, ""
+	}
+}
+
 // mainAlone runs the tests failed (a failed run of the rig's tests) names, by
 // name, on the target branch alone, in a throwaway landing worktree at base, and
 // reports main's red when it fails every one of them too. Nil when it cannot be
@@ -623,35 +660,12 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			asked = append(asked, name)
 		}
 	}
-	bound := n.MainAloneBound
-	if bound <= 0 {
-		bound = DefaultMainAloneBound
-	}
-	slotWait := n.MainAloneSlotWait
-	if slotWait <= 0 {
-		slotWait = DefaultMainAloneSlotWait
-	}
-	// The run is cut at its bound, which an adapter that waits for a test-runner
-	// slot starts counting after the wait (WithRunBound); the wait and the run
-	// together are cut at the bound and the most the wait may take. What the run
-	// printed so far is not an answer (mw-gq6.1421).
-	runIn := func(dir string, names []string) (run NamedRun, err error, cut string) {
-		bounded, cancel := context.WithTimeout(ctx, slotWait+bound)
-		defer cancel()
-		run, err = n.NamedChecks.RunNamed(WithRunBound(bounded, bound), c.path.Rig, dir, names)
-		var ended *RunCutError
-		switch {
-		case errors.As(err, &ended):
-			return run, err, fmt.Sprintf("the run did not end in %s", ended.Bound)
-		case ctx.Err() == nil && bounded.Err() != nil:
-			return run, err, fmt.Sprintf("the run did not end in %s, a wait of up to %s for a test-runner slot not counted", bound, slotWait)
-		}
-		return run, err, ""
-	}
+	bound, slotWait := n.mainAloneBounds()
+	runIn := n.runNamedBounded(ctx, c.path.Rig)
 	if len(asked) == 0 {
 		// Main has none of them, so there is nothing to run there: they are run
 		// alone on the tree that failed, and nothing is said of main (mw-gq6.2233).
-		if passed, alone := n.passesOnTheFailedTree(ctx, c, report, tests, runIn); passed {
+		if passed, alone := n.passesOnTheFailedTree(ctx, c, report, c.alone.tree, tests, runIn); passed {
 			n.noVerdictOnTheStory(ctx, c, report, tests, added, 0, alone)
 			labelMain(report, labelNote(tests, c.alone.tree.name(), func(string) string { return c.alone.tree.newLabel() }))
 			return nil
@@ -722,7 +736,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}))
 		return nil
 	case run.Passed:
-		if passed, alone := n.passesOnTheFailedTree(ctx, c, report, tests, runIn); passed {
+		if passed, alone := n.passesOnTheFailedTree(ctx, c, report, c.alone.tree, tests, runIn); passed {
 			// No verdict on the story: nothing is said of whose the failure is.
 			n.noVerdictOnTheStory(ctx, c, report, tests, added, took, alone)
 			labelMain(report, labelNote(tests, at, func(test string) string {
@@ -775,7 +789,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	// gate comes of it: what main fails stays main's and would fail it again.
 	othersPass := false
 	if !allOnMain {
-		othersPass, _ = n.passesOnTheFailedTree(ctx, c, report, others, runIn)
+		othersPass, _ = n.passesOnTheFailedTree(ctx, c, report, c.alone.tree, others, runIn)
 	}
 	labelMain(report, labelNote(tests, at, func(test string) string {
 		if failsOnMain(test) {

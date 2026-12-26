@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // specsRefusal runs the rig's changed-specs command in dir, on the specs the
@@ -22,18 +23,33 @@ import (
 // story's (mw-gq6.1076): it waits for the host to calm, as a gate does
 // (Next.waitToRunAgain), and runs the specs once more; the second run's result
 // stands. A host that does not calm by the bound is a stop as tests-not-run.
+//
+// A run that fails with the host not far over may still be the host's load: the
+// failing specs are run alone on the tree that failed, and passing there the
+// changed specs are run again whole (specsRunAgainIfAlonePasses, mw-gq6.2244).
+// The changed specs are run whole twice at most.
 func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport, dir, base, where string, fail Reason, labelMain bool) (Refusal, bool) {
 	if n.SpecChecks == nil {
 		return Refusal{}, false
 	}
+	tree := &failedTree{worktree: dir, merged: dir != c.worktree}
 	before, _ := n.readLoad(ctx)
+	began := n.now()
 	run, err := n.SpecChecks.RunSpecs(ctx, c.path.Rig, dir, base)
+	took := n.now().Sub(began)
 	if len(run.LeftOut) > 0 {
 		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
 	}
-	if err == nil && len(run.Specs) > 0 && !run.NotRun && !run.Passed {
-		var waitErr error
-		run, err, waitErr = n.specsRunAgain(ctx, c, report, dir, base, before, run)
+	if specsFailedRun(run, err) && !run.RanAgain {
+		var (
+			waitErr error
+			busy    LoadReading
+			farOver bool
+		)
+		run, busy, farOver, err, waitErr = n.specsRunAgain(ctx, c, report, dir, base, before, run)
+		if waitErr == nil && !farOver && specsFailedRun(run, err) {
+			run, err, waitErr = n.specsRunAgainIfAlonePasses(ctx, c, report, tree, dir, base, busy, took, run)
+		}
 		if waitErr != nil {
 			return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs failed %s and were not run again: %s", where, firstLine(waitErr.Error())), ""}, true
 		}
@@ -50,12 +66,106 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	why := fmt.Sprintf("the rig's changed specs fail %s: `%s` did not pass [%s]", where, run.Command, named)
 	detail := n.failedTestsDetail(ctx, c, report, run.Checked, dir)
-	if labelMain {
+	alone := ""
+	if len(run.PassedAlone) > 0 {
+		alone = strings.Join(run.PassedAlone, ", ")
+		why = failedThoughPassedAlone(alone, tree.name(), changedSpecsWhole) + "; " + why
+		c.specsAlone = aloneOnTheTree{tree: tree, passed: run.PassedAlone, failedAgain: true}
+	}
+	if labelMain && n.NamedChecks != nil {
 		// Its answer, main's red, is not acted on: a changed spec that fails on
 		// main too is still a stop, with the labels to say so.
-		n.mainAlone(ctx, c, report, run.Checked, base)
+		n.mainAloneNamed(ctx, c, report, TestNamesOf(run.Output), PlaywrightTitles(run.Output), base, func() string {
+			if alone != "" {
+				return alone + " passed alone on " + tree.name()
+			}
+			return n.whoseFailure(ctx, c, report, run.Checked, base)
+		})
 	}
 	return Refusal{fail, why, detail}, true
+}
+
+// changedSpecsWhole names a whole run of the changed specs in the notes and the
+// words of a run again after the failing specs passed alone.
+const changedSpecsWhole = "the rig's changed specs"
+
+// specsFailedRun says run is a run of the changed specs that was made and failed.
+func specsFailedRun(run SpecsChecked, err error) bool {
+	return err == nil && len(run.Specs) > 0 && !run.NotRun && !run.Passed
+}
+
+// specsPassedAloneKey carries, on the context of the run of the changed specs
+// that is made after their failing specs passed alone, those specs' names, so that
+// a run made by a process of its own (detachedSpecs) keeps them with its result
+// and a later call runs them no more.
+type specsPassedAloneKey struct{}
+
+func specsPassedAloneFrom(ctx context.Context) []string {
+	names, _ := ctx.Value(specsPassedAloneKey{}).([]string)
+	return names
+}
+
+// specsRunAgainIfAlonePasses is the rule of mainredmerged.go for the changed specs
+// (mw-gq6.2244): a run that failed (first) with the host not far over its cores
+// has its failing specs run by name once on tree, the tree it failed on; main is
+// not asked first, as a spec the story changed may not be there as it is here.
+// Passing there it is no verdict on the story, and the changed specs are run again
+// whole, once, after the wait for a calm host; that run is returned, with
+// PassedAlone set. Otherwise first is returned as it was, a note saying why the run
+// alone could not be made. busy is the load first failed at and took how long it
+// was. waitErr is the wait's, or a run again that failed with the host far over its
+// cores, which is no verdict either; then first is returned.
+func (n Next) specsRunAgainIfAlonePasses(ctx context.Context, c *closeOut, report *NextReport, tree *failedTree,
+	dir, base string, busy LoadReading, took time.Duration, first SpecsChecked) (run SpecsChecked, err, waitErr error) {
+	if n.NamedChecks == nil {
+		return first, nil, nil
+	}
+	tests := TestNamesOf(first.Output)
+	if len(tests) == 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf("the changed specs named no failing test, so none was run alone on %s", tree.name()))
+		return first, nil, nil
+	}
+	if !n.changedSpecsPassAlone(ctx, c, report, tree, tests) {
+		return first, nil, nil
+	}
+	names := strings.Join(tests, ", ")
+	report.Notes = append(report.Notes, fmt.Sprintf("%s passes alone on %s: no verdict on %s, so the changed specs are run again whole", names, tree.name(), c.id))
+	n.nameBugsThatWait(ctx, c, report, tests)
+	what := changedSpecsWhole + " (" + strings.Join(first.Specs, ", ") + ")"
+	before, _, err := n.calmed(ctx, report, c, changedSpecsWhole+" again", true, true)
+	if err != nil {
+		return first, nil, err
+	}
+	if err := n.gateGivesWay(ctx, c); err != nil {
+		return first, nil, err
+	}
+	began := n.now()
+	run, err = n.SpecChecks.RunSpecs(context.WithValue(ctx, specsPassedAloneKey{}, tests), c.path.Rig, dir, base)
+	again := n.now().Sub(began)
+	if len(run.LeftOut) > 0 {
+		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
+	}
+	if over := n.failedFarOver(ctx, changedSpecsWhole, run.Checked, err); over != nil {
+		return first, nil, over
+	}
+	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
+	if err == nil && !run.NotRun && run.Passed {
+		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, names, what, "passed alone on "+tree.name(), busy, before, took, again))
+	}
+	run.PassedAlone, run.RanAgain = tests, true
+	return run, err, nil
+}
+
+// changedSpecsPassAlone runs tests, the changed specs' failing ones, alone on
+// tree, under the host's gate lock, which a gate on a merged result holds already
+// (mergedSpecsRefusal). The lock is given back before the run again: a process of
+// its own that makes it takes the lock itself (detachedSpecs).
+func (n Next) changedSpecsPassAlone(ctx context.Context, c *closeOut, report *NextReport, tree *failedTree, tests []string) bool {
+	if c.turns == nil {
+		defer n.holdingWhole(c, report, n.waitForTheGateLock(ctx, c, report, tree.aloneRun()))()
+	}
+	passed, _ := n.passesOnTheFailedTree(ctx, c, report, tree, tests, n.runNamedBounded(ctx, c.path.Rig))
+	return passed
 }
 
 // specsRunAgain deals with a changed-specs run that failed (first), as every run of
@@ -64,19 +174,21 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 // that run is the one returned; any other failure is returned as it was. before is
 // the load read before the first run. The run's own error is err, and waitErr is the
 // wait's, a host that did not calm by the bound, with first returned and the specs
-// not run again. It is the one rule of the foreground close-out (specsRefusal) and of
+// not run again. busy is the load first failed at, and farOver says it was read far
+// over the cores. It is the one rule of the foreground close-out (specsRefusal) and of
 // the detached part of mw check (Check.checkSpecsWorker, mw-gq6.1080).
-func (n Next) specsRunAgain(ctx context.Context, c *closeOut, report *NextReport, dir, base string, before LoadReading, first SpecsChecked) (run SpecsChecked, err, waitErr error) {
-	busy, again, waitErr := n.waitToRunAgain(ctx, c, report, "the changed specs", "them", before, false)
-	if waitErr != nil || !again {
-		return first, nil, waitErr
+func (n Next) specsRunAgain(ctx context.Context, c *closeOut, report *NextReport, dir, base string, before LoadReading, first SpecsChecked) (run SpecsChecked, busy LoadReading, farOver bool, err, waitErr error) {
+	busy, farOver, waitErr = n.waitToRunAgain(ctx, c, report, "the changed specs", "them", before, false)
+	if waitErr != nil || !farOver {
+		return first, busy, farOver, nil, waitErr
 	}
 	run, err = n.SpecChecks.RunSpecs(ctx, c.path.Rig, dir, base)
 	if len(run.LeftOut) > 0 {
 		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
 	}
 	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
-	return run, err, nil
+	run.RanAgain = true
+	return run, busy, true, err, nil
 }
 
 // mergedSpecsRefusal is specsRefusal on the merged result in dir, merged from

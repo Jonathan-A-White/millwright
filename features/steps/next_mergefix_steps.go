@@ -35,6 +35,7 @@ func registerNextMergeFixSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^the rig's tests fail, saying "([^"]*)", only the first time "([^"]*)" is merged in$`, c.theRigsTestsFailSayingOnlyTheFirstTimeMerged)
 	ctx.Given(`^the rig has a named-tests command that passes on main alone and fails on the merged tree of "([^"]*)", saying "([^"]*)"$`, c.theNamedTestsFailOnTheMergedTreeOnly)
 	ctx.Then(`^the named-tests command was run on main alone and on the merged tree, given: (.+)$`, c.theNamedTestsRanOnBothTrees)
+	ctx.Then(`^the named-tests command was run on the story's tree alone and then on main, given: (.+)$`, c.theNamedTestsRanOnBothTrees)
 	ctx.Given(`^an open bug "([^"]*)" names the failing test "([^"]*)"$`, c.anOpenBugNamesTheTest)
 	ctx.Given(`^that open bug waits on the story "([^"]*)"$`, c.thatOpenBugWaitsOnTheStory)
 	ctx.Then(`^the story "([^"]*)" does not wait on that open bug$`, c.theStoryDoesNotWaitOnThatOpenBug)

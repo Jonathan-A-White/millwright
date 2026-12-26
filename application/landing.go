@@ -552,6 +552,12 @@ type SpecsChecked struct {
 	Checked
 	Specs   []string
 	LeftOut []string
+	// RanAgain says the run that stands is already a run again, so that no more
+	// is made of it; PassedAlone names the failing tests of the run before it that
+	// passed alone on the tree, when this is the run again after they did
+	// (mw-gq6.2244). A process of its own keeps both with its result.
+	RanAgain    bool
+	PassedAlone []string
 }
 
 // SpecChecks is the port a rig's changed-specs command is run through
