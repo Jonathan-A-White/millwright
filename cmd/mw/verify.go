@@ -230,7 +230,7 @@ func newVerifyConfirmCmd() *cobra.Command {
 		Long: "confirm reads the PROPOSED comment for that txid on the bead (mw verify match wrote it) and writes the\n" +
 			"standing comment, whose first word is VERIFIED:\n" +
 			"  VERIFIED by the Governor's use, inferred by the <Mayor|Deputy> from <txid>: <shows> (proposed by mw verify match, run <id>)\n" +
-			"A demo (the label demo, or a title that starts Demo) that is open or deferred is then closed on that reason,\n" +
+			"A demo (the label demo, or a title whose first word is Demo or DEMO) that is open or deferred is then closed on that reason,\n" +
 			"each paced list that names it is run again as after a landing, and its card is cleared as mw postern clear\n" +
 			"does, with one reply in the card's thread. Any other bead, a landing already\n" +
 			"closed, gets the comment only and keeps its status. No agent is called.\n\n" +

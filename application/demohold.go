@@ -24,7 +24,8 @@ func demoWaits(detail StoryDetail) bool {
 // isHisDemo reports whether an open bead is shown to the Governor as a demo: it
 // carries LabelDemo, or it is a demo by its title (isDemo) that waits for him, as
 // a landing leaves one (demoWaits). The title alone is not enough here: the
-// views that ask read every open story, and "Demote ..." starts "Demo" too.
+// views that ask read every open story, and a demo by its title that has not
+// landed yet is still work to be done, not one to show him.
 func isHisDemo(detail StoryDetail) bool {
 	return hasLabel(detail.Labels, LabelDemo) || (isDemo(detail) && demoWaits(detail))
 }

@@ -1340,7 +1340,7 @@ func aBatchLandedAfterItsGate(t *testing.T) (*fakeVault, *apptest.FakeTracker, s
 }
 
 // aBatchLandedStoryAfterItsGate is aBatchLandedAfterItsGate for a story of the
-// title given: a title that begins "Demo" is a demo, which landing leaves open
+// title given: a title whose first word is "Demo" is a demo, which landing leaves open
 // for the Governor.
 func aBatchLandedStoryAfterItsGate(t *testing.T, title string) (*fakeVault, *apptest.FakeTracker, string) {
 	t.Helper()

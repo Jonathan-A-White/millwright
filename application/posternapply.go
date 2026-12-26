@@ -569,10 +569,11 @@ func isLooksGood(text string) bool {
 }
 
 // isDemo reports whether bead is one the Governor is to be shown working: it
-// carries LabelDemo, or its title starts "Demo" as the demo stories' do.
+// carries LabelDemo, or its title's first word is "Demo" or "DEMO" as the demo
+// stories' is, ended by a space, a colon or the title's end. "Demote ..." is not.
 func isDemo(bead StoryDetail) bool {
-	title := strings.TrimSpace(bead.Story.Title)
-	return hasLabel(bead.Labels, LabelDemo) || strings.HasPrefix(title, "Demo") || strings.HasPrefix(title, "DEMO")
+	first, _, _ := strings.Cut(strings.ReplaceAll(strings.TrimSpace(bead.Story.Title), ":", " "), " ")
+	return hasLabel(bead.Labels, LabelDemo) || first == "Demo" || first == "DEMO"
 }
 
 // applyLooksGood closes a demo on the Governor's "Looks good", as the close
