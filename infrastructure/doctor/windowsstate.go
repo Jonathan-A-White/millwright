@@ -59,7 +59,8 @@ const windowsStateTime = "2006-01-02T15:04:05Z"
 // task has stopped, or the PC is off or asleep); when the AC standby timeout is
 // not 0; when a 'millwright' scheduled task is disabled or its last result is a
 // failure; when a physical disk's health is not Healthy; and when the installed
-// script is not the one this mw carries; when the system drive (C:) has under its margin free (15 GB, system_drive_margin_bytes in [doctor]; mw-6ww.185.41); and for 24 hours after a 'drive full' act, when the watcher freed a full drive itself (mw-6ww.185.4). A restart pending for over 3 days, and the newest
+// script is not the one this mw carries; when the system drive (C:) has under its margin free (15 GB, system_drive_margin_bytes in [doctor]; mw-6ww.185.41); and for 24 hours after a 'drive full' act, when the watcher freed a full drive itself (mw-6ww.185.4). A task that was terminated (0x41306) is said as stopped before it ended,
+// and an old file whose last reading had under 1 GB of Windows memory free says so (mw-gq6.2210). A restart pending for over 3 days, and the newest
 // act of the last 24 hours in windows-acts beside the file, are said in its ok line. Ok, 'not WSL', on a host that is not WSL. Its cure is one
 // note to the Mayor: nothing on Windows can be changed from WSL.
 type WindowsState struct {
@@ -122,8 +123,12 @@ func (w *WindowsState) Probe(ctx context.Context) (application.Verdict, string) 
 	age := w.now().Sub(at)
 	if age > WindowsStateMaxAge {
 		w.last = fmt.Sprintf("%s is %s old", WindowsStateFile, minutes(age))
-		return application.DoctorFaulty, fmt.Sprintf("%s is %s old (it is written every 2 minutes, last at %s): the Windows task has stopped, or the PC is asleep or off; "+
-			"`mw host wsl-flag --install-line` prints the line that installs the task again", WindowsStateFile, minutes(age), st.one("time"))
+		why := "the Windows task has stopped, or the PC is asleep or off"
+		if free, ok := memoryFree(st); ok && free < windowsStateShortMemoryBytes {
+			why = fmt.Sprintf("Windows was short of memory at that reading (%s free), so the task may be slow or stopped for want of it: look at Windows' memory first", gbFine(free))
+		}
+		return application.DoctorFaulty, fmt.Sprintf("%s is %s old (it is written every 2 minutes, last at %s): %s; "+
+			"`mw host wsl-flag --install-line` prints the line that installs the task again", WindowsStateFile, minutes(age), st.one("time"), why)
 	}
 	faults := w.faults(st)
 	if len(faults) > 0 {
@@ -138,7 +143,7 @@ func (w *WindowsState) faults(st windowsStateLines) []string {
 	var faults []string
 	if v := st.one("ac_standby_timeout"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n != 0 {
-			faults = append(faults, fmt.Sprintf("the AC standby timeout is %d seconds, not 0: the PC sleeps on power and WSL goes with it; cure: in an admin PowerShell, `powercfg /change standby-timeout-ac 0`", n))
+			faults = append(faults, fmt.Sprintf(application.WindowsStateStandbySaid+" is %d seconds, not 0: the PC sleeps on power and WSL goes with it; cure: in an admin PowerShell, `powercfg /change standby-timeout-ac 0`", n))
 		}
 	}
 	for _, t := range st.all("task") {
@@ -147,10 +152,14 @@ func (w *WindowsState) faults(st windowsStateLines) []string {
 			continue
 		}
 		if strings.EqualFold(state, "disabled") {
-			faults = append(faults, fmt.Sprintf("the scheduled task %q is disabled; cure: in an admin PowerShell, Enable-ScheduledTask -TaskName %q", name, name))
+			faults = append(faults, fmt.Sprintf(application.WindowsStateTaskSaid+"%q is disabled; cure: in an admin PowerShell, Enable-ScheduledTask -TaskName %q", name, name))
 		}
-		if n, err := strconv.ParseUint(result, 10, 64); err == nil && !taskResultIsFine(n) {
-			faults = append(faults, fmt.Sprintf("the scheduled task %q last ended with result %d (0x%X), a failure", name, n, n))
+		switch n, err := strconv.ParseUint(result, 10, 64); {
+		case err != nil || taskResultIsFine(n):
+		case n == taskResultTerminated:
+			faults = append(faults, stoppedTaskFault(name, st))
+		default:
+			faults = append(faults, fmt.Sprintf(application.WindowsStateTaskSaid+"%q last ended with result %d (0x%X), a failure", name, n, n))
 		}
 	}
 	for _, d := range st.all("disk") {
@@ -158,7 +167,7 @@ func (w *WindowsState) faults(st windowsStateLines) []string {
 		if name == "" || health == "" || strings.EqualFold(health, "Healthy") {
 			continue
 		}
-		faults = append(faults, fmt.Sprintf("the disk %q (%s) is %s, not Healthy", name, media, health))
+		faults = append(faults, fmt.Sprintf(application.WindowsStateDiskSaid+"%q (%s) is %s, not Healthy", name, media, health))
 	}
 	if want := strings.TrimSpace(w.ScriptSHA256); want != "" {
 		if have := st.one("script_sha256"); !strings.EqualFold(have, want) {
@@ -166,7 +175,7 @@ func (w *WindowsState) faults(st windowsStateLines) []string {
 			if len(shown) > 12 {
 				shown = shown[:12]
 			}
-			faults = append(faults, fmt.Sprintf("the installed watcher script (SHA-256 %s) is not the one this mw carries (%s): paste `mw host wsl-flag --install-line` again", shown, strings.ToUpper(want[:min(12, len(want))])))
+			faults = append(faults, fmt.Sprintf(application.WindowsStateScriptSaid+" (SHA-256 %s) is not the one this mw carries (%s): paste `mw host wsl-flag --install-line` again", shown, strings.ToUpper(want[:min(12, len(want))])))
 		}
 	}
 	if f := w.systemDriveFault(st); f != "" {
@@ -194,7 +203,7 @@ func (w *WindowsState) systemDriveFault(st windowsStateLines) string {
 	if free >= margin {
 		return ""
 	}
-	return fmt.Sprintf("the system drive C: has %s free, under its %s margin: WSL's swap files and crash dumps land there and a full C: freezes WSL; "+
+	return fmt.Sprintf(application.WindowsStateDriveSaid+" has %s free, under its %s margin: WSL's swap files and crash dumps land there and a full C: freezes WSL; "+
 		"cure: free space on C: (the watcher removes swap.vhdx files no WSL holds open and wsl-crashes dumps over 7 days old from %%TEMP%% itself, so look for what else fills it: "+
 		"`mw host wsl-flag inventory`, or an admin PowerShell `Get-ChildItem $env:TEMP | Sort-Object Length -Descending`); the margin is system_drive_margin_bytes in [doctor]",
 		gb(free), gb(margin))
@@ -241,15 +250,46 @@ func (w *WindowsState) driveFullFault() string {
 	}
 	when := best.Format(windowsStateTime)
 	if strings.HasPrefix(outcome, "failed") {
-		return fmt.Sprintf("the drive filled and could not be freed at %s (%s): WSL will not start until it is; find what filled it", when, outcome)
+		return fmt.Sprintf(application.WindowsStateFilledSaid+" and could not be freed at %s (%s): WSL will not start until it is; find what filled it", when, outcome)
 	}
-	return fmt.Sprintf("the drive filled and was freed at %s (%s): find what filled it", when, outcome)
+	return fmt.Sprintf(application.WindowsStateFilledSaid+" and was freed at %s (%s): find what filled it", when, outcome)
 }
 
 // taskResultIsFine is whether a scheduled task's last result is not a failure:
 // 0, and the 0x41300-0x41305 range that says ready, running, disabled, has not
 // yet run, no more runs, not scheduled.
 func taskResultIsFine(n uint64) bool { return n == 0 || (n >= 0x41300 && n <= 0x41305) }
+
+// taskResultTerminated is SCHED_S_TASK_TERMINATED, 0x41306: the task was ended
+// before it was done, at its time limit or by hand.
+const taskResultTerminated uint64 = 0x41306
+
+// windowsStateShortMemoryBytes is the free Windows memory under which the PC is
+// said to be short of it (mw-gq6.2210).
+const windowsStateShortMemoryBytes int64 = 1_000_000_000
+
+// stoppedTaskFault is the fault of a task that was stopped before it ended: no
+// paste mends it, so it sends the reader to Windows' memory, with the reading's
+// figure where it has one.
+func stoppedTaskFault(name string, st windowsStateLines) string {
+	figure := ""
+	if free, ok := memoryFree(st); ok {
+		figure = fmt.Sprintf(" (%s free at this reading)", gbFine(free))
+	}
+	return fmt.Sprintf(application.WindowsStateTaskSaid+"%q"+application.WindowsStateTaskStopped+
+		" (result %d, 0x%X), which a PC short of memory causes; cure: look at Windows' memory first%s, not a paste",
+		name, taskResultTerminated, taskResultTerminated, figure)
+}
+
+// memoryFree is the state's memory_free line, in bytes; false when the line is
+// missing or is not a number.
+func memoryFree(st windowsStateLines) (int64, bool) {
+	free, err := strconv.ParseInt(st.one("memory_free"), 10, 64)
+	return free, err == nil && free >= 0
+}
+
+// gbFine is gb to two places, for a figure under 1 GB.
+func gbFine(bytes int64) string { return fmt.Sprintf("%.2f GB", float64(bytes)/1e9) }
 
 // okLine says what is right, and a restart pending for over 3 days.
 func (w *WindowsState) okLine(st windowsStateLines, age time.Duration) string {
