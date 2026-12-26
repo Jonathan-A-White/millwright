@@ -229,7 +229,7 @@ Feature: Checking a branch before its session ends
     When a session checks "mw-gq6.1"
     Then the check fails
     And the rig's tests were run 1 times
-    And the check prints: under 2 times them, so the failure counts
+    And the check prints: under 2 times them, so the load alone is no reason to run them again
     And the check does not print: ran twice
 
   Scenario: Tests that fail on a host far over its cores and again once it calms fail the check, reported once

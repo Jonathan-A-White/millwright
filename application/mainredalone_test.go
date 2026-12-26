@@ -786,6 +786,45 @@ func TestMainRedBesideASlowTestIsAHostGapOfWhatMainFailsAlone(t *testing.T) {
 	theCarrierOfTestRed(t, got.tracker, before)
 }
 
+// mw-gq6.2269: the note on a failure read with the host busy, but not far over
+// its cores, said the tests "were not run again", and a story that landed after
+// they passed alone and were run again carried it.
+
+// saysOnlyWhatTheLoadShowed wants the note on a busy failure of what, read at
+// load 12, and no word in it or the mail about what was done after.
+func saysOnlyWhatTheLoadShowed(t *testing.T, got mergedAlone, what, load string) {
+	t.Helper()
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	want := what + " failed while laptop was at load " + load + " of 8 cores, under 2 times them, so the load alone is no reason to run them again"
+	for name, text := range map[string]string{"notes": got.notes(), "mail": got.mail} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected the %s to say %q, got:\n%s", name, want, text)
+		}
+		if strings.Contains(text, "were not run again") {
+			t.Errorf("expected no word in the %s that they were not run again, got:\n%s", name, text)
+		}
+	}
+}
+
+func TestABusyFailureThatIsRunAgainIsNotNotedAsNotRunAgain(t *testing.T) {
+	t.Run("the gate on the merged result", func(t *testing.T) {
+		got := aMergedResultThatFails(t, &aHostLoadedByTheMergedGate{merged: []bool{false, true}}, []func() (application.NamedRun, error){namedPasses, namedPasses}, nil)
+		saysOnlyWhatTheLoadShowed(t, got, "the rig's tests on the merged result", "12.8")
+	})
+	t.Run("the gate in the worktree", func(t *testing.T) {
+		got := aWorktreeThatFails(t, &aGateLoadedAsItFails{passes: []bool{false, true}}, namedPasses, namedPasses)
+		saysOnlyWhatTheLoadShowed(t, got.mergedAlone, "the rig's tests", "12.8")
+	})
+}
+
+func TestBusyChangedSpecsThatAreRunAgainAreNotNotedAsNotRunAgain(t *testing.T) {
+	specs := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), passedSpecs()}, loads: busyAfterRun(1)}
+	got := aStoryWhoseChangedSpecsFail(t, specs, true, namedPasses)
+	saysOnlyWhatTheLoadShowed(t, got.mergedAlone, "the changed specs", "12.0")
+}
+
 // mw-gq6.2244: a changed spec that failed in a busy gate and passed alone was
 // still the story's: it was run again only when the host was at twice its cores,
 // and was never run alone on the tree that failed.

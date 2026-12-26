@@ -749,9 +749,11 @@ func (n Next) failedFarOver(ctx context.Context, what string, run Checked, err e
 }
 
 // noteCountedAtOnce says a failure read with the host busy, but not far over its
-// cores, counts at once and is not run again.
+// cores, is not run again for the load alone. It says nothing of what comes
+// after: the failing tests may yet pass alone and be run again whole, which the
+// later notes say for themselves (mw-gq6.2269).
 func (n Next) noteCountedAtOnce(report *NextReport, what string, busy LoadReading) {
-	note := fmt.Sprintf("%s failed while %s was at load %.1f of %d cores, under %.0f times them, so the failure counts and they were not run again",
+	note := fmt.Sprintf("%s failed while %s was at load %.1f of %d cores, under %.0f times them, so the load alone is no reason to run them again",
 		what, n.Host, busy.Load, busy.Cores, GateFarOver)
 	n.print("  note    " + note + "\n")
 	report.Notes = append(report.Notes, note)

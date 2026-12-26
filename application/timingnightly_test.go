@@ -530,8 +530,8 @@ func TestATimingRunThatFailsOnABusyHostUnderTwiceItsCoresIsFiledAtOnce(t *testin
 	if got := f.bugs(t); len(got) != 1 {
 		t.Errorf("filed %d bugs, want one", len(got))
 	}
-	if !strings.Contains(f.out.String(), "counts and they were not run again") {
-		t.Errorf("the output does not say the failure was counted at once: %q", f.out.String())
+	if !strings.Contains(f.out.String(), "the load alone is no reason to run them again") {
+		t.Errorf("the output does not say the load alone is no reason to run it again: %q", f.out.String())
 	}
 }
 
