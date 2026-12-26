@@ -1241,15 +1241,23 @@ func (n Next) namedWhy(ctx context.Context, what string, c *closeOut, report *Ne
 }
 
 // keepMainAloneLog writes the whole output of a run on main alone beside the
-// story's gate logs, capped, and returns its path from the vault's root, empty
-// when there is nothing to keep, no vault (mw check writes nothing anywhere) or
-// the write failed, which is a note and not a reason to say less.
+// story's gate logs, capped, after what an earlier run of the close-out or the
+// batch left there, under a line that says which gate it was for, and returns
+// its path from the vault's root, empty when there is nothing to keep, no vault
+// (mw check writes nothing anywhere) or the write failed, which is a note and not a reason to say less.
 func (n Next) keepMainAloneLog(ctx context.Context, c *closeOut, report *NextReport, output string) string {
 	if n.Vault == nil || strings.TrimSpace(output) == "" {
 		return ""
 	}
 	name := attemptRunFileName(MainAloneLogFileName, c.attempt())
-	record, err := n.putRunFile(ctx, c, name, capRunLog(name, output))
+	if c.mainKept == nil {
+		c.mainKept = new(string)
+	}
+	kept := capRunLog(name, output)
+	if *c.mainKept != "" {
+		kept = *c.mainKept + "\n=== mw: main alone again, for " + c.gateSaid() + " ===\n" + kept
+	}
+	record, err := n.putRunFile(ctx, c, name, kept)
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the whole output of the run on main alone could not be kept in the run of %s: %v", c.id, err))
 		return ""
@@ -1257,8 +1265,20 @@ func (n Next) keepMainAloneLog(ctx context.Context, c *closeOut, report *NextRep
 	if record == "" {
 		return ""
 	}
-	c.mainLog = name
+	c.mainLog, *c.mainKept = name, kept
 	return record
+}
+
+// gateSaid is the gate a later run on main alone is for, as main-alone.log heads
+// it.
+func (c *closeOut) gateSaid() string {
+	switch {
+	case c.place == nil:
+		return "a later gate of " + c.id
+	case c.gateRun == 0:
+		return "the check of main's red before the batch's gate"
+	}
+	return fmt.Sprintf("run %d of the gate on the batch", c.gateRun)
 }
 
 // whoseFailure is the end of the note a check of main alone leaves when main did

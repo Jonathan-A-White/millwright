@@ -545,3 +545,103 @@ func TestABatchRunAloneCutShortShowsNoTestToPass(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.2273: the gate on what a fixer merged after the batch's push was judged
+// from one red run, so a test only slow under load threw the fixer's merges away.
+
+// aBatchFixedAfterPush is the second batch of a queue whose mw-e.2 conflicts
+// beside its mates, so that the batch lands the others and then gives mw-e.2 to
+// its fixer, which merges it. The first batch's gate passes, as does the green
+// part's here; after then answers the gates on what the fixer merged.
+func aBatchFixedAfterPush(t *testing.T, after []bool, alone func() (application.NamedRun, error)) aBatchSlowUnderLoad {
+	t.Helper()
+	a := aBatchThatFailsUnderLoad(t, append([]bool{true, true}, after...), false, namedPasses, alone)
+	landing := a.aSetAsideBatch.landing
+	landing.conflicts["origin/mw/mw-e.2"] = true
+	landing.onlyBesideMates("mw-e.2")
+	a.land.Next.Landing = aLandingWhoseFixerMerges{landing, "mw-e.2"}
+	a.run(t)
+	a.aSetAsideBatch = aLaterBatch(a.aSetAsideBatch, 596)
+	a.land.Next.Vault.(*fakeVault).written["batch-millwright-596/"+application.ResultFileName] = fixerEndedWell
+	return a
+}
+
+func TestAFixAfterPushGateRedUnderLoadIsRunAlone(t *testing.T) {
+	a := aBatchFixedAfterPush(t, []bool{false, true}, namedPasses)
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || r.Held != "" || len(r.SetAside) != 0 {
+		t.Fatalf("expected the fixer's story landed, got landed %v, held %q, set aside %+v, notes %s", r.Landed, r.Held, r.SetAside, a.notes())
+	}
+	// One push by the first batch, then the green part's and the fixer's.
+	if got := a.aSetAsideBatch.landing.pushed; got != 3 {
+		t.Errorf("expected the fixer's story pushed (3 pushes), got %d, notes %s", got, a.notes())
+	}
+	if a.gate.runs != 4 {
+		t.Errorf("expected the gate after the push run twice, got %d runs in all", a.gate.runs)
+	}
+	if !r.Gate.Passed || !r.RedAt.IsZero() || r.MainLabels != "" || r.MainNotChecked != "" {
+		t.Errorf("expected nothing red said of the landed batch, got gate %+v, red at %v, main labels %q, unchecked %q", r.Gate, r.RedAt, r.MainLabels, r.MainNotChecked)
+	}
+	a.notesNameTheRunAgain(t)
+}
+
+func TestAFixAfterPushGateRedStillSetsTheStoriesAside(t *testing.T) {
+	for name, c := range map[string]struct {
+		after []bool
+		alone func() (application.NamedRun, error)
+		runs  int
+	}{
+		"fails alone on the tree": {after: []bool{false}, alone: namedFails, runs: 3},
+		"red when run again":      {after: []bool{false}, alone: namedPasses, runs: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := aBatchFixedAfterPush(t, c.after, c.alone)
+			a.run(t)
+
+			r := a.report
+			if !r.Landed || r.Held != "" || len(r.SetAside) != 1 || r.SetAside[0].ID != "mw-e.2" {
+				t.Fatalf("expected the green part to stand and mw-e.2 set aside, got landed %v, held %q, set aside %+v", r.Landed, r.Held, r.SetAside)
+			}
+			if got := a.aSetAsideBatch.landing.pushed; got != 2 || a.gate.runs != c.runs {
+				t.Errorf("expected no push of the fixer's work and %d gate runs, got %d pushes, %d runs", c.runs, got, a.gate.runs)
+			}
+			if !r.Tested || !r.Gate.Passed || !r.RedAt.IsZero() || r.GateLog == "" || strings.Contains(r.GateLog, slowTest) {
+				t.Errorf("expected the green part's gate, got tested %v, gate %+v, log %q, red at %v", r.Tested, r.Gate, r.GateLog, r.RedAt)
+			}
+			if r.MainLabels != "" || r.MainNotChecked != "" {
+				t.Errorf("expected nothing said of main on the green part, got %q, %q", r.MainLabels, r.MainNotChecked)
+			}
+			want := "the tests on what its fixer merged failed: `make test`; what the batch landed at"
+			if !strings.Contains(a.notes(), want) {
+				t.Errorf("expected a note saying %q, got:\n%s", want, a.notes())
+			}
+		})
+	}
+}
+
+// mw-gq6.2273: a second run on main alone wrote over the first's log.
+func TestASecondMainAloneLogOfABatchKeepsTheFirst(t *testing.T) {
+	const first, second = "the first build broke\n", "the second build broke\n"
+	a := aBatchThatFailsUnderLoad(t, []bool{false}, true, namedFailsWith(first), namedFailsWith(second))
+	records := &batchFilesKept{put: map[string]string{}}
+	a.land.Records = records
+	a.run(t)
+
+	if a.gate.runs != 2 || len(a.named.dirs) != 2 {
+		t.Fatalf("expected two gates each with a run on main alone, got %d runs, %v, notes %s", a.gate.runs, a.named.dirs, a.notes())
+	}
+	var file string
+	for _, path := range a.report.Records {
+		if strings.HasSuffix(path, "/"+application.MainAloneLogFileName) {
+			file = path
+		}
+	}
+	kept := records.put[file]
+	for _, want := range []string{first, second, "run 2 of the gate on the batch"} {
+		if !strings.Contains(kept, want) {
+			t.Errorf("expected %q in %s, the file the records name, got %q", want, file, kept)
+		}
+	}
+}

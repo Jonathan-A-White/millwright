@@ -969,6 +969,11 @@ type closeOut struct {
 	// a run on main alone that named no test (MainAloneLogFileName), empty when
 	// none was kept; the close-out commits it.
 	mainLog string
+	// mainKept is what that file holds so far, so that a later run is added to it
+	// and not written over it, one for all the close-outs of a batch; gateRun is
+	// the run of a batch's gate that run on main is for, to head what is added.
+	mainKept *string
+	gateRun  int
 
 	// harnessStop is the name of the file in the run that keeps a harness stop
 	// read from words that are not a result (HarnessStopFileName), empty when

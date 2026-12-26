@@ -19,10 +19,11 @@ import (
 // tree being the batch's own landing worktree (mw-gq6.2232), before a story is
 // left out or a fixer is started for it, and so are the gates of the batch made
 // again without a story and of the batch its fixer left, before a fixer is
-// started or the batch is held (judgedGateOnTheBatch, mw-gq6.2258): each of
-// those trees is run again once at most. A story's changed specs are judged the
-// same way too, main not being asked first (specsRunAgainIfAlonePasses,
-// mw-gq6.2244).
+// started or the batch is held (judgedGateOnTheBatch, mw-gq6.2258), and so is
+// the gate on what a fixer merged after the batch's push, before its merges are
+// thrown away (fixAfterPush, mw-gq6.2273): each of those trees is run again once
+// at most. A story's changed specs are judged the same way too, main not being
+// asked first (specsRunAgainIfAlonePasses, mw-gq6.2244).
 
 // mergedAloneRun, treeAloneRun and batchAloneRun name the run of the failing
 // tests on the tree that failed, alone, in the waits for a calm host and the
@@ -377,9 +378,9 @@ func (b BatchLand) mainAlone(ctx context.Context, dir, rigDir string, report *Ba
 // red judged as a story's own gate is: the failing tests are run alone on main
 // (mainAlone), then on the tree, and where both pass them the gate is run again
 // whole (gateAgainOnTheBatch). Each tree has one call: the first batch, the batch
-// made again without a story, the batch its fixer left. onMain says the batch is
-// held on main's own red, which only holdsOnMain allows; else main's red is a
-// note and the gate stands as it ran.
+// made again without a story, the batch its fixer left, and what a fixer merged
+// after the push. onMain says the batch is held on main's own red, which only
+// holdsOnMain allows; else main's red is a note and the gate stands as it ran.
 func (b BatchLand) judgedGateOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, holdsOnMain bool) (gate gated, onMain bool) {
 	redAt, ran := report.RedAt, report.gate.seconds
 	gate = b.runGate(ctx, dir, rigDir, report, nr)

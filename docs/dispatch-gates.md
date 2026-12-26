@@ -760,6 +760,9 @@ more, and the second run's result stands, with a note that it ran twice. A host 
 over its cores at the end of the wait does not call main red: the tests are labelled
 "not run" with the load as the reason, and the branch's failure stands as if main were
 unknown. A failure on a calm host, or a busy one under twice its cores, is main's at once.
+A run on main alone that names no test keeps its output in `main-alone.log`; a later one of the
+same close-out or batch is added to that file, under a line that says which gate it was for
+(mw-gq6.2273).
 
 When main alone passes them and the failed run was a story's own gate or a batch's, the same
 tests are run by name once on the tree that failed too (`Next.passesOnTheFailedTree`, mw-gq6.2209,
@@ -857,14 +860,20 @@ run (no room, cut at its bound: a note says why), the batch is judged as that ga
 | the first, of the batch as merged | its landing worktree | the batch is held on main's red, or a story is left out, or the fixer is started |
 | of the batch made again without a story (`leaveRedStoryOut`) | the worktree it was made again in | the fixer is started, or the batch held |
 | after the batch's fixer (a batch every branch of which conflicted has this one first) | the landing worktree the fixer left | the batch is held |
+| on what a fixer merged after the batch's push (`fixAfterPush`) | the landing worktree the fixer left | what landed stands, the stories stay set aside |
 
 Each of these trees is run again once at most. Only the first gate of a batch no fixer has worked
 on holds the batch on main's red; at the others main's red is a note. A run again that reaches
 no verdict (the host still busy, given way, or far over its cores) holds the batch for that
 reason, its records and mail kept, and that gate is not kept as red: the batch is red only if an
 earlier gate of it was, so a first gate's unjudged run does not have the drain split the batch in
-parts. The gate run after a fixer's push of what was left queued (`application/batchfixafterpush.go`)
-is not judged this way: its red restores what landed and names no story.
+parts.
+
+The gate on what a fixer merged after the batch's push (`application/batchfixafterpush.go`,
+mw-gq6.2273) is judged the same way, its tree being the landing worktree the fixer left. Passing
+when run again, the fixer's work is pushed. Red still, or no verdict, its work is not pushed, what
+the batch landed stands and the stories stay set aside. The landed batch's line is never red for
+this gate, nor is the batch ever held on main's red by it.
 
 Every place mw runs the rig's tests, and what it takes (for a step of an epic branch, "Merge slot" is its branch's own):
 

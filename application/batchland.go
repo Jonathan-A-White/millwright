@@ -334,6 +334,8 @@ type BatchReport struct {
 	// landing is then the worktree the batch was made again in.
 	leftOutRed bool
 	landing    string
+	// mainAloneKept is what the batch's main-alone.log holds (keepMainAloneLog).
+	mainAloneKept string
 	// ranAgain says a gate was run again whole (gateAgainOnTheBatch).
 	ranAgain bool
 	// green records the stories landed by the first push before the fixer is
@@ -1229,6 +1231,7 @@ func (b BatchLand) batchCloseOut(report *BatchReport, rigDir string) *closeOut {
 	bc := &closeOut{
 		id: report.Label(), path: domain.Path{Rig: report.Rig, Branch: report.Target}, rigDir: rigDir,
 		target: report.Target, began: b.Next.now(), own: own,
+		mainKept: &report.mainAloneKept, gateRun: report.GateRuns,
 	}
 	// A batch that holds an epic's landing story runs everything too (epiclanding.go).
 	if slices.ContainsFunc(report.Merged, func(s BatchStory) bool { return domain.IsEpicLanding(s.detail.Labels, s.path.Branch) }) {

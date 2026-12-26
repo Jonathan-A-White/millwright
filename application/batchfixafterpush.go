@@ -27,7 +27,9 @@ func (s BatchStory) fixerDueAfterPush() bool {
 // does holds it. What the fixer merges is given its What's new line, tested as
 // the batch now stands, and pushed after the first push; a fixer that fails, or
 // merges nothing, or leaves a red batch, changes nothing that landed, and the
-// stories stay set aside, to be handed back by handBackRepeaters.
+// stories stay set aside, to be handed back by handBackRepeaters. That gate's
+// red is judged as the batch's other gates are (judgedGateOnTheBatch,
+// mw-gq6.2273).
 func (b BatchLand) fixAfterPush(ctx context.Context, dir, rigDir string, rules domain.EpicRequirements, report *BatchReport, nr *NextReport) {
 	if !b.mayFix() || !report.Landed || report.Fixer != nil {
 		return
@@ -80,7 +82,12 @@ func (b BatchLand) fixAfterPush(ctx context.Context, dir, rigDir string, rules d
 		b.bundleFixer(ctx, dir, report)
 		return
 	}
-	gated := b.runGate(ctx, dir, rigDir, report, nr)
+	mainLabels, mainNotChecked := report.MainLabels, report.MainNotChecked
+	// The batch has landed, so main's red holds nothing here (holdsOnMain).
+	gated, _ := b.judgedGateOnTheBatch(ctx, dir, rigDir, report, nr, false)
+	// What that gate found red is of what the fixer merged, never of the green
+	// part the report's landing tells.
+	report.RedAt, report.MainLabels, report.MainNotChecked = redAt, mainLabels, mainNotChecked
 	switch {
 	case gated.Err != nil:
 		restore(fmt.Sprintf("the tests on what its fixer merged could not be run: %v", gated.Err))
