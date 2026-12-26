@@ -31,16 +31,16 @@ func (b *BatchLandings) landInPass(ctx context.Context, d batchDue) (landingEnd,
 	lines := b.rigLines(ctx, d.rig)
 	err := b.landRig(ctx, d)
 	if err == nil {
-		b.noteUnseen(ctx, d, lines)
+		b.noteUnseen(ctx, d, lines, nil)
 		b.noteTookNothing(ctx, d)
 		return end, nil
 	}
 	if errors.Is(err, ErrLeftRunning) || errors.Is(err, ErrHostLost) {
 		end.runsApart = true
-		b.noteUnseenQuiet(ctx, d, lines)
+		b.noteUnseenQuiet(ctx, d, lines, err)
 		return end, fmt.Errorf("landing %s: %w", d.rig, err)
 	}
-	b.noteUnseen(ctx, d, lines)
+	b.noteUnseen(ctx, d, lines, err)
 	// Of a landing in parts it is the part with no line that is waited for,
 	// though the parts before it left theirs (mw-gq6.2144).
 	var unseen *partUnseen

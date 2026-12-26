@@ -342,6 +342,7 @@ func aWaitOutlivesTheRestsLanding(t *testing.T, restLeavesALine bool) {
 	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2", "lp-3", "lp-4")))
 	landings := j.landingsOn(j.tracker)
 	landings.History = history
+	var late []application.BatchMetric // the lines of the rest not yet here
 	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
 		if len(scope.Only) > 0 {
 			// Both halves run clean on another host, the second taking nothing,
@@ -351,9 +352,12 @@ func aWaitOutlivesTheRestsLanding(t *testing.T, restLeavesALine bool) {
 		}
 		taken := j.stillQueued("lp-5", "lp-6", "lp-7", "lp-8", "lp-9")
 		j.landScopedOf(ctx, scope)
+		line := application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
+			Batch: 1080, Stories: len(taken), IDs: taken, Outcome: application.BatchGreen}
 		if restLeavesALine {
-			mustDo(t, history.AppendBatch(ctx, application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
-				Batch: 1080, Stories: len(taken), IDs: taken, Outcome: application.BatchGreen}))
+			mustDo(t, history.AppendBatch(ctx, line))
+		} else {
+			late = append(late, line)
 		}
 		return nil
 	}
@@ -372,9 +376,19 @@ func aWaitOutlivesTheRestsLanding(t *testing.T, restLeavesALine bool) {
 		t.Fatalf("expected the rest landed meanwhile, still queued: %v (asked %v)", left, j.asked)
 	}
 
-	// The line of the first half's landing arrives: the wait is over.
+	// The line of the first half's landing arrives: the wait is over, once the
+	// lines of the rest are here too (mw-gq6.2263).
 	mustDo(t, history.AppendBatch(ctx, application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
 		Host: "laptop", Batch: 1079, Stories: 2, IDs: []string{"lp-1", "lp-2"}, Outcome: application.BatchGreen}))
+	if !restLeavesALine {
+		mustDo(t, job.Run(ctx))
+		if left := j.stillQueued("lp-3", "lp-4"); len(left) != 2 {
+			t.Fatalf("expected lp-3 and lp-4 left queued while the lines of the rest are not here, asked %v", j.asked)
+		}
+		for _, line := range late {
+			mustDo(t, history.AppendBatch(ctx, line))
+		}
+	}
 	j.queued("lampas", "lp-10", 600)
 	mustDo(t, job.Run(ctx))
 	if left := j.stillQueued("lp-3", "lp-4", "lp-10"); len(left) != 0 {
@@ -515,5 +529,99 @@ func TestTheWaitForACleanPartsLineEndsAtBatchEvery(t *testing.T) {
 	mustDo(t, q.job.Run(ctx))
 	if left := q.j.stillQueued("lp-2"); len(left) != 0 {
 		t.Fatalf("expected lp-2 begun again after batch_every, asked %v", q.j.asked)
+	}
+}
+
+// mw-gq6.2263: a landing of the rest that left no line was not waited for while
+// the wait for another landing's was kept, there being one wait per rig.
+
+// newARestWithNoLine is a follower on lampas with lp-1 to lp-4 of batch 1078, held
+// red, queued with lp-5 and lp-6. Both halves run clean on another host, taking
+// lp-1, lp-3 and lp-4; the rest then lands, taking all of its own but those of
+// kept. Neither leaves a line here. A later landing of the rest leaves its own.
+// Its first two passes have been run.
+func newARestWithNoLine(t *testing.T, kept ...string) aQuietPart {
+	t.Helper()
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	for _, id := range []string{"lp-1", "lp-2", "lp-3", "lp-4", "lp-5", "lp-6"} {
+		j.queued("lampas", id, 600)
+	}
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2", "lp-3", "lp-4")))
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	rests := 0
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		if len(scope.Only) > 0 {
+			j.landScopedOf(ctx, scope, "lp-2")
+			return nil
+		}
+		if rests++; rests == 1 {
+			j.landScopedOf(ctx, scope, kept...)
+			return nil
+		}
+		taken := j.stillQueued("lp-7", "lp-8")
+		j.landScopedOf(ctx, scope)
+		if len(taken) > 0 {
+			mustDo(t, history.AppendBatch(ctx, greenLine(j.now, taken)))
+		}
+		return nil
+	}
+	q := aQuietPart{j: j, history: history, job: landings.Job()}
+	mustDo(t, q.job.Run(ctx)) // lands the held batch in parts
+	mustDo(t, q.job.Run(ctx)) // lands the rest
+	return q
+}
+
+// thePartsLinesArrive brings the lines of both halves. The second's, of two
+// stories, leaves no batch held red together: only the wait rests lp-2.
+func (q aQuietPart) thePartsLinesArrive(t *testing.T) {
+	t.Helper()
+	for _, ids := range [][]string{{"lp-1"}, {"lp-3", "lp-4"}} {
+		mustDo(t, q.history.AppendBatch(context.Background(), greenLine(q.j.now, ids)))
+	}
+}
+
+func TestTheRestsMissingLineIsWaitedForBesideAnEarlierWait(t *testing.T) {
+	for name, ends := range map[string]func(t *testing.T, q aQuietPart){
+		"until its line arrives": func(t *testing.T, q aQuietPart) {
+			mustDo(t, q.history.AppendBatch(context.Background(), greenLine(q.j.now, []string{"lp-5", "lp-6"})))
+		},
+		"or batch_every": func(_ *testing.T, q aQuietPart) {
+			q.j.now = q.j.now.Add(domain.DefaultBatchEvery + time.Minute)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			q := newARestWithNoLine(t)
+			q.thePartsLinesArrive(t)
+			q.j.queued("lampas", "lp-7", 600) // two queued are a batch due
+			q.j.queued("lampas", "lp-8", 600)
+			mustDo(t, q.job.Run(ctx))
+			q.rests(t)
+			if left := q.j.stillQueued("lp-7", "lp-8"); len(left) != 0 {
+				t.Fatalf("expected the rest landed meanwhile, still queued: %v (asked %v)", left, q.j.asked)
+			}
+			ends(t, q)
+			q.j.queued("lampas", "lp-9", 600)
+			mustDo(t, q.job.Run(ctx))
+			if left := q.j.stillQueued("lp-2"); len(left) != 0 {
+				t.Fatalf("expected lp-2 begun again once the wait was over, asked %v", q.j.asked)
+			}
+		})
+	}
+}
+
+// A landing of the rest that took nothing has no line to come.
+func TestARestThatTookNothingIsNotWaitedForBesideAnEarlierWait(t *testing.T) {
+	q := newARestWithNoLine(t, "lp-5", "lp-6")
+	q.thePartsLinesArrive(t)
+	q.j.queued("lampas", "lp-7", 600)
+	q.j.queued("lampas", "lp-8", 600)
+	mustDo(t, q.job.Run(context.Background()))
+	if left := q.j.stillQueued("lp-2"); len(left) != 0 {
+		t.Fatalf("expected lp-2 begun again once its parts' lines arrived, asked %v", q.j.asked)
 	}
 }
