@@ -787,7 +787,7 @@ as before; only the note and the labels differ.
 | in the story's worktree (`Next.rigsGate`, the gate before the landing) | the worktree | refused `tests-fail` |
 | with the target merged in (a batch rig, or `mw check` on a moved target: `batchRunOnTheMerge`) | the target merged into the branch again, in a throwaway landing worktree; the gate is run again there too | refused `tests-fail` |
 | on the merged result of the landing (`Next.landJudged`) | the branch merged into the same target commit again, in a throwaway landing worktree | stops without sending the story back; this run takes the merge slot again, as any landing does |
-| a batch's (`mw land`, `BatchLand.landIn`) | the batch's own landing worktree, still there | today's road, from the second run's failing tests (below) |
+| a batch's (`mw land`, `BatchLand.judgedGateOnTheBatch`) | the landing worktree that gate ran in, still there | today's road, from the second run's failing tests (below) |
 
 The order for the worktree's gate is therefore: the gate, then (where the target has moved and the
 rig lands each story) the merged result instead, or (a batch rig, a check) the target merged in,
@@ -814,17 +814,29 @@ tests-not-run. `mw check`'s process for the changed specs keeps with its result 
 run again, so a call that ended while it ran starts no third one. A batch's changed specs are part
 of its gate, judged as the next paragraph says.
 
-A batch's red gate is judged this way before a story is left out or a fixer is started
-(`BatchLand.gateAgainOnTheBatch`). Main alone passes the failing tests and the batch alone passes
-them too: no story is left out, no fixer is started, and the gate (the changed specs included) is
-run again whole, once, after the wait for a calm host. It passes: the batch lands, with a note of the
-tests, both loads and both times. It fails: a story is left out or the fixer started for the second
-run's failing tests, which are not run alone again, and `Held` says the first run's passed alone on
-the batch. Failing alone on the batch too, or not run there (no room, cut at its bound: a note says
-why), the batch is judged as before. A run again that reaches no verdict (the host still busy,
-given way, or far over its cores) holds the batch for that reason, its records and mail kept, and
-the batch is not kept as red, so the drain does not split it in parts. A gate that ran after the
-fixer is not judged this way.
+A batch's red gate is judged this way before a story is left out or a fixer is started, and
+before the batch is held after its fixer (`BatchLand.judgedGateOnTheBatch`, mw-gq6.2232,
+mw-gq6.2258). Main alone passes the failing tests and the batch alone passes them too: no story
+is left out, no fixer is started, and the gate (the changed specs included) is run again whole,
+once, after the wait for a calm host, and only that run counts. It passes: the batch goes on to
+land, with a note of the tests, both loads and both times. It fails: today's road for that gate,
+from the second run's failing tests, which are not run alone again, and `Held` says the first
+run's passed alone on the batch. Failing alone on the batch too, failing on main alone, or not
+run (no room, cut at its bound: a note says why), the batch is judged as that gate was before.
+
+| The gate of the batch | The tree the tests are run alone on | Today's road, when the gate is red |
+|-|-|-|
+| the first, of the batch as merged | its landing worktree | the batch is held on main's red, or a story is left out, or the fixer is started |
+| of the batch made again without a story (`leaveRedStoryOut`) | the worktree it was made again in | the fixer is started, or the batch held |
+| after the batch's fixer (a batch every branch of which conflicted has this one first) | the landing worktree the fixer left | the batch is held |
+
+Each of these trees is run again once at most. Only the first gate of a batch no fixer has worked
+on holds the batch on main's red; at the others main's red is a note. A run again that reaches
+no verdict (the host still busy, given way, or far over its cores) holds the batch for that
+reason, its records and mail kept, and that gate is not kept as red: the batch is red only if an
+earlier gate of it was, so a first gate's unjudged run does not have the drain split the batch in
+parts. The gate run after a fixer's push of what was left queued (`application/batchfixafterpush.go`)
+is not judged this way: its red restores what landed and names no story.
 
 Every place mw runs the rig's tests, and what it takes (for a step of an epic branch, "Merge slot" is its branch's own):
 

@@ -17,7 +17,10 @@ import (
 // When it passes there as well, the failure is no verdict on the story, and the
 // gate is run again whole, once. A batch's red gate is judged the same way, its
 // tree being the batch's own landing worktree (mw-gq6.2232), before a story is
-// left out or a fixer is started for it. A story's changed specs are judged the
+// left out or a fixer is started for it, and so are the gates of the batch made
+// again without a story and of the batch its fixer left, before a fixer is
+// started or the batch is held (judgedGateOnTheBatch, mw-gq6.2258): each of
+// those trees is run again once at most. A story's changed specs are judged the
 // same way too, main not being asked first (specsRunAgainIfAlonePasses,
 // mw-gq6.2244).
 
@@ -346,9 +349,43 @@ func (b BatchLand) mainAlone(ctx context.Context, dir, rigDir string, report *Ba
 	report.MainLabels = nr.MainLabels
 	report.MainNotChecked = nr.MainNotChecked
 	if record := bc.recordPath(bc.mainLog); bc.mainLog != "" && record != "" {
-		report.Records = append(report.Records, record)
+		report.Records = appendNew(report.Records, record)
 	}
 	return bc, red
+}
+
+// judgedGateOnTheBatch is runGate for one tree of a batch, the one in dir, its
+// red judged as a story's own gate is: the failing tests are run alone on main
+// (mainAlone), then on the tree, and where both pass them the gate is run again
+// whole (gateAgainOnTheBatch). Each tree has one call: the first batch, the batch
+// made again without a story, the batch its fixer left. onMain says the batch is
+// held on main's own red, which only holdsOnMain allows; else main's red is a
+// note and the gate stands as it ran.
+func (b BatchLand) judgedGateOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, holdsOnMain bool) (gate gated, onMain bool) {
+	redAt, ran := report.RedAt, report.gate.seconds
+	gate = b.runGate(ctx, dir, rigDir, report, nr)
+	if gate.Err != nil || gate.Checked.NotRun || gate.Checked.Passed {
+		return gate, false
+	}
+	took := time.Duration((report.gate.seconds - ran) * float64(time.Second))
+	// What an earlier gate's check said of main is not said of this one's tests.
+	nr.MainLabels, nr.MainNotChecked = "", ""
+	bc, red := b.mainAlone(ctx, dir, rigDir, report, nr, gate.Checked)
+	// A batch whose failing tests fail on the target branch alone is not the
+	// stories' to fix: no fixer is started, and the batch is held on the bead that
+	// carries main's red (mw-gq6.645).
+	if red != nil && holdsOnMain && b.Next.holdBatchOnMainRed(ctx, bc, nr, red) {
+		report.HeldOnMainRed = true
+		report.keepMainRed(red)
+		report.Held = fmt.Sprintf("main is red: %s, carried by %s; no fixer was started and the stories stay queued", red.tests(), red.Bug)
+		if red.Gap != nil {
+			report.Held = fmt.Sprintf("host gap: %s: %s; %s passes %s by name; carried by %s; no fixer was started and the stories stay queued", red.Gap.Host, red.Gap.Line, red.Gap.Home, red.tests(), red.Bug)
+		}
+		return gate, true
+	}
+	// Failing tests that pass alone on main and on the batch are no verdict yet on
+	// any story (mw-gq6.2232).
+	return b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate, took, redAt), false
 }
 
 // gateRerun is a batch's gate run again whole: the load the first run failed at
@@ -362,20 +399,21 @@ type gateRerun struct {
 // tests passed alone on main and on the batch (bc.alone), the gate that failed is
 // run again whole, once, after the wait for a calm host, and only that run counts.
 // Otherwise it returns failed as it was. A run that reaches no verdict is the
-// host's, so the batch is not kept as red, and keeps the first run's log.
-func (b BatchLand) gateAgainOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, bc *closeOut, failed gated) gated {
+// host's: that gate is not kept as red, so BatchReport.RedAt goes back to redAt,
+// what it was before the gate, and the first run's log is kept. took is how long
+// the failed run was.
+func (b BatchLand) gateAgainOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, bc *closeOut, failed gated, took time.Duration, redAt time.Time) gated {
 	if len(bc.alone.passed) == 0 {
 		return failed
 	}
 	first, firstLog, ran := report.Gate, report.GateLog, report.gate.seconds
-	took := time.Duration(ran * float64(time.Second))
 	rerun := &gateRerun{busy: report.gate.at, first: failed.Checked}
 	report.ranAgain = true
 	again := b.runGate(ctx, dir, rigDir, report, nr, rerun)
 	tests := strings.Join(bc.alone.passed, ", ")
 	switch {
 	case again.Err != nil || again.Checked.NotRun:
-		report.RedAt, report.Gate, report.GateLog = time.Time{}, first, firstLog
+		report.RedAt, report.Gate, report.GateLog = redAt, first, firstLog
 	case again.Checked.Passed:
 		nr.Notes = append(nr.Notes, passedThenNoVerdict(report.Label(), tests, gateOnTheBatch, bc.alone.passedAlone(),
 			rerun.busy, rerun.before, took, time.Duration((report.gate.seconds-ran)*float64(time.Second))))

@@ -28,6 +28,15 @@ type aRebuildingLanding struct {
 	closed []string
 	pushIn []string
 	dirOf  map[string][]string // a worktree -> the branches merged in it
+	// theFixerKeptTheBranches says the commit the fixer left holds every branch.
+	theFixerKeptTheBranches bool
+}
+
+func (l *aRebuildingLanding) Ahead(ctx context.Context, rigDir, branch, base string) (int, error) {
+	if l.theFixerKeptTheBranches && base == "batchcommit1" {
+		return 0, nil
+	}
+	return l.aBranchConflictLanding.Ahead(ctx, rigDir, branch, base)
 }
 
 func (l *aRebuildingLanding) OpenLanding(context.Context, string, string) (string, error) {

@@ -122,6 +122,10 @@ func aBatchThatFailsUnderLoad(t *testing.T, passes []bool, ownerNamed bool, name
 	return aBatchSlowUnderLoad{aSetAsideBatch: a, gate: gate, named: names, atFixerIn: atStart}
 }
 
+func (a aBatchSlowUnderLoad) landing() *aRebuildingLanding {
+	return a.land.Next.Landing.(*aRebuildingLanding)
+}
+
 func (a aBatchSlowUnderLoad) notes() string { return strings.Join(a.report.Notes, "\n") }
 
 func TestABatchTestThatPassesAloneOnTheBatchIsRunAgain(t *testing.T) {
@@ -253,4 +257,187 @@ func TestABatchGateThatCannotBeRunAgainHoldsTheBatchAndIsNotKeptAsRed(t *testing
 	if m := r.Metric(time.Now()); m.Red || m.Suspect != "" {
 		t.Errorf("expected a held line that is not red, got %+v", m)
 	}
+}
+
+// mw-gq6.2258: the gate of a batch made again without a story, and the gate after
+// a batch's fixer, were judged by one red run: the failing tests were never run
+// alone on the tree that failed.
+
+const fixerEndedWell = `{"subtype":"success","is_error":false,"result":"done"}`
+
+// theFixerEndsWell makes the batch's fixer end in success.
+func (a aBatchSlowUnderLoad) theFixerEndsWell() {
+	a.land.Next.Vault.(*fakeVault).written["batch-millwright-595/"+application.ResultFileName] = fixerEndedWell
+	a.landing().theFixerKeptTheBranches = true
+}
+
+// aRemadeBatch is a batch whose first gate leaves mw-e.2 out, TestSlow failing
+// alone on the batch, and whose batch made again then answers passes, the runs
+// alone on main and on it answering onMain and alone.
+func aRemadeBatch(t *testing.T, passes []bool, alone func() (application.NamedRun, error)) aBatchSlowUnderLoad {
+	t.Helper()
+	return aBatchThatFailsUnderLoad(t, passes, true, namedPasses, namedFails, namedPasses, alone)
+}
+
+// aFixedBatch is a batch whose first gate starts a fixer that ends well, TestSlow
+// failing alone on the batch, and whose batch it left then answers passes.
+func aFixedBatch(t *testing.T, passes []bool, alone func() (application.NamedRun, error)) aBatchSlowUnderLoad {
+	t.Helper()
+	a := aBatchThatFailsUnderLoad(t, passes, false, namedPasses, namedFails, namedPasses, alone)
+	a.theFixerEndsWell()
+	return a
+}
+
+func (a aBatchSlowUnderLoad) notesNameTheRunAgain(t *testing.T) {
+	t.Helper()
+	for _, want := range []string{slowTest, "at load 12.8 of 8 cores", "at load 2.0 of 8 cores", "passed alone on the batch", "the failure was the host's load"} {
+		if !strings.Contains(a.notes(), want) {
+			t.Errorf("expected a note naming %q, got:\n%s", want, a.notes())
+		}
+	}
+}
+
+func TestARemadeBatchRedUnderLoadIsRunAloneBeforeTheFixer(t *testing.T) {
+	a := aRemadeBatch(t, []bool{false, false, true}, namedPasses)
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || r.Held != "" {
+		t.Fatalf("expected the batch landed, got landed %v, held %q, notes %s", r.Landed, r.Held, a.notes())
+	}
+	if got := strings.Join(landedIDs(r), ","); got != "mw-e.1,mw-e.3" || len(r.SetAside) != 1 || r.SetAside[0].ID != "mw-e.2" {
+		t.Errorf("expected mw-e.2 alone left out, got %s, set aside %+v", got, r.SetAside)
+	}
+	if got := a.runner.Started(); len(got) != 0 {
+		t.Errorf("expected no fixer started, got %v", got)
+	}
+	if a.gate.runs != 3 {
+		t.Errorf("expected the gate run three times, got %d", a.gate.runs)
+	}
+	a.notesNameTheRunAgain(t)
+	// The run alone is made in the worktree the batch was made again in.
+	remade := a.landing().pushIn[0]
+	if len(a.named.dirs) != 4 || remade == batchDir || a.named.dirs[3] != remade {
+		t.Errorf("expected the last run alone in %s, the worktree of the batch made again, got %v", remade, a.named.dirs)
+	}
+}
+
+func TestABatchGateAfterTheFixerRedUnderLoadIsRunAlone(t *testing.T) {
+	a := aFixedBatch(t, []bool{false, false, true}, namedPasses)
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || r.Held != "" {
+		t.Fatalf("expected the fixed batch landed, got landed %v, held %q, notes %s", r.Landed, r.Held, a.notes())
+	}
+	if len(a.runner.Started()) != 1 || a.gate.runs != 3 {
+		t.Errorf("expected one fixer and three gate runs, got %v and %d", a.runner.Started(), a.gate.runs)
+	}
+	if m := r.Metric(time.Now()); m.Suspect != "" {
+		t.Errorf("expected no suspect left, got %+v", m)
+	}
+	a.notesNameTheRunAgain(t)
+	if len(a.named.dirs) != 4 || a.named.dirs[3] != batchDir {
+		t.Errorf("expected the last run alone on the batch, got %v", a.named.dirs)
+	}
+	if !strings.Contains(r.String(), "the last after the fixer") {
+		t.Errorf("expected the last run said to be after the fixer, got:\n%s", r.String())
+	}
+}
+
+func TestARemadeBatchTestThatFailsAloneStartsTheFixerAsBefore(t *testing.T) {
+	a := aRemadeBatch(t, []bool{false}, namedFails)
+	a.run(t)
+
+	if len(*a.atFixerIn) != 1 || (*a.atFixerIn)[0] != 2 {
+		t.Fatalf("expected one fixer started after two gate runs, got %v, held %q", *a.atFixerIn, a.report.Held)
+	}
+	if a.report.Landed || a.gate.runs != 2 {
+		t.Errorf("expected the batch held with no run again, got landed %v, %d runs", a.report.Landed, a.gate.runs)
+	}
+}
+
+func TestAFixedBatchTestThatFailsAloneHoldsTheBatchAsBefore(t *testing.T) {
+	a := aFixedBatch(t, []bool{false}, namedFails)
+	a.run(t)
+
+	if a.report.Landed || !strings.Contains(a.report.Held, "failed, after its fixer") {
+		t.Fatalf("expected the fixed batch held, got landed %v, held %q", a.report.Landed, a.report.Held)
+	}
+	if a.gate.runs != 2 || len(a.named.dirs) != 4 {
+		t.Errorf("expected two gate runs and no run again, got %d and %v", a.gate.runs, a.named.dirs)
+	}
+}
+
+func TestARemadeBatchGateThatFailsAgainGoesOnFromTheSecondRunsTests(t *testing.T) {
+	a := aRemadeBatch(t, []bool{false}, namedPasses)
+	a.gate.outputs = []string{slowUnderLoad, slowUnderLoad, otherFails}
+	a.run(t)
+
+	if len(*a.atFixerIn) != 1 || (*a.atFixerIn)[0] != 3 {
+		t.Fatalf("expected one fixer started after three gate runs, got %v, held %q", *a.atFixerIn, a.report.Held)
+	}
+	if a.gate.runs != 3 || len(a.named.dirs) != 4 {
+		t.Errorf("expected no third run on the remade batch, got %d runs, %v", a.gate.runs, a.named.dirs)
+	}
+	if f := a.report.Fixer; f == nil || !strings.Contains(f.Gate.Output, "TestOther") {
+		t.Errorf("expected the fixer given the second run's tests, got %+v", a.report.Fixer)
+	}
+}
+
+func TestAFixedBatchGateThatFailsAgainIsHeldOnTheSecondRunsTests(t *testing.T) {
+	a := aFixedBatch(t, []bool{false}, namedPasses)
+	a.gate.outputs = []string{slowUnderLoad, slowUnderLoad, otherFails}
+	a.run(t)
+
+	r := a.report
+	if r.Landed || !strings.Contains(r.Held, slowTest+" passed alone on the batch") {
+		t.Fatalf("expected the fixed batch held, saying TestSlow passed alone, got landed %v, held %q", r.Landed, r.Held)
+	}
+	if a.gate.runs != 3 || len(a.named.dirs) != 4 {
+		t.Errorf("expected no third run on the fixed batch, got %d runs, %v", a.gate.runs, a.named.dirs)
+	}
+	if !strings.Contains(r.Gate.Output, "TestOther") {
+		t.Errorf("expected the second run's tests kept, got %q", r.Gate.Output)
+	}
+}
+
+// A later gate run again that reaches no verdict leaves the batch red for the
+// gates that were: only the run it could not judge is the host's.
+func TestARemadeBatchGateThatCannotBeRunAgainKeepsTheFirstRed(t *testing.T) {
+	var a aBatchSlowUnderLoad
+	alone := func() (application.NamedRun, error) {
+		a.gate.load, a.gate.stuck = 12.8, true
+		return namedPasses()
+	}
+	a = aRemadeBatch(t, []bool{false}, alone)
+	a.run(t)
+
+	r := a.report
+	if r.Landed || a.gate.runs != 2 || len(a.runner.Started()) != 0 {
+		t.Fatalf("expected the batch held, no run again and no fixer, got landed %v, %d runs", r.Landed, a.gate.runs)
+	}
+	if m := r.Metric(time.Now()); !m.Red {
+		t.Errorf("expected the line red for the first batch's gate, got %+v", m)
+	}
+}
+
+// A batch every branch of which conflicted is made by its fixer: its one gate is
+// the gate after the fixer too.
+func TestAGateOfABatchTheFixerMadeRedUnderLoadIsRunAlone(t *testing.T) {
+	a := aBatchThatFailsUnderLoad(t, []bool{false, true}, false, namedPasses, namedPasses)
+	for _, s := range a.report.Queue {
+		a.landing().conflicts[s.Branch] = true
+	}
+	a.theFixerEndsWell()
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || r.Held != "" {
+		t.Fatalf("expected the fixed batch landed, got landed %v, held %q, notes %s", r.Landed, r.Held, a.notes())
+	}
+	if len(*a.atFixerIn) != 1 || (*a.atFixerIn)[0] != 0 || a.gate.runs != 2 {
+		t.Errorf("expected a fixer before any run and two gate runs, got %v and %d", *a.atFixerIn, a.gate.runs)
+	}
+	a.notesNameTheRunAgain(t)
 }

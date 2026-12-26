@@ -88,7 +88,7 @@ func (b BatchLand) leaveRedStoryOut(ctx context.Context, dir *string, rigDir str
 	if !b.raiseVersion(ctx, fresh, rigDir, rules, report, nr) {
 		return gated{}, true
 	}
-	redo := b.runGate(ctx, fresh, rigDir, report, nr)
+	redo, _ := b.judgedGateOnTheBatch(ctx, fresh, rigDir, report, nr, false)
 	// Still red without it: it was not the whole cause, and the batch's line does
 	// not name it the suspect for the drain to leave out (BatchReport.suspect).
 	if redo.Err == nil && !redo.Checked.NotRun && !redo.Checked.Passed {
