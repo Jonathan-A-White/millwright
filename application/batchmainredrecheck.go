@@ -63,7 +63,7 @@ func (b BatchLand) mainStillRed(ctx context.Context, rigDir string, report *Batc
 	}
 	var again NextReport
 	bc := b.batchCloseOut(report, rigDir)
-	red := n.mainAloneNamed(ctx, bc, &again, held.MainTests, held.MainTitles, report.Base, func() string {
+	red := n.mainAloneNamed(ctx, bc, &again, held.MainTests, held.MainTitles, nil, report.Base, func() string {
 		return "they no longer fail as they did in " + BatchLabel(report.Rig, held.Batch)
 	})
 	if record := bc.recordPath(bc.mainLog); bc.mainLog != "" && record != "" {

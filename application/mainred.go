@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -441,8 +442,8 @@ const MainNotCheckedWords = "main not checked"
 const (
 	FailsOnMainToo = "fails on main too"
 	BranchOnly     = "branch only"
-	// NotOnMain is a Playwright test whose title the target's spec file does not
-	// hold: the branch added it (mw-gq6.967).
+	// NotOnMain is a test the target does not have, the branch added it, as each
+	// runner tells it (namesOnTarget, mw-gq6.967, mw-gq6.2255).
 	NotOnMain    = "not on main: the branch added it"
 	NotRunPrefix = "not run: "
 	// FailsOnTheHostOnly is the label of a test that fails on main on this host
@@ -540,6 +541,12 @@ func (n Next) waitForRoomFor(ctx context.Context, c *closeOut, report *NextRepor
 	return reading.NoRoomBesidesPartWorkers(n.Room)
 }
 
+// lacksRoom says whether waitForRoomFor would find the host with no room now.
+func (n Next) lacksRoom(ctx context.Context) bool {
+	reading, ok := n.readLoad(ctx)
+	return ok && reading.NoRoomBesidesPartWorkers(n.Room) != ""
+}
+
 // mainAloneBounds is the bound a run of tests by name is cut at, and the most it
 // may wait for a test-runner slot besides.
 func (n Next) mainAloneBounds() (bound, slotWait time.Duration) {
@@ -596,17 +603,18 @@ func (n Next) mainAlone(ctx context.Context, c *closeOut, report *NextReport, fa
 		return nil
 	}
 	tests := TestNamesOf(failed.Output)
-	return n.mainAloneNamed(ctx, c, report, tests, PlaywrightTitles(failed.Output), base, func() string {
+	return n.mainAloneNamed(ctx, c, report, tests, PlaywrightTitles(failed.Output), goTestPackages(failed.Output), base, func() string {
 		return n.whoseFailure(ctx, c, report, failed, base)
 	})
 }
 
 // mainAloneNamed is mainAlone for tests already named, by the names TestNamesOf
-// gives them, with titles the Playwright titles of them (nil when there are none):
-// a batch's check of the tests its rig's last hold on main's red named runs it on
-// the new main before the gate (mw-gq6.1706). whose says whose the failure is,
-// where main does not fail them all the same way.
-func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextReport, tests []string, titles map[string]string, base string, whose func() string) *MainRed {
+// gives them, with titles the Playwright titles of them and packages the Go
+// packages they failed in (each nil when there are none): a batch's check of the
+// tests its rig's last hold on main's red named runs it on the new main before
+// the gate (mw-gq6.1706). whose says whose the failure is, where main does not
+// fail them all the same way.
+func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextReport, tests []string, titles map[string]string, packages map[string][]string, base string, whose func() string) *MainRed {
 	if n.NamedChecks == nil || len(tests) == 0 {
 		return nil
 	}
@@ -615,33 +623,59 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	// gate can queue for an hour, and the target moves meanwhile (mw-gq6.872). It is
 	// given back for each wait for a calm host, the wait for room and the wait to run
 	// again, and taken again after it (holdingWhole, mw-gq6.1085).
-	defer n.holdingWhole(c, report, n.waitForTheGateLock(ctx, c, report, "the failing tests on main alone"))()
-	if why := n.waitForRoomFor(ctx, c, report, mainAloneRun); why != "" {
-		labelNotRun(report, tests, n.Host+" has no room: "+why)
-		return nil
-	}
-	at := base
-	if base == StartPoint(n.remote(), c.target) {
-		// The target as the remote has it now; a batch's base is a commit and
-		// stays the commit its gate ran on.
-		at = n.freshTarget(ctx, c, report)
-	}
-	dir, err := n.Landing.OpenLanding(ctx, c.rigDir, base)
-	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("main alone was not checked for %s: a landing of %s at %s could not be opened: %v", strings.Join(tests, ", "), c.path.Rig, base, err))
-		labelNotRun(report, tests, fmt.Sprintf("a worktree of %s could not be opened: %s", base, firstLine(err.Error())))
-		return nil
-	}
-	defer func() {
+	defer n.holdingWhole(c, report, n.waitForTheGateLock(ctx, c, report, "the failing tests run alone"))()
+	var at, dir, landedAt string
+	var onTarget map[string]string
+	var added map[string]bool
+	closeTarget := func() {
+		if dir == "" {
+			return
+		}
 		if closeErr := n.Landing.CloseLanding(ctx, c.rigDir, dir); closeErr != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf("the landing worktree %s could not be taken away: %v", dir, closeErr))
 		}
-	}()
-	// The commit the landing worktree is at is the one the tests are run on.
-	landedAt, _ := n.Landing.RefHead(ctx, dir, "HEAD")
-	// A Playwright test is asked for on main at the line main has it at, which
-	// a branch that added a line above it has moved (mw-gq6.967).
-	onTarget, added := namesOnTarget(dir, tests, titles)
+		dir = ""
+	}
+	defer closeTarget()
+	openTarget := func() bool {
+		at = base
+		if base == StartPoint(n.remote(), c.target) {
+			// The target as the remote has it now; a batch's base is a commit and
+			// stays the commit its gate ran on.
+			at = n.freshTarget(ctx, c, report)
+		}
+		opened, err := n.Landing.OpenLanding(ctx, c.rigDir, base)
+		if err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("main alone was not checked for %s: a landing of %s at %s could not be opened: %v", strings.Join(tests, ", "), c.path.Rig, base, err))
+			labelNotRun(report, tests, fmt.Sprintf("a worktree of %s could not be opened: %s", base, firstLine(err.Error())))
+			return false
+		}
+		dir = opened
+		// The commit the landing worktree is at is the one the tests are run on.
+		landedAt, _ = n.Landing.RefHead(ctx, dir, "HEAD")
+		// A Playwright test is asked for on main at the line main has it at, which
+		// a branch that added a line above it has moved (mw-gq6.967).
+		onTarget, added = namesOnTarget(dir, tests, titles, packages)
+		return true
+	}
+	// The wait for room is for the run on main, so it is not made where every
+	// failing test is new and main has nothing to run (mw-gq6.2257): the run on
+	// the tree makes its own. Where a test may be new the target is looked at
+	// first, and taken away for the wait, as it moves meanwhile.
+	look := mayBeNew(tests, titles, packages)
+	if look && !openTarget() {
+		return nil
+	}
+	if !look || (len(added) < len(tests) && n.lacksRoom(ctx)) {
+		closeTarget()
+		if why := n.waitForRoomFor(ctx, c, report, mainAloneRun); why != "" {
+			labelNotRun(report, tests, n.Host+" has no room: "+why)
+			return nil
+		}
+		if !openTarget() {
+			return nil
+		}
+	}
 	label := func(test, label string) string {
 		if added[test] {
 			return NotOnMain
@@ -952,15 +986,31 @@ func titlesOnMain(tests, onMain []string, titles map[string]string) map[string]s
 // namesOnTarget says how each failing test is asked for on the target, in dir,
 // a worktree of it: a Playwright test (one titles names) by the line its title
 // is at in the target's spec file, every other name as it is. added is the
-// tests whose title the target does not hold: the branch added them.
-func namesOnTarget(dir string, tests []string, titles map[string]string) (names map[string]string, added map[string]bool) {
+// tests the target does not have, the branch added them, as each runner tells
+// it: a Playwright test whose title the target's spec file does not hold, a
+// vitest file that no file of the target is, and a Go test that no _test.go file
+// of the packages it failed in declares on the target (packages, of
+// goTestPackages). Where that cannot be told (dir cannot be read, the output
+// named no package, no go.mod holds it) the test is not new: the target is asked.
+func namesOnTarget(dir string, tests []string, titles map[string]string, packages map[string][]string) (names map[string]string, added map[string]bool) {
 	names, added = map[string]string{}, map[string]bool{}
+	tree := &targetTree{dir: dir}
 	for _, test := range tests {
+		names[test] = test
 		title := titles[test]
 		file, lineText, found := strings.Cut(test, ":")
 		line, err := strconv.Atoi(lineText)
 		if title == "" || !found || err != nil {
-			names[test] = test
+			switch {
+			case len(packages[test]) > 0:
+				if tree.lacksGoTest(test, packages[test]) {
+					added[test] = true
+				}
+			case vitestFileName.MatchString(test):
+				if tree.lacksFile(test) {
+					added[test] = true
+				}
+			}
 			continue
 		}
 		var source []byte
@@ -970,10 +1020,149 @@ func namesOnTarget(dir string, tests []string, titles map[string]string) (names 
 		if mainLine, there := LineOfTestTitled(string(source), title, line); there {
 			names[test] = file + ":" + strconv.Itoa(mainLine)
 		} else {
-			names[test], added[test] = test, true
+			added[test] = true
 		}
 	}
 	return names, added
+}
+
+// mayBeNew says whether namesOnTarget could find any of tests new: one with a
+// Playwright title or a Go package, or a vitest file.
+func mayBeNew(tests []string, titles map[string]string, packages map[string][]string) bool {
+	return slices.ContainsFunc(tests, func(test string) bool {
+		return titles[test] != "" || len(packages[test]) > 0 || vitestFileName.MatchString(test)
+	})
+}
+
+// vitestFileName is a test's name that is a vitest file, as TestNamesOf gives it.
+var vitestFileName = regexp.MustCompile(`^\S+\.(?:test|spec)\.[cm]?[jt]sx?$`)
+
+// goTestPackages is the Go packages each failing go test of output failed in, by
+// the name TestNamesOf gives it: go test prints a package's `--- FAIL:` lines
+// and then its `FAIL<tab><package>` line. A test whose package is not said is not
+// in it.
+func goTestPackages(output string) map[string][]string {
+	packages := map[string][]string{}
+	var waiting []string // failed tests whose package line is still to come
+	for _, line := range strings.Split(strings.ReplaceAll(domain.StripANSI(WithoutExpectedFailures(output)), "\r\n", "\n"), "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case strings.HasPrefix(strings.TrimSpace(line), "--- FAIL: ") && len(fields) > 2:
+			name, _, _ := strings.Cut(fields[2], "/")
+			waiting = append(waiting, name)
+		case strings.HasPrefix(line, "ok  \t"):
+			waiting = nil
+		case strings.HasPrefix(line, "FAIL\t") && len(fields) > 1:
+			for _, name := range waiting {
+				if !slices.Contains(packages[name], fields[1]) {
+					packages[name] = append(packages[name], fields[1])
+				}
+			}
+			waiting = nil
+		}
+	}
+	return packages
+}
+
+// targetTree is a worktree of the target, asked which tests it has. Its files
+// are listed once, when first asked for.
+type targetTree struct {
+	dir    string
+	listed bool
+	// files are its files by their slash paths from dir; nil when dir cannot be
+	// read, so that nothing is said to be missing from it.
+	files []string
+}
+
+func (t *targetTree) list() []string {
+	if t.listed {
+		return t.files
+	}
+	t.listed = true
+	var files []string
+	err := filepath.WalkDir(t.dir, func(file string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && (entry.Name() == ".git" || entry.Name() == "node_modules"):
+			return filepath.SkipDir
+		case !entry.IsDir():
+			rel, err := filepath.Rel(t.dir, file)
+			if err != nil {
+				return err
+			}
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err == nil {
+		t.files = files
+	}
+	return t.files
+}
+
+// lacksFile says the target has no file at name, at its root or below a
+// directory a runner may have been run in. A name that leads out of the tree is
+// not said to be missing.
+func (t *targetTree) lacksFile(name string) bool {
+	name = path.Clean(name)
+	if !filepath.IsLocal(filepath.FromSlash(name)) || len(t.list()) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(t.files, func(file string) bool {
+		return file == name || strings.HasSuffix(file, "/"+name)
+	})
+}
+
+// lacksGoTest says that in none of packages does the target declare the test
+// name. A package no go.mod of the target holds cannot be looked in, and is not
+// said to lack it.
+func (t *targetTree) lacksGoTest(name string, packages []string) bool {
+	declared := regexp.MustCompile(`(?m)^func\s+` + regexp.QuoteMeta(name) + `\s*[(\[]`)
+	for _, pkg := range packages {
+		dir, ok := t.packageDir(pkg)
+		if !ok {
+			return false
+		}
+		for _, file := range t.files {
+			if path.Dir(file) != dir || !strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			source, err := os.ReadFile(filepath.Join(t.dir, filepath.FromSlash(file)))
+			if err != nil || declared.Match(source) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// goModule is the line of a go.mod that names its module.
+var goModule = regexp.MustCompile(`(?m)^module\s+"?([^\s"]+)`)
+
+// packageDir is the directory of the package pkg in the target, by the go.mod of
+// the longest module path that holds it; false when none does.
+func (t *targetTree) packageDir(pkg string) (string, bool) {
+	dir, longest := "", ""
+	for _, file := range t.list() {
+		if path.Base(file) != "go.mod" {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join(t.dir, filepath.FromSlash(file)))
+		if err != nil {
+			continue
+		}
+		m := goModule.FindSubmatch(source)
+		if m == nil {
+			continue
+		}
+		module := string(m[1])
+		if (pkg != module && !strings.HasPrefix(pkg, module+"/")) || len(module) <= len(longest) {
+			continue
+		}
+		longest, dir = module, path.Join(path.Dir(file), strings.TrimPrefix(pkg, module))
+	}
+	return dir, longest != ""
 }
 
 // MainAloneLogFileName is the file in a story's run that holds the whole output

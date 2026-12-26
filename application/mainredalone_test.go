@@ -1,10 +1,13 @@
 package application_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +80,18 @@ type mergedAlone struct {
 // answer named in turn, main's first.
 func aMergedResultThatFails(t *testing.T, gate *aHostLoadedByTheMergedGate, named []func() (application.NamedRun, error), more func(*apptest.FakeTracker)) mergedAlone {
 	t.Helper()
+	return aMergedResultClosedOut(t, gate, named, more, io.Discard)
+}
+
+// aMergedResultThatFailsSaying is aMergedResultThatFails keeping in out what the
+// close-out prints.
+func aMergedResultThatFailsSaying(t *testing.T, gate *aHostLoadedByTheMergedGate, named []func() (application.NamedRun, error), out io.Writer) mergedAlone {
+	t.Helper()
+	return aMergedResultClosedOut(t, gate, named, nil, out)
+}
+
+func aMergedResultClosedOut(t *testing.T, gate *aHostLoadedByTheMergedGate, named []func() (application.NamedRun, error), more func(*apptest.FakeTracker), out io.Writer) mergedAlone {
+	t.Helper()
 	ctx := context.Background()
 	tracker := apptest.NewFakeTracker()
 	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
@@ -102,7 +117,7 @@ func aMergedResultThatFails(t *testing.T, gate *aHostLoadedByTheMergedGate, name
 		NamedChecks: got.named, Load: gate, LoadWait: gate.wait,
 		Seat: "builder", Host: "laptop",
 		Rigs: map[string]string{"millwright": "/rigs/millwright"},
-		Out:  io.Discard, Err: io.Discard,
+		Out:  out, Err: io.Discard,
 	}.Run(ctx, "mw-x.1")
 	inbox, err := mailbox.Inbox(ctx, application.MayorMailbox)
 	if err != nil {
@@ -889,5 +904,159 @@ func TestCheckReadingADetachedRunAgainOfTheChangedSpecsMakesNoThirdRun(t *testin
 	}
 	if len(report.Refusals) != 1 || !strings.Contains(report.Refusals[0].Why, "TestA passed alone on the story's tree") {
 		t.Errorf("expected one refusal saying TestA passed alone on the story's tree, got %+v\n%s", report.Refusals, strings.Join(report.Notes, "\n"))
+	}
+}
+
+// mw-gq6.2255: only a Playwright test was ever known as new, by its title: a new
+// vitest file was asked of main, named nothing and was "not run", never run on
+// the tree, and a new Go test "passed" on main with nothing to run.
+
+const (
+	newVitest   = "src/place.test.ts"
+	vitestFails = " ❯ src/place.test.ts (1 test | 1 failed)\n" +
+		" FAIL  src/place.test.ts > places the verse\nError: Test timed out in 5000ms.\n"
+	goFails = "--- FAIL: TestSlow (280.00s)\n    slow_test.go:9: Hook timed out in 280000ms\nFAIL\n" +
+		"FAIL\texample.com/rig/slow\t280.01s\nFAIL\n"
+)
+
+// aWorktreeOfMain is a worktree of main holding files, by their paths.
+func aWorktreeOfMain(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range files {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// aGoMain is a worktree of a Go rig's main: the module example.com/rig, with
+// files besides.
+func aGoMain(t *testing.T, files map[string]string) string {
+	t.Helper()
+	all := map[string]string{"go.mod": "module example.com/rig\n\ngo 1.24\n"}
+	for name, text := range files {
+		all[name] = text
+	}
+	return aWorktreeOfMain(t, all)
+}
+
+// landsWithNothingAskedOfMain expects the story landed after one run by name,
+// on the merged tree, of just want.
+func landsWithNothingAskedOfMain(t *testing.T, got mergedAlone, want string) {
+	t.Helper()
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Errorf("expected no send-back, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+	if len(got.named.asked) != 1 || strings.Join(got.named.asked[0], ",") != want {
+		t.Errorf("expected %s run alone once and nothing on main, got %q", want, got.named.asked)
+	}
+	if got.gate.runs != 3 {
+		t.Errorf("expected the worktree gate and the merged gate twice, got %d runs", got.gate.runs)
+	}
+	if line := want + ": not on main: the branch added it, passes alone on the merged tree"; !strings.Contains(got.notes(), line) {
+		t.Errorf("expected a note that says %q, got:\n%s", line, got.notes())
+	}
+	saysMainPassed(t, got.notes())
+	saysMainPassed(t, got.mail)
+}
+
+func TestANewVitestFileIsRunAloneOnTheMergedTree(t *testing.T) {
+	main := aWorktreeOfMain(t, map[string]string{"src/other.test.ts": "it('x', () => {})\n"})
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: vitestFails, mainDir: main}
+	got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){namedPasses}, nil)
+
+	landsWithNothingAskedOfMain(t, got, newVitest)
+}
+
+func TestANewGoTestIsRunAloneOnTheMergedTree(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		// TestSlower and a TestSlow of another package are not this TestSlow.
+		"in a package main has": {
+			"slow/other_test.go": "package slow\n\nfunc TestSlower(t *testing.T) {}\n",
+			"other/slow_test.go": "package other\n\nfunc TestSlow(t *testing.T) {}\n",
+			"slow/helper.go":     "package slow\n\nfunc TestSlow() {}\n",
+			"slow/sub/a_test.go": "package sub\n\nfunc TestSlow(t *testing.T) {}\n",
+		},
+		"in a package the branch added": {"other/a.go": "package other\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: goFails, mainDir: aGoMain(t, files)}
+			got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){namedPasses}, nil)
+
+			landsWithNothingAskedOfMain(t, got, "TestSlow")
+		})
+	}
+}
+
+func TestATestMainHasIsAskedOfMain(t *testing.T) {
+	goTest := "package slow\n\nimport \"testing\"\n\nfunc TestSlow(t *testing.T) {}\n"
+	for name, c := range map[string]struct {
+		output, test string
+		files        map[string]string
+	}{
+		"a vitest file":                  {vitestFails, newVitest, map[string]string{newVitest: "it('places the verse', () => {})\n"}},
+		"a new title in a vitest file":   {vitestFails, newVitest, map[string]string{newVitest: "it('another title', () => {})\n"}},
+		"a vitest file below the root":   {vitestFails, newVitest, map[string]string{"web/" + newVitest: "it('x', () => {})\n"}},
+		"a go test":                      {goFails, "TestSlow", map[string]string{"go.mod": "module example.com/rig\n", "slow/slow_test.go": goTest}},
+		"a go test of a nested module":   {goFails, "TestSlow", map[string]string{"go.mod": "module example.com/top\n", "nested/go.mod": "module example.com/rig\n", "nested/slow/slow_test.go": goTest}},
+		"a go package that is not found": {goFails, "TestSlow", map[string]string{"go.mod": "module example.org/elsewhere\n"}},
+		"no package named":               {slowUnderLoad, "TestSlow", map[string]string{"go.mod": "module example.com/rig\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: c.output, mainDir: aWorktreeOfMain(t, c.files)}
+			got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){namedPasses, namedPasses}, nil)
+
+			if len(got.named.asked) != 2 || strings.Join(got.named.asked[0], ",") != c.test {
+				t.Fatalf("expected %s asked of main and then of the merged tree, got %q\n%s", c.test, got.named.asked, got.notes())
+			}
+			if want := c.test + ": passes alone on main and on the merged tree"; !strings.Contains(got.notes(), want) {
+				t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+			}
+		})
+	}
+}
+
+// mw-gq6.2257: when every failing test is new nothing is run on main, so no wait
+// for a calm host is before a run on main.
+func TestNoWaitNamesARunOnMainThatIsNotMade(t *testing.T) {
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: vitestFails, mainDir: aWorktreeOfMain(t, map[string]string{"package.json": "{}\n"})}
+	// The host is busy after the failing gate, so the run alone has to wait.
+	var said bytes.Buffer
+	got := aMergedResultThatFailsSaying(t, gate, []func() (application.NamedRun, error){namedPasses}, &said)
+
+	if got.err != nil || !got.report.Landed {
+		t.Fatalf("expected the story landed, got err %v, reason %q, why %q, notes %q", got.err, got.report.Reason, got.report.Why, got.report.Notes)
+	}
+	all := said.String() + got.notes() + got.mail
+	if want := "calm before the run of the failing tests on the merged tree alone"; !strings.Contains(all, want) {
+		t.Errorf("expected a wait said to be %q, got:\n%s", want, all)
+	}
+	if unwanted := "the run of the failing tests on main alone"; strings.Contains(all, unwanted) {
+		t.Errorf("expected no word of %q, got:\n%s", unwanted, all)
+	}
+}
+
+// Where main has some of the failing tests the wait before its run stands, and
+// the landing is opened again after it, as the target moves meanwhile.
+func TestAWaitBeforeARunOnMainThatIsMadeStillNamesIt(t *testing.T) {
+	main := aWorktreeOfMain(t, map[string]string{newVitest: "it('places the verse', () => {})\n"})
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}, output: vitestFails, mainDir: main}
+	var said bytes.Buffer
+	got := aMergedResultThatFailsSaying(t, gate, []func() (application.NamedRun, error){namedPasses, namedPasses}, &said)
+
+	if want := "calm before the run of the failing tests on main alone"; !strings.Contains(said.String(), want) {
+		t.Errorf("expected a wait said to be %q, got:\n%s", want, said.String())
+	}
+	if !got.report.Landed || len(got.named.asked) != 2 {
+		t.Errorf("expected the story landed after a run on main and one on the merged tree, got %q, why %q", got.named.asked, got.report.Why)
 	}
 }

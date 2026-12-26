@@ -75,7 +75,7 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 	if labelMain && n.NamedChecks != nil {
 		// Its answer, main's red, is not acted on: a changed spec that fails on
 		// main too is still a stop, with the labels to say so.
-		n.mainAloneNamed(ctx, c, report, TestNamesOf(run.Output), PlaywrightTitles(run.Output), base, func() string {
+		n.mainAloneNamed(ctx, c, report, TestNamesOf(run.Output), PlaywrightTitles(run.Output), goTestPackages(run.Output), base, func() string {
 			if alone != "" {
 				return alone + " passed alone on " + tree.name()
 			}
