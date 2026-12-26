@@ -208,7 +208,7 @@ type owedMail struct {
 	Report NextReport `json:"report"`
 	// Sent is that no mail is left to send: it has gone, the story is closed, or
 	// none was ever owed (a bug closed as fixed on the target branch whose
-	// closing comment has nothing to pass on).
+	// closing comment has nothing to pass on, or a Tester story found landed).
 	// Whoever finds the record closes the story's formula and runs its paced
 	// lists, and sends no second mail.
 	Sent bool `json:"sent,omitempty"`
@@ -312,9 +312,10 @@ func (d Dispatch) sendsOwedMail() bool {
 // already, the record of the findings and mail its close-out never got to
 // (mw-gq6.2162), for sendFoundLanded and, failing that, a later tick. A record
 // the close-out left says more, and is kept. A Tester story lands nothing and
-// its verdict is its own to mail, so it is given none.
+// its verdict is its own to mail, so its record owes no mail (Sent): it is kept
+// for the paced lists naming the story (mw-gq6.2284).
 func (d Dispatch) oweFoundLanded(ctx context.Context, detail StoryDetail, found LandedAlready, report *DispatchReport) {
-	if !d.sendsOwedMail() || IsTesterStory(detail) {
+	if !d.sendsOwedMail() {
 		return
 	}
 	id := detail.Story.ID
@@ -328,7 +329,7 @@ func (d Dispatch) oweFoundLanded(ctx context.Context, detail StoryDetail, found 
 	}
 	said := NextReport{StoryID: id, Host: d.Host, Title: detail.Story.Title, Target: found.Target, LandedEarlier: true}
 	attempt := (&closeOut{id: id, detail: detail}).attempt()
-	d.owedCloser().keepOwed(ctx, id, owedMail{Attempt: attempt, Report: said, Found: true}, &said)
+	d.owedCloser().keepOwed(ctx, id, owedMail{Attempt: attempt, Report: said, Found: true, Sent: IsTesterStory(detail)}, &said)
 	report.Notes = append(report.Notes, said.Notes...)
 }
 

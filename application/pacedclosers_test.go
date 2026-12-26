@@ -219,3 +219,81 @@ func TestQueuedDemosHoldsADemoWaitingUnderItsTitle(t *testing.T) {
 		t.Errorf("expected the held title demo alone, got %+v", got)
 	}
 }
+
+// mw-gq6.2284: a Tester story that mw dispatch closed as landed already was
+// given no owed record, so no paced list naming it was run.
+func TestATesterStoryFoundLandedReleasesThePacedLists(t *testing.T) {
+	ctx := context.Background()
+	setUp := func(t *testing.T) (*aLandedStory, *pacedAsked) {
+		s, paced := newALandedStory(t), &pacedAsked{}
+		s.tick.Paced = paced
+		mustDo(t, s.tracker.SetLabels("mw-x.1", application.LabelTester))
+		mustDo(t, s.vault.AppendToLedger(ctx, "builder", "| 2026-12-24 | mw-x.1 | landed on main | |"))
+		s.leaseLapsed(t)
+		return s, paced
+	}
+	// expectNoMailAndNoRecord: the Tester's verdict is its own to mail.
+	expectNoMailAndNoRecord := func(t *testing.T, s *aLandedStory) {
+		t.Helper()
+		if mails := s.landedMails(t); len(mails) != 0 {
+			t.Errorf("expected no Landed mail for a Tester story, got %+v", mails)
+		}
+		if bugs := s.findingBugs(t); len(bugs) != 0 {
+			t.Errorf("expected nothing filed for a Tester story, got %+v", bugs)
+		}
+		owed, err := s.marks.Owed(ctx)
+		mustDo(t, err)
+		if len(owed) != 0 {
+			t.Errorf("expected nothing left owed, got %v", owed)
+		}
+	}
+
+	t.Run("closed by the tick", func(t *testing.T) {
+		s, paced := setUp(t)
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		if len(report.LandedAlready) != 1 {
+			t.Fatalf("expected the story found landed already, got %+v", report)
+		}
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+		expectNoMailAndNoRecord(t, s)
+	})
+
+	t.Run("a tick that ended at the lists", func(t *testing.T) {
+		s, paced := setUp(t)
+		paced.dies = true
+		func() {
+			defer func() {
+				if got := recover(); got != processGone {
+					t.Errorf("expected the tick to end at the paced lists, got %v", got)
+				}
+			}()
+			_, _ = s.tick.Run(ctx)
+		}()
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+		expectNoMailAndNoRecord(t, s)
+	})
+
+	t.Run("a close refused until the next tick", func(t *testing.T) {
+		s, paced := setUp(t)
+		refused := s.tick
+		refused.Tracker = refusesClose{s.tracker}
+		_, err := refused.Run(ctx)
+		mustDo(t, err)
+		if len(paced.asked) != 0 {
+			t.Fatalf("expected no list run for a story left open, got %v", paced.asked)
+		}
+
+		report := s.dispatch(t)
+		s.dispatch(t)
+
+		paced.expectAskedOnceFor(t, "mw-x.1", report)
+		expectNoMailAndNoRecord(t, s)
+	})
+}
