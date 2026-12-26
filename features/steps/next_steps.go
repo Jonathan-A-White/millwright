@@ -101,6 +101,7 @@ type nextContext struct {
 	checkCommand string // what this scenario's "rig tests" are
 	checkLog     string
 	checkLoad    *apptest.FakeHostLoad            // the host's load as mw check reads it; nil reads none
+	nextLoad     application.HostLoad             // the host's load as mw next reads it for a session's room; nil reads none
 	sessionModes application.TranscriptModes      // the permission mode the session ran in, as its transcript shows; nil shows none
 	specCommands map[string]string                // the [changed_specs] table this scenario's host has
 	timingTests  map[string][]string              // the rigs' timing_tests globs, by rig
@@ -228,6 +229,7 @@ func InitializeNextScenario(ctx *godog.ScenarioContext) {
 	ctx.Then(`^that mail names the failing tests before the last lines of the tests$`, c.thatMailNamesTheFailingTestsFirst)
 	ctx.Then(`^the run of "([^"]*)" keeps the whole output of the tests in gate.log$`, c.theRunKeepsTheGateLog)
 	ctx.Given(`^the rig's tests pass$`, c.theRigsTestsPass)
+	ctx.Given(`^the host has (\d+) MB of memory free$`, c.theHostHasFreeMemory)
 	ctx.Given(`^the rig's tests cannot be run, saying "([^"]*)"$`, c.theRigsTestsCannotBeRun)
 	ctx.Given(`^the story "([^"]*)" is planned and ready to be worked here$`, c.aStoryReadyHere)
 	ctx.Given(`^the ledger already holds a line from an earlier story$`, c.theLedgerAlreadyHoldsALine)
@@ -1165,6 +1167,7 @@ func (c *nextContext) nextUseCase() application.Next {
 
 	return application.Next{
 		Tracker:       tracker,
+		Load:          c.nextLoad,
 		HeartbeatWait: heartbeatWait,
 		Smoke:         smoke,
 		Home:          c.homeReader(),
@@ -1229,6 +1232,14 @@ func (c *nextContext) nextUseCase() application.Next {
 		NamedChecks:    named,
 		NamedElsewhere: c.namedElsewhere(),
 	}
+}
+
+// theHostHasFreeMemory says what mw next reads of the host before it starts a
+// session: a calm load and this much memory, so that only the memory floor can
+// say it has no room.
+func (c *nextContext) theHostHasFreeMemory(mb int) error {
+	c.nextLoad = &apptest.FakeHostLoad{Reading: application.LoadReading{Cores: 16, MemAvailableMB: int64(mb), MemKnown: true}}
+	return nil
 }
 
 // mergeSlot is the real merge slot, or the stand-in a scenario set.

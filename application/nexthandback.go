@@ -34,10 +34,10 @@ func (n Next) handBack(ctx context.Context, c *closeOut, report *NextReport, rea
 	}
 	report.Why, report.Reason, report.HandedBack = why, reason, true
 
-	note := fmt.Sprintf("mw next on %s handed %s back (%s): %s\n\n"+
+	note := fmt.Sprintf("%s %s\n\n"+
 		"Nothing was merged and nothing was pushed, and nothing is wrong with the work: the claim, the worktree %s and the branch %s are kept, "+
 		"and the next dispatch tick runs its close-out alone again from %s, not a new Builder session.",
-		n.Host, c.id, reason, why, c.worktree, c.branch, c.branch)
+		handedBackLead(n.Host, c.id, reason), why, c.worktree, c.branch, c.branch)
 	// The run state first: it is what tells the dispatch, the sweep and another
 	// close-out that the story waits for its close-out, not for a person.
 	n.writeOrSay(ctx, c, report, "the run state", fmt.Sprintf("%s could not be recorded as %s=%s", c.id, RunState, RunCloseOutAgain),
@@ -51,6 +51,49 @@ func (n Next) handBack(ctx context.Context, c *closeOut, report *NextReport, rea
 	}
 	n.commit(ctx, c, report)
 	return *report, fmt.Errorf("closing out %s: %s; handed back, and the next dispatch tick runs its close-out alone again", c.id, why)
+}
+
+// handedBackLead begins the comment a hand-back writes on its story, which is
+// where dispatch reads the reason back from (handedBackSaid).
+func handedBackLead(host, id string, reason Reason) string {
+	return fmt.Sprintf("mw next on %s handed %s back (%s):", host, id, reason)
+}
+
+// handedBackSaid is how dispatch says why a story's last close-out handed it
+// back, when it runs that close-out again: the reason in the newest comment a
+// hand-back (handedBackLead) or a hold on main's red left. A story whose comments
+// cannot be read, or hold neither, is said only to have been handed back
+// (mw-gq6.2249).
+func handedBackSaid(ctx context.Context, tracker WorkTracker, id string) string {
+	const said = "its last close-out handed it back"
+	comments, err := tracker.StoryComments(ctx, id)
+	if err != nil {
+		return said
+	}
+	for i := len(comments) - 1; i >= 0; i-- {
+		lead, _, _ := strings.Cut(comments[i].Text, "\n")
+		if !strings.HasPrefix(lead, "mw next on ") {
+			continue
+		}
+		_, rest, found := strings.Cut(lead, " handed "+id+" back")
+		if !found {
+			_, rest, found = strings.Cut(lead, " did not blame "+id)
+		}
+		if !found {
+			continue
+		}
+		reason, ok := strings.CutPrefix(rest, " (")
+		if !ok {
+			return said
+		}
+		switch reason, _, _ = strings.Cut(reason, ")"); Reason(reason) {
+		case ReasonMergeSlot:
+			return said + " at the merge slot's overall most"
+		default:
+			return said + " (" + reason + ")"
+		}
+	}
+	return said
 }
 
 // alreadyFixedOnMain is what a Builder writes in its closing comment when it found

@@ -23,6 +23,7 @@ import (
 // remote.
 var _ application.Landing = (*Worktrees)(nil)
 var _ application.LeftoversKeeper = (*Worktrees)(nil)
+var _ application.TrialMerger = (*Worktrees)(nil)
 
 // Ahead implements application.Landing: the commits branch has that base does
 // not.
@@ -275,14 +276,23 @@ func (w *Worktrees) OpenLanding(ctx context.Context, rigDir, base string) (strin
 	if err := os.Remove(dir); err != nil {
 		return "", fmt.Errorf("making room for the landing of %s: %w", rigDir, err)
 	}
+	// A landing that cannot be opened leaves nothing behind, also when the
+	// caller stopped it half way through git's making of it.
 	if _, err := w.git(ctx, rigDir, "worktree", "add", "--detach", dir, base); err != nil {
+		_ = w.CloseLanding(ctx, rigDir, dir)
 		return "", err
 	}
 	if err := w.UnionNotes(ctx, dir); err != nil {
-		_ = w.Remove(ctx, rigDir, dir, "")
+		_ = w.CloseLanding(ctx, rigDir, dir)
 		return "", err
 	}
 	return dir, nil
+}
+
+// OpenTrialMerge implements application.TrialMerger: the worktree a merge is
+// tried in is a landing's, never pushed from.
+func (w *Worktrees) OpenTrialMerge(ctx context.Context, rigDir, base string) (string, error) {
+	return w.OpenLanding(ctx, rigDir, base)
 }
 
 // RefHead implements application.Landing.
@@ -897,6 +907,9 @@ func (w *Worktrees) CloseLanding(ctx context.Context, rigDir, landingDir string)
 	if rmErr := os.RemoveAll(landingDir); rmErr != nil {
 		return fmt.Errorf("%w; taking it away by hand failed too: %v", err, rmErr)
 	}
+	// A git stopped while it made the worktree leaves its record locked, which
+	// prune passes over.
+	_, _ = w.git(ctx, rigDir, "worktree", "unlock", landingDir)
 	_, _ = w.git(ctx, rigDir, "worktree", "prune")
 	return nil
 }

@@ -20,7 +20,7 @@ func (d Dispatch) closeOutsAgain(ctx context.Context, details []StoryDetail, noR
 }
 
 // closeOutAgain runs the close-out alone again of a story its last close-out
-// handed back at the merge slot's overall most (RunCloseOutAgain, mw-gq6.467):
+// handed back for it (RunCloseOutAgain, mw-gq6.467):
 // its claim, worktree and committed branch were kept, so what runs is `mw next`
 // in its worktree, in a session of its own name, never a fresh Builder session
 // and never a new attempt. The dead window the last close-out ran in is closed
@@ -92,8 +92,8 @@ func (d Dispatch) closeOutAgain(ctx context.Context, detail StoryDetail, noRoom 
 		report.Notes = append(report.Notes, fmt.Sprintf("%s: its close-out could not be run again in %s, so it stays handed back for the next tick: %v", id, name, err))
 		return false
 	}
-	why := fmt.Sprintf("mw dispatch on %s ran the close-out of %s again, alone, in %s from its committed branch %s: its last close-out handed it back at the merge slot's overall most. No new session and no new attempt.",
-		d.Host, id, name, StoryBranch(id))
+	why := fmt.Sprintf("mw dispatch on %s ran the close-out of %s again, alone, in %s from its committed branch %s: %s. No new session and no new attempt.",
+		d.Host, id, name, StoryBranch(id), handedBackSaid(ctx, d.Tracker, id))
 	if mainFixed {
 		why = fmt.Sprintf("mw dispatch on %s ran the close-out of %s again, alone, in %s from its committed branch %s: %s, which carried main's red, is closed. No new session and no new attempt.",
 			d.Host, id, name, StoryBranch(id), wait)

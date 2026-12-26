@@ -877,8 +877,10 @@ type closeOut struct {
 	// it did not.
 	gaveWay *GiveWayStanding
 	noRoom  string // why the host had none, when it was that (nextroom.go)
-	target  string
-	result  SessionResult
+	// conflict is how the trial merge before the gate failed (nexttrial.go).
+	conflict error
+	target   string
+	result   SessionResult
 	// fixedOnMain is a bug closed as fixed on the target: nothing of it landed,
 	// and its mail and the bugs filed from it say so.
 	fixedOnMain bool
@@ -1519,7 +1521,11 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 		}
 	}
 	n.readLanding(ctx, c, report)
-	if found := n.refusals(ctx, c, report, false); len(found) > 0 {
+	found := n.refusals(ctx, c, report, false)
+	if c.conflict != nil {
+		return n.conflictedBeforeTheGate(ctx, c, report)
+	}
+	if len(found) > 0 {
 		if rep, closed, err := n.closeAsFixedOnMain(ctx, c, report, found[0]); closed {
 			return rep, err
 		}
@@ -1573,19 +1579,7 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 		kept := n.keepLandingError(ctx, c, report, landErr)
 		switch {
 		case Conflicted(landErr):
-			// Named in the send-back and in the refusal alike, and kept on the
-			// story for mw report (mw-gq6.559).
-			if line := n.recordConflictFiles(ctx, c, report, ConflictFiles(landErr)); line != "" {
-				kept = line + "\n\n" + kept
-			}
-			whyNot := n.sendBack(ctx, c, report, landErr, kept)
-			if c.gaveWay != nil || c.noRoom != "" {
-				return n.handBackForGivingWay(ctx, c, report, "rebase it")
-			}
-			if whyNot == "" {
-				return *report, nil
-			}
-			kept = "It was not sent back to rebase: " + whyNot + "\n\n" + kept
+			return n.answerConflict(ctx, c, report, landErr, kept)
 		case reasonOf(landErr) == ReasonMergedTestsFail:
 			// The tests that failed on the merged result may fail on the target
 			// branch alone: that is main's red, not the story's (mw-gq6.645).
@@ -2228,6 +2222,14 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 	// picks no test passes with '[no tests to run]' and proves nothing, so it is
 	// refused while the branch is still the session's to amend (mw-gq6.1780).
 	if refusal, refused := n.noTestsToRunRefusal(ctx, c, report); refused && refuse(refusal.Reason, refusal.Why, refusal.Said) {
+		return found
+	}
+
+	// The branch is tried against its target before the gate: one that conflicts
+	// is sent back to rebase without paying for a gate first (nexttrial.go,
+	// mw-gq6.2249). A check only reads.
+	if !all && n.conflictsBeforeTheGate(ctx, c, report) {
+		refuse(ReasonMergeConflict, firstLine(c.conflict.Error()), "")
 		return found
 	}
 
@@ -3096,8 +3098,7 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 	landed, err := n.mergeBy(ctx, dir, c.branch, union)
 	if err != nil {
 		if Conflicted(err) {
-			return Landed{}, failedFor(ReasonMergeConflict, fmt.Errorf("%s does not merge into %s without conflicts, which mw will not resolve for anybody: %w",
-				c.branch, c.target, err))
+			return Landed{}, conflictFailure(c, err)
 		}
 		return Landed{}, failedFor(ReasonLandingFailed, fmt.Errorf("%s could not be merged into %s: %w", c.branch, c.target, err))
 	}
