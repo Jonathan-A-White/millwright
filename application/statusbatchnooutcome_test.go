@@ -23,7 +23,11 @@ func (l landingsAlive) Pending(context.Context) ([]string, error) { return l.rig
 
 func statusWithBatchDirs(t *testing.T, dirs *apptest.FakeBatchRefs, landings application.LandingsInFlight) application.StatusReport {
 	t.Helper()
-	tracker := apptest.NewFakeTracker()
+	return statusOfBatchDirs(t, apptest.NewFakeTracker(), dirs, landings)
+}
+
+func statusOfBatchDirs(t *testing.T, tracker *apptest.FakeTracker, dirs *apptest.FakeBatchRefs, landings application.LandingsInFlight) application.StatusReport {
+	t.Helper()
 	tracker.AddEpic("ep", domain.Path{Rig: "lampas", Branch: "main", Host: "desktop"})
 	report, err := application.Status{
 		Tracker: tracker, Notes: tracker, Host: "desktop", Seat: "builder",
@@ -79,5 +83,31 @@ func TestStatusLeavesTheBatchSectionOutWhenAllHaveAnOutcome(t *testing.T) {
 	report := statusWithBatchDirs(t, &apptest.FakeBatchRefs{}, landingsAlive{})
 	if strings.Contains(report.String(), application.BatchNoOutcomeHeading) {
 		t.Fatalf("expected no section, got:\n%s", report.String())
+	}
+}
+
+// mw-gq6.2294: a land begun by hand has no landing in the follower's state
+// directory, yet mw status said it had died. This host's live batch claim says
+// it runs; a claim run out, or another host's, leaves the batch named.
+func TestStatusDoesNotNameABatchUnderThisHostsLiveBatchClaim(t *testing.T) {
+	for name, c := range map[string]struct {
+		host    string
+		expires time.Duration
+		named   int
+	}{
+		"this host's, live":    {"desktop", 3 * time.Minute, 0},
+		"this host's, run out": {"desktop", -time.Minute, 1},
+		"another host's, live": {"laptop", 3 * time.Minute, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dirs := &apptest.FakeBatchRefs{}
+			dirs.Leave("lampas", 7)
+			tracker := apptest.NewFakeTracker()
+			aBatchClaimOn(t, tracker, "lampas", c.host, statusNow.Add(c.expires))
+			report := statusOfBatchDirs(t, tracker, dirs, landingsAlive{})
+			if len(report.BatchesNoOutcome) != c.named {
+				t.Fatalf("expected %d batches named, got %+v", c.named, report.BatchesNoOutcome)
+			}
+		})
 	}
 }
