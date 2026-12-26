@@ -273,16 +273,16 @@ func (n Next) mailTheMayor(ctx context.Context, c *closeOut, report *NextReport,
 }
 
 // MailStepsNotRun is the verdict of the short mail a late finish sends for a
-// batch's steps not run, when another host has sent the story's Landed mail.
+// batch's steps not run, when the story's Landed mail has gone without them.
 const MailStepsNotRun = "Steps not run"
 
-// mailStepsNotRun tells the Mayor of the steps notRun names, and of what else
-// the late finish noted, since no Landed mail of this host's will.
-func (n Next) mailStepsNotRun(ctx context.Context, c *closeOut, report *NextReport, notRun string, noted []string) error {
+// mailStepsNotRun tells the Mayor of the steps notRun names, why saying how the
+// Landed mail came to go without them, and of what else the late finish noted.
+func (n Next) mailStepsNotRun(ctx context.Context, c *closeOut, report *NextReport, notRun, why string, noted []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "next on %s: %s\n", n.Host, c.id)
 	fmt.Fprintf(&b, "  note    %s\n", notRun)
-	b.WriteString("  note    its Landed mail was sent by another host, which did not know this\n")
+	fmt.Fprintf(&b, "  note    %s\n", why)
 	if report.TesterFiled != "" {
 		fmt.Fprintf(&b, "  tester  %s filed to drive this landing on a phone-sized screen\n", report.TesterFiled)
 	}

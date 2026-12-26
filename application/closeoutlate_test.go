@@ -307,11 +307,245 @@ func TestABatchStepNotRunReachesTheMayorWhenAnotherHostSentTheMail(t *testing.T)
 		expectNone(t, s)
 	})
 
+	// This host's own mail said the steps before it, so only the live check,
+	// which comes after it, is left to say (mw-gq6.2264).
 	t.Run("this host's record was marked sent", func(t *testing.T) {
 		s := dead(t)
 		s.anotherHostMailed(t)
 		s.editOwed(t, func(record map[string]any) { record["sent"] = true })
 
-		expectNone(t, s)
+		s.dispatch(t)
+		s.dispatch(t)
+
+		mails := s.notRunMails(t)
+		if len(mails) != 1 {
+			t.Fatalf("expected one short mail for the batch, got %+v", mails)
+		}
+		expectSaid(t, mails, theCheckName)
+		if mails := s.landedMails(t); len(mails) != 0 {
+			t.Errorf("expected no Landed mail sent again, got %+v", mails)
+		}
+		s.expectNothingLeftOwed(t)
+	})
+}
+
+// branchOfTheseFiles is a story branch that has changed the files it holds
+// until it is on its target branch, where its diff from the target says none.
+type branchOfTheseFiles struct{ files []string }
+
+func (b *branchOfTheseFiles) ChangedFiles(context.Context, string, string, string) ([]string, error) {
+	return b.files, nil
+}
+
+func (b *branchOfTheseFiles) AddedFiles(context.Context, string, string, string) ([]application.AddedFile, error) {
+	return nil, nil
+}
+
+func (b *branchOfTheseFiles) DiffLines(context.Context, string, string, string, string) ([]application.DiffLine, error) {
+	return nil, nil
+}
+
+// commentsNaming counts the comments on mw-x.1 that open with opening.
+func (s *aLandedStory) commentsNaming(opening string) (found []string) {
+	for _, comment := range s.tracker.Comments("mw-x.1") {
+		if strings.HasPrefix(comment, opening) {
+			found = append(found, comment)
+		}
+	}
+	return found
+}
+
+// mw-gq6.2264: the late finish neither commented nor mailed the files a story
+// changed outside its files key.
+func TestAStoryFoundLandedAlreadyHasItsFilesOutsideTheKeySaid(t *testing.T) {
+	const said = application.FilesOutsideTheKey + " application/x.go, cmd/y.go"
+	// found is a story of the files key given, found landed by a tick whose mail
+	// cannot go at first, so that the late finish runs a second time.
+	found := func(t *testing.T, key string) (*aLandedStory, string) {
+		t.Helper()
+		s := newALandedStory(t)
+		mustDo(t, s.tracker.SetStoryMetadata(context.Background(), "mw-x.1", map[string]string{"files": key}))
+		branch := &branchOfTheseFiles{files: []string{"application/x.go", "cmd/y.go", "docs/a.md"}}
+		s.next.Changes = branch
+		s.tick.Landing = &fakeRetryLanding{MergedTip: landedTip}
+		s.closeOutEndingAfterThePush(t)
+		s.leaseLapsed(t)
+		// Landed, the branch is part of its target and changes nothing.
+		branch.files = nil
+
+		s.mailbox.Err = errors.New("the mailbox is out of reach")
+		s.dispatch(t)
+		s.mailbox.Err = nil
+		body := s.theLateMail(t)
+		s.dispatch(t)
+		return s, body
+	}
+
+	t.Run("files outside the key", func(t *testing.T) {
+		s, body := found(t, "docs/*.md")
+
+		if got := s.commentsNaming(application.FilesOutsideTheKey); len(got) != 1 || got[0] != said {
+			t.Errorf("expected one comment %q, got %q", said, got)
+		}
+		if got := strings.Count(body, said); got != 1 {
+			t.Errorf("expected the mail to name them once, got %d in:\n%s", got, body)
+		}
+	})
+
+	t.Run("none", func(t *testing.T) {
+		s, body := found(t, "docs/*.md,application/x.go,cmd/y.go")
+
+		if got := s.commentsNaming(application.FilesOutsideTheKey); len(got) != 0 {
+			t.Errorf("expected no comment, got %q", got)
+		}
+		if strings.Contains(body, application.FilesOutsideTheKey) {
+			t.Errorf("expected the mail to say nothing of the files, got:\n%s", body)
+		}
+	})
+
+	t.Run("its close-out had commented them", func(t *testing.T) {
+		s := newALandedStory(t)
+		ctx := context.Background()
+		mustDo(t, s.tracker.SetStoryMetadata(ctx, "mw-x.1", map[string]string{"files": "docs/*.md", application.FilesChangedField: "application/x.go,cmd/y.go"}))
+		s.tick.Landing = &fakeRetryLanding{MergedTip: landedTip}
+		s.closeOutEndingAfterThePush(t)
+		mustDo(t, s.tracker.CommentOnStory(ctx, "mw-x.1", said))
+		s.leaseLapsed(t)
+
+		body := s.theLateMail(t)
+
+		if got := s.commentsNaming(application.FilesOutsideTheKey); len(got) != 1 {
+			t.Errorf("expected no second comment, got %q", got)
+		}
+		if !strings.Contains(body, said) {
+			t.Errorf("expected the mail to name them, got:\n%s", body)
+		}
+	})
+}
+
+// mw-gq6.2264: on an epic branch the late mail named the after-landing command,
+// the smoke and the live check, which a landing there never runs.
+func TestTheLateMailOfAnEpicStepNamesNoDeploy(t *testing.T) {
+	const ended = "its close-out ended before its ledger line: "
+	t.Run("on an epic branch", func(t *testing.T) {
+		s := newALandedStory(t)
+		mustDo(t, s.tracker.SetStoryMetadata(context.Background(), "mw-x.1", map[string]string{"branch": "epic/mw-x"}))
+		s.tick.Landing = &fakeRetryLanding{MergedTip: landedTip}
+		s.tick.LandedBackend = application.BackendStage{
+			Rigs: map[string]string{"millwright": "/rigs/millwright"}, Builds: &fakeBuilds{Changes: true},
+			Settings: map[string]application.BackendRig{"millwright": {Dir: "server"}},
+			Tracker:  s.tracker, Notes: s.tracker, Host: "laptop",
+		}
+		s.closeOutEndingAfterThePush(t)
+		s.leaseLapsed(t)
+
+		body := s.theLateMail(t)
+
+		if !strings.Contains(body, ended+"the Tester story was not run by its close-out\n") {
+			t.Errorf("expected the line to name the Tester story alone, got:\n%s", body)
+		}
+		for _, never := range []string{theCommandName, "the smoke", theStageName, "stage the backend", theCheckName} {
+			if strings.Contains(body, never) {
+				t.Errorf("expected nothing said of %q, got:\n%s", never, body)
+			}
+		}
+	})
+
+	t.Run("on main", func(t *testing.T) {
+		s := aStoryFoundLanded(t)
+
+		body := s.theLateMail(t)
+
+		want := ended + "the after-landing command, the smoke and the Tester story were not run by its close-out; the backend stage and the live check may not have run either\n"
+		if !strings.Contains(body, want) {
+			t.Errorf("expected the line %q, got:\n%s", want, body)
+		}
+	})
+}
+
+// mw-gq6.2264: a batch's Landed mails go before its live check, so a batch that
+// ended between them had the live check said to nobody.
+func TestABatchThatEndsBeforeItsLiveCheckTellsTheMayor(t *testing.T) {
+	expectOne := func(t *testing.T, s *aBatchThatLands) {
+		t.Helper()
+		mails := s.notRunMails(t)
+		if len(mails) != 1 {
+			t.Fatalf("expected one short mail for the batch, got %+v", mails)
+		}
+		expectSaid(t, mails, theCheckName)
+		if strings.Contains(mails[0].Body, "another host") {
+			t.Errorf("expected nothing said of another host, got:\n%s", mails[0].Body)
+		}
+		s.expectEachFiledAndMailedOnce(t)
+	}
+	for _, at := range []string{"release the paced lists", "let the merge slot go", "check the live site"} {
+		t.Run("a batch that ends at: "+at, func(t *testing.T) {
+			s, _ := newALateBatch(t)
+			endingAtAnyStep(t, s, at)
+			s.processGoneNow(t)
+
+			s.dispatch(t)
+			s.dispatch(t)
+
+			expectOne(t, s)
+			s.expectNothingLeftOwed(t)
+		})
+	}
+
+	t.Run("its records outlast the first late finish", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		endingAtAnyStep(t, s, "check the live site")
+		s.processGoneNow(t)
+		// A smoke that cannot be begun keeps the records for the next tick.
+		s.tick.Apart = nil
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOne(t, s)
+	})
+
+	t.Run("its short mail cannot go at first", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		endingAtAnyStep(t, s, "check the live site")
+		s.processGoneNow(t)
+		s.tick.Mailbox = downMailbox{s.mailbox}
+		s.dispatch(t)
+		s.tick.Mailbox = s.mailbox
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOne(t, s)
+		s.expectNothingLeftOwed(t)
+	})
+
+	t.Run("none when the live check was done", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		endingAtAnyStep(t, s, "make the grist smoke")
+		s.processGoneNow(t)
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		if mails := s.notRunMails(t); len(mails) != 0 {
+			t.Errorf("expected no short mail, got %+v", mails)
+		}
+		s.expectEachFiledAndMailedOnce(t)
+	})
+
+	t.Run("none after a late Landed mail that said it", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+		s.tick.Apart = nil
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		if mails := s.notRunMails(t); len(mails) != 0 {
+			t.Errorf("expected no short mail after the Landed mails, got %+v", mails)
+		}
+		expectSaid(t, s.expectEachFiledAndMailedOnce(t), theCheckName)
 	})
 }

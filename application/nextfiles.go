@@ -52,7 +52,9 @@ func (n Next) recordFilesChanged(ctx context.Context, storyID string) {
 // readFilesOutsideTheKey is what the story's branch changes that its files key
 // does not name, read before the landing moves the target branch: afterwards the
 // branch is part of it and changes nothing (a batch reads it against the base it
-// merged on, for the same reason). A story with no files key names nothing to be
+// merged on, for the same reason). What the branch changes is recorded on the
+// story too (FilesChangedField), since a late finish can no longer read it
+// (sayFilesOfALandedStory). A story with no files key names nothing to be
 // outside of, and a branch that cannot be read is a note.
 func (n Next) readFilesOutsideTheKey(ctx context.Context, c *closeOut, report *NextReport, base, branch string) {
 	key := domain.FileList(c.path.Files)
@@ -64,10 +66,50 @@ func (n Next) readFilesOutsideTheKey(ctx context.Context, c *closeOut, report *N
 		report.Notes = append(report.Notes, fmt.Sprintf("the files %s changed could not be read to compare with its files key: %v", c.id, err))
 		return
 	}
+	c.outsideKey = outsideTheKey(key, files)
+	if len(files) == 0 || slices.Equal(files, c.detail.FilesChanged) {
+		return
+	}
+	if err := n.Tracker.SetStoryMetadata(ctx, c.id, map[string]string{FilesChangedField: strings.Join(files, ",")}); err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("the files %s changed could not be recorded on it: %v", c.id, err))
+	}
+}
+
+// outsideTheKey are those of files that key does not name; a story with no files
+// key has nothing outside it.
+func outsideTheKey(key, files []string) (outside []string) {
+	if len(key) == 0 {
+		return nil
+	}
 	for _, file := range files {
 		if _, named := domain.SharedFile(key, []string{file}); !named {
-			c.outsideKey = append(c.outsideKey, file)
+			outside = append(outside, file)
 		}
+	}
+	return outside
+}
+
+// outsideKeySaid is the comment, and the late mail's note, naming c's files
+// outside its files key.
+func (c *closeOut) outsideKeySaid() string {
+	return fmt.Sprintf("%s %s", FilesOutsideTheKey, strings.Join(c.outsideKey, ", "))
+}
+
+// sayFilesOfALandedStory is sayFilesOutsideTheKey for a late finish, whose mail
+// names the files: in the words of the comment its close-out left, else, the
+// branch being part of the target by now, from those recorded on the story,
+// which is then commented.
+func (n Next) sayFilesOfALandedStory(ctx context.Context, c *closeOut, said *NextReport) {
+	for _, had := range slices.Backward(c.comments) {
+		if strings.HasPrefix(had.Text, FilesOutsideTheKey) {
+			said.Notes = append(said.Notes, had.Text)
+			return
+		}
+	}
+	c.outsideKey = outsideTheKey(domain.FileList(c.path.Files), c.detail.FilesChanged)
+	if len(c.outsideKey) > 0 {
+		said.Notes = append(said.Notes, c.outsideKeySaid())
+		n.sayFilesOutsideTheKey(ctx, c, said)
 	}
 }
 
@@ -77,7 +119,7 @@ func (n Next) sayFilesOutsideTheKey(ctx context.Context, c *closeOut, report *Ne
 	if len(c.outsideKey) == 0 {
 		return
 	}
-	text := fmt.Sprintf("%s %s", FilesOutsideTheKey, strings.Join(c.outsideKey, ", "))
+	text := c.outsideKeySaid()
 	n.writeOrSay(ctx, c, report, "the files outside the key", fmt.Sprintf("the files %s changed outside its files key could not be commented", c.id),
 		func() error { return n.Tracker.CommentOnStory(ctx, c.id, text) })
 }
