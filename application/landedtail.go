@@ -178,6 +178,7 @@ var landedTail = []tailStep{
 				t.batch.land.say("%s", note)
 			}
 			s.report.Notes = append(s.report.Notes, staged.Notes...)
+			s.keepFailed(stepStageBackend, staged.StepFailures)
 		}},
 	{name: stepSpringTester, scope: perStory,
 		why: "Both file the Tester at the commit the target branch holds: what the Tester drives of a batch is its result (mw-gq6.961).",
@@ -189,6 +190,7 @@ var landedTail = []tailStep{
 			var springed NextReport
 			t.n.springTester(t.ctx, s.c, &springed, Landed{Commit: s.atTarget})
 			s.report.Notes = append(s.report.Notes, springed.Notes...)
+			s.keepFailed(stepSpringTester, springed.StepFailures)
 			s.testerFiled = springed.TesterFiled
 			if springed.TesterFiled != "" {
 				t.batch.land.say("filed the Tester story %s for %s", springed.TesterFiled, s.c.id)
@@ -493,6 +495,9 @@ type tailStory struct {
 	closeErr         error
 	closed, heldDemo bool
 	testerFiled      string
+	// failed holds, by step, the lines of a batch's step after the close that
+	// did not go well, for the story's mail and its record (keepFailed).
+	failed map[string][]string
 	// formulaWhat is what the formula's close reason says the story did, when it
 	// is neither "landed" nor "was tested".
 	formulaWhat string
@@ -500,6 +505,13 @@ type tailStory struct {
 	err error
 
 	story BatchStory
+}
+
+func (s *tailStory) keepFailed(step string, lines []string) {
+	if s.failed == nil {
+		s.failed = map[string][]string{}
+	}
+	s.failed[step] = lines
 }
 
 // batchTail is what a batch's walk of the tail holds besides a single

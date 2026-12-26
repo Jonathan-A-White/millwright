@@ -329,6 +329,145 @@ func TestABatchStepNotRunReachesTheMayorWhenAnotherHostSentTheMail(t *testing.T)
 	})
 }
 
+// mw-gq6.2277: when another host had sent the Landed mail, the late finish of a
+// batch that took all its steps said nothing of one that had failed.
+func TestALateFinishSaysTheFailureAnotherHostsMailDidNotKnow(t *testing.T) {
+	const stuck = "mw-view-follow.service"
+	// dead is a batch that ended before its mails, whose live check is kept as
+	// done, and whose Landed mails another host has sent. Its grist smoke cannot
+	// be begun, so its records outlast each late finish.
+	dead := func(t *testing.T, ran application.Ran, units map[string]error) *aBatchThatLands {
+		t.Helper()
+		s, _ := newALateBatch(t)
+		n := &s.batch.land.Next
+		n.AfterLanding = deployEnding{ran}
+		n.Units = &apptest.FakeUnitRestarter{Fails: units}
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+		s.anotherHostMailed(t)
+		s.editOwed(t, func(record map[string]any) {
+			after := record["after"].(map[string]any)
+			after["done"] = append(after["done"].([]any), "check the live site")
+		})
+		s.tick.Apart = nil
+		return s
+	}
+	expectOneEach := func(t *testing.T, s *aBatchThatLands, says ...string) {
+		t.Helper()
+		mails := s.notRunMails(t)
+		if len(mails) != len(batchFindings) {
+			t.Fatalf("expected one short mail for each story, got %+v", mails)
+		}
+		for _, mail := range mails {
+			for _, want := range says {
+				if got := strings.Count(mail.Body, want); got != 1 {
+					t.Errorf("expected %q said once, got %d in:\n%s", want, got, mail.Body)
+				}
+			}
+		}
+		if mails := s.landedMails(t); len(mails) != 0 {
+			t.Errorf("expected no Landed mail sent again, got %+v", mails)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		ran   application.Ran
+		units map[string]error
+		says  []string
+	}{
+		{name: "stopped at the limit",
+			ran:  application.Ran{Command: "make deploy", Status: -1, TimedOut: time.Minute},
+			says: []string{application.AfterLandingStoppedLine, "after landing: make deploy: "}},
+		{name: "failed",
+			ran:  application.Ran{Command: "make deploy", Status: 2, Output: "no rule to make target"},
+			says: []string{"after landing: make deploy: ", "no rule to make target"}},
+		{name: "a unit not restarted",
+			ran:   application.Ran{Command: "make deploy"},
+			units: map[string]error{stuck: errors.New("Job failed")},
+			says:  []string{stuck + " could not be restarted"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := dead(t, c.ran, c.units)
+
+			s.dispatch(t)
+			s.dispatch(t)
+
+			expectOneEach(t, s, c.says...)
+		})
+	}
+
+	t.Run("its short mail cannot go at first", func(t *testing.T) {
+		s := dead(t, application.Ran{Command: "make deploy", Status: 2}, nil)
+		s.tick.Mailbox = downMailbox{s.mailbox}
+		s.dispatch(t)
+		s.tick.Mailbox = s.mailbox
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		expectOneEach(t, s, "after landing: make deploy: ")
+	})
+
+	t.Run("a Tester story the late finish cannot file, whose short mail cannot go at first", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		s.endingAt(t, "spring the Tester mw-e.2")
+		s.processGoneNow(t)
+		s.anotherHostMailed(t)
+		s.tick.Tracker = refusesTesterOf{s.batch.tracker, "mw-e.2"}
+		s.tick.Apart = nil
+		s.tick.Mailbox = downMailbox{s.mailbox}
+		s.dispatch(t)
+		s.tick.Mailbox = s.mailbox
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		mails := slices.DeleteFunc(s.notRunMails(t), func(m application.Message) bool { return !strings.HasSuffix(m.Subject, "mw-e.2") })
+		if len(mails) != 1 {
+			t.Fatalf("expected one short mail for mw-e.2, got %+v", mails)
+		}
+		for _, want := range []string{"no Tester story was filed for mw-e.2: the tracker is locked", theCommandName} {
+			if got := strings.Count(mails[0].Body, want); got != 1 {
+				t.Errorf("expected %q said once, got %d in:\n%s", want, got, mails[0].Body)
+			}
+		}
+	})
+
+	t.Run("a Tester story the late finish files, whose short mail cannot go at first", func(t *testing.T) {
+		s, _ := newALateBatch(t)
+		s.endingAt(t, "spring the Tester mw-e.2")
+		s.processGoneNow(t)
+		s.anotherHostMailed(t)
+		s.tick.Apart = nil
+		s.tick.Mailbox = downMailbox{s.mailbox}
+		s.dispatch(t)
+		s.tick.Mailbox = s.mailbox
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		mails := s.notRunMails(t)
+		if len(mails) != len(batchFindings) {
+			t.Fatalf("expected one short mail for each story, got %+v", mails)
+		}
+		expectSaid(t, mails, theCommandName, theStageName, theCheckName)
+	})
+
+	t.Run("none when all went well", func(t *testing.T) {
+		s := dead(t, application.Ran{Command: "make deploy"}, nil)
+
+		s.dispatch(t)
+		s.dispatch(t)
+
+		if mails := s.notRunMails(t); len(mails) != 0 {
+			t.Errorf("expected no short mail, got %+v", mails)
+		}
+		if mails := s.landedMails(t); len(mails) != 0 {
+			t.Errorf("expected no Landed mail sent again, got %+v", mails)
+		}
+	})
+}
+
 // branchOfTheseFiles is a story branch that has changed the files it holds
 // until it is on its target branch, where its diff from the target says none.
 type branchOfTheseFiles struct{ files []string }

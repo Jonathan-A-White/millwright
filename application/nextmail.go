@@ -17,6 +17,29 @@ import (
 // closed as fixed on its target branch: 'Closed as fixed on <branch>: <title>'.
 const MailClosedFixed = "Closed as fixed on"
 
+const notCommittedPrefix = "NOT committed: "
+
+// NotCommittedLine is the one line a close-out or a batch landing says when
+// files it wrote in the vault could not be committed: which, and why, so that a
+// person reading the mail knows the vault is left holding them and the next sync
+// will refuse until somebody commits them (mw-gq6.554).
+func NotCommittedLine(paths []string, err error) string {
+	why := strings.Join(strings.Fields(err.Error()), " ")
+	return fmt.Sprintf(notCommittedPrefix+"%s: %s (the next sync will refuse until somebody commits them)", strings.Join(paths, ", "), why)
+}
+
+// VaultCommitMessage is the message a close-out commits the vault under: which
+// story the work belongs to, in one plain line, signed by nobody. A seat
+// outlives every session that occupies it, so nothing here is signed by a model
+// — and mw's own commits hold to the same rule mw next holds a branch to.
+func VaultCommitMessage(storyID, title string) string {
+	said := strings.Join(strings.Fields(title), " ")
+	if said == "" {
+		return "Close out " + storyID
+	}
+	return fmt.Sprintf("Close out %s: %s", storyID, said)
+}
+
 // ending is what became of the story, as a bug or a mail filed at its close says.
 func (c *closeOut) ending() string {
 	if c.fixedOnMain {
@@ -273,16 +296,19 @@ func (n Next) mailTheMayor(ctx context.Context, c *closeOut, report *NextReport,
 }
 
 // MailStepsNotRun is the verdict of the short mail a late finish sends for a
-// batch's steps not run, when the story's Landed mail has gone without them.
+// batch's steps not run, or of those that failed, when the story's Landed mail
+// has gone without them.
 const MailStepsNotRun = "Steps not run"
 
-// mailStepsNotRun tells the Mayor of the steps notRun names, why saying how the
-// Landed mail came to go without them, and of what else the late finish noted.
-func (n Next) mailStepsNotRun(ctx context.Context, c *closeOut, report *NextReport, notRun, why string, noted []string) error {
+// mailStepsNotRun tells the Mayor of the steps not run and failed that says
+// names, why saying how the Landed mail came to go without them, and of what else
+// the late finish noted.
+func (n Next) mailStepsNotRun(ctx context.Context, c *closeOut, report *NextReport, says []string, why string, noted []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "next on %s: %s\n", n.Host, c.id)
-	fmt.Fprintf(&b, "  note    %s\n", notRun)
-	fmt.Fprintf(&b, "  note    %s\n", why)
+	for _, line := range append(slices.Clip(says), why) {
+		fmt.Fprintf(&b, "  note    %s\n", line)
+	}
 	if report.TesterFiled != "" {
 		fmt.Fprintf(&b, "  tester  %s filed to drive this landing on a phone-sized screen\n", report.TesterFiled)
 	}

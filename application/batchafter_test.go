@@ -428,3 +428,91 @@ func TestABatchMailSaysItsAfterLandingCommandFailed(t *testing.T) {
 		}
 	}
 }
+
+// firstStoryChangedBackend is a backend whose build ends as fakeBuilds says and
+// which only mw-e.1's branch changed.
+type firstStoryChangedBackend struct{ *fakeBuilds }
+
+func (f firstStoryChangedBackend) Changed(_ context.Context, _, _, branch, _ string) (bool, error) {
+	return strings.HasSuffix(branch, "mw-e.1"), nil
+}
+
+// refusesTesterOf is a tracker that files no Tester story for the story it names.
+type refusesTesterOf struct {
+	*apptest.FakeTracker
+	id string
+}
+
+func (r refusesTesterOf) CreateStory(ctx context.Context, story application.NewStory) (string, error) {
+	if strings.HasPrefix(story.Description, application.TesterLandedLine+r.id+" ") {
+		return "", errors.New("the tracker is locked")
+	}
+	return r.FakeTracker.CreateStory(ctx, story)
+}
+
+// mw-gq6.2277: a batch's Landed mail took nothing of the steps after its close,
+// so a backend stage that failed and a Tester story not filed read as done.
+func TestABatchMailSaysItsBackendStageFailed(t *testing.T) {
+	const (
+		stageFailed  = "was not staged (try 1 of "
+		testerFailed = "no Tester story was filed for mw-e.2: the tracker is locked"
+	)
+	for _, failing := range []bool{true, false} {
+		for _, late := range []bool{false, true} {
+			name := "both went well"
+			if failing {
+				name = "both failed"
+			}
+			if late {
+				name += ", mailed late"
+			}
+			t.Run(name, func(t *testing.T) {
+				s, _ := newALateBatch(t)
+				builds := &fakeBuilds{Changes: true}
+				n := &s.batch.land.Next
+				n.Backend = application.BackendStage{
+					Rigs:     n.Rigs,
+					Settings: map[string]application.BackendRig{"millwright": {Dir: "server", Stage: "/stage", Live: "/bin/mw"}},
+					Builds:   firstStoryChangedBackend{builds},
+					Home:     &apptest.FakeHomeFile{Text: "laptop 2026-10-01T05:00:00Z mayor\n"},
+					Host:     "laptop",
+					Tracker:  s.batch.tracker,
+					Notes:    s.batch.tracker,
+					Hands: application.HandsAdd{
+						Tracker: s.batch.tracker, Notes: s.batch.tracker, Push: &apptest.FakePosternSender{},
+						Now: func() time.Time { return handsNow },
+					},
+				}
+				if failing {
+					builds.BuildErr = errors.New("the compiler died")
+					n.Tracker = refusesTesterOf{s.batch.tracker, "mw-e.2"}
+				}
+				if late {
+					s.endingBeforeTheMails(t)
+					s.processGoneNow(t)
+					s.dispatch(t)
+				} else {
+					s.land(t)
+				}
+
+				for _, mail := range s.expectEachFiledAndMailedOnce(t) {
+					want := map[string]int{stageFailed: 0, testerFailed: 0}
+					if failing && strings.HasSuffix(mail.Subject, "mw-e.1") {
+						want[stageFailed] = 1
+					}
+					if failing && strings.HasSuffix(mail.Subject, "mw-e.2") {
+						want[testerFailed] = 1
+					}
+					for line, times := range want {
+						if got := strings.Count(mail.Body, line); got != times {
+							t.Errorf("expected %q said %d time(s) in %q, got %d in:\n%s", line, times, mail.Subject, got, mail.Body)
+						}
+					}
+					if !failing && strings.Contains(mail.Body, "backend: ") {
+						t.Errorf("expected nothing said of a stage that went well, got:\n%s", mail.Body)
+					}
+				}
+			})
+		}
+	}
+}

@@ -81,6 +81,7 @@ func (t *tail) keepStepDone(step tailStep, s *tailStory) {
 		case stepAfterLanding:
 			carryAfterLanding(&record.Report, t.once)
 		}
+		record.Report.stepFailed(story.failed[step.name]...)
 		keeper.keepOwed(t.ctx, story.c.id, record, t.batch.nr)
 	}
 }
@@ -143,23 +144,32 @@ func batchEndedBefore(after *batchAfter, steps []struct{ row, name string }) str
 }
 
 // mailWhatTheMailCouldNotSay sends, for a story whose Landed mail has gone, the
-// one short mail of the batch's steps not run that it did not say, and keeps
-// that it has. A mail another host sent knew of none of this host's batch, so
-// each of its stories has one naming every step left (mw-gq6.2262). This host's
+// one short mail of the steps not run, and of those that failed, that it did not
+// say, and keeps that it has. A mail another host sent knew of none of this
+// host's batch, so each of its stories has one naming every step left
+// (mw-gq6.2262) and every failure: failed is what the record holds of them, and
+// lateFailed what failed in this late finish, which noted says (mw-gq6.2277). This host's
 // own mail said those before it, so one mail speaks for the whole batch of the
 // steps after it (mw-gq6.2264).
-func (d Dispatch) mailWhatTheMailCouldNotSay(ctx context.Context, c *closeOut, owed *owedMail, sentElsewhere bool, said *NextReport, noted []string) error {
+func (d Dispatch) mailWhatTheMailCouldNotSay(ctx context.Context, c *closeOut, owed *owedMail, sentElsewhere bool, said *NextReport, failed, lateFailed, noted []string) error {
 	n := d.owedCloser()
 	notRun, why := stepsAfterTheMailNotRunSaid(*owed), "a batch's Landed mails go before these are due, so none could say this: this one speaks for the whole batch"
 	if sentElsewhere {
 		notRun, why = stepsNotRunSaid(*owed), "its Landed mail was sent by another host, which did not know this"
 	} else if owed.NotRunSaid {
 		return nil
+	} else {
+		// This host's own mail said what had failed before it went.
+		failed, lateFailed = nil, nil
 	}
-	if notRun == "" {
+	if notRun == "" && len(failed)+len(lateFailed) == 0 {
 		return nil
 	}
-	if err := n.mailStepsNotRun(ctx, c, said, notRun, why, noted); err != nil {
+	var says []string
+	if notRun != "" {
+		says = append(says, notRun)
+	}
+	if err := n.mailStepsNotRun(ctx, c, said, append(says, failed...), why, noted); err != nil {
 		return err
 	}
 	owed.NotRunSaid = true
@@ -183,24 +193,46 @@ func (d Dispatch) mailWhatTheMailCouldNotSay(ctx context.Context, c *closeOut, o
 	return nil
 }
 
+// failuresSaid is the lines saying which of the steps a report's landing took
+// did not go well.
+func failuresSaid(report NextReport) []string {
+	var said []string
+	if report.AfterLandingStopped > 0 {
+		said = append(said, AfterLandingStoppedLine)
+	}
+	for _, line := range []string{report.AfterLandingSkipped, report.AfterLandingFailed} {
+		if line != "" {
+			said = append(said, line)
+		}
+	}
+	return slices.Concat(said, report.UnitRestartFailed, report.StepFailures)
+}
+
 // springLateTester files the Tester story of a landed story whose batch ended
 // before it did, at the commit the batch landed, and keeps that it has at once,
-// so that a tick whose mail cannot go files no second.
-func (d Dispatch) springLateTester(ctx context.Context, c *closeOut, owed *owedMail, said *NextReport) {
+// so that a tick whose mail cannot go files no second. It returns what of the
+// filing did not go well, which is among said's notes.
+func (d Dispatch) springLateTester(ctx context.Context, c *closeOut, owed *owedMail, said *NextReport) (failed []string) {
 	if owed.After == nil || owed.After.done(stepSpringTester) {
-		return
+		return nil
 	}
 	n := d.owedCloser()
 	var sprung NextReport
 	n.springTester(ctx, c, &sprung, Landed{Commit: owed.After.Commit})
 	said.Notes = append(said.Notes, sprung.Notes...)
+	said.StepFailures = append(slices.Clip(said.StepFailures), sprung.StepFailures...)
 	if sprung.TesterFiled == "" {
-		return
+		return sprung.StepFailures
 	}
 	said.TesterFiled = sprung.TesterFiled
 	owed.After.Done = append(owed.After.Done, stepSpringTester)
 	owed.Report.TesterFiled = sprung.TesterFiled
+	// Kept, should this tick's mail not go. Clipped: said shares the slices.
+	owed.Report.Notes = slices.Clip(owed.Report.Notes)
+	owed.Report.StepFailures = slices.Clip(owed.Report.StepFailures)
+	owed.Report.stepFailed(sprung.StepFailures...)
 	n.keepOwed(ctx, c.id, *owed, said)
+	return sprung.StepFailures
 }
 
 // deadBatchRecords are the owed records whose batch's mw land has ended, of
