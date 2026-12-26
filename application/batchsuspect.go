@@ -2,7 +2,12 @@ package application
 
 import (
 	"context"
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // findFailingOwner looks, for a batch held after its tests went red, for the one
@@ -11,12 +16,23 @@ import (
 // suspect (mw-6ww.119.11.1.2). It is a guess from the run's own output: a
 // failing test that names no file, a file two branches changed, or a branch
 // that cannot be read, leaves no suspect, and the stories are landed in halves
-// instead. It reads git and writes nothing.
-func (b BatchLand) findFailingOwner(ctx context.Context, rigDir string, report *BatchReport) {
+// instead. passedAlone are the failing tests the run alone on the batch showed to
+// pass: they are no story's, so their lines are not read, and a note names them
+// (mw-gq6.2260). It reads git and writes nothing but that note.
+func (b BatchLand) findFailingOwner(ctx context.Context, rigDir string, report *BatchReport, passedAlone []string) {
 	if report.RedAt.IsZero() || len(report.Merged) < 2 || report.Gate.Passed || b.Next.Changes == nil {
 		return
 	}
-	text := failureText(report.Gate.Output)
+	var setAside []string
+	for _, name := range TestNamesOf(report.Gate.Output) {
+		if slices.Contains(passedAlone, name) {
+			setAside = append(setAside, name)
+		}
+	}
+	if len(setAside) > 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s passed alone on the batch, so no story of the batch is taken as the suspect for it", strings.Join(setAside, ", ")))
+	}
+	text := failureText(report.Gate.Output, setAside)
 	if text == "" {
 		return
 	}
@@ -45,12 +61,16 @@ func (b BatchLand) findFailingOwner(ctx context.Context, rigDir string, report *
 // failureText is the lines of a test run's output that say a test failed, each
 // with the few indented lines under it (where go test names the file and line
 // of the failure): the text a failing test's file is looked for in. A file that
-// only passing tests name is not in it.
-func failureText(output string) string {
+// only passing tests name is not in it, nor is what stands under a test of
+// without.
+func failureText(output string, without []string) string {
 	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
 	var kept []string
 	for i, line := range lines {
 		if names, _ := FailingTests(line, 1); len(names) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(TestNamesOf(line), func(name string) bool { return slices.Contains(without, name) }) {
 			continue
 		}
 		kept = append(kept, line)
@@ -62,6 +82,31 @@ func failureText(output string) string {
 		}
 	}
 	return strings.Join(kept, "\n")
+}
+
+// runCutShort are the words of a run that say not every test it was asked for
+// was run: a package that did not build, a test binary that died, or a runner
+// that stopped before its end.
+var runCutShort = regexp.MustCompile(`(?m)\[(build|setup) failed\]|^\s*(panic|fatal error): |^signal: |^\s*\d+ (did not run|interrupted)\b`)
+
+// passedAmongTheFailed are the tests of a run by name that failed which it did
+// not fail: each is named by no failing line and was not skipped. None when the
+// run was cut short, as a test it does not name may then not have run.
+func passedAmongTheFailed(tests []string, output string) []string {
+	if runCutShort.MatchString(domain.StripANSI(output)) {
+		return nil
+	}
+	failed := TestNamesOf(output)
+	skipped := SkippedTests(output, tests)
+	var passed []string
+	for _, test := range tests {
+		// Held within another name, not only equal to it: a runner may name a
+		// file that did not load by more than the file.
+		if !slices.Contains(skipped, test) && !slices.ContainsFunc(failed, func(name string) bool { return strings.Contains(name, test) }) {
+			passed = append(passed, test)
+		}
+	}
+	return passed
 }
 
 // isTestResultLine says a line is the result of a test of its own, which ends
