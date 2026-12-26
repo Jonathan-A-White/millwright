@@ -132,7 +132,7 @@ type Dispatch struct {
 	Room      RoomLimits
 	CloseOuts CloseOutMarks // this host's close-out marks: one waiting for calm holds lower-priority stories back (calmwait.go)
 	JoinFolds bool          // as Next.JoinFolds, for the findings of a close-out finished late (closeoutrecord.go)
-	Paced     PacedReleaser // as Next.Paced, for the lists a late finish releases (closeoutrecord.go)
+	Paced     PacedReleaser // as Next.Paced, for a late finish's lists (closeoutrecord.go) and a bug closed as fixed on main
 	Deployed  BuiltMarks    // as Next.Deployed: a late mail asks it whether a landing is deployed (closeoutrecord.go)
 	Tester    TesterTrial   // as Next.Tester, for the Tester story a dead mw land did not file (batchafter.go)
 	Apart     SmokeApart    // as BatchLand.Apart, for the grist smoke a dead mw land did not make (batchafter.go)

@@ -55,6 +55,10 @@ type CloseFixed struct {
 	JoinFolds bool
 	Events    EventLog
 
+	// Paced runs again the paced lists a story closed here is on
+	// (pacedafterlanding.go); nil runs none.
+	Paced PacedReleaser
+
 	// Out is where the report is printed. A nil Out prints nothing.
 	Out io.Writer
 }
@@ -153,6 +157,7 @@ func (c CloseFixed) run(ctx context.Context, storyID, commit string) (CloseFixed
 		return report, err
 	} else {
 		c.passOn(ctx, detail, &report)
+		c.releasePaced(ctx, detail, &report)
 	}
 	if worked != "" && worked != c.Host {
 		report.Elsewhere = worked
@@ -267,6 +272,20 @@ func (c CloseFixed) passOn(ctx context.Context, detail StoryDetail, report *Clos
 	said := NextReport{StoryID: report.StoryID, Host: c.Host}
 	n.passOnFromAnEarlierSession(ctx, detail, why, &said)
 	report.Notes = append(report.Notes, said.Notes...)
+}
+
+// releasePaced runs the paced lists that name the story just closed, as a
+// landing does (application/pacedafterlanding.go), and notes what each did; a
+// list that fails is one of those notes and undoes nothing (mw-gq6.2237).
+func (c CloseFixed) releasePaced(ctx context.Context, detail StoryDetail, report *CloseFixedReport) {
+	if c.Paced == nil {
+		return
+	}
+	id := detail.Story.ID
+	if id == "" {
+		id = report.StoryID
+	}
+	report.Notes = append(report.Notes, c.Paced.ReleaseAfter(ctx, []string{id})...)
 }
 
 // tidy takes this host's worktree of the story and its branch away, the

@@ -654,9 +654,9 @@ func liveStories(work WorkInHand) []StoryDetail {
 }
 
 // isQueuedDemo is whether d is a demo of his review queue: a workable story
-// that is not an epic and carries the demo label.
+// that is not an epic and is one of his demos (isHisDemo).
 func isQueuedDemo(d StoryDetail) bool {
-	return !d.IsEpic && workable(d) && hasLabel(d.Labels, LabelDemo)
+	return !d.IsEpic && workable(d) && isHisDemo(d)
 }
 
 // QueuedDemos are the demos of his review queue among the stories ready,

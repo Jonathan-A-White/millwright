@@ -357,7 +357,7 @@ func (w groomWorld) epics(graph []domain.GraphBead) (GroomEpics, error) {
 				continue
 			}
 			unfinished++
-			if hasLabel(c.Labels, LabelDemo) {
+			if isHisDemo(StoryDetail{Story: domain.Story{Title: c.Title}, Labels: c.Labels, Status: c.Status}) {
 				demos++
 			}
 		}

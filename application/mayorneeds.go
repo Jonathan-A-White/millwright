@@ -114,7 +114,7 @@ func (r MayorReader) MayorNeeds(ctx context.Context, hitl []StoryDetail) ([]Post
 // matter: a hands bead with no step and no BY HAND comment waits on the Mayor
 // however old, and the view never turns it into a stale need.
 func (r MayorReader) maybeNeed(d StoryDetail) bool {
-	if !workable(d) || !hasHitlLabel(d.Labels) || isTodo(d.Labels) || hitlNeedKind(d.Labels) != PosternNeedHands || hasLabel(d.Labels, LabelDemo) {
+	if !workable(d) || !hasHitlLabel(d.Labels) || isTodo(d.Labels) || hitlNeedKind(d.Labels) != PosternNeedHands || isHisDemo(d) {
 		return false
 	}
 	return true

@@ -26,7 +26,8 @@ func newCloseFixedCmd() *cobra.Command {
 			"its branch mw/<id> are taken away, the worktree never forced: one that holds uncommitted\n" +
 			"work stays, and the error says so.\n\n" +
 			"What the story's closing comment has that only a landing's mail passes on (a finding not\n" +
-			"fixed, a memory line, a common-error line) is filed and mailed to the Mayor.\n\n" +
+			"fixed, a memory line, a common-error line) is filed and mailed to the Mayor. Each paced list\n" +
+			"that names the story is then run again, as after a landing.\n\n" +
 			"A story worked on another host has its worktree there: close-fixed closes the story and\n" +
 			"prints the one line to run on that host, which is this same command, and on a story\n" +
 			"already closed takes only that host's worktree and branch away (a closed story's host is read\n" +
@@ -62,6 +63,7 @@ func newCloseFixedCmd() *cobra.Command {
 				Mailbox:   gateway,
 				JoinFolds: findingsJoinFolds(cmd.ErrOrStderr()),
 				Events:    homeEventLog(),
+				Paced:     pacedAfterLanding(dir, gateway),
 				Out:       cmd.OutOrStdout(),
 			}.Run(cmd.Context(), args[0], args[1])
 			return err

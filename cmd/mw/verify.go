@@ -230,8 +230,9 @@ func newVerifyConfirmCmd() *cobra.Command {
 		Long: "confirm reads the PROPOSED comment for that txid on the bead (mw verify match wrote it) and writes the\n" +
 			"standing comment, whose first word is VERIFIED:\n" +
 			"  VERIFIED by the Governor's use, inferred by the <Mayor|Deputy> from <txid>: <shows> (proposed by mw verify match, run <id>)\n" +
-			"A bead that carries the label demo and is open or deferred is then closed on that reason, and its card is\n" +
-			"cleared as mw postern clear does, with one reply in the card's thread. Any other bead, a landing already\n" +
+			"A demo (the label demo, or a title that starts Demo) that is open or deferred is then closed on that reason,\n" +
+			"each paced list that names it is run again as after a landing, and its card is cleared as mw postern clear\n" +
+			"does, with one reply in the card's thread. Any other bead, a landing already\n" +
 			"closed, gets the comment only and keeps its status. No agent is called.\n\n" +
 			"A bead with no PROPOSED comment for the txid is refused, unless --shows \"<text>\" says what shows it: the\n" +
 			"comment then ends (by hand). A demo whose title, description or epic touches money, keys, secrets or a\n" +
@@ -254,9 +255,14 @@ func newVerifyConfirmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			dir, err := config.Vault()
+			if err != nil {
+				return err
+			}
 			return application.VerifyConfirm{
 				Beads: gateway, Notes: gateway, Sender: newHandsPush(gateway), GovernorKey: governorKey, InboxDir: inbox, Out: cmd.OutOrStdout(),
-				Host: host, PushWait: closePushWait(), Mailbox: gateway,
+				Paced: pacedAfterLanding(dir, gateway),
+				Host:  host, PushWait: closePushWait(), Mailbox: gateway,
 			}.Run(cmd.Context(), application.VerifyConfirmRequest{Bead: args[0], Txid: txid, As: as, Shows: shows, Force: force})
 		},
 	}

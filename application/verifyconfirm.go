@@ -272,12 +272,15 @@ type VerifyConfirmRequest struct {
 }
 
 // VerifyConfirm is mw verify confirm: it writes the VERIFIED comment for a
-// bead from a PROPOSED comment for the txid, closes a demo on it and clears its
-// card. No agent is called.
+// bead from a PROPOSED comment for the txid, closes a demo on it, runs the paced
+// lists that name it and clears its card. No agent is called.
 type VerifyConfirm struct {
 	Beads  VerifyConfirmBeads
 	Notes  PosternNotes
 	Sender PosternSender
+	// Paced runs again the paced lists a demo confirm closed is on
+	// (pacedafterlanding.go); nil runs none.
+	Paced PacedReleaser
 	// GovernorKey is his key, as the postern inbox writes it into the ANSWER
 	// comment of his reply. A demo that asks his own word is confirmed on his tap
 	// on its own card, and only when it is set.
@@ -364,7 +367,7 @@ func (c VerifyConfirm) Run(ctx context.Context, req VerifyConfirmRequest) error 
 		return fmt.Errorf("mw verify confirm: %s has no %s comment for %s; if you have seen it shown, say what with --shows \"<text>\" and it is recorded by hand", req.Bead, VerifyProposedWord, req.Txid)
 	}
 
-	demo := hasLabel(bead.Labels, LabelDemo) && (strings.EqualFold(bead.Status, StatusOpen) || strings.EqualFold(bead.Status, StatusHeld))
+	demo := isDemo(bead) && (strings.EqualFold(bead.Status, StatusOpen) || strings.EqualFold(bead.Status, StatusHeld))
 	if demo {
 		word, err := ownWordOf(ctx, c.Beads, bead, map[string]string{})
 		if err != nil {
@@ -407,7 +410,20 @@ func (c VerifyConfirm) Run(ctx context.Context, req VerifyConfirmRequest) error 
 		return fmt.Errorf("mw verify confirm: %s is commented VERIFIED, but closing it failed: %w", req.Bead, err)
 	}
 	c.printf("closed %s\n", req.Bead)
+	c.releasePaced(ctx, req.Bead)
 	return c.clearCard(ctx, req)
+}
+
+// releasePaced runs the paced lists that name the demo confirm has just closed,
+// as a landing does (application/pacedafterlanding.go), and says what each did;
+// a list that fails is one of those lines and undoes nothing (mw-gq6.2237).
+func (c VerifyConfirm) releasePaced(ctx context.Context, id string) {
+	if c.Paced == nil {
+		return
+	}
+	for _, note := range c.Paced.ReleaseAfter(ctx, []string{id}) {
+		c.printf("%s\n", note)
+	}
 }
 
 // showBead reads one bead whole, as CloseRetry reads a bead it closed.
