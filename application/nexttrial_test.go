@@ -118,6 +118,25 @@ func (r aRigWithAConflict) state(t *testing.T) string {
 	}, "\n--\n")
 }
 
+// The real landing calls any merge git would not make a conflict: one that
+// names no file, as of two histories with nothing in common, is none, and the
+// close-out goes on to the gate.
+func TestAMergeGitRefusesForAnotherReasonIsNoConflict(t *testing.T) {
+	r := newRigWithAConflict(t)
+	gitIn(t, r.worktree, "checkout", "--orphan", "unrelated")
+	gitIn(t, r.worktree, "commit", "-m", "a history of its own")
+	real := rig.New()
+
+	conflict, notes := application.Next{Landing: real, Worktrees: real}.TryTheMergeForTest(context.Background(), r.rigDir, "unrelated", "main")
+
+	if conflict != nil {
+		t.Errorf("expected no conflict, got %v", conflict)
+	}
+	if said := strings.Join(notes, "\n"); !strings.Contains(said, "could not be tried against main") || !strings.Contains(said, "unrelated histories") {
+		t.Errorf("expected a note saying why the trial could not be made, got %q", said)
+	}
+}
+
 // aLandingCancelledAtItsMerge is the real landing, whose caller stops it before
 // or after its merge.
 type aLandingCancelledAtItsMerge struct {

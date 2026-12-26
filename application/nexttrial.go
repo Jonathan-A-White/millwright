@@ -76,8 +76,10 @@ func (n Next) tryTheMerge(ctx context.Context, c *closeOut, report *NextReport) 
 		}
 	}()
 	_, err = n.mergeBy(ctx, dir, c.branch, rules)
-	// A git that was stopped half way reads as a conflict, and is none.
-	if err != nil && Conflicted(err) && ctx.Err() == nil {
+	// The landing calls any merge git would not make a conflict, so only one that
+	// names a conflicted file is taken for one here: a git that failed or was
+	// stopped for another reason is no cause to send a story back with no gate.
+	if err != nil && Conflicted(err) && len(ConflictFiles(err)) > 0 && ctx.Err() == nil {
 		c.conflict = conflictFailure(c, err)
 		return nil
 	}
