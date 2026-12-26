@@ -3688,29 +3688,6 @@ func (n Next) commit(ctx context.Context, c *closeOut, report *NextReport) {
 	report.Committed = append(report.Committed, committed...)
 }
 
-const notCommittedPrefix = "NOT committed: "
-
-// NotCommittedLine is the one line a close-out or a batch landing says when
-// files it wrote in the vault could not be committed: which, and why, so that a
-// person reading the mail knows the vault is left holding them and the next sync
-// will refuse until somebody commits them (mw-gq6.554).
-func NotCommittedLine(paths []string, err error) string {
-	why := strings.Join(strings.Fields(err.Error()), " ")
-	return fmt.Sprintf(notCommittedPrefix+"%s: %s (the next sync will refuse until somebody commits them)", strings.Join(paths, ", "), why)
-}
-
-// VaultCommitMessage is the message a close-out commits the vault under: which
-// story the work belongs to, in one plain line, signed by nobody. A seat
-// outlives every session that occupies it, so nothing here is signed by a model
-// — and mw's own commits hold to the same rule mw next holds a branch to.
-func VaultCommitMessage(storyID, title string) string {
-	said := strings.Join(strings.Fields(title), " ")
-	if said == "" {
-		return "Close out " + storyID
-	}
-	return fmt.Sprintf("Close out %s: %s", storyID, said)
-}
-
 // ledgerNotes is the last column of the ledger line: who ran the story and
 // anything a person reading the line later would want to know.
 func (n Next) ledgerNotes(c *closeOut, report *NextReport) []string {
