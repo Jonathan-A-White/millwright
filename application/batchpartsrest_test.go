@@ -625,3 +625,215 @@ func TestARestThatTookNothingIsNotWaitedForBesideAnEarlierWait(t *testing.T) {
 		t.Fatalf("expected lp-2 begun again once its parts' lines arrived, asked %v", q.j.asked)
 	}
 }
+
+// mw-gq6.2290: the one record of which held stories rest lost a failed part's
+// stories while a wait was kept, waited for a clean landing that took nothing,
+// and replaced a rig's first parts rest with its second.
+
+// anAwaitedRest is a follower on lampas with lp-1 to lp-4 of batch 1078, held red,
+// queued with lp-5 and lp-6. Both halves fail and leave a line that leaves no batch
+// held red together; ten minutes on, the rest lands and leaves none. asked is the
+// landings asked for by then.
+func anAwaitedRest(t *testing.T) (aQuietPart, int) {
+	t.Helper()
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	for _, id := range []string{"lp-1", "lp-2", "lp-3", "lp-4", "lp-5", "lp-6"} {
+		j.queued("lampas", id, 600)
+	}
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2", "lp-3", "lp-4")))
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		if len(scope.Only) == 0 {
+			j.landScopedOf(ctx, scope)
+			return nil
+		}
+		j.asked = append(j.asked, "only="+strings.Join(scope.Only, ",")+" without=")
+		mustDo(t, history.AppendBatch(ctx, heldLine(j.now, scope.Only)))
+		return errors.New("held: the rig's tests on the batch failed")
+	}
+	q := aQuietPart{j: j, history: history, job: landings.Job()}
+	if err := q.job.Run(ctx); err == nil {
+		t.Fatal("expected the pass to fail with the held parts")
+	}
+	j.now = j.now.Add(10 * time.Minute)
+	mustDo(t, q.job.Run(ctx)) // lands the rest
+	if left := j.stillQueued("lp-5", "lp-6"); len(left) != 0 {
+		t.Fatalf("expected the rest landed, still queued: %v (asked %v)", left, j.asked)
+	}
+	return q, len(j.asked)
+}
+
+func TestAFailedPartsStoriesRestWhileTheRestsLineIsAwaited(t *testing.T) {
+	ctx := context.Background()
+	t.Run("until batch_every is over", func(t *testing.T) {
+		q, asked := anAwaitedRest(t)
+		mustDo(t, q.job.Run(ctx))
+		q.j.now = q.j.now.Add(domain.DefaultBatchEvery - 11*time.Minute)
+		mustDo(t, q.job.Run(ctx))
+		if len(q.j.asked) != asked {
+			t.Fatalf("expected the failed stories left be before batch_every, got %v", q.j.asked)
+		}
+		q.j.now = q.j.now.Add(2 * time.Minute) // the rest's wait has 9 minutes to go
+		mustDo(t, q.job.Run(ctx))
+		if left := q.j.stillQueued("lp-1", "lp-2", "lp-3", "lp-4"); len(left) != 0 {
+			t.Fatalf("expected the failed stories begun again after batch_every, still queued: %v (asked %v)", left, q.j.asked)
+		}
+	})
+	t.Run("or another batch is held red together", func(t *testing.T) {
+		q, _ := anAwaitedRest(t)
+		mustDo(t, q.history.AppendBatch(ctx, heldBatch(q.j.now, 1090, "lp-1", "lp-2")))
+		mustDo(t, q.job.Run(ctx))
+		if left := q.j.stillQueued("lp-1", "lp-2"); len(left) != 2 {
+			t.Fatalf("expected the new batch's stories left be while the line is not here, asked %v", q.j.asked)
+		}
+		if left := q.j.stillQueued("lp-3", "lp-4"); len(left) != 0 {
+			t.Fatalf("expected the old rest ended by the new batch, still queued: %v (asked %v)", left, q.j.asked)
+		}
+	})
+}
+
+func TestARestThatTookNothingIsNotWaitedForAlone(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a landing of the rest", func(t *testing.T) {
+		j := newLandingJob(t)
+		j.rule("lampas", domain.LandingBatch)
+		j.queued("lampas", "lp-5", 600)
+		j.queued("lampas", "lp-6", 600)
+		history := &apptest.FakeBatchMetrics{}
+		landings := j.landingsOn(j.tracker)
+		landings.History = history
+		landings.Land = func(ctx context.Context, _ string, _ bool) error {
+			j.landScopedOf(ctx, application.LandScope{}, "lp-5", "lp-6")
+			return nil
+		}
+		landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+			j.landScopedOf(ctx, scope, "lp-5", "lp-6")
+			return nil
+		}
+		job := landings.Job()
+		mustDo(t, job.Run(ctx))
+
+		// Another host's batch of two stories queued since is held red.
+		j.queued("lampas", "lp-1", 600)
+		j.queued("lampas", "lp-2", 600)
+		mustDo(t, history.AppendBatch(ctx, heldBatch(j.now, 1078, "lp-1", "lp-2")))
+		mustDo(t, job.Run(ctx))
+		if left := j.stillQueued("lp-1", "lp-2"); len(left) != 0 {
+			t.Fatalf("expected the held batch landed in parts at once, still queued: %v (asked %v)", left, j.asked)
+		}
+	})
+	t.Run("a landing in parts", func(t *testing.T) {
+		j := newLandingJob(t)
+		j.rule("lampas", domain.LandingBatch)
+		for _, id := range []string{"lp-1", "lp-2", "lp-5", "lp-6"} {
+			j.queued("lampas", id, 600)
+		}
+		history := &apptest.FakeBatchMetrics{}
+		mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2")))
+		landings := j.landingsOn(j.tracker)
+		landings.History = history
+		landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+			if len(scope.Only) > 0 {
+				j.landScopedOf(ctx, scope, "lp-1", "lp-2")
+				return nil
+			}
+			j.landScopedOf(ctx, scope)
+			mustDo(t, history.AppendBatch(ctx, greenLine(j.now, []string{"lp-5", "lp-6"})))
+			return nil
+		}
+		job := landings.Job()
+		mustDo(t, job.Run(ctx)) // the parts take nothing
+		mustDo(t, job.Run(ctx)) // lands the rest, and no batch is held red together
+		asked := len(j.asked)
+		mustDo(t, job.Run(ctx))
+		if len(j.asked) == asked {
+			t.Fatalf("expected lp-1 and lp-2 begun again, no line being to come, got %v", j.asked)
+		}
+	})
+}
+
+// aSecondRest is how the landing of lp-2's part ends, after lp-1's has failed: with
+// what line, if any, and with what error. lp-2 is queued ten minutes later, so
+// its rest begins that much later than lp-1's.
+type aSecondRest struct {
+	line func(at time.Time, ids []string) application.BatchMetric
+	err  error
+}
+
+func newASecondRest(t *testing.T, second aSecondRest) aQuietPart {
+	t.Helper()
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	j.queued("lampas", "lp-1", 600)
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2")))
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		j.asked = append(j.asked, "only="+strings.Join(scope.Only, ",")+" without=")
+		line, err := heldLine, errors.New("held: the rig's tests on the batch failed")
+		if containsString(scope.Only, "lp-2") {
+			line, err = second.line, second.err
+		}
+		if line != nil {
+			mustDo(t, history.AppendBatch(ctx, line(j.now, scope.Only)))
+		}
+		return err
+	}
+	q := aQuietPart{j: j, history: history, job: landings.Job()}
+	if err := q.job.Run(ctx); err == nil {
+		t.Fatal("expected the pass to fail with lp-1's part")
+	}
+	j.now = j.now.Add(10 * time.Minute)
+	j.queued("lampas", "lp-2", 600)
+	if err := q.job.Run(ctx); (err == nil) != (second.err == nil) {
+		t.Fatalf("expected the pass to end as lp-2's part did (%v), got %v", second.err, err)
+	}
+	if want := []string{"only=lp-1 without=", "only=lp-2 without="}; !reflect.DeepEqual(j.asked, want) {
+		t.Fatalf("expected lp-1 then lp-2 asked for, got %v", j.asked)
+	}
+	return q
+}
+
+// runAsks runs a pass and fails unless it asks for just want, or for nothing.
+func (q aQuietPart) runAsks(t *testing.T, want ...string) {
+	t.Helper()
+	asked := len(q.j.asked)
+	// A part that fails again fails the pass: what was asked for says enough.
+	_ = q.job.Run(context.Background())
+	if got := q.j.asked[asked:]; strings.Join(got, ";") != strings.Join(want, ";") {
+		t.Fatalf("expected the pass to ask for %v, got %v (in all %v)", want, got, q.j.asked)
+	}
+}
+
+func TestASecondPartsRestKeepsTheFirsts(t *testing.T) {
+	for name, second := range map[string]aSecondRest{
+		"the second failed":       {line: heldLine, err: errors.New("held: the rig's tests on the batch failed")},
+		"the second took nothing": {line: heldLine},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newASecondRest(t, second)
+			q.runAsks(t)
+			// lp-1's rest began ten minutes before lp-2's.
+			q.j.now = q.j.now.Add(domain.DefaultBatchEvery - 11*time.Minute)
+			q.runAsks(t)
+			q.j.now = q.j.now.Add(2 * time.Minute)
+			q.runAsks(t, "only=lp-1 without=")
+			q.j.now = q.j.now.Add(8 * time.Minute)
+			q.runAsks(t)
+			q.j.now = q.j.now.Add(2 * time.Minute)
+			q.runAsks(t, "only=lp-2 without=")
+		})
+	}
+	t.Run("the second failed with no line", func(t *testing.T) {
+		q := newASecondRest(t, aSecondRest{err: errors.New("held: the rig's tests on the batch failed")})
+		q.runAsks(t)
+		mustDo(t, q.history.AppendBatch(context.Background(), heldLine(q.j.now, []string{"lp-2"})))
+		q.runAsks(t, "only=lp-2 without=")
+	})
+}
