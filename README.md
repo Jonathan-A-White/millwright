@@ -4890,6 +4890,14 @@ runs only on a WSL host, and the faulty verdict is the home's DAMPERS line
 and the distro's own NTP client both setting the clock) and the setting that ends it.
 It changes nothing on the host. Test: `go test ./infrastructure/doctor -run ClockSteps`.
 
+**A suite on such a host (mw-gq6.2296).** `mw suite` watches the same clock while its
+command lines run. Over 20 steps back in an hour of them, a file that failed in the whole
+run and passed alone is set aside: kept in the result, not filed or commented on, and the
+night is not a pass (`mw status` SUITE says how many, and whose clock). A file that failed
+alone too is filed as ever. The home's nightly suite is also not started on a host whose
+last doctor run named `clock-steps` or `windows-state` faulty while another can take it.
+Test: `go test ./application -run 'ClockKeepsStepping|TheDoctorNames'`.
+
 **Restart or compact WSL with no visit to the desk (mw-gq6.1039).** WSL on the
 desktop is sealed from Windows, so nothing inside it can start a Windows program;
 a Windows scheduled task (`contrib/windows/wsl-flag-watch.ps1`, run as the Windows

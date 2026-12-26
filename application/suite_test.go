@@ -1267,3 +1267,142 @@ func TestAReRunIsRefusedTheTreeAnotherReRunHolds(t *testing.T) {
 	_, err = suite.RecheckFinding(context.Background(), "lampas", "", nil)
 	mustDo(t, err)
 }
+
+// A suite on a host whose wall clock kept stepping back (mw-gq6.2296): the
+// desktop stepped back 352 times in 5.1 hours, 28 files failed on a time limit
+// and passed alone, and each was filed.
+
+const (
+	steppingWhole       = " FAIL  src/a.test.ts > renders\nError: Test timed out in 5000ms.\n FAIL  src/b.test.ts > saves\nAssertionError: expected 1 to be 2\n Test Files  2 failed | 8 passed (10)\n"
+	steppingAloneFailed = " FAIL  src/b.test.ts > saves\nAssertionError: expected 1 to be 2\n Test Files  1 failed (1)\n"
+)
+
+// steppingSuite is lampasSuite whose clock steps back steps times while its first
+// command line runs, which takes ran by the suite's clock: src/a.test.ts fails in
+// the whole run and passes alone, src/b.test.ts fails both times.
+func steppingSuite(t *testing.T, steps int, ran time.Duration) (application.Suite, *apptest.FakeSuiteRecords, *apptest.FakeTracker, *apptest.FakeMailbox) {
+	t.Helper()
+	suite, records, tracker, mailbox := lampasSuite(t, map[string]application.Checked{
+		"npm test":                  {Output: steppingWhole},
+		"npm test -- src/a.test.ts": passedAlone,
+		"npm test -- src/b.test.ts": {Output: steppingAloneFailed},
+		"npx playwright test ":      {Passed: true, Output: "ok\n"},
+	})
+	back := make([]time.Duration, steps)
+	for i := range back {
+		back[i] = -1300 * time.Millisecond
+	}
+	clock := newScriptedClock(back...)
+	now := time.Date(2026, 10, 19, 8, 0, 1, 0, time.UTC)
+	suite.Now = func() time.Time { return now }
+	long := false
+	suite.Runner = waitedFor{inner: suite.Runner, clock: clock, t: t, during: func() {
+		if !long {
+			long, now = true, now.Add(ran)
+		}
+	}}
+	suite.Clock = clock
+	suite.Host = "desktop"
+	return suite, records, tracker, mailbox
+}
+
+// filedTitles is the titles of the bugs filed under the suite epic.
+func filedTitles(t *testing.T, tracker *apptest.FakeTracker) string {
+	t.Helper()
+	epic, err := tracker.ShowEpicUnfinished(context.Background(), "mw-suite")
+	mustDo(t, err)
+	var titles []string
+	for _, story := range epic.Stories {
+		titles = append(titles, story.Story.Title)
+	}
+	return strings.Join(titles, "; ")
+}
+
+func TestASuiteOnAHostWhoseClockKeepsSteppingBackFilesNoFlakyFile(t *testing.T) {
+	suite, _, tracker, mailbox := steppingSuite(t, 352, 5*time.Hour)
+
+	report, err := suite.Run(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	if titles := filedTitles(t, tracker); strings.Contains(titles, "src/a.test.ts") || !strings.Contains(titles, "src/b.test.ts fails on main") {
+		t.Errorf("expected only the file that failed twice filed, got %q", titles)
+	}
+	for _, filed := range report.Filed {
+		if filed.File == "src/a.test.ts" {
+			t.Errorf("expected nothing filed or commented on for the flaky file, got %+v", filed)
+		}
+	}
+	const line = "desktop's wall clock stepped back 352 times while the suite ran, over 20 an hour: 1 file that failed and passed alone set aside, not filed"
+	if printed := report.String(); !strings.Contains(printed, line) {
+		t.Errorf("expected the report to hold %q, got:\n%s", line, printed)
+	}
+	mail, _ := mailbox.Inbox(context.Background(), application.MayorMailbox)
+	if len(mail) != 1 || !strings.Contains(mail[0].Body, line) || strings.Contains(mail[0].Subject, "all pass") {
+		t.Errorf("expected one mail holding the line, got %+v", mail)
+	}
+	aside, failing := report.Result.SetAsideForClock, report.Result.Failing
+	if len(aside) != 1 || aside[0].File != "src/a.test.ts" || len(failing) != 1 || failing[0].File != "src/b.test.ts" || report.Result.Passed || !report.Fails() {
+		t.Errorf("expected src/a.test.ts set aside, src/b.test.ts failing and no pass, got set aside %+v, failing %+v", aside, failing)
+	}
+}
+
+func TestASuiteOnAHostWhoseClockSteppedBackSeldomFilesAFlakyFile(t *testing.T) {
+	// The Laptop's night: 31 steps in 10 hours.
+	suite, _, tracker, _ := steppingSuite(t, 31, 10*time.Hour)
+
+	report, err := suite.Run(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	if titles := filedTitles(t, tracker); !strings.Contains(titles, "src/a.test.ts is flaky on main") || !strings.Contains(titles, "src/b.test.ts fails on main") {
+		t.Errorf("expected both files filed, got %q", titles)
+	}
+	if len(report.Result.SetAsideForClock) != 0 || len(report.Result.Failing) != 2 || strings.Contains(report.String(), "set aside") {
+		t.Errorf("expected nothing set aside, got %+v", report.Result)
+	}
+}
+
+// mw status must not call a night with files set aside a pass.
+func TestSuiteStatusSaysTheFilesSetAsideForAHostsClock(t *testing.T) {
+	cases := []struct {
+		name  string
+		whole string
+		want  string
+	}{
+		{"one set aside, one failing", steppingWhole,
+			"lampas 2026-10-19 11541bc0d: 1 failing: mw-suite.1 · 1 file set aside, desktop's clock stepped back 352 times"},
+		{"all set aside", " FAIL  src/a.test.ts > renders\nError: Test timed out in 5000ms.\n Test Files  1 failed | 9 passed (10)\n",
+			"lampas 2026-10-19 11541bc0d: 1 file set aside, desktop's clock stepped back 352 times"},
+	}
+	for _, c := range cases {
+		suite, records, tracker, _ := steppingSuite(t, 352, 5*time.Hour)
+		answering := suite.Runner.(waitedFor).inner.(*apptest.FakeSuiteRunner)
+		respond := answering.Respond
+		answering.Respond = func(dir, command string) (application.Checked, error) {
+			if command == "npm test" {
+				return application.Checked{Output: c.whole}, nil
+			}
+			return respond(dir, command)
+		}
+		if _, err := suite.Run(context.Background(), "lampas"); err != nil {
+			t.Fatalf("%s: running the suite: %v", c.name, err)
+		}
+		rules := apptest.NewFakeEpicRules()
+		rules.Require("lampas", domain.EpicRequirements{NightlySuite: true, SuiteEpic: "mw-suite"})
+		status, err := application.Status{
+			Tracker: tracker, Notes: tracker, Host: "laptop", Seat: "builder",
+			Rigs: suite.Rigs, Rules: rules, Suites: records,
+			Now: func() time.Time { return time.Date(2026, 10, 19, 20, 0, 0, 0, time.UTC) },
+		}.Run(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(status.Suites) != 1 {
+			t.Fatalf("%s: expected lampas's line, got %+v", c.name, status.Suites)
+		}
+		if got := status.Suites[0].Line(); got != c.want || strings.Contains(got, "all pass") {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/domain"
@@ -17,6 +18,11 @@ const (
 	NightlySuiteKind  = "suite"
 	NightlyTimingKind = "timing"
 )
+
+// nightlySuiteDoctorChecks are the doctor checks that make a host one the night's
+// suite is not started on while another can take it (mw-gq6.2296): the wall
+// clock stepping back, and the Windows side of a WSL host not as it must be.
+var nightlySuiteDoctorChecks = []string{"clock-steps", "windows-state"}
 
 // NightlyElsewhere is the host book of the nightly runs and how one runs on
 // another host: the far end of an ssh. Rooms is BatchElsewhere's ask (mw land
@@ -71,32 +77,77 @@ type NightlyPlace struct {
 // (mw-gq6.1617): when the home is busy, the host of the book with room that has
 // the lowest load for its cores. The home is busy too while gates are queued for
 // its gate lock, since a run that joins the queue waits behind them (mw-gq6.1921).
-// None, and so the run on the home as before, when
-// the home is not busy, the book is not there or cannot be read, or no host has
-// room.
+// The night's suite is also run elsewhere when the home's
+// doctor names one of nightlySuiteDoctorChecks faulty (mw-gq6.2296). None, and so
+// the run on the home as before, when
+// the home is neither busy nor faulty, the book is not there or cannot be read,
+// or no host has room.
 func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, bool) {
 	if p.Elsewhere == nil {
 		return "", false
 	}
-	busy := p.homeBusy(ctx)
-	if busy == "" {
+	busy, fault := p.homeBusy(ctx), p.doctorFault(ctx, kind, p.Host)
+	if busy == "" && fault == "" {
 		return "", false
 	}
-	rooms, err := p.Elsewhere.Rooms(ctx, rig)
-	if err != nil {
-		return "", false
+	why := fmt.Sprintf("%s is busy (%s)", p.Host, busy)
+	if fault != "" {
+		why = fmt.Sprintf("%s's doctor names %s faulty", p.Host, fault)
 	}
-	host, ok := p.freest(ctx, kind, rig, rooms, nil)
-	if ok {
-		p.say("  nightly %s of %s: %s is busy (%s), so it runs on %s, which has room\n", kind, rig, p.Host, busy, host)
+	var host string
+	var ok bool
+	if rooms, err := p.Elsewhere.Rooms(ctx, rig); err == nil {
+		host, ok = p.freest(ctx, kind, rig, rooms, nil)
+	}
+	switch {
+	case ok:
+		p.say("  nightly %s of %s: %s, so it runs on %s, which has room\n", kind, rig, why, host)
+	case fault != "":
+		p.say("  nightly %s of %s: %s and no other host can take it, so it runs on %s\n", kind, rig, why, p.Host)
 	}
 	return host, ok
 }
 
+// doctorFault is the checks of nightlySuiteDoctorChecks host's last whole doctor
+// run left faulty, joined, and "" for none. It reads only for the night's suite.
+// A verdict that cannot be read, or is over DoctorVerdictStale old, names none.
+func (p NightlyPlace) doctorFault(ctx context.Context, kind, host string) string {
+	if kind != NightlySuiteKind || p.Notes == nil {
+		return ""
+	}
+	note, err := p.Notes.Note(ctx, DoctorVerdictKey(host))
+	if err != nil {
+		return ""
+	}
+	now := time.Now //mw:realclock the default of the injected Now, used where none is set
+	if p.Now != nil {
+		now = p.Now
+	}
+	verdict, ok := ParseDoctorVerdict(note)
+	if !ok || now().Sub(verdict.At) > DoctorVerdictStale {
+		return ""
+	}
+	var named []string
+	for _, finding := range verdict.Faulty {
+		if slices.Contains(nightlySuiteDoctorChecks, finding.Check) {
+			named = append(named, finding.Check)
+		}
+	}
+	return strings.Join(named, " and ")
+}
+
+// homeTakes says whether a run of kind that was not begun on the home, or was
+// moved off it, may be made there now: the home is not busy, and its doctor does
+// not name it faulty for that kind.
+func (p NightlyPlace) homeTakes(ctx context.Context, kind string) bool {
+	return p.homeBusy(ctx) == "" && p.doctorFault(ctx, kind, p.Host) == ""
+}
+
 // freest is the freest host of rooms with room that the nightly kind of rig may
-// be run on, but the home, those in but, a drained box and a disk-short host, the
-// last two of which are said (notDrained, sayDiskShort). A rig whose file cannot
-// be read has none.
+// be run on, but the home, those in but, a drained box, a disk-short host and,
+// for the night's suite, a host its doctor names faulty (doctorFault), the last
+// three of which are said (notDrained, sayDiskShort). A rig whose file cannot be
+// read has none.
 func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []BatchRoom, but map[string]bool) (string, bool) {
 	if kind == NightlyTimingKind {
 		rooms = withMwTiming(rooms)
@@ -116,7 +167,17 @@ func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []Batc
 	}
 	left = notDrained(ctx, p.Notes, left, passedOver)
 	sayDiskShort(left, passedOver)
-	return freestHost(left, p.Host)
+	var sound []BatchRoom
+	for _, r := range left {
+		if r.Host != p.Host && r.Free() {
+			if fault := p.doctorFault(ctx, kind, r.Host); fault != "" {
+				passedOver(r.Host, "its doctor names "+fault+" faulty")
+				continue
+			}
+		}
+		sound = append(sound, r)
+	}
+	return freestHost(sound, p.Host)
 }
 
 // onDataHosts is the rooms of the hosts the rig's nightly run may be handed to:
@@ -365,7 +426,7 @@ func (p NightlyPlace) roomBeside(ctx context.Context, at, kind, rig string, from
 	case rooms[i].GateHeldBy == runHolder(kind, rig), rooms[i].GateHeldBy == "" && rooms[i].GateQueue == 0 && !rooms[i].Load.Busy():
 		return "", false
 	}
-	if !from[theHome] && p.homeBusy(ctx) == "" {
+	if !from[theHome] && p.homeTakes(ctx, kind) {
 		return theHome, true
 	}
 	but := map[string]bool{at: true}
@@ -376,11 +437,11 @@ func (p NightlyPlace) roomBeside(ctx context.Context, at, kind, rig string, from
 }
 
 // nextPlace is where a run that was just handed on is made again: the home, when
-// it has not handed it on and is not busy; else the freest host with room now;
+// it has not handed it on and takes it (homeTakes); else the freest host with room now;
 // else asked, the one that had room at the ask, unless it is drained or says a
 // disk is short now; else the home.
 func (p NightlyPlace) nextPlace(ctx context.Context, kind, rig string, from map[string]bool, asked *string) string {
-	if !from[theHome] && p.homeBusy(ctx) == "" {
+	if !from[theHome] && p.homeTakes(ctx, kind) {
 		return theHome
 	}
 	var short bool
