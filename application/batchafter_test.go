@@ -351,3 +351,80 @@ func TestAStoryFoundLandedAlreadySaysTheStageAndTheLiveCheckMayNotHaveRun(t *tes
 		}
 	}
 }
+
+// deployEnding is an after-landing command whose every run ends as ran says.
+type deployEnding struct{ ran application.Ran }
+
+func (d deployEnding) Command(string) string { return d.ran.Command }
+
+func (d deployEnding) Run(context.Context, string, string) (application.Ran, error) {
+	return d.ran, nil
+}
+
+// mw-gq6.2252: a batch's Landed mails took only the not-run head from the
+// report of the steps taken once, so a command that ran and was stopped or
+// failed, and a unit left on the old build, read as deployed.
+func TestABatchMailSaysItsAfterLandingCommandFailed(t *testing.T) {
+	const stuck = "mw-view-follow.service"
+	for _, c := range []struct {
+		name  string
+		ran   application.Ran
+		units map[string]error
+		// head is what each mail starts with, and says what it holds besides.
+		head string
+		says []string
+	}{
+		{name: "stopped at the limit",
+			ran:  application.Ran{Command: "make deploy", Status: -1, TimedOut: time.Minute},
+			head: application.AfterLandingStoppedLine,
+			says: []string{"after landing: make deploy: "}},
+		// mw next's own mail has no head for this one: it says it in a note.
+		{name: "failed",
+			ran:  application.Ran{Command: "make deploy", Status: 2, Output: "no rule to make target"},
+			head: "next on laptop: ",
+			says: []string{"note    after landing: make deploy: ", "no rule to make target"}},
+		{name: "a unit not restarted",
+			ran:   application.Ran{Command: "make deploy"},
+			units: map[string]error{stuck: errors.New("Job failed")},
+			head:  application.UnitRestartFailedLine,
+			says:  []string{stuck + " could not be restarted"}},
+		{name: "all went well",
+			ran:  application.Ran{Command: "make deploy"},
+			head: "next on laptop: "},
+	} {
+		for _, late := range []bool{false, true} {
+			name := c.name
+			if late {
+				name += ", mailed late"
+			}
+			t.Run(name, func(t *testing.T) {
+				s := newABatchThatLands(t)
+				n := &s.batch.land.Next
+				n.Landing = currentCheckout{n.Landing}
+				n.AfterLanding = deployEnding{c.ran}
+				n.Units = &apptest.FakeUnitRestarter{Fails: c.units}
+				if late {
+					s.endingBeforeTheMails(t)
+					s.processGoneNow(t)
+					s.dispatch(t)
+				} else {
+					s.land(t)
+				}
+
+				for _, mail := range s.expectEachFiledAndMailedOnce(t) {
+					if !strings.HasPrefix(mail.Body, c.head) {
+						t.Errorf("expected the mail to start %q, got:\n%s", c.head, mail.Body)
+					}
+					for _, want := range c.says {
+						if got := strings.Count(mail.Body, want); got != 1 {
+							t.Errorf("expected %q said once, got %d in:\n%s", want, got, mail.Body)
+						}
+					}
+					if c.says == nil && strings.Contains(mail.Body, "after landing: ") {
+						t.Errorf("expected nothing said of the command, got:\n%s", mail.Body)
+					}
+				}
+			})
+		}
+	}
+}

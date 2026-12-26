@@ -79,7 +79,7 @@ func (t *tail) keepStepDone(step tailStep, s *tailStory) {
 		case stepSpringTester:
 			record.Report.TesterFiled = story.testerFiled
 		case stepAfterLanding:
-			record.Report.AfterLandingSkipped = t.once.AfterLandingSkipped
+			carryAfterLanding(&record.Report, t.once)
 		}
 		keeper.keepOwed(t.ctx, story.c.id, record, t.batch.nr)
 	}

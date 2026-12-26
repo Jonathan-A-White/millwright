@@ -723,6 +723,10 @@ type NextReport struct {
 	// named for this host but not run, and why; empty when it ran or none is
 	// named. The mail to the Mayor says it first.
 	AfterLandingSkipped string
+	// AfterLandingFailed is the note's line saying the after-landing command ran,
+	// or could not be started, and did not pass; empty otherwise. A batch's
+	// Landed mails take it from the report of the steps taken once.
+	AfterLandingFailed string
 	// AfterLandingPassed says the rig's after-landing command ran on this host and
 	// passed whole: what the live check waits for.
 	AfterLandingPassed bool
