@@ -57,7 +57,7 @@ func isBug(d StoryDetail) bool {
 // is for is passed over, mw-gq6.1908). It returns the beads in order, each once,
 // or nil when any test names no file or any file is carried by none.
 func (n Next) carriersOfEveryFile(ctx context.Context, c *closeOut, report *NextReport, tests []string) (carriers []string, passedOver []PassedOverCarrier) {
-	lister, ok := n.Tracker.(TesterStories)
+	lister, ok := n.Tracker.(UnfinishedLister)
 	if !ok || n.Tracker == nil || len(tests) == 0 {
 		return nil, nil
 	}
@@ -69,7 +69,7 @@ func (n Next) carriersOfEveryFile(ctx context.Context, c *closeOut, report *Next
 		}
 		files[i] = file
 	}
-	stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.StoriesSince(ctx, time.Time{}) })
+	stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.UnfinishedStories(ctx) })
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("the bugs that carry the failing files could not be looked for, the open stories being unreadable: %v", err))
 		return nil, nil

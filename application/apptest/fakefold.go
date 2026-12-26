@@ -6,7 +6,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 )
 
-// UnfinishedStories implements application.FoldWriter: every story the fake
+// UnfinishedStories implements application.UnfinishedLister: every story the fake
 // holds that is not closed, epics and formula steps left out, in the order they
 // arrived, each with every blocker, a closed one too.
 func (f *FakeTracker) UnfinishedStories(_ context.Context) ([]application.StoryDetail, error) {

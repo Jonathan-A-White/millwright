@@ -1005,13 +1005,12 @@ func TestARigWhoseCommitsWereAllVersionCommitsHasNoCommitOnTheSunday(t *testing.
 
 // countedStories is the tracker the folds are read from: it counts the reads.
 type countedStories struct {
-	application.TesterStories
 	stories []application.StoryDetail
 	err     error
 	reads   int
 }
 
-func (c *countedStories) StoriesSince(context.Context, time.Time) ([]application.StoryDetail, error) {
+func (c *countedStories) UnfinishedStories(context.Context) ([]application.StoryDetail, error) {
 	c.reads++
 	return c.stories, c.err
 }

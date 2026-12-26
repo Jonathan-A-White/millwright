@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Jonathan-A-White/millwright/domain"
 )
@@ -91,8 +90,8 @@ func (n Next) fileCodemapTrim(ctx context.Context, c *closeOut, report *NextRepo
 		n.mailLostWrite(ctx, c, report, what, fmt.Sprintf("docs/codemap.md is %d bytes after %s, over its %d-byte cap, and nothing asks for it to be trimmed; file a bug for it: %v", c.codemapBytes, c.id, limit, err))
 	}
 	var open *StoryDetail
-	if lister, ok := n.Tracker.(TesterStories); ok {
-		stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.StoriesSince(ctx, time.Time{}) })
+	if lister, ok := n.Tracker.(UnfinishedLister); ok {
+		stories, err := readRetrying(ctx, n, report, "the open stories", func() ([]StoryDetail, error) { return lister.UnfinishedStories(ctx) })
 		if err != nil {
 			lost("the bug that asks for docs/codemap.md to be trimmed could not be filed, the open stories being unreadable", err)
 			return

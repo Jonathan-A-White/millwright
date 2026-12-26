@@ -23,10 +23,11 @@ const (
 const TesterProvisionalFix = "PROVISIONAL (Tester's suggestion; Mayor to confirm)"
 
 // TesterFileTracker is the tracker narrowed to what mw tester file reads and
-// writes: the stories of the landed story's epic and rig, and a new held story.
+// writes: the stories of the landed story's epic and rig not closed, and a new
+// held story.
 type TesterFileTracker interface {
 	WorkTracker
-	TesterStories
+	UnfinishedLister
 }
 
 // TesterFinding is one finding a Tester files as a story of its own.
@@ -202,7 +203,7 @@ func (f TesterFiler) File(ctx context.Context, testerID string, finding TesterFi
 	}
 	title := fmt.Sprintf("[%s] %s: %s", finding.Kind, app, finding.Title)
 
-	stories, err := f.Tracker.StoriesSince(ctx, time.Time{})
+	stories, err := f.Tracker.UnfinishedStories(ctx)
 	if err != nil {
 		return TesterFiled{}, fmt.Errorf("reading the open stories of %s: %w", path.Rig, err)
 	}

@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// UnfinishedLister is the tracker narrowed to the read of the stories not
+// closed, for a reader that needs no closed one: a list of every bead ever
+// filed timed out on a loaded host (mw-gq6.2261, mw-gq6.2281).
+type UnfinishedLister interface {
+	// UnfinishedStories lists every story not closed, epics and the steps of a
+	// poured formula left out, each with its epic's defaults overlaid and every
+	// blocker its links name, a closed one too.
+	UnfinishedStories(ctx context.Context) ([]StoryDetail, error)
+}
+
 // FoldWriter is the tracker narrowed to what mw fold supersede does: it reads
 // the fold and its bugs by id and the stories not closed, moves the stories that
 // wait on a folded bug to wait on the fold, and closes the bug as superseded by
@@ -20,10 +30,7 @@ type FoldWriter interface {
 	// ShowBeads reads the beads of ids, one the tracker does not hold left out.
 	// Their Needs may be narrowed to the unfinished.
 	ShowBeads(ctx context.Context, ids []string) ([]StoryDetail, error)
-	// UnfinishedStories lists every story not closed, epics and the steps of a
-	// poured formula left out, each with its epic's defaults overlaid and every
-	// blocker its links name, a closed one too.
-	UnfinishedStories(ctx context.Context) ([]StoryDetail, error)
+	UnfinishedLister
 	HoldStory(ctx context.Context, id string) error
 	ReleaseStory(ctx context.Context, id string) error
 	// AddBlocker makes blocker block blocked; the tracker refuses one that would
@@ -210,7 +217,8 @@ func (f FoldSupersede) Run(ctx context.Context) (FoldSupersedeReport, error) {
 		}
 	}
 	if f.DryRun && f.Out != nil {
-		fmt.Fprintf(f.Out, "dry run: nothing is written; this is the plan for %s\n", f.Fold)
+		// The plan knows no wait of a closed bead; the tracker does (mw-gq6.2282).
+		fmt.Fprintf(f.Out, "dry run: nothing is written; this is the plan for %s (a cycle through a closed bead is found only by the real run)\n", f.Fold)
 	}
 	var failure error
 	for _, id := range ids {
