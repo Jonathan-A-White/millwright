@@ -17,20 +17,31 @@ import (
 // failing test that names no file, a file two branches changed, or a branch
 // that cannot be read, leaves no suspect, and the stories are landed in halves
 // instead. passedAlone are the failing tests the run alone on the batch showed to
-// pass: they are no story's, so their lines are not read, and a note names them
-// (mw-gq6.2260). It reads git and writes nothing but that note.
+// pass (mw-gq6.2260), and report.mainFails those main alone failed too
+// (mw-gq6.2286): none is any story's, so their lines are not read, and a note
+// names each and says why. It reads git and writes nothing but those notes.
 func (b BatchLand) findFailingOwner(ctx context.Context, rigDir string, report *BatchReport, passedAlone []string) {
 	if report.RedAt.IsZero() || len(report.Merged) < 2 || report.Gate.Passed || b.Next.Changes == nil {
 		return
 	}
 	var setAside []string
-	for _, name := range TestNamesOf(report.Gate.Output) {
-		if slices.Contains(passedAlone, name) {
-			setAside = append(setAside, name)
+	for _, why := range []struct {
+		tests []string
+		said  string
+	}{
+		{passedAlone, "passed alone on the batch"},
+		{report.mainFails, "fails on main alone too"},
+	} {
+		var named []string
+		for _, name := range TestNamesOf(report.Gate.Output) {
+			if slices.Contains(why.tests, name) && !slices.Contains(setAside, name) {
+				named = append(named, name)
+			}
 		}
-	}
-	if len(setAside) > 0 {
-		report.Notes = append(report.Notes, fmt.Sprintf("%s passed alone on the batch, so no story of the batch is taken as the suspect for it", strings.Join(setAside, ", ")))
+		if len(named) > 0 {
+			report.Notes = append(report.Notes, fmt.Sprintf("%s %s, so no story of the batch is taken as the suspect for it", strings.Join(named, ", "), why.said))
+			setAside = append(setAside, named...)
+		}
 	}
 	text := failureText(report.Gate.Output, setAside)
 	if text == "" {

@@ -3,6 +3,9 @@ package application
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
+	"strings"
 
 	"github.com/Jonathan-A-White/millwright/domain"
 )
@@ -65,7 +68,7 @@ func (b BatchLand) leaveRedStoryOut(ctx context.Context, dir *string, rigDir str
 	report.Held = ""
 
 	out.Why = "its tests failed on the batch"
-	if failing := FailingTestsShort(report.Gate.Output); failing != "" {
+	if failing := failingTestsShortBut(report.Gate.Output, report.passedAlone); failing != "" {
 		out.Why += " (" + failing + ")"
 	}
 	out.Why += ", so the rest of the batch went on without it"
@@ -95,4 +98,41 @@ func (b BatchLand) leaveRedStoryOut(ctx context.Context, dir *string, rigDir str
 		report.failingOwner = ""
 	}
 	return redo, true
+}
+
+// failingTestsShortBut is FailingTestsShort less the tests of passed, which
+// passed alone on the batch (mw-gq6.2286): a line that names one is left out, and
+// so is a line of vitest's that holds only the title of one, unless a test still
+// named has that title too.
+func failingTestsShortBut(output string, passed []string) string {
+	lines, _ := FailingTests(output, math.MaxInt)
+	isPassed := func(line string) bool {
+		return slices.ContainsFunc(TestNamesOf(line), func(name string) bool { return slices.Contains(passed, name) })
+	}
+	var gone, kept []string // the titles of the vitest lines left out, and of the rest
+	for _, line := range lines {
+		if _, title, ok := readVitestFailure(line); ok && title != "" {
+			if isPassed(line) {
+				gone = append(gone, title)
+			} else {
+				kept = append(kept, title)
+			}
+		}
+	}
+	lines = slices.DeleteFunc(lines, func(line string) bool {
+		if isPassed(line) {
+			return true
+		}
+		title, ok := strings.CutPrefix(line, "× ")
+		if !ok {
+			return false
+		}
+		has := func(full string) bool { return full == title || strings.HasSuffix(full, "> "+title) }
+		return slices.ContainsFunc(gone, has) && !slices.ContainsFunc(kept, has)
+	})
+	if len(lines) == 0 {
+		return ""
+	}
+	shown := min(len(lines), FailingTestsInLedger)
+	return "failing: " + strings.Join(lines[:shown], "; ") + moreWords(len(lines)-shown)
 }
