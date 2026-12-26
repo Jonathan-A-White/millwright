@@ -46,18 +46,36 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 			busy    LoadReading
 			farOver bool
 		)
+		first := run
 		run, busy, farOver, err, waitErr = n.specsRunAgain(ctx, c, report, dir, base, before, run)
 		if waitErr == nil && !farOver && specsFailedRun(run, err) {
 			run, err, waitErr = n.specsRunAgainIfAlonePasses(ctx, c, report, tree, dir, base, busy, took, run)
 		}
+		// A run again that was made and did not start is one that was not made.
+		if waitErr == nil && run.RanAgain {
+			if waitErr = err; waitErr == nil && run.NotRun {
+				waitErr = fmt.Errorf("`%s` did not start", run.Command)
+			}
+		}
 		if waitErr != nil {
-			return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs failed %s and were not run again: %s", where, firstLine(waitErr.Error())), ""}, true
+			stopped := secondStopped(gated{Err: waitErr}, changedSpecsWhole, first.Checked).Err
+			failing := ""
+			if names := FailingTestsShort(first.Output); names != "" {
+				failing = " [" + names + "]"
+			}
+			return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs failed %s%s and were not run again: %s", where, failing, firstLine(waitErr.Error())),
+				n.firstRunSaid(ctx, c, report, stopped, dir)}, true
 		}
 	}
 	named := strings.Join(run.Specs, ", ")
 	switch {
 	case err != nil:
-		return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs could not be run %s in %s: %v", where, dir, err), ""}, true
+		// A process of its own may say its run again did not start (mw-gq6.2285).
+		said, gave := n.firstRunSaid(ctx, c, report, err, dir), "could not be run"
+		if said != "" {
+			gave = "gave no verdict"
+		}
+		return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs %s %s in %s: %v", gave, where, dir, err), said}, true
 	case len(run.Specs) == 0, run.Passed:
 		return Refusal{}, false
 	case run.NotRun:

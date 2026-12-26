@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -296,6 +297,11 @@ func (n Next) rigsGate(ctx context.Context, c *closeOut, report *NextReport, all
 		// (mw-gq6.553).
 		worktreeRan := c.gate.seconds
 		if merged, dir, ok := n.batchRunOnTheMerge(ctx, c, report, said.gate.Checked, base); ok {
+			// A merged run that did not start leaves the worktree's to be told.
+			merged = secondStopped(merged, "the rig's tests", said.gate.Checked)
+			if merged.Err != nil {
+				dir = cmp.Or(dir, c.worktree)
+			}
 			said.gate, said.where, said.mergedRun, ran = merged, dir, true, worktreeRan
 		}
 	}
@@ -330,6 +336,8 @@ func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *N
 	}
 	ran := c.gate.seconds
 	again, before, dir := n.gateAgainOnTheTree(ctx, c, report, tree, what, base, busy, first)
+	// A lock handed back before the run, or a tree not made again, is told the same.
+	again = secondStopped(again, what, first)
 	said.gate, said.where = again, dir
 	switch {
 	case again.Err != nil || again.Checked.NotRun:

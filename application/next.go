@@ -2263,11 +2263,16 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 	said := n.rigsGate(ctx, c, report, all, base)
 	gate, where, mergedRun := said.gate, said.where, said.mergedRun
 	checked, err := gate.Checked, gate.Err
+	// A run again that did not start is told with the run that failed (mw-gq6.2285).
+	first, gave := n.firstRunSaid(ctx, c, report, err, where), "could not be run"
+	if first != "" {
+		gave = "gave no verdict"
+	}
 	switch {
 	case isHostBusy(err):
-		refuse(ReasonHostBusy, fmt.Sprintf("the rig's tests were not counted in %s: %v", c.worktree, err), "")
+		refuse(ReasonHostBusy, fmt.Sprintf("the rig's tests were not counted in %s: %v", c.worktree, err), first)
 	case err != nil:
-		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests could not be run in %s: %v", c.worktree, err), "")
+		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests %s in %s: %v", gave, c.worktree, err), first)
 	case checked.NotRun:
 		refuse(ReasonTestsNotRun, fmt.Sprintf("the rig's tests could not be run in the worktree: `%s` did not start, so this host is missing something the command needs (a toolchain not on its PATH?)", checked.Command),
 			"The last lines of `"+checked.Command+"` in "+c.worktree+":\n\n```\n"+checked.Tail(CheckLines)+"\n```")
@@ -2380,57 +2385,6 @@ func (n Next) failureGoesOnToTheMerge(ctx context.Context, c *closeOut, report *
 	report.Notes = append(report.Notes, note)
 	n.print("  note    " + note + "\n")
 	return true
-}
-
-// batchRunOnTheMerge is failureGoesOnToTheMerge for a rig that lands in
-// batches (mw-gq6.553): its queue merges nothing, so when the rig's tests failed
-// in the worktree and the target has commits the branch was cut before, one of
-// which may fix the failing test, the target is merged into a throwaway landing
-// worktree, which is taken away again, and the tests are run there once. It
-// reports that run and where it was made, and keeps how to make that tree again
-// (c.alone.tree); ok is false, and the worktree's own
-// failure stands, when the target has not moved or the merge could not be made.
-// A story that really breaks a test fails there too, so it never reaches a
-// batch untested on the merged code.
-func (n Next) batchRunOnTheMerge(ctx context.Context, c *closeOut, report *NextReport, failed Checked, base string) (merged gated, dir string, ok bool) {
-	n.freshTarget(ctx, c, report)
-	if n.commitsBehind(ctx, c, base) == 0 {
-		return gated{}, "", false
-	}
-	// The gate lock is waited for before the target is merged: the wait can be
-	// an hour long and the target moves meanwhile (mw-gq6.872).
-	const what = onMergedIn
-	lock, handBack := n.takeTheGateLock(ctx, c, report, what)
-	if handBack != nil {
-		return gated{Err: handBack}, "", true
-	}
-	defer n.holdingWhole(c, report, lock)() // given back for a wait for a calm host (mw-gq6.1420)
-	target := n.freshTarget(ctx, c, report)
-	behind := n.commitsBehind(ctx, c, base)
-	dir, err := n.Landing.OpenLanding(ctx, c.rigDir, base)
-	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("a landing of %s at %s could not be opened to test the merged code: %v", c.path.Rig, base, err))
-		return gated{}, "", false
-	}
-	defer func() {
-		if closeErr := n.Landing.CloseLanding(ctx, c.rigDir, dir); closeErr != nil {
-			report.Notes = append(report.Notes, fmt.Sprintf("the landing worktree %s could not be taken away: %v", dir, closeErr))
-		}
-	}()
-	landed, err := n.mergeForTheTrial(ctx, c, report, dir)
-	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("%s could not be merged into %s to test the merged code: %v%s", c.branch, c.target, err, conflictedSuffix(err)))
-		return gated{}, "", false
-	}
-	note := fmt.Sprintf("the rig's tests failed in the worktree (`%s`", failed.Command)
-	if failing := FailingTestsShort(failed.Output); failing != "" {
-		note += ": " + failing
-	}
-	note += fmt.Sprintf("), but %s has %d commits this branch was cut before, so they are run once more with %s merged in", c.target, behind, target)
-	report.Notes = append(report.Notes, note)
-	n.print("  note    " + note + "\n")
-	c.alone.tree = n.trialMergedAgain(c, cmp.Or(landed.Before, base))
-	return n.gateOnACalmHost(ctx, c, report, dir, what, RelatedSpan{Base: base}), dir, true
 }
 
 // ExpectedPermissionMode is the permission mode a story's session is launched
@@ -3144,11 +3098,15 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 			return Landed{}, offTheSlot{waits}
 		}
 		checked, err := gate.Checked, gate.Err
+		first, gave := n.firstRunSaid(ctx, c, report, err, dir), "could not be run"
+		if first != "" {
+			first, gave = "\n\n"+first, "gave no verdict"
+		}
 		if isHostBusy(err) {
-			return Landed{}, failedFor(ReasonHostBusy, fmt.Errorf("the rig's tests on the merged result in %s were not counted: %w", dir, err))
+			return Landed{}, failedFor(ReasonHostBusy, fmt.Errorf("the rig's tests on the merged result in %s were not counted: %w%s", dir, err, first))
 		}
 		if err != nil {
-			return Landed{}, failedFor(ReasonTestsNotRun, fmt.Errorf("the rig's tests could not be run on the merged result in %s: %w", dir, err))
+			return Landed{}, failedFor(ReasonTestsNotRun, fmt.Errorf("the rig's tests %s on the merged result in %s: %w%s", gave, dir, err, first))
 		}
 		if checked.NotRun {
 			return Landed{}, failedFor(ReasonTestsNotRun, fmt.Errorf("the rig's tests could not be run on the merged result in %s: `%s` did not start, so nothing was pushed\n\n```\n%s\n```",

@@ -161,18 +161,28 @@ func gateTook(label, host, ended string, took, others, calm time.Duration) strin
 // gate's failed run is (waitToRunAgain): a failure read with the host far over its
 // cores waits for it to calm, with the gate lock given back, and the specs are run
 // once more, the second run standing; any other failure stands at once
-// (mw-gq6.1079). The error is the wait's, or the second run's.
+// (mw-gq6.1079). The error is the wait's, or the second run's, told beside first
+// (secondStopped).
 func (n Next) specsAgain(ctx context.Context, c *closeOut, report *NextReport, dir string, span RelatedSpan, before LoadReading, first SpecsChecked) (SpecsChecked, error) {
 	busy, again, err := n.waitToRunAgain(ctx, c, report, "the changed specs", "them", before, false)
-	if err != nil || !again {
-		return first, err
+	stopped := func(err error) (SpecsChecked, error) {
+		return first, secondStopped(gated{Err: err}, changedSpecsWhole, first.Checked).Err
+	}
+	if err != nil {
+		return stopped(err)
+	}
+	if !again {
+		return first, nil
 	}
 	if err := n.gateGivesWay(ctx, c); err != nil {
-		return first, err
+		return stopped(err)
 	}
 	run, err := n.SpecChecks.RunSpecs(ctx, c.path.Rig, dir, span.Base)
 	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
-	return run, err
+	if err != nil {
+		return stopped(err)
+	}
+	return run, nil
 }
 
 // gateEnded is how a batch's gate ended, as gateTook says it.

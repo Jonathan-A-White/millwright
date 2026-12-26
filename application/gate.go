@@ -314,6 +314,9 @@ func (n Next) gateWithSpecs(ctx context.Context, c *closeOut, report *NextReport
 		tests = n.gateOnACalmHost(ctx, c, report, dir, what, span)
 	}
 	log = gateLogOf(tests.Checked)
+	if first, ok := firstRunOf(tests.Err); ok {
+		log = gateLogOf(first)
+	}
 	if tests.Err != nil || tests.Checked.NotRun || !tests.Checked.Passed || n.SpecChecks == nil {
 		return tests, log
 	}
@@ -328,6 +331,9 @@ func (n Next) gateWithSpecs(ctx context.Context, c *closeOut, report *NextReport
 		run, err = n.specsAgain(ctx, c, report, dir, span, before, run)
 	}
 	if err != nil {
+		if first, ok := firstRunOf(err); ok {
+			log += "\n" + gateLogOf(first)
+		}
 		if isHostBusy(err) || isHostStillBusy(err) || isGivesWay(err) {
 			return gated{Err: err}, log
 		}
@@ -518,9 +524,12 @@ func (n Next) mergedResultGate(ctx context.Context, c *closeOut, report *NextRep
 		return gated{}, waits
 	}
 	if m.hostBusy != nil {
-		over := m.hostBusy
+		over := gated{Err: m.hostBusy}
+		if m.failed {
+			over = secondStopped(over, onMerged, m.first)
+		}
 		m.hostBusy, m.calmed, m.failed = nil, false, false
-		return gated{Err: over}, ""
+		return over, ""
 	}
 
 	if m.failed {
@@ -532,7 +541,7 @@ func (n Next) mergedResultGate(ctx context.Context, c *closeOut, report *NextRep
 		}
 		said := ranTwice(onMerged, n.Host, m.busy, m.first, again, err)
 		report.Notes = append(report.Notes, said)
-		return gated{Checked: again, Err: err, Said: said}, ""
+		return secondStopped(gated{Checked: again, Err: err, Said: said}, onMerged, m.first), ""
 	}
 
 	before := m.before
@@ -708,21 +717,22 @@ func (n Next) gateOnACalmHostHolding(ctx context.Context, c *closeOut, report *N
 // gateRunAgain is the run of a gate made again, once the host has calmed, after
 // first failed with the host at busy: only its failure counts, and one read with
 // the host far over its cores again is the host's (HostBusyError). before is the
-// load the run was made at. lock is the gate lock of a turn taken for this run
+// load the run was made at; a run that did not start says so beside first
+// (secondStopped, mw-gq6.2285). lock is the gate lock of a turn taken for this run
 // alone, which Next.AfterCalm is asked about once the host is calm, as before a
 // first run; nil asks nothing.
 func (n Next) gateRunAgain(ctx context.Context, c *closeOut, report *NextReport, dir, what string, span RelatedSpan, busy LoadReading, first Checked, lock Holding) (run gated, before LoadReading) {
 	before, _, err := n.calmed(ctx, report, c, what+" again", true, true)
 	if err != nil {
-		return gated{Err: err}, before
+		return secondStopped(gated{Err: err}, what, first), before
 	}
 	if lock = c.heldNow(lock); lock != nil && n.AfterCalm != nil {
 		if err := n.AfterCalm(lock); err != nil {
-			return gated{Err: err}, before
+			return secondStopped(gated{Err: err}, what, first), before
 		}
 	}
 	if err := n.gateGivesWay(ctx, c); err != nil {
-		return gated{Err: err}, before
+		return secondStopped(gated{Err: err}, what, first), before
 	}
 	again, err := n.timedChecks(ctx, c, report, dir, span)
 	c.gate.settleRerun(again, err, busy)
@@ -731,7 +741,7 @@ func (n Next) gateRunAgain(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	said := ranTwice(what, n.Host, busy, first, again, err)
 	report.Notes = append(report.Notes, said)
-	return gated{Checked: again, Err: err, Said: said}, before
+	return secondStopped(gated{Checked: again, Err: err, Said: said}, what, first), before
 }
 
 // failedFarOver says a run that was made, and failed, ended with the host far

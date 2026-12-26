@@ -202,7 +202,15 @@ func (k Check) checkSpecsWorker(ctx context.Context, report CheckReport, c *clos
 	if specsFailedRun(run, err) && !rec.RanAgain {
 		var said NextReport
 		var farOver bool
+		first := run
 		run, _, farOver, err, notRun = n.specsRunAgain(ctx, c, &said, c.worktree, base, before, run)
+		// A run again that did not start keeps the first run's output (mw-gq6.2285).
+		if farOver && notRun == nil && (err != nil || run.NotRun) {
+			if notRun, err = err, nil; notRun == nil {
+				notRun = fmt.Errorf("`%s` did not start", run.Command)
+			}
+			run = first
+		}
 		rec.Notes = said.Notes
 		rec.RanAgain = rec.RanAgain || farOver
 	}
@@ -293,7 +301,7 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		}
 		if rec.Result == specsNotRun && rec.Error != "" {
 			// Failed on a host that never calmed: not run again, so not a verdict.
-			return SpecsChecked{}, errors.New(rec.Error)
+			return SpecsChecked{}, &runAgainNotStarted{what: changedSpecsWhole, first: rec.checked().Checked, why: errors.New(rec.Error)}
 		}
 		if k.Out != nil {
 			for _, note := range rec.Notes {
