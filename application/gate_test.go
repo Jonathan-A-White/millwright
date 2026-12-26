@@ -260,3 +260,24 @@ func assertHandedBackForTheHost(t *testing.T, run *gateRun) {
 		t.Errorf("expected one ledger line naming host-busy, got %q", run.vault.ledger)
 	}
 }
+
+// mw-gq6.2279: the names of a run's tests and the files of its failures are read
+// by two readers, which find the same file from each shape of vitest's FAIL line.
+func TestEveryVitestFailureShapeNamesOneFileToBothReaders(t *testing.T) {
+	for name, output := range map[string]string{
+		"a title":           " FAIL  src/a.test.ts > title\n",
+		"a suite":           " FAIL  src/a.test.ts [ src/a.test.ts ]\n",
+		"a project's title": " FAIL  |web| src/a.test.ts > title\n",
+		"a project's suite": " FAIL  |web| src/a.test.ts [ src/a.test.ts ]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := []string{"src/a.test.ts"}
+			if got := application.TestNamesOf(output); !reflect.DeepEqual(got, want) {
+				t.Errorf("TestNamesOf = %q, want %q", got, want)
+			}
+			if got := application.FailingTestFiles(output); !reflect.DeepEqual(got, want) {
+				t.Errorf("FailingTestFiles = %q, want %q", got, want)
+			}
+		})
+	}
+}
