@@ -41,6 +41,12 @@ type SuiteStatus struct {
 	// the suite epic could not be read, so that nothing is claimed.
 	Failing int
 	Bugs    []SuiteBug
+	// SetAside is how many files passed alone on a host whose clock was stepping
+	// and so were filed as nothing (SuiteResult.SetAsideForClock), with the host
+	// and how many times its clock stepped back.
+	SetAside     int
+	SetAsideHost string
+	ClockSteps   int
 	// DaysAgo is how many UTC days before the report the result is of.
 	DaysAgo int
 	// MainUnchanged says main's head is still the commit the result is of, so a
@@ -61,6 +67,16 @@ func (u SuiteStatus) Line() string {
 		line = fmt.Sprintf("%s %s %s: %d failing", u.Rig, u.Day, short(u.Sha), u.Failing)
 		if len(u.Bugs) > 0 {
 			line += ": " + u.bugsLine()
+		}
+	}
+	if u.SetAside > 0 {
+		// A night with a file set aside is no pass.
+		aside := fmt.Sprintf("%d %s set aside, %s's clock stepped back %d %s",
+			u.SetAside, plural(u.SetAside, "file", "files"), u.SetAsideHost, u.ClockSteps, plural(u.ClockSteps, "time", "times"))
+		if u.Failing > 0 {
+			line += " · " + aside
+		} else {
+			line = fmt.Sprintf("%s %s %s: %s", u.Rig, u.Day, short(u.Sha), aside)
 		}
 	}
 	if u.DaysAgo >= SuiteStale && !u.NotDue {
@@ -135,7 +151,13 @@ func (s Status) suiteStatuses(ctx context.Context) []SuiteStatus {
 		if kept {
 			one.Day, one.Sha = latest.Day, latest.Result.Sha
 			one.Failing = len(latest.Result.Failing) + len(latest.Result.Unnamed)
-			if !latest.Result.Passed && one.Failing == 0 {
+			if one.SetAside = len(latest.Result.SetAsideForClock); one.SetAside > 0 {
+				one.SetAsideHost = latest.Result.Host
+				if latest.Result.ClockSteps != nil {
+					one.ClockSteps = latest.Result.ClockSteps.Count
+				}
+			}
+			if !latest.Result.Passed && one.Failing == 0 && (one.SetAside == 0 || len(latest.Result.SkippedForLoad) > 0) {
 				one.Failing = 1
 			}
 			if day, err := time.Parse("2006-01-02", latest.Day); err == nil {

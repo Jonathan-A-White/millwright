@@ -240,9 +240,14 @@ type SuiteResult struct {
 	// nothing (mw-gq6.1069). A result with any is not passed.
 	SkippedForLoad []SuiteSkipped `json:"skipped_for_load,omitempty"`
 	// ClockSteps says the host's wall clock went back while the command lines ran
-	// (mw-gq6.2050); a run with none writes no key. It is said and never used to
-	// excuse a failure: nothing that is filed, held or counted reads it.
+	// (mw-gq6.2050); a run with none writes no key. A failure is said with it; the
+	// only one it excuses is a flaky file's, over SuiteClockStepsAnHour.
 	ClockSteps *SuiteClockSteps `json:"clock_steps_back,omitempty"`
+	// SetAsideForClock are the files that failed in the whole run and passed alone
+	// on a host whose clock was stepping over SuiteClockStepsAnHour: not in
+	// Failing, and filed and commented on as nothing (mw-gq6.2296). A result with
+	// any is not passed.
+	SetAsideForClock []SuiteFile `json:"set_aside_for_clock,omitempty"`
 }
 
 // SuiteSkipped is one failure a suite did not stand behind because the host was
@@ -315,6 +320,8 @@ func (r SuiteReport) String() string {
 	switch {
 	case r.Result.Passed:
 		fmt.Fprintf(&b, "suite   %s at %s: all passed", r.Result.Rig, short(r.Result.Sha))
+	case len(r.Result.Failing) == 0 && len(r.Result.SetAsideForClock) > 0:
+		fmt.Fprintf(&b, "suite   %s at %s: not passed", r.Result.Rig, short(r.Result.Sha))
 	case len(r.Result.Failing) > 0:
 		flaky := 0
 		for _, file := range r.Result.Failing {
@@ -349,6 +356,9 @@ func (r SuiteReport) String() string {
 	}
 	for _, skipped := range r.Result.SkippedForLoad {
 		fmt.Fprintf(&b, "  %s\n", skipped)
+	}
+	if said := r.Result.SetAsideSaid(); said != "" {
+		fmt.Fprintf(&b, "  %s\n", said)
 	}
 	for _, note := range r.Result.Notes {
 		fmt.Fprintf(&b, "  note    %s\n", note)
@@ -856,6 +866,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	}
 	var lines []SuiteLine
 	var clockSteps []ClockStep
+	var watched time.Duration // the command lines the clock was watched through
 	runLine := func(dir, command string) (Checked, error) {
 		return s.untilNotEnded(command, func(letFinish bool) (Checked, bool, error) {
 			held = false
@@ -877,6 +888,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 				checked, ended, err = s.endedForAGate(runCtx, command, run)
 			}
 			clockSteps = append(clockSteps, stopWatch()...)
+			watched += s.now().Sub(began)
 			if !ended {
 				lines = append(lines, SuiteLine{Command: command, Seconds: math.Round(s.now().Sub(began).Seconds()*1000) / 1000})
 			}
@@ -1149,7 +1161,10 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 	result.GateWaitedSeconds = math.Round(gateWaited.Seconds()*1000) / 1000
 	result.Lines = lines
 	result.ClockSteps = suiteClockSteps(clockSteps)
-	result.Passed = len(result.Failing) == 0 && len(result.Unnamed) == 0 && len(result.SkippedForLoad) == 0
+	if clockStepping(len(clockSteps), watched) {
+		result.setAsideFlaky()
+	}
+	result.Passed = len(result.Failing) == 0 && len(result.Unnamed) == 0 && len(result.SkippedForLoad) == 0 && len(result.SetAsideForClock) == 0
 
 	day := started.Format("2006-01-02")
 	report := SuiteReport{Result: result, Failed: !result.Passed}
@@ -1176,6 +1191,8 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			said = "failed"
 			if n := len(result.Failing); n > 0 {
 				said = fmt.Sprintf("%d %s failed", n, plural(n, "file", "files"))
+			} else if n := len(result.SetAsideForClock); n > 0 {
+				said = fmt.Sprintf("%d %s set aside for the clock", n, plural(n, "file", "files"))
 			}
 		}
 		if _, err := commitWritten(ctx, s.Files, fmt.Sprintf("mw suite %s %s: %s", rig, day, said), []string{report.LogPath, report.ResultPath}); err != nil {

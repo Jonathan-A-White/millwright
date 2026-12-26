@@ -716,3 +716,74 @@ func TestANightlyRunHandedOnDoesNotGoToABoxDrainedSinceTheAsk(t *testing.T) {
 		t.Fatalf("expected the run taken back to the home, got %v", a.local)
 	}
 }
+
+// faultyByDoctor leaves host's doctor verdict naming check faulty, at the time the
+// test is at (mw-gq6.2296).
+func (a *aNightlySuite) faultyByDoctor(host, check string) {
+	a.t.Helper()
+	verdict := application.DoctorVerdict{At: a.now.Add(-time.Hour), Faulty: []application.DoctorFinding{{Check: check, Reason: "said by the doctor"}}}
+	mustDo(a.t, a.tracker.SetNote(context.Background(), application.DoctorVerdictKey(host), verdict.Note()))
+}
+
+func TestTheNightlySuiteIsPassedOverAHostTheDoctorNamesFaultyWhenAnotherCanTakeIt(t *testing.T) {
+	for _, check := range []string{"clock-steps", "windows-state"} {
+		a := newNightlySuite(t)
+		a.faultyByDoctor("desktop", check) // a calm home: only its doctor passes it over
+		a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 2)}
+		a.run()
+		if got, want := a.elsewhere.Ran(), []string{"cloud9 suite lampas"}; !reflect.DeepEqual(got, want) || len(a.local) != 0 {
+			t.Errorf("%s: expected the suite run on cloud9 and not at home, got %v and %v", check, got, a.local)
+		}
+		if want := "desktop's doctor names " + check + " faulty, so it runs on cloud9"; !strings.Contains(a.out.String(), want) {
+			t.Errorf("%s: expected the log to say %q, got:\n%s", check, want, a.out.String())
+		}
+	}
+}
+
+func TestTheNightlySuiteRunsOnAHostTheDoctorNamesFaultyWhenNoOtherCanTakeIt(t *testing.T) {
+	a := newNightlySuite(t)
+	a.faultyByDoctor("desktop", "clock-steps")
+	a.faultyByDoctor("cloud9", "windows-state")
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 2)}
+	a.run()
+	if got := a.elsewhere.Ran(); len(got) != 0 || !reflect.DeepEqual(a.local, []string{"lampas"}) {
+		t.Fatalf("expected the suite run at home, got %v and %v", got, a.local)
+	}
+	for _, want := range []string{
+		"cloud9 takes no nightly suite of lampas: its doctor names windows-state faulty",
+		"desktop's doctor names clock-steps faulty and no other host can take it, so it runs on desktop",
+	} {
+		if !strings.Contains(a.out.String(), want) {
+			t.Errorf("expected the log to say %q, got:\n%s", want, a.out.String())
+		}
+	}
+}
+
+func TestTheNightlySuiteOfABusyHomePassesOverABoxTheDoctorNamesFaulty(t *testing.T) {
+	a := newNightlySuite(t)
+	a.load.Reading = busyHome()
+	a.faultyByDoctor("cloud14", "clock-steps")
+	a.elsewhere.Hosts = []application.BatchRoom{free("cloud2", 6), free("cloud14", 0.5)}
+	a.run()
+	if got, want := a.elsewhere.Ran(), []string{"cloud2 suite lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the freest sound box, got %v", got)
+	}
+	if want := "cloud14 takes no nightly suite of lampas: its doctor names clock-steps faulty"; !strings.Contains(a.out.String(), want) {
+		t.Errorf("expected the log to say %q, got:\n%s", want, a.out.String())
+	}
+}
+
+func TestADoctorVerdictThatIsStaleOrNamesAnotherCheckPassesNoHostOver(t *testing.T) {
+	stale := newNightlySuite(t)
+	stale.faultyByDoctor("desktop", "clock-steps")
+	stale.now = stale.now.Add(2 * application.DoctorVerdictStale)
+	other := newNightlySuite(t)
+	other.faultyByDoctor("desktop", "wifi")
+	for name, a := range map[string]*aNightlySuite{"stale": stale, "another check": other} {
+		a.elsewhere.Hosts = []application.BatchRoom{free("cloud9", 2)}
+		a.run()
+		if got := a.elsewhere.Ran(); len(got) != 0 || !reflect.DeepEqual(a.local, []string{"lampas"}) {
+			t.Errorf("%s: expected the suite run at home, got %v and %v", name, got, a.local)
+		}
+	}
+}

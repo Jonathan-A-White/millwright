@@ -352,9 +352,16 @@ func suiteMail(host string, report SuiteReport, filed []SuiteFiled, failures []s
 	if failing > 0 {
 		subject = fmt.Sprintf("Suite: %s main %s: %d failing", result.Rig, short(result.Sha), failing)
 	}
+	aside := len(result.SetAsideForClock)
+	if aside > 0 {
+		subject = fmt.Sprintf("Suite: %s main %s: %d set aside for the clock", result.Rig, short(result.Sha), aside)
+		if failing > 0 {
+			subject = fmt.Sprintf("Suite: %s main %s: %d failing, %d set aside for the clock", result.Rig, short(result.Sha), failing, aside)
+		}
+	}
 
 	var b strings.Builder
-	if failing == 0 {
+	if failing == 0 && aside == 0 {
 		fmt.Fprintf(&b, "The whole suite of %s passed on main at %s.\n", result.Rig, result.Sha)
 	}
 	for _, one := range filed {
@@ -381,6 +388,9 @@ func suiteMail(host string, report SuiteReport, filed []SuiteFiled, failures []s
 	}
 	for _, skipped := range result.SkippedForLoad {
 		fmt.Fprintf(&b, "%s\n", skipped)
+	}
+	if said := result.SetAsideSaid(); said != "" {
+		fmt.Fprintf(&b, "%s\n", said)
 	}
 	for _, note := range result.Notes {
 		fmt.Fprintf(&b, "note  %s\n", note)
