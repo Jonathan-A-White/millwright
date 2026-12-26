@@ -768,9 +768,22 @@ close-out goes on, with a note of the tests, both loads and both times. It fails
 stands and says the tests passed alone on that tree. A run that cannot be made (no room, cut at
 its bound, the tests skipped themselves) leaves today's words and says why in a note.
 
-A failing test the branch added, which main does not have (a Playwright test whose title main's
-spec file does not hold, `namesOnTarget`), is not asked of main and is run alone on the tree that
-failed all the same (mw-gq6.2233):
+A failing test the branch added, which main does not have, is not asked of main and is run alone
+on the tree that failed all the same (mw-gq6.2233). What counts as new is told by the runner
+(`namesOnTarget`, mw-gq6.2255), looking at a worktree of the target:
+
+| The runner | The test is named by | It is new when | Still asked of main |
+|-|-|-|-|
+| Playwright | its file, line and title | the target's spec file holds no test of that title | a test that only moved, at main's line |
+| vitest (and jest) | its file | the target has no file at that path, at its root or below a directory | a new title in a file the target has: the name holds no title to look for |
+| go test | its name, and the `FAIL<tab><package>` line after it | no `_test.go` file of that package on the target declares `func <name>`; a package the target does not have is such a package | a new subtest of a test the target has; a test new in only one of the packages it failed in |
+
+Where it cannot be told (the worktree cannot be read, the output names no package, no `go.mod`
+of the target holds the package) the test is not new and main is asked. The wait for a calm host
+before the run on main is made only when main has something to run (mw-gq6.2257): when every
+failing test is new the only wait is the one before the run on the tree. To know that, the target
+is looked at before the wait where a test may be new, and on a host with no room the worktree is
+taken away for the wait and opened again after it.
 
 | The failing tests | Run on main | Run alone on the tree | Passing there |
 |-|-|-|-|
