@@ -18,9 +18,10 @@ import (
 
 // partsRest is what the follower holds back of each rig's held batches.
 type partsRest struct {
-	// parts is the stories a landing in parts left queued: one that ran clean
-	// over them, or one that failed.
-	parts map[string]restedParts
+	// parts is, of each rig, the stories its landings in parts left queued: ones
+	// that ran clean over them, or failed. Each rest is kept beside the others,
+	// with its own beginning and end (mw-gq6.2290).
+	parts map[string][]restedParts
 	// unseen is, of each rig, the landings waited for that left no line in the
 	// history yet, one beside another (mw-gq6.2263).
 	unseen map[string][]unseenLanding
@@ -56,8 +57,9 @@ type failedLanding struct {
 // noteFailed marks a rig whose landing failed. Of a landing in parts its held
 // stories rest for batch_every, and nothing else of the rig's queue
 // (mw-gq6.2159); of a part with no line in the history (unseen), until that
-// arrives (noteUnseen keeps the wait). Of any other landing due rests the whole
-// rig, as it does of either while the harness holds this host.
+// arrives (noteUnseen keeps the wait, and no rest of its own is added). Of any
+// other landing due rests the whole rig, as it does of either while the harness
+// holds this host.
 func (b *BatchLandings) noteFailed(d batchDue, unseen *partUnseen) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -66,22 +68,47 @@ func (b *BatchLandings) noteFailed(d batchDue, unseen *partUnseen) {
 		b.failed = map[string]failedLanding{}
 	}
 	b.failed[d.rig] = failedLanding{at: b.now(), inParts: inParts}
-	if !inParts {
-		return
-	}
-	if unseen != nil {
-		delete(b.rest.parts, d.rig)
+	if !inParts || unseen != nil {
 		return
 	}
 	b.restParts(d.rig, restedParts{batch: d.heldRed, ids: d.held, at: b.now(), failed: true})
 }
 
-// restParts rests the stories e names of rig. b.mu is held.
+// restParts rests the stories e names of rig, beside those already resting
+// (partsResting drops the rests that have ended). b.mu is held.
 func (b *BatchLandings) restParts(rig string, e restedParts) {
 	if b.rest.parts == nil {
-		b.rest.parts = map[string]restedParts{}
+		b.rest.parts = map[string][]restedParts{}
 	}
-	b.rest.parts[rig] = e
+	b.rest.parts[rig] = append(b.rest.parts[rig], e)
+}
+
+// partsResting gives the stories the rests of rig rest now, and drops those that
+// have ended: after every, the rig's batch_every, or with another batch held red
+// together. Of a part that did not fail none rest while no batch is held red
+// together (together 0). While a line is waited for (waiting) a rest of another
+// batch rests nothing but is kept: a line still to come may show its batch is
+// still the rig's. b.mu is held.
+func (b *BatchLandings) partsResting(rig string, together int, every time.Duration, now time.Time, waiting bool) []string {
+	var ids []string
+	stand := slices.DeleteFunc(b.rest.parts[rig], func(e restedParts) bool {
+		if now.Sub(e.at) >= every {
+			return true
+		}
+		if together != 0 && e.batch != together {
+			return !waiting
+		}
+		if together != 0 || e.failed {
+			ids = append(ids, e.ids...)
+		}
+		return false
+	})
+	if len(stand) == 0 {
+		delete(b.rest.parts, rig)
+		return nil
+	}
+	b.rest.parts[rig] = stand
+	return ids
 }
 
 // unseenLanding is a landing which ended at at with no line in the history. The
@@ -156,14 +183,14 @@ func (b *BatchLandings) rigLines(ctx context.Context, rig string) []BatchMetric 
 // lines before of its rig, when it, or a clean part of it, has ended with no
 // line of its own; err is how it ended. Of a part that failed with no line
 // (*partUnseen) it is that part's line that is waited for. A wait for another
-// landing's line, not yet here, is kept beside this one's (partsRested); beside
-// one, a clean landing that took nothing is not waited for, having no line to
-// come.
+// landing's line, not yet here, is kept beside this one's (partsRested). A clean
+// landing that took nothing is not waited for, having no line to come
+// (mw-gq6.2290).
 func (b *BatchLandings) noteUnseen(ctx context.Context, d batchDue, before []BatchMetric, err error) {
 	after := b.rigLines(ctx, d.rig)
 	var part *partUnseen
 	errors.As(err, &part)
-	nothing := err == nil && b.waitKept(d.rig) && b.tookNothing(ctx, d)
+	nothing := err == nil && b.tookNothing(ctx, d)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	quiet := b.rest.quiet[d.rig]
@@ -182,7 +209,7 @@ func (b *BatchLandings) noteUnseen(ctx context.Context, d batchDue, before []Bat
 	if part != nil {
 		u.part, u.had = part.part, part.had
 	}
-	if part != nil || (!u.arrived(after) && !(nothing && len(waits) > 0)) {
+	if part != nil || (!u.arrived(after) && !nothing) {
 		waits = append(waits, u)
 	}
 	if len(waits) == 0 {
@@ -193,13 +220,6 @@ func (b *BatchLandings) noteUnseen(ctx context.Context, d batchDue, before []Bat
 		b.rest.unseen = map[string][]unseenLanding{}
 	}
 	b.rest.unseen[d.rig] = waits
-}
-
-// waitKept says a wait for a line is kept of rig.
-func (b *BatchLandings) waitKept(rig string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.rest.unseen[rig]) > 0
 }
 
 // tookNothing says every story the landing d takes is still queued; false when
@@ -246,45 +266,32 @@ func (b *BatchLandings) noteTookNothing(ctx context.Context, d batchDue) {
 
 // partsRested divides held, the queued stories of the rig's batch together held
 // red, into those to land in parts now, and gives the stories of queued, the
-// rig's whole queue, that rest: while the history lacks a landing just waited
-// for, all of held and of every landing waited for, and else those a part left
-// queued. A landing is waited for, and a part's rest lasts, no longer than
-// every, the rig's batch_every, and a part's ends too when another batch is held
-// red together. together is 0 when none is. lines are the history's of the rig.
-// b.mu is held.
+// rig's whole queue, that rest: those the parts left queued (partsResting), and,
+// while the history lacks a landing just waited for, all of held and of every
+// landing waited for too, with none to land in parts. A landing is waited for, and
+// a part's rest lasts, no longer than every, the rig's batch_every, and a part's
+// ends too when another batch is held red together. together is 0 when none is.
+// lines are the history's of the rig. b.mu is held.
 func (b *BatchLandings) partsRested(rig string, together int, held, queued []string, lines []BatchMetric, every time.Duration, now time.Time) (parts, rested []string) {
-	if waits, was := b.rest.unseen[rig]; was {
-		waits = slices.DeleteFunc(waits, func(u unseenLanding) bool { return now.Sub(u.at) >= every })
-		if slices.ContainsFunc(waits, func(u unseenLanding) bool { return !u.arrived(lines) }) {
-			b.rest.unseen[rig] = waits
-			for _, id := range queued {
-				if slices.Contains(held, id) ||
-					slices.ContainsFunc(waits, func(u unseenLanding) bool { return slices.Contains(u.ids, id) }) {
-					rested = append(rested, id)
-				}
-			}
-			return nil, rested
+	waits := slices.DeleteFunc(b.rest.unseen[rig], func(u unseenLanding) bool { return now.Sub(u.at) >= every })
+	waiting := slices.ContainsFunc(waits, func(u unseenLanding) bool { return !u.arrived(lines) })
+	resting := b.partsResting(rig, together, every, now, waiting)
+	if waiting {
+		b.rest.unseen[rig] = waits
+		resting = append(resting, held...)
+		for _, u := range waits {
+			resting = append(resting, u.ids...)
 		}
+	} else {
 		delete(b.rest.unseen, rig)
-	}
-	e, was := b.rest.parts[rig]
-	if !was {
-		return held, nil
-	}
-	if (together != 0 && e.batch != together) || now.Sub(e.at) >= every {
-		delete(b.rest.parts, rig)
-		return held, nil
-	}
-	if together == 0 && !e.failed {
-		return held, nil
-	}
-	for _, id := range held {
-		if !slices.Contains(e.ids, id) {
-			parts = append(parts, id)
+		for _, id := range held {
+			if !slices.Contains(resting, id) {
+				parts = append(parts, id)
+			}
 		}
 	}
 	for _, id := range queued {
-		if slices.Contains(e.ids, id) {
+		if slices.Contains(resting, id) {
 			rested = append(rested, id)
 		}
 	}
