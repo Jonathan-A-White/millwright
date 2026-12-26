@@ -22,6 +22,10 @@ type fitAnswer struct {
 	exit int
 	out  string
 	err  error
+	// commit is the mw commit the report names, "" for abc1234; noCommit makes
+	// it name none.
+	commit   string
+	noCommit bool
 }
 
 type boostFitRig struct {
@@ -66,7 +70,11 @@ func (r *boostFitRig) check(host string) *doctor.BoostFit {
 		if a.out != "" || a.exit != 0 {
 			return []byte(a.out), a.exit, nil
 		}
-		report := application.HostFitReport{Commit: "abc1234", Items: []application.HostFitItem{{Name: "mw-commit", OK: true, Detail: "fine"}}}
+		commit := a.commit
+		if commit == "" && !a.noCommit {
+			commit = "abc1234"
+		}
+		report := application.HostFitReport{Commit: commit, Items: []application.HostFitItem{{Name: "mw-commit", OK: true, Detail: "fine"}}}
 		report.Items = append(report.Items, a.gaps...)
 		out, _ := json.Marshal(report)
 		return out, 0, nil
@@ -328,5 +336,198 @@ func TestBoostFitSSHCarriesTheKeepalive(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("argv %q lacks %q", argv, want)
 		}
+	}
+}
+
+// behindAt is a host whose mw, at commit, is behind origin/main, with whatever
+// other gaps it has.
+func behindAt(commit string, more ...application.HostFitItem) fitAnswer {
+	gap := application.HostFitItem{Name: "mw-commit", Detail: "mw " + commit + " is behind origin/main by 3", Cure: application.HostFitCureUpdate}
+	return fitAnswer{commit: commit, gaps: append([]application.HostFitItem{gap}, more...)}
+}
+
+// hourly is one reading an hour after the last, run as the doctor runs it: the
+// probe, and the cure when it is faulty.
+func (r *boostFitRig) hourly(answer fitAnswer) (application.Verdict, string) {
+	r.now = r.now.Add(time.Hour + time.Minute)
+	r.answers["desktop"] = answer
+	check := r.check("laptop")
+	verdict, reason := check.Probe(context.Background())
+	if verdict == application.DoctorFaulty {
+		if err := check.Cure(context.Background()); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return verdict, reason
+}
+
+func (r *boostFitRig) wantOK(answer fitAnswer) {
+	r.t.Helper()
+	if verdict, reason := r.hourly(answer); verdict != application.DoctorOK || reason != "" {
+		r.t.Fatalf("want ok with no reason, got %v %q", verdict, reason)
+	}
+}
+
+func (r *boostFitRig) wantBehindNamed(answer fitAnswer) {
+	r.t.Helper()
+	verdict, reason := r.hourly(answer)
+	if verdict != application.DoctorFaulty {
+		r.t.Fatalf("want faulty, got %v %q", verdict, reason)
+	}
+	for _, want := range []string{"desktop is not fit, 1 gaps", "mw-commit: mw " + answer.commit + " is behind origin/main by 3", "(cure: " + application.HostFitCureUpdate + ")"} {
+		if !strings.Contains(reason, want) {
+			r.t.Errorf("reason lacks %q: %s", want, reason)
+		}
+	}
+}
+
+// mw-gq6.2206: the reading fell inside yoga's own after-landing run, and by the
+// next one yoga had installed the new mw.
+func TestBoostFitAnMwThatIsUpdatingItselfIsNeverNamed(t *testing.T) {
+	r := newBoostFitRig(t)
+	r.wantOK(behindAt("aaa1111"))
+	r.wantOK(fitAnswer{commit: "bbb2222"})
+	if len(r.notes) != 0 {
+		t.Fatalf("a note was written: %v", r.notes)
+	}
+}
+
+func TestBoostFitAnMwBehindAtTheSameCommitTwiceIsNamedTheSecondTime(t *testing.T) {
+	r := newBoostFitRig(t)
+	r.wantOK(behindAt("aaa1111"))
+	r.wantBehindNamed(behindAt("aaa1111"))
+	r.wantBehindNamed(behindAt("aaa1111"))
+}
+
+func TestBoostFitAnMwBehindAtAnotherCommitIsHeldAgain(t *testing.T) {
+	r := newBoostFitRig(t)
+	r.wantOK(behindAt("aaa1111"))
+	r.wantOK(behindAt("bbb2222"))
+	r.wantBehindNamed(behindAt("bbb2222"))
+}
+
+func TestBoostFitNamesAnotherGapAtOnceAndHoldsTheMwCommitOne(t *testing.T) {
+	r := newBoostFitRig(t)
+	verdict, reason := r.hourly(behindAt("aaa1111", application.HostFitItem{Name: "unit mw-doctor", Detail: "mw-doctor.timer is not enabled", Cure: application.HostFitCureUnits}))
+	if verdict != application.DoctorFaulty || !strings.Contains(reason, "desktop is not fit, 1 gaps") || !strings.Contains(reason, "mw-doctor.timer is not enabled") {
+		t.Fatalf("the disabled timer is named at once: %v %q", verdict, reason)
+	}
+	if strings.Contains(reason, "mw-commit") {
+		t.Errorf("mw-commit is named on the first reading: %s", reason)
+	}
+}
+
+func TestBoostFitAnMwCommitGapWithNoCommitToCompareIsNamedAtOnce(t *testing.T) {
+	r := newBoostFitRig(t)
+	gap := application.HostFitItem{Name: "mw-commit", Detail: "cannot read: no commit", Cure: application.HostFitCureUpdate}
+	verdict, reason := r.hourly(fitAnswer{noCommit: true, gaps: []application.HostFitItem{gap}})
+	if verdict != application.DoctorFaulty || !strings.Contains(reason, "mw-commit: cannot read: no commit") {
+		t.Fatalf("want it named at once: %v %q", verdict, reason)
+	}
+}
+
+// noAnswers are the ways an ask gets no answer: ssh could not connect, ssh
+// could not be run, and the ask was cut by its own time limit.
+var noAnswers = map[string]fitAnswer{
+	"ssh exit 255": {exit: 255, out: "ssh: connect to host desktop port 22: Connection timed out"},
+	"a run error":  {err: errors.New("fork/exec ssh: no such file")},
+	"cut, exit -1": {exit: -1},
+}
+
+func TestBoostFitAMissedReadingNeitherNamesAHeldMwNorForgetsIt(t *testing.T) {
+	for name, silent := range noAnswers {
+		t.Run(name, func(t *testing.T) {
+			r := newBoostFitRig(t)
+			r.wantOK(behindAt("aaa1111"))
+			r.wantOK(silent)
+			r.wantBehindNamed(behindAt("aaa1111"))
+		})
+	}
+}
+
+func TestBoostFitADryRunSavesNeitherTheClockNorTheHeldReading(t *testing.T) {
+	r := newBoostFitRig(t)
+	r.answers["desktop"] = behindAt("aaa1111")
+	doc := application.Doctor{Checks: application.DoctorChecks{r.check("laptop")}, State: r.store, Log: r.store,
+		Host: "laptop", Now: func() time.Time { return r.now }}
+	for i := 0; i < 2; i++ {
+		if _, err := doc.Run(context.Background(), doctor.BoostFitName, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept, err := r.store.Load(context.Background(), doctor.BoostFitSeenStateName)
+	if err != nil || !kept.FirstFaulty.IsZero() || len(kept.SeenPaths) != 0 {
+		t.Fatalf("a dry run saved state: %+v %v", kept, err)
+	}
+	r.wantOK(behindAt("aaa1111"))
+}
+
+// mw-gq6.2206 part B: an ask that got no answer read as fit, so a standing
+// fault started its damper over and woke a Millhand again.
+func TestBoostFitAHostThatStopsAnsweringKeepsItsLine(t *testing.T) {
+	gap := application.HostFitItem{Name: "windows-state", Detail: "last written 04:40:10Z", Cure: "his hands"}
+	for name, silent := range noAnswers {
+		t.Run(name, func(t *testing.T) {
+			r := newBoostFitRig(t)
+			_, first := r.hourly(fitAnswer{gaps: []application.HostFitItem{gap}})
+			for i := 0; i < 2; i++ {
+				if verdict, reason := r.hourly(silent); verdict != application.DoctorFaulty || reason != first {
+					t.Fatalf("silent reading %d: want faulty %q, got %v %q", i+1, first, verdict, reason)
+				}
+			}
+			r.wantOK(fitAnswer{})
+		})
+	}
+}
+
+func TestBoostFitAHostNeverFaultyThatDoesNotAnswerIsOk(t *testing.T) {
+	for name, silent := range noAnswers {
+		t.Run(name, func(t *testing.T) {
+			r := newBoostFitRig(t)
+			r.wantOK(silent)
+			r.wantOK(silent)
+		})
+	}
+}
+
+func TestBoostFitARetiredHostLosesItsKeptLine(t *testing.T) {
+	r := newBoostFitRig(t)
+	reach := map[string]string{"desktop": "ssh desktop", "spare": "ssh spare"}
+	r.answers["spare"] = fitAnswer{}
+	probe := func(retired ...string) (application.Verdict, string) {
+		check := r.check("laptop")
+		check.Reach, check.Retired = reach, retired
+		return check.Probe(context.Background())
+	}
+	r.answers["desktop"] = fitAnswer{gaps: []application.HostFitItem{{Name: "fstrim", Detail: "never run", Cure: "c"}}}
+	if verdict, reason := probe(); verdict != application.DoctorFaulty {
+		t.Fatalf("not faulty: %v %q", verdict, reason)
+	}
+	// Inside the hour, and after it.
+	for _, wait := range []time.Duration{time.Minute, time.Hour} {
+		r.now = r.now.Add(wait)
+		if verdict, reason := probe("desktop"); verdict != application.DoctorOK || reason != "" {
+			t.Fatalf("a retired host is still named: %v %q", verdict, reason)
+		}
+	}
+	// Back again but silent, it has no line to bring with it.
+	r.now = r.now.Add(2 * time.Hour)
+	r.answers["desktop"] = fitAnswer{exit: 255}
+	if verdict, reason := probe(); verdict != application.DoctorOK || reason != "" {
+		t.Fatalf("the line it lost came back: %v %q", verdict, reason)
+	}
+}
+
+func TestBoostFitWithNoHostLeftToAskForgetsWhatItKept(t *testing.T) {
+	r := newBoostFitRig(t)
+	r.hourly(behindAt("aaa1111", application.HostFitItem{Name: "fstrim", Detail: "never run", Cure: "c"}))
+	lone := r.check("laptop")
+	lone.Retired = []string{"desktop"}
+	if verdict, reason := lone.Probe(context.Background()); verdict != application.DoctorOK {
+		t.Fatalf("with no Boost to ask: %v %q", verdict, reason)
+	}
+	kept, err := r.store.Load(context.Background(), doctor.BoostFitSeenStateName)
+	if err != nil || len(kept.SeenPaths) != 0 {
+		t.Fatalf("still kept: %+v %v", kept, err)
 	}
 }
