@@ -179,6 +179,25 @@ exit 0
 `, 0o755)
 }
 
+// logsTimeouts puts a timeout before the real one on the script's PATH that
+// notes its arguments and then is the real one. A step the script bounds is
+// counted there, not by the stand-in mw: on a loaded host a 1 s bound can pass
+// before the stand-in has written its first line (mw-gq6.2272).
+func (f *factory) logsTimeouts() {
+	f.t.Helper()
+	real, err := exec.LookPath("timeout")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.write("bin/timeout", "#!/bin/sh\necho \"$*\" >> \"$MW_TEST_DIR/timeout.log\"\nexec \""+real+"\" \"$@\"\n", 0o755)
+}
+
+// boundedRuns counts the runs of `mw <command>` the script started under a
+// timeout of 1 s (logsTimeouts).
+func (f *factory) boundedRuns(command string) int {
+	return strings.Count("\n"+f.read("timeout.log"), "\n1 mw "+command+"\n")
+}
+
 // factory is one throwaway world for the script to run in.
 type factory struct {
 	t      *testing.T
@@ -1309,9 +1328,10 @@ func TestASlowPosternSnapshotIsKilledByItsOwnTimeoutAndDoesNotStopTheTick(t *tes
 	f.mayor("idle", actingByID)
 	f.posternKey()
 	f.posternCount(0)
+	f.logsTimeouts()
 	f.env = append(f.env, "MW_MAIL_SNAPSHOT_TIMEOUT=1")
 	f.write("bin/mw", "#!/bin/sh\ncase \"$1 $2\" in\n"+
-		"\"postern snapshot\") echo \"$*\" >> \"$MW_TEST_DIR/postern.log\"; exec sleep 120 ;;\n"+
+		"\"postern snapshot\") exec sleep 120 ;;\n"+
 		"esac\ncase \"$1\" in\n"+
 		"sync) echo \"$*\" >> \"$MW_TEST_DIR/mw.log\" ;;\n"+
 		"nudge) echo \"$*\" >> \"$MW_TEST_DIR/nudge.log\"; [ -f \"$MW_TEST_DIR/nudge-output\" ] && cat \"$MW_TEST_DIR/nudge-output\" ;;\n"+
@@ -1324,8 +1344,8 @@ func TestASlowPosternSnapshotIsKilledByItsOwnTimeoutAndDoesNotStopTheTick(t *tes
 	elapsed := time.Since(start)
 
 	f.typed(announce("mw-aaa"))
-	if n := f.posternSubCalls("snapshot"); n != 1 {
-		t.Fatalf("mw postern snapshot was called %d times, want 1 (even though it hung)", n)
+	if n := f.boundedRuns("postern snapshot"); n != 1 {
+		t.Fatalf("mw postern snapshot was run under its 1s timeout %d times, want 1 (even though it hung)", n)
 	}
 	if elapsed >= hungBound {
 		t.Fatalf("the tick took %v; a snapshot bounded to a 1s timeout should never have run anywhere near the %v it tried to sleep", elapsed, hungSleep)
@@ -1336,8 +1356,8 @@ func TestASlowPosternSnapshotIsKilledByItsOwnTimeoutAndDoesNotStopTheTick(t *tes
 
 	// The next tick, still inside the snapshot interval, does not retry.
 	f.tick()
-	if n := f.posternSubCalls("snapshot"); n != 1 {
-		t.Fatalf("mw postern snapshot was called %d times after a second tick, want 1 (no retry inside the interval)", n)
+	if n := f.boundedRuns("postern snapshot"); n != 1 {
+		t.Fatalf("mw postern snapshot was run %d times after a second tick, want 1 (no retry inside the interval)", n)
 	}
 }
 
@@ -1588,6 +1608,7 @@ func TestASlowPosternViewIsKilledByItsOwnTimeoutAndNotRetriedInsideItsInterval(t
 	f.servesTheView()
 	f.posternKey()
 	f.posternCount(0)
+	f.logsTimeouts()
 	f.env = append(f.env, "MW_MAIL_VIEW_TIMEOUT=1")
 	f.write("view-sleep", strconv.Itoa(int(hungSleep/time.Second)), 0o644)
 	f.inbox("mw-aaa")
@@ -1606,7 +1627,7 @@ func TestASlowPosternViewIsKilledByItsOwnTimeoutAndNotRetriedInsideItsInterval(t
 
 	f.beadsLevel("lvl-2")
 	f.tick()
-	if n := f.viewRuns(); n != 1 {
+	if n := f.boundedRuns("postern view"); n != 1 {
 		t.Fatalf("mw postern view ran %d times inside its interval after a kill, want 1", n)
 	}
 }
