@@ -285,3 +285,67 @@ func TestMwLandRoomSaysWhyThisHostsDiskGuardRefusesABuilder(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.2302: a host under its memory floor starts no Builder, and so no fixer
+// of a batch, so it says so in its room though its load is under its cores.
+func TestMwLandRoomSaysWhenThisHostsMemoryIsUnderItsFloor(t *testing.T) {
+	for _, c := range []struct {
+		name, config string
+		availableKB  int64
+		short        bool
+	}{
+		{name: "under the floor", availableKB: 512 * 1024, short: true},
+		{name: "at the floor", availableKB: 2048 * 1024},
+		{name: "under the default floor, over the config's", config: "[dispatch]\nroom_min_free_mb = 256\n", availableKB: 512 * 1024},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			cfg := filepath.Join(home, ".config", "mw")
+			if err := os.MkdirAll(cfg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			version, loadavg, meminfo := filepath.Join(home, "version"), filepath.Join(home, "loadavg"), filepath.Join(home, "meminfo")
+			for path, text := range map[string]string{
+				filepath.Join(cfg, "config.toml"): "[rigs]\nlampas = \"" + home + "/lampas\"\n" + c.config,
+				version:                           "Linux version 6.8.0-generic\n",
+				loadavg:                           "0.10 0.10 0.10 1/100 1\n",
+				meminfo:                           fmt.Sprintf("MemAvailable: %d kB\n", c.availableKB),
+			} {
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			was := landRoomLoad
+			t.Cleanup(func() { landRoomLoad = was })
+			landRoomLoad = hostload.Proc{File: loadavg, MemFile: meminfo, Cores: 8, VersionFile: version,
+				DriveFile: filepath.Join(home, "drive-free"),
+				RootFree:  func() (int64, error) { return 100 << 30, nil }}
+			var out strings.Builder
+			cmd := newLandCmd()
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"lampas", "--room"})
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if !c.short {
+				if strings.Contains(out.String(), "memory: ") {
+					t.Fatalf("expected no memory line, got %q", out.String())
+				}
+				return
+			}
+			// NoRoom's own words for a host short of memory alone.
+			words := application.LoadReading{MemAvailableMB: c.availableKB / 1024, MemKnown: true}.NoRoom(application.RoomLimits{})
+			if !strings.Contains(out.String(), "\nmemory: "+words+"\n") {
+				t.Fatalf("expected the line %q, got %q", "memory: "+words, out.String())
+			}
+			room, err := application.ParseBatchRoom("desktop", out.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if room.Free() {
+				t.Fatalf("expected a host under its memory floor to have no room, got %+v", room)
+			}
+		})
+	}
+}

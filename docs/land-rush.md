@@ -132,6 +132,9 @@ Windows drive, or a drive or root disk under its floor) says `disk: <why>` there
 takes no batch or nightly run from another host, and is named with that why, since
 the same guard would refuse the lone runs and the fixer of a batch that failed on
 it (mw-gq6.2299);
+a host under its memory floor (`room_min_free_mb`) says `memory: <why>` there and
+is passed over and named the same way, though a batch already running on a host
+whose memory falls stays on it (mw-gq6.2302);
 with no host that has room it lands at home and waits at the gate, as before.
 
 `batch_hosts` (mw-gq6.2009) is an optional key of the rig's file, a list of host

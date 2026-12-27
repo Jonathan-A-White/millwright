@@ -210,11 +210,21 @@ func (r LoadReading) NoRoom(limits RoomLimits) string {
 			why = append(why, fmt.Sprintf("load %.1f of %d cores at %.2g a core", r.Load, r.Cores, perCore))
 		}
 	}
-	if floor := limits.minFreeMB(); r.MemKnown && r.MemAvailableMB < floor {
-		why = append(why, fmt.Sprintf("%d MB free, under %d MB", r.MemAvailableMB, floor))
+	if memory := r.MemoryShortWhy(limits); memory != "" {
+		why = append(why, memory)
 	}
 	why = append(why, r.disksShort(limits)...)
 	return strings.Join(why, "; ")
+}
+
+// MemoryShortWhy is the reason NoRoom gives for the memory floor, in its words,
+// or "" when the host is not under it or its memory was not read. A host under it
+// takes no batch from another host (mw-gq6.2302).
+func (r LoadReading) MemoryShortWhy(limits RoomLimits) string {
+	if floor := limits.minFreeMB(); r.MemKnown && r.MemAvailableMB < floor {
+		return fmt.Sprintf("%d MB free, under %d MB", r.MemAvailableMB, floor)
+	}
+	return ""
 }
 
 // DiskShortWhy is the reasons NoRoom gives that are a disk's guard, in its words,
