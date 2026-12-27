@@ -1,6 +1,8 @@
 package rig_test
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,8 +75,29 @@ func TestThePackagesSuitePassesUnderAHostileHostGitConfig(t *testing.T) {
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("the suite fails under a hostile host git config: %v\n%s", err, tail(string(out), 6000))
+		t.Fatal(hostileFailure(err, string(out)))
 	}
+}
+
+// hostileNamed is the most failed tests of the child a failure names.
+const hostileNamed = 10
+
+// hostileFailure is what the test above says of a child run that failed: the
+// tests its output says failed first, so that the gate's own words name them
+// (mw-gq6.2335), and then the end of the output.
+func hostileFailure(err error, out string) string {
+	var named []string
+	for _, line := range strings.Split(out, "\n") {
+		rest, failed := strings.CutPrefix(strings.TrimSpace(line), "--- FAIL: ")
+		if fields := strings.Fields(rest); failed && len(fields) > 0 && len(named) < hostileNamed {
+			named = append(named, fields[0])
+		}
+	}
+	said := fmt.Sprintf("the suite fails under a hostile host git config: %v\n%s", err, tail(out, 6000))
+	if len(named) > 0 {
+		said = strings.Join(named, ", ") + ": " + said
+	}
+	return said
 }
 
 // hostileChildTimeout is the bound the child run gets: what the parent has
@@ -111,4 +134,12 @@ func tail(s string, n int) string {
 		return s
 	}
 	return "..." + s[len(s)-n:]
+}
+
+func TestAHostileRunsFailureBeginsWithTheNamesOfTheTestsThatFailedInIt(t *testing.T) {
+	child := "=== RUN   TestOne\n--- FAIL: TestOne (0.01s)\n    a_test.go:9: bad\n" +
+		"    --- FAIL: TestTwo/sub (0.00s)\n" + strings.Repeat("noise\n", 2000) + "FAIL\n"
+	if got := hostileFailure(errors.New("exit status 1"), child); !strings.HasPrefix(got, "TestOne, TestTwo/sub: ") {
+		t.Errorf("expected the failure to begin with both names, got:\n%.300s", got)
+	}
 }
