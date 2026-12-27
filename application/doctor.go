@@ -438,13 +438,13 @@ type Doctor struct {
 	// check.
 	Host string
 
-	// RetryWait is how long a probe that ended cannot-tell on a timeout (i/o
-	// timeout, signal: killed, context deadline exceeded, or took over Ns) waits
+	// RetryWait is how long a probe that ended cannot-tell on a passing fault
+	// (passingWords: a timeout, or a dropped call to systemd's user bus) waits
 	// before it is made once more in the same run; only a second cannot-tell is
-	// logged and noted. A loaded host makes a probe slow, and the next run finds
-	// it ok, so a timeout is not a fault worth a note and the Millhand's wake
-	// (mw-gq6.2025). Zero retries nothing. No retry is made when RunBudget has
-	// not RetryWait left.
+	// logged and noted. A loaded host makes a probe slow or drops its call, and
+	// the next look finds it ok, so a passing fault is not worth a note and the
+	// Millhand's wake (mw-gq6.2025, mw-gq6.2323). Zero retries nothing. No retry
+	// is made when RunBudget has not RetryWait left.
 	RetryWait time.Duration
 
 	// Sleep is how RetryWait is waited: it returns when wait is over or ctx
@@ -614,15 +614,21 @@ func (d Doctor) one(ctx context.Context, check DoctorCheck, dryRun bool) (Doctor
 	return result, err
 }
 
-// timeoutWords are what a cannot-tell reason holds when the probe was cut by a
-// clock and not by anything it found: the beads server's read, a killed
-// command, a context's deadline, and the over-budget reasons of probe.
-var timeoutWords = []string{"i/o timeout", "signal: killed", "context deadline exceeded", "took over "}
+// passingWords are what a cannot-tell reason holds when what stopped the probe
+// may be gone at the next try, and was not anything it found: a clock that cut
+// it (the beads server's read, a killed command, a context's deadline, the
+// over-budget reasons of probe), and a call whose connection to systemd's user
+// bus was dropped (mw-gq6.2323). "Failed to connect to bus" is not one: it says
+// there is no user manager to ask.
+var passingWords = []string{
+	"i/o timeout", "signal: killed", "context deadline exceeded", "took over ",
+	"Transport endpoint is not connected",
+}
 
-// retriable is whether a cannot-tell with this reason is a timeout the probe is
-// made again for, and there is the time for it: RetryWait is set, and the run's
-// budget has more than that left. A reason that says the run's own budget is
-// spent is never made again.
+// retriable is whether a cannot-tell with this reason is a passing fault the
+// probe is made again for, and there is the time for it: RetryWait is set, and
+// the run's budget has more than that left. A reason that says the run's own
+// budget is spent is never made again.
 func (d Doctor) retriable(reason string) bool {
 	if d.RetryWait <= 0 || d.runSpent() {
 		return false
@@ -633,7 +639,7 @@ func (d Doctor) retriable(reason string) bool {
 	if reason == d.overRunBudget() {
 		return false
 	}
-	for _, word := range timeoutWords {
+	for _, word := range passingWords {
 		if strings.Contains(reason, word) {
 			return true
 		}

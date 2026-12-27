@@ -1071,8 +1071,67 @@ func TestDoctorTellsATimeoutThatHappensTwiceAsBefore(t *testing.T) {
 	}
 }
 
+// A systemctl call whose connection to the user's bus is dropped for a moment
+// is as passing as a timeout (mw-gq6.2323).
+const droppedBusCall = "mw-millhand-tick.service: exit status 1: Failed to get properties: Transport endpoint is not connected"
+
+func TestDoctorRetriesADroppedBusCallOnce(t *testing.T) {
+	check := &scriptedProbe{
+		FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "unit-env"},
+		answers:         []probeAnswer{{application.DoctorCannotTell, droppedBusCall}, {application.DoctorOK, ""}},
+	}
+	d, log, notes, waited := retryDoctor(check)
+
+	report, err := d.Run(context.Background(), "", false)
+	if err != nil {
+		t.Fatalf("running: %v", err)
+	}
+	if got := report.Results[0].Verdict; got != "ok" {
+		t.Errorf("the second probe's verdict is the one used: got %q", got)
+	}
+	if check.calls != 2 || len(*waited) != 1 {
+		t.Errorf("probed %d times, waited %v: want 2 and one wait", check.calls, *waited)
+	}
+	if notes.Sets() != 0 {
+		t.Errorf("no doctor note is written and no Millhand woken, got %d", notes.Sets())
+	}
+	for _, line := range log.Lines() {
+		if strings.Contains(line, "cannot-tell") {
+			t.Errorf("no cannot-tell line is logged, got %q", line)
+		}
+	}
+}
+
+func TestDoctorTellsADroppedBusCallThatHappensTwiceOnce(t *testing.T) {
+	check := &scriptedProbe{
+		FakeDoctorCheck: apptest.FakeDoctorCheck{CheckName: "unit-env"},
+		answers:         []probeAnswer{{application.DoctorCannotTell, droppedBusCall}},
+	}
+	d, log, notes, waited := retryDoctor(check)
+
+	for run := 1; run <= 2; run++ {
+		report, err := d.Run(context.Background(), "", false)
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		if got := report.Results[0]; got.Verdict != "cannot-tell" || got.Reason != droppedBusCall {
+			t.Errorf("run %d: got %+v", run, got)
+		}
+	}
+	if check.calls != 4 || len(*waited) != 2 {
+		t.Errorf("probed %d times, waited %v: want each run to probe twice", check.calls, *waited)
+	}
+	if told := strings.Count(strings.Join(log.Lines(), "\n"), "unit-env cannot-tell"); told != 1 {
+		t.Errorf("a cannot-tell is logged once, got %d in %v", told, log.Lines())
+	}
+	if notes.Sets() != 1 {
+		t.Errorf("one doctor note is written, got %d", notes.Sets())
+	}
+}
+
 func TestDoctorDoesNotRetryACannotTellThatIsNotATimeout(t *testing.T) {
 	for _, reason := range []string{
+		"mw-dispatch.service: exit status 1: Failed to connect to bus: No medium found",
 		"the file ~/.config/mw/rigs.toml does not exist",
 		"could not parse the stories: invalid character '<'",
 	} {
