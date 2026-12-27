@@ -953,3 +953,36 @@ func TestEpicRulesReadBatchHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestARigsFileSaysWhyItHasNoShortRunAndAnEmptyWhyIsRefusedByAStrictRead(t *testing.T) {
+	dir := t.TempDir()
+	writeRigFile(t, dir, "millwright", `no_short_run = "its landings reach every slow test, anyway" # not this`+"\n")
+	for _, rig := range []string{"postern", "argus"} {
+		writeRigFile(t, dir, rig, `no_short_run = ""`+"\n")
+	}
+	rules := vault.New(dir)
+	ctx := context.Background()
+
+	strict, err := rules.EpicRequirements(ctx, "millwright")
+	if err != nil {
+		t.Fatalf("reading strictly: %v", err)
+	}
+	lenient, unknown, err := rules.LandingRequirements(ctx, "millwright")
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("reading leniently: %v, unknown keys %v", err, unknown)
+	}
+	for read, got := range map[string]string{"strict": strict.NoShortRun, "lenient": lenient.NoShortRun} {
+		if want := "its landings reach every slow test, anyway"; got != want {
+			t.Errorf("the %s read's NoShortRun = %q, want %q", read, got, want)
+		}
+	}
+
+	if _, err := rules.EpicRequirements(ctx, "postern"); err == nil || !strings.Contains(err.Error(), "no_short_run is empty") {
+		t.Errorf("a strict read of an empty no_short_run = %v, want it refused", err)
+	}
+	// It stops no landing: the lenient read warns and reads no why.
+	got, _, err := rules.LandingRequirements(ctx, "argus")
+	if err != nil || got.NoShortRun != "" || len(got.Warnings) != 1 {
+		t.Errorf("a lenient read of an empty no_short_run = %q, warnings %v, error %v", got.NoShortRun, got.Warnings, err)
+	}
+}

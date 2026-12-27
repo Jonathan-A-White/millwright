@@ -40,6 +40,10 @@ type EpicRequirements struct {
 	// (mw-gq6.1610). It is no requirement of an epic either, so Any does not
 	// count it.
 	ChangelogCheck string
+	// NoShortRun (no_short_run) says why a rig whose tests are slow is better
+	// with no short run, so that mw status does not name it under SHORT RUN
+	// WANTED (mw-svhwiaj.52). It is no requirement of an epic either.
+	NoShortRun string
 	// UnionMergeFiles, when it is not empty, are the files of the rig, as paths
 	// relative to its root or path.Match globs, that every story appends to and
 	// no story cares to order: the docs that list notes, credits or module rows.

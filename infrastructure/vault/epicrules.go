@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -50,6 +51,7 @@ const (
 	BatchHostsKey          = "batch_hosts"
 	LaptopOnlyTermsKey     = "laptop_only_terms"
 	NamedTestsLinkKey      = "named_tests_link"
+	NoShortRunKey          = "no_short_run"
 
 	// The capacity keys: what a deployed rig records of its limits before an
 	// event, each a whole number above zero (mw-gq6.761).
@@ -112,6 +114,7 @@ var beadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 //	batch_hosts            = ["cloud1", "cloud2"]   # the hosts a busy home's batch may be handed to; data_hosts when absent
 //	level_data             = [{ from = "laptop:/home/me/rig/data/raw/", to = "~/data/raw/" }]  # rsync'd level before a batch's gate on any other host
 //	data_files             = ["docs/lxx-report.md", "docs/lxx-align/**"]
+//	no_short_run           = "its landings reach every slow test anyway"  # mw status does not name it under SHORT RUN WANTED
 //	named_tests_link       = "npm run lxx:link"  # run in a landing before the named tests of a main-alone run, to make the data link a bare landing lacks
 //	laptop_only_terms      = ["lxx:rechoose", "data/raw"]  # words that, in a story's acceptance or description, keep mw path set from leaving it host=auto
 //	capacity_viewers       = 300     # expected concurrent viewers
@@ -169,7 +172,7 @@ func (v *Vault) readRigFile(_ context.Context, rig string, lenient bool) (domain
 // knownKeys are the keys a rig's file has.
 var knownKeys = map[string]bool{
 	EpicSectionsKey: true, EpicLastStoryLabelsKey: true, GuestKey: true, VersionFilesKey: true, ChangelogFilesKey: true, ChangelogCheckKey: true, UnionMergeFilesKey: true, RegeneratedFilesKey: true, TimingTestsKey: true,
-	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, BatchHostsKey: true, LaptopOnlyTermsKey: true, NamedTestsLinkKey: true, LevelDataKey: true,
+	PublicURLKey: true, SiteURLKey: true, HealthzURLKey: true, FilesExpectedKey: true, ReleaseOnPathKey: true, TermsTitleKey: true, NeedsLaptopKey: true, NightlySuiteKey: true, SuiteEpicKey: true, SuiteEveryKey: true, SuiteHostKey: true, BuilderCallKey: true, DataHostsKey: true, DataFilesKey: true, BatchHostsKey: true, LaptopOnlyTermsKey: true, NamedTestsLinkKey: true, NoShortRunKey: true, LevelDataKey: true,
 	LandingKey: true, BatchEveryKey: true, BatchMinKey: true, BatchMaxKey: true,
 	BatchFixerModelKey: true, BatchFixerEffortKey: true, BatchFixerTurnsKey: true,
 	CapacityViewersKey: true, CapacitySSECapKey: true, CapacityNginxConnectionsKey: true, CapacityMemoryFreeKey: true,
@@ -383,6 +386,24 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 			requirements.NamedTestsLink = command[0]
 			continue
 		}
+		if found && key == NoShortRunKey {
+			why, err := quotedStrings(value)
+			if err != nil || len(why) > 1 {
+				return requirements, nil, fmt.Errorf("line %d: expected `%s = \"<why>\"`, got %q", i+1, NoShortRunKey, lines[i])
+			}
+			// An empty why says nothing. It stops no landing: it is only
+			// mw status's word, so a lenient read warns of it.
+			if len(why) == 0 {
+				said := fmt.Sprintf("line %d: %s is empty: say why, or delete it", i+1, NoShortRunKey)
+				if !lenient {
+					return requirements, nil, errors.New(said)
+				}
+				requirements.Warnings = append(requirements.Warnings, said)
+				continue
+			}
+			requirements.NoShortRun = why[0]
+			continue
+		}
 		if found && key == ChangelogCheckKey {
 			command, err := quotedStrings(value)
 			if err != nil || len(command) != 1 {
@@ -477,8 +498,8 @@ func parseRigFile(written string, lenient bool) (domain.EpicRequirements, []stri
 				requirements.VersionFiles = names
 			}
 		default:
-			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
-				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, BatchHostsKey, LaptopOnlyTermsKey, NamedTestsLinkKey, LevelDataKey,
+			return requirements, nil, fmt.Errorf("line %d: %q is not a key a rig's file has (it has %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s the capacity keys %s, %s, %s and %s, the %s tables, the feature keys %s, %s, %s and %s, and the landing keys %s, %s, %s, %s, %s, %s and %s)",
+				i+1, key, EpicSectionsKey, EpicLastStoryLabelsKey, GuestKey, VersionFilesKey, ChangelogFilesKey, ChangelogCheckKey, UnionMergeFilesKey, TimingTestsKey, PublicURLKey, SiteURLKey, HealthzURLKey, FilesExpectedKey, ReleaseOnPathKey, TermsTitleKey, NeedsLaptopKey, NightlySuiteKey, SuiteEpicKey, SuiteEveryKey, SuiteHostKey, BuilderCallKey, DataHostsKey, DataFilesKey, BatchHostsKey, LaptopOnlyTermsKey, NamedTestsLinkKey, NoShortRunKey, LevelDataKey,
 				CapacityViewersKey, CapacitySSECapKey, CapacityNginxConnectionsKey, CapacityMemoryFreeKey, RegeneratedFilesKey,
 				FeatureShareKey, FeatureShareMinKey, FeatureShareMaxKey, FeatureFloorKey,
 				LandingKey, BatchEveryKey, BatchMinKey, BatchMaxKey, BatchFixerModelKey, BatchFixerEffortKey, BatchFixerTurnsKey)
