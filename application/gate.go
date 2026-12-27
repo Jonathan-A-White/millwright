@@ -340,8 +340,8 @@ func (n Next) gateWithSpecs(ctx context.Context, c *closeOut, report *NextReport
 		tests = n.gateOnACalmHost(ctx, c, report, dir, what, span)
 	}
 	log = gateLogOf(tests.Checked)
-	if first, ok := firstRunOf(tests.Err); ok {
-		log = gateLogOf(first)
+	if runs := runsOf(tests.Err); len(runs) > 0 {
+		log = gateLogOfRuns(runs)
 	}
 	if tests.Err != nil || tests.Checked.NotRun || !tests.Checked.Passed || n.SpecChecks == nil {
 		return tests, log
@@ -357,8 +357,8 @@ func (n Next) gateWithSpecs(ctx context.Context, c *closeOut, report *NextReport
 		run, err = n.specsAgain(ctx, c, report, dir, span, before, run)
 	}
 	if err != nil {
-		if first, ok := firstRunOf(err); ok {
-			log += "\n" + gateLogOf(first)
+		if runs := runsOf(err); len(runs) > 0 {
+			log += "\n" + gateLogOfRuns(runs)
 		}
 		if isHostBusy(err) || isHostStillBusy(err) || isGivesWay(err) {
 			return gated{Err: err}, log
@@ -562,7 +562,7 @@ func (n Next) mergedResultGate(ctx context.Context, c *closeOut, report *NextRep
 		again, err := n.timedChecks(ctx, c, report, dir, span)
 		c.gate.settleRerun(again, err, m.busy)
 		m.calmed, m.failed = false, false
-		if over := n.failedFarOver(ctx, onMerged, again, err); over != nil {
+		if over := n.failedFarOver(ctx, onMerged, m.first, again, err); over != nil {
 			return gated{Err: over}, ""
 		}
 		said := ranTwice(onMerged, n.Host, m.busy, m.first, again, err)
@@ -762,7 +762,7 @@ func (n Next) gateRunAgain(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	again, err := n.timedChecks(ctx, c, report, dir, span)
 	c.gate.settleRerun(again, err, busy)
-	if over := n.failedFarOver(ctx, what, again, err); over != nil {
+	if over := n.failedFarOver(ctx, what, first, again, err); over != nil {
 		return gated{Err: over}, before
 	}
 	said := ranTwice(what, n.Host, busy, first, again, err)
@@ -770,16 +770,18 @@ func (n Next) gateRunAgain(ctx context.Context, c *closeOut, report *NextReport,
 	return secondStopped(gated{Checked: again, Err: err, Said: said}, what, first), before
 }
 
-// failedFarOver says a run that was made, and failed, ended with the host far
-// over its cores: the failure is the host's, and the HostBusyError says so. It
-// is nil for a run that passed, did not start, or ended with the host not far
-// over, or whose load cannot be read.
-func (n Next) failedFarOver(ctx context.Context, what string, run Checked, err error) error {
+// failedFarOver says a run made again after first failed was made, failed too,
+// and ended with the host far over its cores: the failure is the host's, and the
+// HostBusyError it unwraps to says so; both runs are carried with it
+// (runAgainStopped, mw-gq6.2317). It is nil for a run that passed, did not start,
+// or ended with the host not far over, or whose load cannot be read.
+func (n Next) failedFarOver(ctx context.Context, what string, first, run Checked, err error) error {
 	if err != nil || run.NotRun || run.Passed {
 		return nil
 	}
 	if after, ok := n.readLoad(ctx); ok && after.FarOver() {
-		return HostBusyError{Host: n.Host, Reading: after, What: what, After: true}
+		busy := HostBusyError{Host: n.Host, Reading: after, What: what, After: true}
+		return &runAgainStopped{what: what, first: first, again: &run, why: busy}
 	}
 	return nil
 }

@@ -396,10 +396,13 @@ func (l EpicLevel) tested(ctx context.Context, c *closeOut, nr *NextReport, r *E
 		took := time.Duration((c.gate.seconds - ran) * float64(time.Second))
 		gate = l.runAgainIfAlonePasses(ctx, c, nr, r, dir, what, gate, took)
 	}
-	first, stopped := firstRunOf(gate.Err)
+	var tails []string
+	for _, run := range runsOf(gate.Err) {
+		tails = append(tails, run.Tail(CheckLines))
+	}
 	switch checked := gate.Checked; {
-	case stopped:
-		return fmt.Errorf("%s gave no verdict: %w: %s", what, gate.Err, first.Tail(CheckLines))
+	case len(tails) > 0:
+		return fmt.Errorf("%s gave no verdict: %w: %s", what, gate.Err, strings.Join(tails, "\n"))
 	case gate.Err != nil:
 		return fmt.Errorf("%s could not be run: %w", what, gate.Err)
 	case checked.NotRun:

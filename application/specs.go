@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -59,19 +60,26 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 		}
 		if waitErr != nil {
 			stopped := secondStopped(gated{Err: waitErr}, changedSpecsWhole, first.Checked).Err
+			// A run again that was made and ended far over is the host's, and is
+			// handed back as a gate's is (mw-gq6.2317).
+			var far HostBusyError
+			if errors.As(waitErr, &far) && far.After {
+				return Refusal{ReasonHostBusy, fmt.Sprintf("the rig's changed specs were not counted %s: %s", where, firstLine(waitErr.Error())),
+					n.runsSaid(ctx, c, report, stopped, dir)}, true
+			}
 			failing := ""
 			if names := FailingTestsShort(first.Output); names != "" {
 				failing = " [" + names + "]"
 			}
 			return Refusal{notRunReason(waitErr), fmt.Sprintf("the rig's changed specs failed %s%s and were not run again: %s", where, failing, firstLine(waitErr.Error())),
-				n.firstRunSaid(ctx, c, report, stopped, dir)}, true
+				n.runsSaid(ctx, c, report, stopped, dir)}, true
 		}
 	}
 	named := strings.Join(run.Specs, ", ")
 	switch {
 	case err != nil:
 		// A process of its own may say its run again did not start (mw-gq6.2285).
-		said, gave := n.firstRunSaid(ctx, c, report, err, dir), "could not be run"
+		said, gave := n.runsSaid(ctx, c, report, err, dir), "could not be run"
 		if said != "" {
 			gave = "gave no verdict"
 		}
@@ -173,7 +181,7 @@ func (n Next) specsRunAgainIfAlonePasses(ctx context.Context, c *closeOut, repor
 	if len(run.LeftOut) > 0 {
 		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
 	}
-	if over := n.failedFarOver(ctx, changedSpecsWhole, run.Checked, err); over != nil {
+	if over := n.failedFarOver(ctx, changedSpecsWhole, first.Checked, run.Checked, err); over != nil {
 		return first, nil, over
 	}
 	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))

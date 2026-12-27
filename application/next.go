@@ -2268,8 +2268,9 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 	said := n.rigsGate(ctx, c, report, all, base)
 	gate, where, mergedRun := said.gate, said.where, said.mergedRun
 	checked, err := gate.Checked, gate.Err
-	// A run again that did not start is told with the run that failed (mw-gq6.2285).
-	first, gave := n.firstRunSaid(ctx, c, report, err, where), "could not be run"
+	// A run again that gave no verdict is told with the runs that were made
+	// (mw-gq6.2285, mw-gq6.2317).
+	first, gave := n.runsSaid(ctx, c, report, err, where), "could not be run"
 	if first != "" {
 		gave = "gave no verdict"
 	}
@@ -3103,7 +3104,7 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 			return Landed{}, offTheSlot{waits}
 		}
 		checked, err := gate.Checked, gate.Err
-		first, gave := n.firstRunSaid(ctx, c, report, err, dir), "could not be run"
+		first, gave := n.runsSaid(ctx, c, report, err, dir), "could not be run"
 		if first != "" {
 			first, gave = "\n\n"+first, "gave no verdict"
 		}
@@ -3132,8 +3133,13 @@ func (n Next) push(ctx context.Context, c *closeOut, report *NextReport, dir str
 	// merge started from.
 	if !landed.FastForward {
 		if refusal, stop := n.mergedSpecsRefusal(ctx, c, report, dir, landed.Before); stop {
-			return Landed{}, failedFor(refusal.Reason, fmt.Errorf("%s and %s do not pass together: %s, so nothing was pushed\n\n%s",
-				c.branch, c.target, refusal.Why, refusal.Said))
+			// A run the host's load spoiled says nothing of the two together.
+			verdict := "do not pass together"
+			if refusal.Reason == ReasonHostBusy {
+				verdict = "were not judged together"
+			}
+			return Landed{}, failedFor(refusal.Reason, fmt.Errorf("%s and %s %s: %s, so nothing was pushed\n\n%s",
+				c.branch, c.target, verdict, refusal.Why, refusal.Said))
 		}
 	}
 
