@@ -3,6 +3,7 @@ package rig
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -94,6 +95,11 @@ func (w *Worktrees) regenerateFiles(ctx context.Context, dir string, entries []d
 	undo, err := w.provide(ctx, dir)
 	defer undo()
 	if err != nil {
+		// An install hung past its bound twice is the host's fault and no conflict
+		// of the branch's (mw-gq6.2322): it is returned as it is.
+		if isInstallHung(err) {
+			return nil, err
+		}
 		return nil, refused(stopped, "CONFLICT (regenerated): %s could not be generated: %v", strings.Join(generated, ", "), err)
 	}
 	var done []application.Regeneration
@@ -209,6 +215,9 @@ func (w *Worktrees) regenerateMerged(ctx context.Context, dir string, rules doma
 		if _, undo := w.git(ctx, dir, "reset", "--hard", before); undo != nil {
 			said = fmt.Sprintf("%s\nCONFLICT (not undone): the merge in %s could not be undone: %v", said, dir, oneLine(undo.Error()))
 		}
+		if isInstallHung(err) {
+			return nil, err
+		}
 		return nil, &application.MergeConflict{Files: files, Said: said}
 	}
 	return done, nil
@@ -225,6 +234,12 @@ func refused(stopped error, why string, args ...any) error {
 		why = "CONFLICT (not settled): " + why
 	}
 	return fmt.Errorf("%w\n%s", stopped, why)
+}
+
+// isInstallHung reports whether err is an application.InstallHungError.
+func isInstallHung(err error) bool {
+	var hung *application.InstallHungError
+	return errors.As(err, &hung)
 }
 
 // hasConflictMarker reports whether the file at path holds a line git writes

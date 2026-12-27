@@ -422,6 +422,13 @@ func (w *Worktrees) MergeRuled(ctx context.Context, landingDir, branch string, r
 			return application.Landed{}, w.notMerged(ctx, landingDir, branch, err, unread)
 		}
 		unioned, regenerated, err = w.unionConflicts(ctx, landingDir, driver, rules, err)
+		if isInstallHung(err) {
+			// The host's fault, not a conflict of the branch's (mw-gq6.2322).
+			if _, abort := w.git(ctx, landingDir, "merge", "--abort"); abort != nil {
+				err = fmt.Errorf("%w (and the half-made merge in %s could not be undone: %v)", err, landingDir, oneLine(abort.Error()))
+			}
+			return application.Landed{}, err
+		}
 		if err != nil {
 			said := fmt.Sprintf("%v: %v", application.ErrMergeConflict, err)
 			if _, abort := w.git(ctx, landingDir, "merge", "--abort"); abort != nil {

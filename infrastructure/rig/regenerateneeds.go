@@ -1,11 +1,9 @@
 package rig
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -72,7 +70,7 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 				}
 				made = append(made, to)
 			} else if said, err := w.npmCi(ctx, dir); err != nil {
-				return undo, fmt.Errorf("npm ci in the landing failed, so the generator has no node_modules: %v; its last lines: %s", err, lastLines(said))
+				return undo, fmt.Errorf("npm ci in the landing failed, so the generator has no node_modules: %w; its last lines: %s", err, lastLines(said))
 			}
 		}
 	}
@@ -126,12 +124,18 @@ func (w *Worktrees) rigOf(ctx context.Context, dir string) string {
 	return filepath.Dir(common)
 }
 
-// npmCi installs the packages of the rig in dir.
+// npmCi installs the packages of the rig in dir, each try given at most
+// npmBound: one over it is ended with everything it started and run once more
+// (mw-gq6.2322).
 func (w *Worktrees) npmCi(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, w.npm, "ci", "--no-audit", "--no-fund")
-	cmd.Dir = dir
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	return out.String(), err
+	const step = "npm ci --no-audit --no-fund"
+	return boundedInstalls(ctx, w.npmBound, os.Stderr, func(ctx context.Context) (string, string, error) {
+		limited, cancel := context.WithTimeout(ctx, w.npmBound)
+		defer cancel()
+		output, err := runLine(limited, Shell, shellWords([]string{w.npm})+" ci --no-audit --no-fund", dir, 0, nil)
+		if err != nil && ctx.Err() == nil && limited.Err() != nil {
+			return output, step, err
+		}
+		return output, "", err
+	})
 }

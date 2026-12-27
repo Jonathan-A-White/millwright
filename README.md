@@ -2086,6 +2086,14 @@ reach = ["api.anthropic.com:443", "github.com:443"]  # default; what the wifi ch
 powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"  # default; wifi check's Windows-backed sign
 ```
 
+Each `npm ci` and `npm install` that a gate, its changed specs, a new worktree or
+a landing's generator runs has 10 minutes (mw-gq6.2322). One still running then
+has its whole process group ended and is run once more (in a command line, by
+running the line again); over the bound a second time, it is a fault of the host:
+a close-out hands the story back for its close-out alone (`host-busy`), with no
+attempt spent, and a batch leaves its stories queued. Only a plain `npm ci` or
+`npm install` in the line is timed, not one a script or `make` target runs.
+
 A rig a story names but this host has no checkout of is said so plainly, and the
 story is left for the host that has it. A rig `[tests]` does not name is checked
 with `make test`. The `[tests]` line is also what a session working that rig may

@@ -61,8 +61,11 @@ type Checks struct {
 	nice      int
 	jobs      int
 	runs      *TestRuns
-	read      func() (GateLines, error)
-	now       func() time.Time
+	// installBound is the most one run of an npm ci or npm install may take
+	// (WithInstallBound), InstallBound unless it says otherwise.
+	installBound time.Duration
+	read         func() (GateLines, error)
+	now          func() time.Time
 	// boundRun puts a run's own bound on its context: context.WithTimeout, but
 	// for a test that keeps the bound by a clock of its own (mw-gq6.2272).
 	boundRun func(context.Context, time.Duration) (context.Context, context.CancelFunc)
@@ -147,6 +150,16 @@ func WithTestRuns(runs *TestRuns) CheckOption {
 	return func(c *Checks) { c.runs = runs }
 }
 
+// WithInstallBound names the most one run of an `npm ci` or `npm install` in a
+// rig's command line may take, instead of InstallBound.
+func WithInstallBound(d time.Duration) CheckOption {
+	return func(c *Checks) {
+		if d > 0 {
+			c.installBound = d
+		}
+	}
+}
+
 // WithTimingTests gives each rig's commands MW_TIMING=skip and MW_TIMING_TESTS
 // as the rig's timing_tests globs, by rig name (application.TimingEnv), so the
 // tests that need a real clock leave the gate and the suite runs. A rig the map
@@ -164,7 +177,7 @@ func WithTimingTests(timing map[string][]string) CheckOption {
 // NewChecks returns the checks of a rig whose tests are DefaultCommand, unless
 // an option says otherwise.
 func NewChecks(opts ...CheckOption) *Checks {
-	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now, boundRun: context.WithTimeout}
+	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now, boundRun: context.WithTimeout, installBound: InstallBound}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -285,7 +298,7 @@ func (c *Checks) runLineWith(ctx context.Context, rig, dir, command string, extr
 		runCtx, cancel = c.boundRun(ctx, bound)
 		defer cancel()
 	}
-	output, err := runLine(runCtx, c.shell, command, dir, c.nice, env)
+	output, err := runInstalling(runCtx, c.installBound, c.shell, command, dir, c.nice, env)
 	release()
 	if err != nil && ctx.Err() == nil && runCtx.Err() != nil {
 		return application.Checked{}, &application.RunCutError{Bound: application.RunBoundOf(ctx)}
@@ -340,7 +353,7 @@ var termGrace = 10 * time.Second
 // Playwright started in a group of its own does not hold the port the next run
 // needs (mw-gq6.625). A rig that means to leave a server running starts it
 // through its service manager, not as a child of its command.
-func runLine(ctx context.Context, shell, command, dir string, nice int, env []string) (string, error) {
+func runLine(ctx context.Context, shell, command, dir string, nice int, env []string, extra ...*os.File) (string, error) {
 	argv := []string{shell, "-c", command}
 	if nice > 0 {
 		argv = append([]string{"nice", "-n", strconv.Itoa(nice)}, argv...)
@@ -376,6 +389,7 @@ func runLine(ctx context.Context, shell, command, dir string, nice int, env []st
 	}
 	defer read.Close()
 	cmd.Stdout, cmd.Stderr = write, write
+	cmd.ExtraFiles = extra
 	if err := cmd.Start(); err != nil {
 		write.Close()
 		return "", err

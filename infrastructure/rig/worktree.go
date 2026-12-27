@@ -59,7 +59,9 @@ type Worktrees struct {
 	// npm is the command that installs a node rig's packages in a fresh
 	// worktree (mw-gq6.1126), and setupNotes what Add did there, by worktree
 	// directory, for SetupNote to hand on.
-	npm        string
+	npm string
+	// npmBound is the most one run of an npm ci of this adapter's own may take.
+	npmBound   time.Duration
 	setupMu    sync.Mutex
 	setupNotes map[string]string
 }
@@ -102,6 +104,16 @@ func WithNpm(program string) Option {
 	return func(w *Worktrees) { w.npm = program }
 }
 
+// WithNpmBound names the most one run of the npm ci a new worktree or a
+// landing's generator is installed with may take, instead of InstallBound.
+func WithNpmBound(d time.Duration) Option {
+	return func(w *Worktrees) {
+		if d > 0 {
+			w.npmBound = d
+		}
+	}
+}
+
 // WithMergeScript replaces the trim-safe merge driver mw carries
 // (millwright.TrimMergeScript) on every merge and rebase: for a test that needs
 // a driver that fails.
@@ -139,7 +151,7 @@ func WithBuildStretch(times int) Option {
 
 // New returns a Worktrees that runs git as this host has it.
 func New(opts ...Option) *Worktrees {
-	w := &Worktrees{program: Program, remote: DefaultRemote, npm: Npm, raceWait: DefaultRaceWait, refreshLimit: GrindRefreshLimit,
+	w := &Worktrees{program: Program, remote: DefaultRemote, npm: Npm, npmBound: InstallBound, raceWait: DefaultRaceWait, refreshLimit: GrindRefreshLimit,
 		writersWait: writersWait,
 		endProcess:  func(pid int) error { return syscall.Kill(pid, syscall.SIGKILL) }}
 	for _, opt := range opts {
@@ -337,13 +349,9 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 		return nil
 	}
 	started := time.Now()
-	cmd := exec.CommandContext(ctx, w.npm, "ci", "--no-audit", "--no-fund")
-	cmd.Dir = dir
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
-		said := strings.TrimSpace(out.String())
+	out, err := w.npmCi(ctx, dir)
+	if err != nil {
+		said := strings.TrimSpace(out)
 		if len(said) > 2000 {
 			said = "..." + said[len(said)-2000:]
 		}
