@@ -19,10 +19,11 @@ const (
 	NightlyTimingKind = "timing"
 )
 
-// nightlySuiteDoctorChecks are the doctor checks that make a host one the night's
-// suite is not started on while another can take it (mw-gq6.2296): the wall
-// clock stepping back, and the Windows side of a WSL host not as it must be.
-var nightlySuiteDoctorChecks = []string{"clock-steps", "windows-state"}
+// nightlyDoctorChecks are the doctor checks that make a host one the night's
+// suite (mw-gq6.2296) and timing run (mw-gq6.2306) are not started on while
+// another can take them: the wall clock stepping back, and the Windows side of a
+// WSL host not as it must be.
+var nightlyDoctorChecks = []string{"clock-steps", "windows-state"}
 
 // NightlyElsewhere is the host book of the nightly runs and how one runs on
 // another host: the far end of an ssh. Rooms is BatchElsewhere's ask (mw land
@@ -77,11 +78,10 @@ type NightlyPlace struct {
 // (mw-gq6.1617): when the home is busy, the host of the book with room that has
 // the lowest load for its cores. The home is busy too while gates are queued for
 // its gate lock, since a run that joins the queue waits behind them (mw-gq6.1921).
-// The night's suite is also run elsewhere when the home's
-// doctor names one of nightlySuiteDoctorChecks faulty (mw-gq6.2296). None, and so
-// the run on the home as before, when
-// the home is neither busy nor faulty, the book is not there or cannot be read,
-// or no host has room.
+// The night's suite and timing run are also run elsewhere when the home's doctor
+// names one of nightlyDoctorChecks faulty (mw-gq6.2296, mw-gq6.2306). None, and
+// so the run on the home as before, when the home is neither busy nor faulty, the
+// book is not there or cannot be read, or no host has room.
 func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, bool) {
 	if p.Elsewhere == nil {
 		return "", false
@@ -108,11 +108,12 @@ func (p NightlyPlace) Choose(ctx context.Context, kind, rig string) (string, boo
 	return host, ok
 }
 
-// doctorFault is the checks of nightlySuiteDoctorChecks host's last whole doctor
-// run left faulty, joined, and "" for none. It reads only for the night's suite.
+// doctorFault is the checks of nightlyDoctorChecks host's last whole doctor run
+// left faulty, joined, and "" for none. It reads only for the night's suite and
+// timing run, not for a shadow suite.
 // A verdict that cannot be read, or is over DoctorVerdictStale old, names none.
 func (p NightlyPlace) doctorFault(ctx context.Context, kind, host string) string {
-	if kind != NightlySuiteKind || p.Notes == nil {
+	if (kind != NightlySuiteKind && kind != NightlyTimingKind) || p.Notes == nil {
 		return ""
 	}
 	note, err := p.Notes.Note(ctx, DoctorVerdictKey(host))
@@ -129,7 +130,7 @@ func (p NightlyPlace) doctorFault(ctx context.Context, kind, host string) string
 	}
 	var named []string
 	for _, finding := range verdict.Faulty {
-		if slices.Contains(nightlySuiteDoctorChecks, finding.Check) {
+		if slices.Contains(nightlyDoctorChecks, finding.Check) {
 			named = append(named, finding.Check)
 		}
 	}
@@ -145,9 +146,9 @@ func (p NightlyPlace) homeTakes(ctx context.Context, kind string) bool {
 
 // freest is the freest host of rooms with room that the nightly kind of rig may
 // be run on, but the home, those in but, a drained box, a host short of disk or
-// memory and, for the night's suite, a host its doctor names faulty
-// (doctorFault), the last three of which are said (notDrained, sayShort). A rig
-// whose file cannot be read has none.
+// memory and, for the night's suite and timing run, a host its doctor names
+// faulty (doctorFault), the last three of which are said (notDrained, sayShort).
+// A rig whose file cannot be read has none.
 func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []BatchRoom, but map[string]bool) (string, bool) {
 	if kind == NightlyTimingKind {
 		rooms = withMwTiming(rooms)

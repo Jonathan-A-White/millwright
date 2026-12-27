@@ -77,6 +77,14 @@ the load, nothing is kept and no bug is filed. Otherwise it takes the host's gat
 lock and runs the rig's `[tests]` command in a throwaway worktree of origin's
 main with `MW_TIMING=only` and `MW_TIMING_TESTS` (the rig's globs).
 
+The host's wall clock is watched while that command runs, as `mw suite` watches it
+(mw-gq6.2306). A red run during which the clock stepped back over 20 times (a run
+under an hour is counted as an hour) skips the night: one line names the host and
+the count, nothing is kept, filed or commented on, and the next night tries again.
+A green run counts as ever. The night's run is also not started on a host whose
+last doctor run named `clock-steps` or `windows-state` faulty while another can
+take it.
+
 While the home is busy (its load at its cores, or its gate lock held by a gate) and
 another host has the rig checked out, a free gate lock and a load under its cores,
 the run is made there instead, by `mw timing <rig>` over ssh, so that it does not

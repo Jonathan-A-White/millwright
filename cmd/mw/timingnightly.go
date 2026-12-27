@@ -6,6 +6,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
+	"github.com/Jonathan-A-White/millwright/infrastructure/doctor"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostload"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
@@ -81,6 +82,7 @@ func newNightlyTiming(host string, suiteHour int, out io.Writer) (*application.N
 		Rules: files, Suites: files, History: files, Records: files, Files: mwVault(dir, host),
 		Source: worktrees, Trees: worktrees, Heads: worktrees,
 		Runner: rig.NewChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns)),
+		Clock:  &doctor.RealClock{},
 		Uptime: hostload.Uptime{},
 		Filer:  application.TimingFiler{Tracker: gateway, Rules: files},
 		Load:   hostload.Proc{}, GateLock: hostGateLock(),
