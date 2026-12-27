@@ -338,8 +338,9 @@ func (w *Worktrees) noteSetup(dir, note string) {
 // session finds node_modules where it starts (mw-gq6.1126). A rig with no
 // package-lock.json is left alone. A rig whose own checkout holds a node_modules
 // with binaries in its .bin (hasBinaries), installed as the worktree's
-// package-lock.json names (unlikeLock, mw-f2wn7fq), has a copy of it made in the
-// worktree (mw-gq6.1674) by copyNodeModules, whose files are hard links to the
+// package-lock.json names (unlikeCheckout, mw-f2wn7fq), has a copy of it, and of
+// each workspace's own node_modules (mw-gq6.2333), made in the
+// worktree (mw-gq6.1674) by copyRigModules, whose files are hard links to the
 // checkout's, so that an npm ci in the worktree does not empty the checkout's
 // one copy (mw-gq6.1914); the copy is kept out of git, whatever the rig's
 // .gitignore says of node_modules; one whose checkout has none, none usable, or
@@ -355,13 +356,16 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 		return nil
 	}
 	why := "this host has no checkout of the rig with node_modules to link from"
-	if modules := filepath.Join(rigDir, "node_modules"); hasBinaries(modules) {
-		unlike := unlikeLock(filepath.Join(dir, "package-lock.json"), modules)
+	if hasBinaries(filepath.Join(rigDir, "node_modules")) {
+		unlike := unlikeCheckout(filepath.Join(dir, "package-lock.json"), rigDir)
 		if unlike == "" {
-			if err := copyNodeModules(modules, filepath.Join(dir, "node_modules")); err != nil {
+			made, err := copyRigModules(rigDir, dir)
+			if err != nil {
 				return w.setUpFailed(ctx, rigDir, dir, branch, fmt.Errorf("node_modules of %s could not be copied into the new worktree %s, so the story is not started: %w", rigDir, dir, err))
 			}
-			w.keepOutOfGit(ctx, dir, "/node_modules")
+			for _, name := range made {
+				w.keepOutOfGit(ctx, dir, "/"+name)
+			}
 			return nil
 		}
 		why = "the checkout's node_modules is not what package-lock.json names: " + unlike
@@ -379,10 +383,18 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 		}
 		return w.setUpFailed(ctx, rigDir, dir, branch, failure)
 	}
-	w.keepOutOfGit(ctx, dir, "/node_modules")
+	w.keepInstalledOutOfGit(ctx, dir)
 	w.noteSetup(dir, fmt.Sprintf("ran npm ci in the new worktree (%d s), as %s",
 		int(time.Since(started).Round(time.Second)/time.Second), why))
 	return nil
+}
+
+// keepInstalledOutOfGit keeps what npm ci made in dir out of git: the root's
+// node_modules and each workspace's own.
+func (w *Worktrees) keepInstalledOutOfGit(ctx context.Context, dir string) {
+	for _, name := range append([]string{"node_modules"}, workspaceModules(filepath.Join(dir, "package-lock.json"))...) {
+		w.keepOutOfGit(ctx, dir, "/"+name)
+	}
 }
 
 // setUpFailed takes the worktree and its branch away and returns failure, with
