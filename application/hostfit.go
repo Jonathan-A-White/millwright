@@ -188,6 +188,10 @@ type HostFitProbes interface {
 	// GiveWay says whether this host gives way, and when the Windows half last
 	// renewed it.
 	GiveWay(ctx context.Context) (gives bool, renewed time.Time, err error)
+	// GiveWayWantOfMemory says why the last windows-state makes an old renew a
+	// want of Windows memory: the tick task stopped before it ended, or little
+	// memory free. "" when it says neither or cannot be read.
+	GiveWayWantOfMemory(ctx context.Context) string
 	Limits(ctx context.Context) (HostFitLimits, error)
 }
 
@@ -274,12 +278,15 @@ func (h HostFit) Run(ctx context.Context) HostFitReport {
 		add(unread("give-way-renew", err, HostFitCureGiveWay))
 	case !gives:
 		// A host that does not give way has no Windows half to renew it.
-	case renewed.IsZero() || now.Sub(renewed) > HostFitRenewMaxAge:
-		detail := "the Windows half of give way has never renewed the marker"
-		if !renewed.IsZero() {
-			detail = fmt.Sprintf("the Windows half of give way last renewed %s ago (over 10 minutes)", ageOf(now.Sub(renewed)))
+	case renewed.IsZero():
+		add(HostFitItem{Name: "give-way-renew", Detail: "the Windows half of give way has never renewed the marker", Cure: HostFitCureGiveWay})
+	case now.Sub(renewed) > HostFitRenewMaxAge:
+		item := HostFitItem{Name: "give-way-renew", Detail: fmt.Sprintf("the Windows half of give way last renewed %s ago (over 10 minutes)", ageOf(now.Sub(renewed))), Cure: HostFitCureGiveWay}
+		// A task Windows had no memory to run is mended by no paste (mw-gq6.2307).
+		if why := h.Probes.GiveWayWantOfMemory(ctx); why != "" {
+			item.Detail, item.Cure = item.Detail+": "+why, HostFitCureMemory
 		}
-		add(HostFitItem{Name: "give-way-renew", Detail: detail, Cure: HostFitCureGiveWay})
+		add(item)
 	default:
 		add(HostFitItem{Name: "give-way-renew", OK: true, Detail: fmt.Sprintf("the Windows half of give way renewed %s ago", ageOf(now.Sub(renewed)))})
 	}

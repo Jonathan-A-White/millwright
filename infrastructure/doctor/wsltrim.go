@@ -404,8 +404,10 @@ type WSLDriveFree struct {
 	// said in the warning; zero reads application.DefaultRoomMinDriveFreeGB and a
 	// negative number says the guard is off.
 	DispatchFloorGB int64
-	// last is what the latest Probe found, for the note Cure writes.
-	last driveFinding
+	// last is what the latest Probe found, for the note Cure writes, and
+	// shortMemory the free Windows memory it found an old report short of.
+	last        driveFinding
+	shortMemory string
 
 	// Path is the report file. Empty reads WSLDriveFreeDir/WSLDriveFreeFile
 	// under the home directory.
@@ -456,7 +458,7 @@ func (w *WSLDriveFree) Probe(ctx context.Context) (application.Verdict, string) 
 	if err != nil {
 		return application.DoctorCannotTell, err.Error()
 	}
-	w.last = driveFine
+	w.last, w.shortMemory = driveFine, ""
 	// Best effort: a mount that cannot be read leaves the Windows task's report
 	// (or none) to be read below, as on a host with no mount.
 	_ = RefreshWSLDriveFree(path, w.Mount, w.MountDrive, w.Statfs, w.now())
@@ -484,6 +486,13 @@ func (w *WSLDriveFree) Probe(ctx context.Context) (application.Verdict, string) 
 		// stopped, and nothing here sees the drive. That is the standing alarm of a
 		// missing install, not a thing the doctor cannot tell (mw-gq6.1429).
 		w.last = driveNoReport
+		if figure, short := shortMemoryBeside(path); short {
+			// The task may only be waiting for memory, which no paste gives it
+			// (mw-gq6.2307).
+			w.shortMemory = figure
+			return application.DoctorFaulty, fmt.Sprintf("the report of the Windows drive's free space is %s and nothing on this WSL host sees its drive: %s, so the Windows task that writes it may be slow or stopped for want of it: look at Windows' memory first; if the report stays old after that, `mw host wsl-flag --install-line` prints the line that installs the task",
+				reportAge(age), shortMemorySaid(windowsStateLastReading, figure))
+		}
 		return application.DoctorFaulty, fmt.Sprintf("the report of the Windows drive's free space is %s: the Windows task has stopped writing it, so nothing on this WSL host sees its drive; `mw host wsl-flag --install-line` prints the line that installs the task", reportAge(age))
 	}
 	if warn := w.warnGB(); warn > 0 && free < warn<<30 {
@@ -492,6 +501,21 @@ func (w *WSLDriveFree) Probe(ctx context.Context) (application.Verdict, string) 
 			drive, float64(free)/(1<<30), warn, w.lowSaid(free))
 	}
 	return application.DoctorOK, fmt.Sprintf("%s has %d GB free", drive, free>>30)
+}
+
+// windowsStateLastReading names the reading of memory an old report's words and
+// note give.
+const windowsStateLastReading = WindowsStateFile + "'s last reading"
+
+// shortMemoryBeside is shortMemory of the windows-state file beside the report at
+// path, which the same Windows task writes; false when there is none or it cannot
+// be read.
+func shortMemoryBeside(path string) (figure string, short bool) {
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(path), WindowsStateFile))
+	if err != nil {
+		return "", false
+	}
+	return shortMemory(parseWindowsState(string(raw)))
 }
 
 // warnGB is the warning floor in gigabytes, 0 when it is off.
@@ -550,6 +574,10 @@ func (w *WSLDriveFree) Cure(ctx context.Context) error {
 		return w.Note(ctx, fmt.Sprintf("wsl-drive-free: the Windows drive holding this WSL host's vhdx is low: under %d GB free, and %s (low, not yet refusing, until it reaches that floor). "+
 			"Free space on it; `mw host wsl-flag compact` gives back what the trim freed.", w.warnGB(), w.dispatchFloorSaid()))
 	case driveNoReport:
+		if w.shortMemory != "" {
+			return w.Note(ctx, "wsl-drive-free: this WSL host has no current report of its Windows drive's free space: "+shortMemorySaid(windowsStateLastReading, w.shortMemory)+
+				", so look at Windows' memory first. If the report stays old after that, `mw host wsl-flag --install-line` prints the line that installs the task that writes it.")
+		}
 		return w.Note(ctx, "wsl-drive-free: this WSL host has no report of its Windows drive's free space, so nothing here can see the drive fill and dispatch cannot hold back before it does. "+
 			"`mw host wsl-flag --install-line` prints the one Windows PowerShell line that installs the task that writes it.")
 	}
