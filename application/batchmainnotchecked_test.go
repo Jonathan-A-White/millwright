@@ -22,6 +22,7 @@ func aBatchHeldAfterMainAlone(t *testing.T, named application.NamedChecks) (*app
 	t.Helper()
 	a := aBatchOf(t, 2)
 	a.land.Fix = false
+	a.land.Records = &batchFilesKept{put: map[string]string{}} // the gate run again keeps its first run
 	a.land.Next.NamedChecks = named
 	a.land.Next.Checks = twoFailingTests{}
 	a.land.Next.Slot = aSlot{}

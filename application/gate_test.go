@@ -1,9 +1,12 @@
 package application_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -279,5 +282,163 @@ func TestEveryVitestFailureShapeNamesOneFileToBothReaders(t *testing.T) {
 				t.Errorf("FailingTestFiles = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// mw-gq6.2335: a gate that passed on its second run threw away what the first
+// run printed, so a flake had no name but the outer test's.
+const (
+	flakedPrinted = "--- FAIL: TestSlowThing (0.31s)\n    slow_test.go:42: timed out\nFAIL\n"
+	flakedRecord  = "mw-x.1/check-1-gate.flaked.out"
+)
+
+func aGateThatFlakes(t *testing.T, passes []bool, seed ...func(*fakeVault)) *gateRun {
+	t.Helper()
+	checks := &scriptedChecks{passes: passes, outputs: []string{flakedPrinted, "ok\n"}}
+	run, _ := aCloseOutWhoseTestsPrint(t, checks, []application.LoadReading{calm(), farOver(), calm()}, 15*time.Minute, seed...)
+	return run
+}
+
+// flakedNote is the note that says the gate flaked.
+func flakedNote(t *testing.T, notes []string) string {
+	t.Helper()
+	for _, note := range notes {
+		if strings.Contains(note, "Flaked: ") {
+			return note
+		}
+	}
+	t.Fatalf("expected a note that says what flaked, got %q", notes)
+	return ""
+}
+
+func TestAGateThatPassesOnItsSecondRunKeepsWhatTheFirstRunPrinted(t *testing.T) {
+	run := aGateThatFlakes(t, []bool{false, true})
+
+	if run.err != nil || !run.report.Landed {
+		t.Fatalf("expected the story landed, got err %v and %+v", run.err, run.report)
+	}
+	if got := run.vault.written[flakedRecord]; got != flakedPrinted {
+		t.Errorf("expected %s to hold the first run's output, got %q", flakedRecord, got)
+	}
+	if note := flakedNote(t, run.report.Notes); !strings.HasSuffix(note, "check-1-gate.flaked.out") {
+		t.Errorf("expected the note to end with the file's name, got %q", note)
+	}
+}
+
+func TestASecondFlakeOfTheSameAttemptIsKeptInAFileOfItsOwn(t *testing.T) {
+	run := aGateThatFlakes(t, []bool{false, true}, func(v *fakeVault) { v.written[flakedRecord] = "an earlier run\n" })
+
+	if got := run.vault.written[flakedRecord]; got != "an earlier run\n" {
+		t.Errorf("expected the earlier file left as it was, got %q", got)
+	}
+	if got := run.vault.written["mw-x.1/check-1-gate.flaked-2.out"]; got != flakedPrinted {
+		t.Errorf("expected the first run's output in a file of its own, got %q", got)
+	}
+	if note := flakedNote(t, run.report.Notes); !strings.HasSuffix(note, "check-1-gate.flaked-2.out") {
+		t.Errorf("expected the note to end with the file's name, got %q", note)
+	}
+}
+
+func TestAGateThatFailsBothRunsStillKeepsWhatTheFirstRunPrinted(t *testing.T) {
+	run := aGateThatFlakes(t, []bool{false})
+
+	if got := run.vault.written[flakedRecord]; got != flakedPrinted {
+		t.Errorf("expected %s to hold the first run's output, got %q", flakedRecord, got)
+	}
+}
+
+// mw check's own gate has no vault: it keeps the file with the check's records.
+func TestAWholeCheckThatPassesOnItsSecondRunKeepsWhatTheFirstRunPrinted(t *testing.T) {
+	checks := &scriptedChecks{passes: []bool{false, true}, outputs: []string{flakedPrinted, "ok\n"}}
+	w := newWholeCheckBesideTheGateLock(t, checks)
+	records := &logRecords{dir: t.TempDir()}
+	if _, err := (application.Check{
+		Tracker: aStoryOnTheLaptop(), Landing: aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"}, Checks: checks,
+		Slot: w.slots, GateLock: w.gate, Records: records, Logs: records,
+		Load:     &apptest.FakeHostLoad{Readings: []application.LoadReading{calm(), farOver(), calm()}},
+		LoadWait: func(context.Context, time.Duration) error { return nil },
+		Host:     "laptop", Remote: "origin",
+		Rigs: map[string]string{"millwright": w.rigDir}, Out: writerOf(w.told),
+	}).Run(context.Background(), "mw-x.1"); err != nil {
+		t.Fatalf("expected the check to pass, got %v", err)
+	}
+	got, err := records.ReadRunFile(context.Background(), "mw-x.1", application.CheckGateFlakedFileName(1, 1))
+	if err != nil || got != flakedPrinted {
+		t.Errorf("expected the run to hold the first run's output, got %q (%v)", got, err)
+	}
+}
+
+// aFlakingGate is a batch's gate that fails every first run with its host left
+// far over its cores, and passes the run made once it has calmed.
+type aFlakingGate struct {
+	runs int
+	load float64
+}
+
+func (g *aFlakingGate) Load(context.Context) (application.LoadReading, error) {
+	return application.LoadReading{Load: g.load, Cores: 8}, nil
+}
+
+func (g *aFlakingGate) wait(context.Context, time.Duration) error { g.load = 2; return nil }
+
+func (g *aFlakingGate) Run(context.Context, string, string) (application.Checked, error) {
+	g.runs++
+	if g.runs%2 == 1 {
+		g.load = 24
+		return application.Checked{Command: "make test", Output: flakedPrinted}, nil
+	}
+	return application.Checked{Command: "make test", Passed: true, Output: "ok\n"}, nil
+}
+
+// unwritableRecords is a batch's records that nothing can be written to.
+type unwritableRecords struct{ batchFilesKept }
+
+func (*unwritableRecords) PutBatchFile(context.Context, string, int, string, string) (string, error) {
+	return "", errors.New("the disk is full")
+}
+
+func theBatchGateTwice(t *testing.T, records application.BatchRecords) (notes []string) {
+	t.Helper()
+	gate := &aFlakingGate{load: 2}
+	var out bytes.Buffer
+	land := application.BatchLand{Records: records, Next: application.Next{
+		Tracker: apptest.NewFakeTracker(), Vault: newFakeVault(), Checks: gate,
+		Load: gate, LoadWait: gate.wait,
+		Host: "laptop", Seat: "builder", Out: &out, Err: &out,
+	}}
+	report := &application.BatchReport{Rig: "lampas", Number: 410, Target: "main", Base: "origin/main",
+		Merged: []application.BatchStory{{ID: "mw-x.1"}}}
+	for range 2 {
+		checked, err, said := land.GateTheBatchRun(context.Background(), t.TempDir(), report)
+		if err != nil || !checked.Passed {
+			t.Fatalf("expected the gate to pass on its second run, got %+v and %v:\n%s", checked, err, out.String())
+		}
+		notes = append(notes, said...)
+	}
+	return notes
+}
+
+func TestABatchsGateKeepsWhatItsFirstRunsPrintedInTheBatchsFolder(t *testing.T) {
+	records := &batchFilesKept{put: map[string]string{}}
+	notes := theBatchGateTwice(t, records)
+
+	for _, name := range []string{"check-1-gate.flaked.out", "check-1-gate.flaked-2.out"} {
+		where := application.BatchDir + "/lampas/410/" + name
+		if got := records.put[where]; got != flakedPrinted {
+			t.Errorf("expected %s to hold the first run's output, got %q of %v", where, got, records.put)
+		}
+		if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "Flaked: ") && strings.HasSuffix(n, where) }) {
+			t.Errorf("expected a Flaked note ending with %s, got %q", where, notes)
+		}
+	}
+}
+
+func TestABatchsFirstRunThatCannotBeKeptIsANoteAndNotARefusal(t *testing.T) {
+	notes := theBatchGateTwice(t, &unwritableRecords{})
+
+	if !slices.ContainsFunc(notes, func(n string) bool {
+		return strings.Contains(n, "could not be kept") && strings.Contains(n, "the disk is full")
+	}) {
+		t.Errorf("expected a note saying the first run's output could not be kept, got %q", notes)
 	}
 }

@@ -78,7 +78,7 @@ func aCloseOutWhoseTestsGo(t *testing.T, passes []bool, readings []application.L
 
 // aCloseOutWhoseTestsPrint is aCloseOutWhoseTestsGo for tests that print what
 // they are scripted to.
-func aCloseOutWhoseTestsPrint(t *testing.T, checks *scriptedChecks, readings []application.LoadReading, bound time.Duration) (*gateRun, *scriptedChecks) {
+func aCloseOutWhoseTestsPrint(t *testing.T, checks *scriptedChecks, readings []application.LoadReading, bound time.Duration, seed ...func(*fakeVault)) (*gateRun, *scriptedChecks) {
 	t.Helper()
 	ctx := context.Background()
 	tracker := apptest.NewFakeTracker()
@@ -86,6 +86,9 @@ func aCloseOutWhoseTestsPrint(t *testing.T, checks *scriptedChecks, readings []a
 	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
 	vault := newFakeVault()
 	vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`
+	for _, put := range seed {
+		put(vault)
+	}
 	lands := &aLandingLanding{fakeRetryLanding{AheadCount: 1}}
 	run := &gateRun{vault: vault, out: &strings.Builder{}, mailbox: apptest.NewFakeMailbox(), tracker: tracker}
 	run.report, run.err = application.Next{
