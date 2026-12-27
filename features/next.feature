@@ -825,6 +825,44 @@ Feature: Closing out a finished story and carrying on
     And the rig's tests were run 2 times
     And the story "mw-gq6.1" is closed
 
+  # mw-svhwiaj.53: mw check has run the tests at the commit the worktree is at, and
+  # the merged result, which is what lands, is tested whole whatever they say.
+  Scenario: A story mw check passed is tested once more, on the merged result, when the target has moved
+    Given the session of "mw-gq6.1" reported a plain success
+    When a session checks "mw-gq6.1"
+    Then the check passes
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    When mw closes out "mw-gq6.1"
+    Then the work of "mw-gq6.1" is on "main" at the rig's origin
+    And the other host's work is still on "main" at the rig's origin
+    And it landed as a merge commit
+    And the rig's tests were run 2 times
+    And the last ledger line holds:
+      | tested by mw check at                   |
+      | the merged result was tested by mw next |
+    And the last ledger line does not say "mw next re-ran the rig's tests"
+
+  Scenario: A story mw check passed that fails once the moved target is merged in is not landed
+    Given the rig's tests fail only once "main" is merged in
+    And the session of "mw-gq6.1" reported a plain success
+    When a session checks "mw-gq6.1"
+    Then the check passes
+    Given the other host landed its own work on "main" while "mw-gq6.1" was worked
+    When mw closes out "mw-gq6.1"
+    Then nothing was landed on "main"
+    And the story "mw-gq6.1" is not closed
+    And the last ledger line holds:
+      | not landed (merged-tests-fail): |
+
+  Scenario: A story mw check passed is tested in its worktree when the target has not moved
+    Given the session of "mw-gq6.1" reported a plain success
+    When a session checks "mw-gq6.1"
+    And mw closes out "mw-gq6.1"
+    Then the work of "mw-gq6.1" is on "main" at the rig's origin
+    And it landed as a fast-forward
+    And the rig's tests were run 2 times
+    And the last ledger line does not say "tested by mw check"
+
   Scenario: The push is rejected once and then succeeds
     Given the other host lands its own work the moment mw first tries to push
     And the session of "mw-gq6.1" reported a plain success

@@ -1013,7 +1013,8 @@ type closeOut struct {
 	// passes queues the story rather than landing it (plans/0117); tip is the
 	// commit at its branch's tip as the close-out read it then, and trusted is
 	// that same commit when mw check passed at it, so that the close-out does
-	// not run the rig's tests again. Both are empty on a rig that lands each.
+	// not run the rig's tests again. On a rig that lands each, tip is empty and
+	// trusted is set only where the target has moved (trustOnAMovedTarget).
 	batch   bool
 	tip     string
 	trusted string
@@ -2247,9 +2248,9 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 		return found
 	}
 
-	// A batch or epic-branch landing trusts mw check's own run at this very commit,
-	// and does not run the rig's tests, or the changed specs after them, again: a
-	// merged result is tested by the batch's gate, or by merge (plans/0117, Q2).
+	// A batch or epic-branch landing, or any on a target that has moved, trusts mw
+	// check's own run at this very commit, and runs neither the rig's tests nor the
+	// changed specs again: the batch's gate, or merge, tests a merged result (plans/0117, Q2).
 	if c.trusted != "" {
 		return found
 	}

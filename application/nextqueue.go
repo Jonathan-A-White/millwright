@@ -44,10 +44,11 @@ func landedNow(ctx context.Context, tracker WorkTracker, detail StoryDetail) boo
 // mw check passed at that very commit, which the checks then trust in place of
 // running the rig's tests again (plans/0117, his answer to Q2). A story on an
 // epic branch is never queued, whatever the rig's mode, and its check is trusted
-// the same way (mw-svhwiaj.8). A rig that
-// lands each by itself, one whose file says nothing of it, and one whose file
-// cannot be read are left exactly as they were: the landing reads the file
-// again, and says what is wrong with it there.
+// the same way (mw-svhwiaj.8). On a rig that
+// lands each by itself, or whose file says nothing of it, a whole pass is trusted
+// only where the target has moved (trustOnAMovedTarget), and a pass of the story's
+// one part as before (markData). One whose file cannot be read trusts nothing: the
+// landing reads the file again, and says what is wrong with it there.
 func (n Next) readLanding(ctx context.Context, c *closeOut, report *NextReport) {
 	if n.Rules == nil {
 		return
@@ -65,10 +66,42 @@ func (n Next) readLanding(ctx context.Context, c *closeOut, report *NextReport) 
 		return
 	}
 	if !landsInBatches(rules, c.target) {
-		n.markData(ctx, c)
+		if !n.trustOnAMovedTarget(ctx, c) {
+			n.markData(ctx, c)
+		}
 		return
 	}
 	n.markBatch(ctx, c)
+}
+
+// trustOnAMovedTarget records, for a rig that lands each story, the whole pass of
+// mw check at the branch's tip as the one the checks trust, and says whether it did
+// (mw-svhwiaj.53). It does only where the target, as the close-out's own fetch just
+// left it, has commits the branch lacks: the landing is then a merge commit, whose
+// tests push runs whole, so the worktree's run would be the second of three on work
+// already tested. Where the target has not moved no other run follows, and where
+// that cannot be told the tests are run. A pass of the story's one part, its data
+// scope or the tests its change reaches, is not a whole one: that is markData's.
+func (n Next) trustOnAMovedTarget(ctx context.Context, c *closeOut) bool {
+	tip, err := n.Landing.RefHead(ctx, c.rigDir, c.branch)
+	if err != nil || tip == "" {
+		return false
+	}
+	log, err := n.Vault.ReadRunFile(ctx, c.id, CheckLogFileName(c.attempt()))
+	if err != nil || CheckedTip(log) != tip {
+		return false
+	}
+	if _, ofData := CheckedDataScope(log); ofData {
+		return false
+	}
+	if _, ofReached := CheckedReached(log); ofReached {
+		return false
+	}
+	if n.commitsBehind(ctx, c, StartPoint(n.remote(), c.target)) == 0 {
+		return false
+	}
+	c.trusted = tip
+	return true
 }
 
 // dataGate reads whether the story is gated by one part of its own, once: its data
