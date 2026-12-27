@@ -941,11 +941,12 @@ func (b BatchLand) runGate(ctx context.Context, dir, rigDir string, report *Batc
 
 // mergeAll merges the queue into the batch in order. A story whose branch is
 // not at the origin, whose commits are signed as a machine's, whose What's new
-// line the rig's changelog check refuses or cannot be read, or that does not
-// merge, is set aside and counted on the story, whatever the reason, so that one
-// the batches set aside again and again is handed back and not queued for ever
-// (mw-gq6.1631, mw-gq6.1632); the merge of the next is made on the batch as it
-// stood: a merge that conflicts is undone by the landing before it comes back.
+// line the rig's changelog check refuses or cannot be read, or that conflicts,
+// is set aside and counted on the story, so that one the batches set aside again
+// and again is handed back and not queued for ever (mw-gq6.1631, mw-gq6.1632).
+// One whose merge could not be made with no conflict is set aside uncounted and
+// stays queued (mw-gq6.2293). The merge of the next is made on the batch as it
+// stood: a merge that fails is undone by the landing before it comes back.
 func (b BatchLand) mergeAll(ctx context.Context, dir, rigDir string, rules domain.EpicRequirements, report *BatchReport, nr *NextReport) {
 	n := b.Next
 	union := rules.MergeRules()
@@ -991,8 +992,9 @@ func (b BatchLand) mergeAll(ctx context.Context, dir, rigDir string, rules domai
 			if Conflicted(err) {
 				b.countConflict(ctx, &s, err, rigDir, union, report)
 			} else {
+				// The host's fault or the repository's, not a verdict on the
+				// story: it is not counted, so no batch hands it back for it.
 				s.Why = "it could not be merged: " + firstLine(err.Error())
-				b.countSetAside(ctx, &s, report, nil)
 			}
 			report.SetAside = append(report.SetAside, s)
 			continue

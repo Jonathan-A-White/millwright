@@ -176,7 +176,9 @@ type Bumped struct {
 //
 // Nothing here ever forces anything. A push that is refused comes back as
 // ErrPushRejected for the caller to fetch and try again, and a merge that
-// conflicts comes back as ErrMergeConflict with the landing already undone.
+// conflicts comes back as ErrMergeConflict with the landing already undone. A
+// merge that could not be made with no file in conflict is an ordinary error, and
+// no verdict on the branch (mw-gq6.2293).
 type Landing interface {
 	// Ahead counts the commits branch has that base does not: what landing the
 	// story would actually put on the target branch. Zero means the session

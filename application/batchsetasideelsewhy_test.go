@@ -13,7 +13,8 @@ import (
 // as a machine's, or that cannot be merged for a reason other than a conflict, was
 // set aside by every batch and never handed back: only a conflict was counted
 // (mw-gq6.1631). Each reason is counted the same way, and the batch that sets a
-// story aside for the second time hands it back to a Builder.
+// story aside for the second time hands it back to a Builder; a merge that could
+// not be made with no conflict is no longer one of them (mw-gq6.2293).
 
 // aBranchNotAtTheOrigin is a landing whose origin lacks the branches named.
 type aBranchNotAtTheOrigin struct {
@@ -79,20 +80,33 @@ func TestAStoryWhoseBranchIsNotAtTheOriginIsHandedBackAfterTwoBatches(t *testing
 	}
 }
 
-func TestAStoryThatCannotBeMergedForAnotherReasonIsHandedBackAfterTwoBatches(t *testing.T) {
+// mw-gq6.2293: a merge that could not be made with no conflict is the host's or
+// the repository's fault, not the story's: it is not counted and the story is
+// never handed back for it.
+func TestABatchStoryWhoseMergeCouldNotBeMadeStaysQueuedUncounted(t *testing.T) {
 	const id = "mw-e.1"
-	a := aBatchOf(t, 3)
-	a = aQueuedClaim(t, a)
+	a := aQueuedClaim(t, aBatchOf(t, 3))
 	a.land.Next.Landing = aBranchThatWillNotMerge{a.landing, map[string]bool{"origin/mw/" + id: true}}
-
 	a.run(t)
-	if got := a.tracker.State(id, application.RunState); got != application.RunQueued {
-		t.Fatalf("expected %s still queued after its first set-aside, got run=%q", id, got)
+	later := aLaterBatch(a, 596)
+	later.run(t)
+
+	if got := later.tracker.State(id, application.RunState); got != application.RunQueued {
+		t.Fatalf("expected %s still queued after two batches, got run=%q", id, got)
 	}
-	second := aLaterBatch(a, 596)
-	second.run(t)
-	if got := second.tracker.State(id, application.RunState); got == application.RunQueued {
-		t.Fatalf("expected %s taken off the batch queue after its second set-aside, got run=%q", id, got)
+	if got := later.tracker.Metadata(id)[application.BatchConflictsField]; got != "" {
+		t.Errorf("expected nothing counted on the story (%s), got %q", application.BatchConflictsField, got)
+	}
+	comments := strings.Join(later.tracker.Comments(id), "\n---\n")
+	for _, not := range []string{"Handed back", "rebase", "it is handed back"} {
+		if strings.Contains(comments, not) {
+			t.Errorf("expected no comment saying %q on %s, got:\n%s", not, id, comments)
+		}
+	}
+	for _, want := range []string{"it could not be merged", "refusing to merge unrelated histories"} {
+		if !strings.Contains(comments, want) {
+			t.Errorf("expected a comment on %s saying %q, got:\n%s", id, want, comments)
+		}
 	}
 }
 

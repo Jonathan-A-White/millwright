@@ -85,7 +85,8 @@ type Worktrees interface {
 type Rebases interface {
 	// Rebase rebases the branch checked out in dir onto onto. A rebase that
 	// stops on a conflict is undone before it returns false, so that dir is
-	// left as it was before; true is a rebase that went through.
+	// left as it was before; true is a rebase that went through. One that fails
+	// with no file in conflict is an ordinary error, not false alone.
 	Rebase(ctx context.Context, dir, onto string) (bool, error)
 }
 

@@ -417,7 +417,10 @@ func (w *Worktrees) MergeRuled(ctx context.Context, landingDir, branch string, r
 	if _, err := w.git(ctx, landingDir, merge...); err != nil {
 		// Read before the union rules touch the index and before the merge is
 		// undone: afterwards the paths are gone (mw-gq6.559).
-		conflicted := w.unmergedPaths(ctx, landingDir)
+		conflicted, unread := w.unmergedPaths(ctx, landingDir)
+		if len(conflicted) == 0 {
+			return application.Landed{}, w.notMerged(ctx, landingDir, branch, err, unread)
+		}
 		unioned, regenerated, err = w.unionConflicts(ctx, landingDir, driver, rules, err)
 		if err != nil {
 			said := fmt.Sprintf("%v: %v", application.ErrMergeConflict, err)
@@ -451,12 +454,48 @@ func (w *Worktrees) MergeRuled(ctx context.Context, landingDir, branch string, r
 	}, nil
 }
 
+// notMerged is the error of a merge of branch into dir that git would not make
+// with no file in conflict: a full disk, a lock left behind, a dirty tree, a
+// history with no common ancestor. It is no ErrMergeConflict, which would be a
+// verdict on the branch (mw-gq6.2293). stopped is git's refusal, and unread why
+// the unmerged files could not be read, when they could not. A merge in progress
+// is undone; one that never began has nothing to undo. A lock left on the index
+// refuses the abort too: where git changed no file, its merge state is dropped.
+func (w *Worktrees) notMerged(ctx context.Context, dir, branch string, stopped, unread error) error {
+	err := fmt.Errorf("%s could not be merged, with no file in conflict: %w", branch, stopped)
+	if unread != nil {
+		err = fmt.Errorf("%s could not be merged, and the files left unmerged could not be read (%s): %w",
+			branch, oneLine(unread.Error()), stopped)
+	}
+	if _, abort := w.git(ctx, dir, "merge", "--abort"); abort != nil {
+		if _, merging := w.git(ctx, dir, "rev-parse", "-q", "--verify", "MERGE_HEAD"); merging == nil {
+			left := "the half-made merge in " + dir + " could not be undone"
+			if w.quitCleanMerge(ctx, dir) {
+				left = "git changed no file, so its merge state was dropped where git would not abort it"
+			}
+			err = fmt.Errorf("%w\n%s: %s", err, left, oneLine(abort.Error()))
+		}
+	}
+	return err
+}
+
+// quitCleanMerge drops the state of a merge in progress in dir that changed no
+// file, and says whether it did: there is nothing else of it to undo.
+func (w *Worktrees) quitCleanMerge(ctx context.Context, dir string) bool {
+	changed, err := w.git(ctx, dir, "status", "--porcelain")
+	if err != nil || strings.TrimSpace(changed) != "" {
+		return false
+	}
+	_, err = w.git(ctx, dir, "merge", "--quit")
+	return err == nil
+}
+
 // unmergedPaths are the paths a merge in progress in dir left unmerged, git's
-// order; none when git cannot say.
-func (w *Worktrees) unmergedPaths(ctx context.Context, dir string) []string {
+// order; an error when git cannot say.
+func (w *Worktrees) unmergedPaths(ctx context.Context, dir string) ([]string, error) {
 	said, err := w.git(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var files []string
 	for _, file := range strings.Split(said, "\x00") {
@@ -464,7 +503,7 @@ func (w *Worktrees) unmergedPaths(ctx context.Context, dir string) []string {
 			files = append(files, file)
 		}
 	}
-	return files
+	return files, nil
 }
 
 // unionConflicts settles a merge that has stopped on conflicts, if all of them
@@ -472,11 +511,11 @@ func (w *Worktrees) unmergedPaths(ctx context.Context, dir string) []string {
 // regenerated ones by taking the target's side and running their generator
 // (regenerate). It reports the files it settled each way. When it cannot, it
 // returns an error saying why, with the merge left as it stopped for the caller
-// to undo; stopped is git's own refusal, which it returns when no file is
-// conflicted at all (a merge that failed for another reason).
+// to undo; stopped is git's own refusal, which it returns when the rig lists no
+// file or the conflicted ones cannot be read.
 func (w *Worktrees) unionConflicts(ctx context.Context, dir string, driver *gitcmd.MergeDriver, rules domain.MergeRules, stopped error) ([]string, []application.Regeneration, error) {
-	files := w.unmergedPaths(ctx, dir)
-	if rules.None() || len(files) == 0 {
+	files, err := w.unmergedPaths(ctx, dir)
+	if rules.None() || err != nil || len(files) == 0 {
 		return nil, nil, stopped
 	}
 	var unionFiles, generated []string
