@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -147,10 +148,12 @@ func (k Check) partCalm(c *closeOut, attempt, n int, label string, left func() t
 }
 
 // partAgain is the second run of a part that failed on a busy host (runPartAgain).
+// With no second run it holds Busy alone, the load the failed run was judged by.
 type partAgain struct {
 	Again Checked
 	Said  string
 	From  time.Time
+	Busy  LoadReading
 }
 
 // runPartAgain is how a part that failed is dealt with, as a whole check deals with
@@ -159,9 +162,10 @@ type partAgain struct {
 // before, or after it ended) is the host's more than the part's, so the part waits
 // for the host to calm, the same wait as before the part, and runs once more. The
 // failure of that second run stands and is the part's record. partAgain.Again is the second
-// run and Said how the two went; both are empty for a failure that stands at once:
-// one read with the host calm, or between its cores and twice them, or by a check
-// that does not read the load. The error is the hand-back of a wait that ended
+// run and Said how the two went; both are empty for a failure the load alone is no
+// reason to run again: one read with the host calm, or between its cores and twice
+// them, or by a check that does not read the load. Its failing tests are then run
+// alone (runPartAlone). The error is the hand-back of a wait that ended
 // with the host still busy, or past what is left of the call: the part is neither
 // failed nor counted, and the first failure is not kept.
 func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, label string, part GatePart, first Checked, before LoadReading, fit *callFit) (partAgain, error) {
@@ -178,7 +182,7 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 		return partAgain{}, err
 	}
 	if !again {
-		return partAgain{}, nil
+		return partAgain{Busy: busy}, nil
 	}
 	if fit != nil && fit.late() {
 		return partAgain{}, k.lateRerun(c, n, label, fit)
@@ -203,6 +207,185 @@ func (k Check) runPartAgain(ctx context.Context, c *closeOut, attempt, n int, la
 		return partAgain{}, fmt.Errorf("checking %s: %s could not be run again: %w", c.id, label, err)
 	}
 	return partAgain{Again: second, Said: ranTwice(label, k.Host, busy, first, second, nil), From: from}, nil
+}
+
+// CheckPartAloneFileName is the name of the record that the failing tests of part
+// n of a story's attempt were run alone, in the story's run directory: it is done
+// once at most for a part in an attempt, so that a part handed back cannot go
+// round for ever (mw-gq6.2303).
+func CheckPartAloneFileName(attempt, n int) string {
+	if attempt < 1 {
+		attempt = 1
+	}
+	return fmt.Sprintf("check-%d-part-%d.alone", attempt, n)
+}
+
+// partAlone is what the run of a red part's failing tests alone came to
+// (runPartAlone). Again is the part's run again, nil when the first failure
+// stands; Said is the lines that say which; From is when the run again began.
+type partAlone struct {
+	Again *Checked
+	Said  []string
+	From  time.Time
+}
+
+// partNamed is the rig's named-tests line as a part runs it: with one of the
+// host's test-runner slots taken for the run (Check.takeRunSlot), and, where the
+// call has a time left (left), cut when that is spent. held says who held the
+// slots when none came inside the call.
+type partNamed struct {
+	k     Check
+	c     *closeOut
+	label string
+	left  func() time.Duration
+	held  *string
+}
+
+func (p partNamed) RunNamed(ctx context.Context, rig, dir string, tests []string) (NamedRun, error) {
+	slot, err := p.k.takeRunSlot(WithTestRunFor(ctx, p.c.id), p.c, p.label)
+	if err != nil {
+		return NamedRun{}, err
+	}
+	if slot.held != "" {
+		*p.held = fmt.Sprintf("after %s %s", gateWaited(slot.waited), slot.held)
+		return NamedRun{}, errors.New(*p.held)
+	}
+	defer slot.release()
+	run := slot.ctx
+	if p.left != nil {
+		left := max(p.left(), time.Nanosecond)
+		if bound := RunBoundOf(run); bound == 0 || left < bound {
+			run = WithRunBound(run, left)
+		}
+		var cancel context.CancelFunc
+		run, cancel = context.WithTimeout(run, left)
+		defer cancel()
+	}
+	return p.k.NamedChecks.RunNamed(run, rig, dir, tests)
+}
+
+// runPartAlone is how a part that failed is dealt with when the load alone is no
+// reason to run it again (runPartAgain), as the landing gates, a batch and mw epic
+// level deal with a red run: the tests it named are run alone in the story's
+// worktree (passesOnTheFailedTree; main is not asked), and where they pass there
+// the part is run again whole, once, after the wait for a calm host, and that run
+// is the part's record. Where they fail there too, none is named, or the run alone
+// cannot be made, the first failure stands and Said says which. It is done once at
+// most for a part in an attempt (CheckPartAloneFileName). busy is the load the
+// failed run was judged by and took how long it ran.
+//
+// All of it ends inside the call: the error is the hand-back of a run alone or a
+// run again that no longer fits what is left of it, where the run alone did not
+// fail. The part is then neither failed nor counted. A part's own process
+// (PartWorker) is cut off by no call.
+func (k Check) runPartAlone(ctx context.Context, c *closeOut, attempt, n int, label string, part GatePart, first Checked, busy LoadReading, fit *callFit, took time.Duration) (partAlone, error) {
+	if k.NamedChecks == nil || k.Records == nil {
+		return partAlone{}, nil
+	}
+	tree := &failedTree{worktree: c.worktree}
+	stands := func(said ...string) (partAlone, error) { return partAlone{Said: said}, nil }
+	tests := TestNamesOf(first.Output)
+	if len(tests) == 0 {
+		return stands(fmt.Sprintf("%s named no failing test, so none was run alone on %s: the failure stands", label, tree.name()))
+	}
+	record := CheckPartAloneFileName(attempt, n)
+	if _, err := k.Records.ReadRunFile(ctx, c.id, record); err == nil {
+		return stands(fmt.Sprintf("the failing tests of %s were run alone once already in this attempt, so this failure counts at once", label))
+	}
+	names := strings.Join(tests, ", ")
+	if _, err := k.Records.PutRunFile(ctx, c.id, record, names+"\n"); err != nil {
+		return stands(fmt.Sprintf("%s was not run alone on %s: that it was could not be kept in the run, so the failure stands: %s", names, tree.name(), firstLine(err.Error())))
+	}
+
+	var left func() time.Duration
+	if !k.PartWorker {
+		left = func() time.Duration {
+			remains := k.partSlotWait() - k.spentSince(ctx, k.began)
+			if fit != nil {
+				remains = min(remains, fit.left())
+			}
+			return max(remains, 0)
+		}
+	}
+	if busy.Cores == 0 && k.Load != nil {
+		busy, _ = Next{Load: k.Load}.readLoad(ctx)
+	}
+	handBack := func(why string) (partAlone, error) {
+		return partAlone{}, fmt.Errorf("%s failed once %s, and %s; the first failure is not counted and nothing more was run, and that is not a failure of the part: run the same part again with `mw check %s --part %d%s`",
+			label, atLoad(busy), why, c.id, n, c.wholeFlag())
+	}
+	if left != nil && left() <= 0 {
+		return handBack(fmt.Sprintf("the run of %s alone did not start: no time is left in this call", names))
+	}
+
+	held := ""
+	nx := k.partCalm(c, attempt, n, label, left)
+	nx.Now = k.CallNow
+	nx.NamedChecks = partNamed{k: k, c: c, label: label, left: left, held: &held}
+	if left != nil {
+		// The waits for room of the run alone end inside the call too.
+		nx.LoadBound = max(left(), time.Nanosecond)
+	}
+	var notes NextReport
+	c.alone = aloneOnTheTree{tree: tree}
+	passed, _ := nx.passesOnTheFailedTree(ctx, c, &notes, tree, tests, nx.runNamedBounded(ctx, c.path.Rig))
+	if !passed {
+		if len(c.alone.failed) == 0 && left != nil && (held != "" || left() <= 0) {
+			why := held
+			if why == "" {
+				why = "no time is left in this call"
+			}
+			return handBack(fmt.Sprintf("the run of %s alone could not be made inside this call: %s", names, why))
+		}
+		return stands(append(notes.Notes, "the failure stands")...)
+	}
+
+	alone := "passed alone on " + tree.name()
+	need := took
+	if fit != nil {
+		need = fit.needs()
+	}
+	late := func() (partAlone, error) {
+		return handBack(fmt.Sprintf("%s %s, and the run again did not start: it needs about %s and only %s is left in this call", names, alone, gateWaited(need), gateWaited(left())))
+	}
+	if left != nil && left() < need {
+		return late()
+	}
+	nx.print(fmt.Sprintf("  retry   %s %s: running %s once more\n", names, alone, label))
+	var again func() time.Duration
+	if left != nil {
+		again = func() time.Duration { return max(left()-need, 0) }
+	}
+	wait := k.partCalm(c, attempt, n, label, again)
+	wait.Now = k.CallNow
+	before, _, err := wait.calmed(ctx, &NextReport{}, c, label+" again", true, true)
+	if err != nil {
+		return partAlone{}, fmt.Errorf("%s %s: %w", names, alone, err)
+	}
+	if left != nil && left() < need {
+		return late()
+	}
+	slot, err := k.takeRunSlot(WithTestRunFor(ctx, c.id), c, label)
+	if err != nil {
+		return partAlone{}, fmt.Errorf("%s could not be run again: %w", label, err)
+	}
+	if slot.held != "" {
+		return handBack(fmt.Sprintf("%s %s, and the run again did not start: after %s %s", names, alone, gateWaited(slot.waited), slot.held))
+	}
+	defer slot.release()
+	if slot.waited > 0 && left != nil && left() < need {
+		return late()
+	}
+	from := k.callNow()
+	second, err := runTestsLine(slot.ctx, k.Parts, c.path.Rig, c.worktree, part.Command)
+	if err != nil {
+		return partAlone{}, fmt.Errorf("%s could not be run again: %w", label, err)
+	}
+	said := failedThoughPassedAlone(names, tree.name(), label) + fmt.Sprintf(": the first run %s, the second %s", atLoad(busy), atLoad(before))
+	if second.Passed && !second.NotRun {
+		said = passedThenNoVerdict(c.id, names, label, alone, busy, before, took, k.callNow().Sub(from))
+	}
+	return partAlone{Again: &second, Said: append(notes.Notes, said), From: from}, nil
 }
 
 // lateRerun is the hand-back of a run again that no longer ends inside its call.

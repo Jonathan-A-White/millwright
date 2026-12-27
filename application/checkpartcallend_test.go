@@ -429,3 +429,298 @@ func TestAPartThatTheTestRunnerSlotWaitLeftNoRoomForInItsCallIsNotStartedAndSays
 		t.Errorf("expected nothing to run, ran %d time(s)", got)
 	}
 }
+
+// mw-gq6.2303: a red part of a split gate was judged from one run unless the host
+// was at twice its cores or more, so a test that is only slow at a load between
+// the cores and twice them failed the part.
+
+// aloneNamed is the rig's named-tests line: it answers each run of tests by name
+// with passes, and keeps what it was asked.
+type aloneNamed struct {
+	passes bool
+	ran    [][]string
+	dirs   []string
+}
+
+func (a *aloneNamed) RunNamed(_ context.Context, _, dir string, tests []string) (application.NamedRun, error) {
+	a.ran, a.dirs = append(a.ran, tests), append(a.dirs, dir)
+	run := application.NamedRun{Ran: true, Checked: application.Checked{Command: "go test -run", Passed: a.passes, Output: "ok"}}
+	if !a.passes {
+		run.Output = "--- FAIL: " + tests[0] + " (0.00s)\n"
+	}
+	return run, nil
+}
+
+// scriptedPart is a rig of one part whose runs come to passes in turn, the last
+// again after. A failed one prints failure; each takes takes by the call's clock.
+type scriptedPart struct {
+	passes  []bool
+	failure string
+	takes   time.Duration
+	clock   *time.Time
+	ran     int
+}
+
+func (p *scriptedPart) Parts(string) []application.GatePart {
+	return []application.GatePart{{Name: "lint", Command: "npm run lint"}}
+}
+
+func (p *scriptedPart) RunLine(_ context.Context, _, _, command string) (application.Checked, error) {
+	passed := p.passes[min(p.ran, len(p.passes)-1)]
+	p.ran++
+	*p.clock = p.clock.Add(p.takes)
+	run := application.Checked{Command: command, Passed: passed, Output: "ok"}
+	if !passed {
+		run.Output = p.failure
+	}
+	return run, nil
+}
+
+// failureOfT is the output of a part in which the one test T failed.
+const failureOfT = "--- FAIL: T (30.00s)\nFAIL\n"
+
+// redPartRig is mw check --part 1 on a host whose load reads calm before the
+// part, between its cores and twice them when the part has failed, and calm
+// after, with a clock that the waits and the part's runs move.
+type redPartRig struct {
+	part    *scriptedPart
+	named   *aloneNamed
+	records *mapRecords
+	said    *strings.Builder
+	check   func() error
+	// worker says the check is the part's own process, which no call cuts off.
+	worker bool
+}
+
+func aRedPart(t *testing.T, passes []bool, namedPasses bool, readings []application.LoadReading) *redPartRig {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "One"})
+	rigDir := filepath.Join(t.TempDir(), "rigs", "millwright")
+	if err := os.MkdirAll(application.WorktreeDir(rigDir, "mw-x.1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	r := &redPartRig{
+		part:    &scriptedPart{passes: passes, failure: failureOfT, clock: &now},
+		named:   &aloneNamed{passes: namedPasses},
+		records: &mapRecords{},
+		said:    &strings.Builder{},
+	}
+	load := &apptest.FakeHostLoad{Readings: readings}
+	r.check = func() error {
+		_, err := application.Check{
+			Tracker: tracker, Landing: &headedLanding{fakeRetryLanding: &fakeRetryLanding{AheadCount: 1}, head: "abc1234abc1234abc1234abc1234abc1234abc12"},
+			Checks: &scriptedChecks{passes: []bool{true}}, NamedChecks: r.named,
+			Parts: r.part, Records: r.records, Part: 1,
+			Load: load, LoadPoll: 30 * time.Second,
+			LoadWait:     func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil },
+			CallNow:      func() time.Time { return now },
+			PartSlotWait: application.CheckPartSlotWait, KeepPlace: application.CheckKeepPlace,
+			Host: "laptop", Remote: "origin",
+			Rigs: map[string]string{"millwright": rigDir},
+			Out:  r.said, PartWorker: r.worker,
+		}.Run(context.Background(), "mw-x.1")
+		return err
+	}
+	return r
+}
+
+// underLoad is calm before the part, between the cores and twice them after it,
+// then calm.
+func underLoad() []application.LoadReading {
+	return []application.LoadReading{calm(), {Load: 31, Cores: 20}, calm()}
+}
+
+func (r *redPartRig) record(t *testing.T) string {
+	t.Helper()
+	text, err := r.records.ReadRunFile(context.Background(), "mw-x.1", application.CheckPartFileName(1, 1))
+	if err != nil {
+		return ""
+	}
+	return text
+}
+
+func expectInSaid(t *testing.T, said string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(said, want) {
+			t.Errorf("expected the check to say %q, got:\n%s", want, said)
+		}
+	}
+}
+
+func TestACheckPartRedUnderLoadIsRunAlone(t *testing.T) {
+	r := aRedPart(t, []bool{false, true}, true, underLoad())
+
+	if err := r.check(); err != nil {
+		t.Fatalf("expected the part to pass when run again, got %v\n%s", err, r.said.String())
+	}
+
+	if r.part.ran != 2 || len(r.named.ran) != 1 || strings.Join(r.named.ran[0], ",") != "T" {
+		t.Errorf("expected the part run twice and T once alone, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	if len(r.named.dirs) == 1 && !strings.HasSuffix(r.named.dirs[0], "mw-x.1") {
+		t.Errorf("expected T run alone in the story's worktree, ran in %q", r.named.dirs[0])
+	}
+	if record := r.record(t); !strings.Contains(record, "passed") {
+		t.Errorf("expected the part recorded passed, got:\n%s", record)
+	}
+	expectInSaid(t, r.said.String(), "T failed", "passed alone on the story's tree", "load 31.0 of 20 cores", "load 3.0 of 20 cores", "part 1 of 1 (lint) passed")
+}
+
+// Most parts run in a process of their own, which reads no load before the part.
+func TestACheckPartRedUnderLoadIsRunAloneInItsOwnProcessToo(t *testing.T) {
+	r := aRedPart(t, []bool{false, true}, true, []application.LoadReading{{Load: 31, Cores: 20}, calm()})
+	r.worker = true
+
+	if err := r.check(); err != nil {
+		t.Fatalf("expected the part to pass when run again, got %v\n%s", err, r.said.String())
+	}
+
+	if r.part.ran != 2 || len(r.named.ran) != 1 {
+		t.Errorf("expected the part run twice and T once alone, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	expectInSaid(t, r.said.String(), "T failed", "passed alone on the story's tree", "load 31.0 of 20 cores", "load 3.0 of 20 cores")
+}
+
+func TestACheckPartWhoseTestFailsAloneTooStandsFailed(t *testing.T) {
+	r := aRedPart(t, []bool{false, true}, false, underLoad())
+
+	if err := r.check(); err == nil {
+		t.Fatalf("expected the part to stay failed\n%s", r.said.String())
+	}
+
+	if r.part.ran != 1 || len(r.named.ran) != 1 {
+		t.Errorf("expected the part run once and T once alone, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	if record := r.record(t); !strings.Contains(record, "failed") {
+		t.Errorf("expected the part recorded failed, got:\n%s", record)
+	}
+	expectInSaid(t, r.said.String(), "T fails alone on the story's tree too")
+}
+
+func TestACheckPartRedAgainWhenRunAgainStandsFailed(t *testing.T) {
+	r := aRedPart(t, []bool{false}, true, underLoad())
+
+	if err := r.check(); err == nil {
+		t.Fatalf("expected the part to fail\n%s", r.said.String())
+	}
+
+	if r.part.ran != 2 || len(r.named.ran) != 1 {
+		t.Errorf("expected the part run twice and T once alone, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	if record := r.record(t); !strings.Contains(record, "failed") {
+		t.Errorf("expected the part recorded failed, got:\n%s", record)
+	}
+	expectInSaid(t, r.said.String(), "T passed alone on the story's tree", "failed again when run again whole")
+}
+
+func TestACheckPartThatNamesNoFailingTestStandsFailed(t *testing.T) {
+	r := aRedPart(t, []bool{false, true}, true, underLoad())
+	r.part.failure = "exit status 1\n"
+
+	if err := r.check(); err == nil {
+		t.Fatalf("expected the part to fail\n%s", r.said.String())
+	}
+
+	if r.part.ran != 1 || len(r.named.ran) != 0 {
+		t.Errorf("expected the part run once and nothing by name, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	expectInSaid(t, r.said.String(), "named no failing test, so none was run alone")
+}
+
+// The part takes 6 minutes of its 9, so it cannot be run again in the call: it is
+// handed back and the failure is not counted. Its second red in the attempt
+// counts at once.
+func TestACheckPartWhoseRunAgainDoesNotFitTheCallIsHandedBackOnce(t *testing.T) {
+	r := aRedPart(t, []bool{false}, true, underLoad())
+	r.part.takes = 6 * time.Minute
+
+	err := r.check()
+
+	if err == nil {
+		t.Fatalf("expected the part to be handed back\n%s", r.said.String())
+	}
+	expectInSaid(t, err.Error(), "did not start", "the first failure is not counted", "`mw check mw-x.1 --part 1`", "T passed alone")
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("expected one line, got %q", err)
+	}
+	if r.part.ran != 1 || r.record(t) != "" {
+		t.Errorf("expected the part run once and no result kept, ran %d time(s), record %q", r.part.ran, r.record(t))
+	}
+
+	r.said.Reset()
+	if err := r.check(); err == nil {
+		t.Fatalf("expected the second red to count\n%s", r.said.String())
+	}
+	if r.part.ran != 2 || len(r.named.ran) != 1 {
+		t.Errorf("expected the part run once more and nothing by name again, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	if record := r.record(t); !strings.Contains(record, "failed") {
+		t.Errorf("expected the second failure recorded, got:\n%s", record)
+	}
+	expectInSaid(t, r.said.String(), "run alone once already in this attempt")
+}
+
+func TestACheckPartsSecondRedInAnAttemptCountsAtOnce(t *testing.T) {
+	r := aRedPart(t, []bool{false}, false, underLoad())
+	_ = r.check()
+	r.said.Reset()
+
+	if err := r.check(); err == nil {
+		t.Fatalf("expected the second red to count\n%s", r.said.String())
+	}
+
+	if r.part.ran != 2 || len(r.named.ran) != 1 {
+		t.Errorf("expected T run alone once in the attempt, ran the part %d time(s) and by name %v", r.part.ran, r.named.ran)
+	}
+	expectInSaid(t, r.said.String(), "run alone once already in this attempt")
+}
+
+// A host that stays busy for all that is left of the call leaves no room for the
+// run alone: the part is handed back and the failure is not counted.
+func TestACheckPartWhoseRunAloneDoesNotFitTheCallIsHandedBack(t *testing.T) {
+	r := aRedPart(t, []bool{false}, true, []application.LoadReading{calm(), {Load: 31, Cores: 20}})
+
+	err := r.check()
+
+	if err == nil {
+		t.Fatalf("expected the part to be handed back\n%s", r.said.String())
+	}
+	expectInSaid(t, err.Error(), "the run of T alone could not be made inside this call", "the first failure is not counted", "`mw check mw-x.1 --part 1`")
+	if len(r.named.ran) != 0 || r.record(t) != "" {
+		t.Errorf("expected nothing run by name and no result kept, ran %v, record %q", r.named.ran, r.record(t))
+	}
+}
+
+// The run alone takes one of the host's test-runner slots, as every run of the
+// part does (mw-gq6.2271): with none free inside the call the part is handed back.
+func TestACheckPartsRunAloneWaitsForATestRunnerSlot(t *testing.T) {
+	s := aSlottedPart(t, "echo '--- FAIL: T (1.00s)'; exit 1")
+	named := &aloneNamed{passes: true}
+	reads := 0
+	s.check.NamedChecks = named
+	s.check.Load = loadFunc(func() application.LoadReading {
+		reads++
+		if reads == 2 {
+			s.takeTheSlot(t)
+			return application.LoadReading{Load: 31, Cores: 20}
+		}
+		return calm()
+	})
+	s.check.LoadWait = s.clock.sleep
+
+	err := s.run()
+
+	s.expectHandedBack(t, err, "the run of T alone could not be made", "the first failure is not counted")
+	if len(named.ran) != 0 || s.ranCount() != 1 {
+		t.Errorf("expected nothing run by name and the part run once, ran %v and %d time(s)", named.ran, s.ranCount())
+	}
+}
+
+// loadFunc is a host whose load is what the function says.
+type loadFunc func() application.LoadReading
+
+func (f loadFunc) Load(context.Context) (application.LoadReading, error) { return f(), nil }
