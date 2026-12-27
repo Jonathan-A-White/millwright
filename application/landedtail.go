@@ -498,6 +498,11 @@ type tailStory struct {
 	// failed holds, by step, the lines of a batch's step after the close that
 	// did not go well, for the story's mail and its record (keepFailed).
 	failed map[string][]string
+	// notes are those a batch's steps of this story added to what the batch
+	// gathers, for the story's mail (keepStoryNotes), and owed says the record of
+	// that mail is kept, so that a later note is written on it too.
+	notes []string
+	owed  bool
 	// formulaWhat is what the formula's close reason says the story did, when it
 	// is neither "landed" nor "was tested".
 	formulaWhat string
@@ -556,10 +561,14 @@ func (t *tail) take(step tailStep, s *tailStory) {
 		}
 		t.n.tailTrace(said)
 	}
-	step.run(t, s)
-	if t.batch != nil {
-		t.keepStepDone(step, s)
+	if t.batch == nil {
+		step.run(t, s)
+		return
 	}
+	nr, report := len(t.batch.nr.Notes), len(t.batch.report.Notes)
+	step.run(t, s)
+	t.keepStoryNotes(step, s, nr, report)
+	t.keepStepDone(step, s)
 }
 
 // singleTail is the walk of a single landing of c.

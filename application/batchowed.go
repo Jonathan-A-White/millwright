@@ -66,6 +66,7 @@ func (t *tail) batchMail(s *tailStory) NextReport {
 			shortCommit(report.Commit), report.Target)}, report.fixerNotes(s.story.ID)...),
 		RunFolder: path.Join(BatchDir, report.Rig, strconv.Itoa(report.Number)) + "/",
 	}
+	mailed.Notes = append(mailed.Notes, s.notes...)
 	if t.once != nil {
 		carryAfterLanding(&mailed, t.once)
 	}
@@ -110,6 +111,7 @@ func (t *tail) oweBatchMail(s *tailStory) {
 	marks.after = t.batchAfterOf(s)
 	keeper.CloseOuts = marks
 	keeper.oweMail(t.ctx, s.c, &mailed)
+	s.owed = true
 	s.report.Notes = append(s.report.Notes, mailed.Notes[noted:]...)
 }
 
