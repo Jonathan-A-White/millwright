@@ -890,6 +890,9 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone fails other tests than %s (checked in %s): %s", strings.Join(tests, ", "), took.Round(time.Second), said))
 		if !isRed {
+			if othersPass {
+				c.alone.mainFailsNoneOfThem(others)
+			}
 			return nil
 		}
 	}

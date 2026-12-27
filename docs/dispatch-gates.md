@@ -836,7 +836,9 @@ main's red the same way, its stories queued and none left out for the others. Wh
 be held (no carrier found or filed, or the wait not written), the close-out goes on as before but
 the send-back is kept, and the reason names main's tests and those that passed alone. One failing
 alone on the tree too, or not run there, leaves the story refused or sent back as before. Where main
-fails none of the story's failing tests (it fails others), nothing is held.
+fails none of the story's failing tests (it fails others), nothing is held and no bead is filed;
+if they all pass alone on the tree, the story is refused but the send-back is kept, and the reason
+says they passed there (mw-gq6.2295).
 
 | The gate that failed | The tree the tests are run alone on | A second failure |
 |-|-|-|

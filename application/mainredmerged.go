@@ -130,9 +130,19 @@ type aloneOnTheTree struct {
 	mainFails []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
-	// besideMain is why the send-back is kept of a story that could not be held
-	// on main's red though only some of its failing tests are main's (mainRedBeside).
+	// besideMain is why the send-back is kept after main's run failed: of a story
+	// that could not be held on main's red though only some of its failing tests
+	// are main's (mainRedBeside), and of one none of whose failing tests are
+	// (mainFailsNoneOfThem).
 	besideMain string
+}
+
+// mainFailsNoneOfThem keeps that main's run failed other tests only, and that
+// tests, all the gate failed, passed alone on the tree (mw-gq6.2295): none is
+// told to be the story's, and none is main's to hold it on.
+func (a *aloneOnTheTree) mainFailsNoneOfThem(tests []string) {
+	a.besideMain = fmt.Sprintf("%s passed alone on %s and main alone fails none of them, so the failure is not told to be this story's and its send-back is kept",
+		strings.Join(tests, ", "), a.tree.name())
 }
 
 // mainRedBeside keeps what red says of a story that could not be held on it, when
@@ -145,8 +155,9 @@ func (a *aloneOnTheTree) mainRedBeside(red *MainRed) {
 }
 
 // keepsTheSendBack is why a story whose failing tests are not told to be its own
-// is not sent back for them: they passed alone and the gate then failed again, or
-// main fails some and the rest passed alone (mw-gq6.2256). Empty otherwise.
+// is not sent back for them: they passed alone and the gate then failed again,
+// main fails some and the rest passed alone (mw-gq6.2256), or main fails others
+// only and they all passed alone (mw-gq6.2295). Empty otherwise.
 func (a aloneOnTheTree) keepsTheSendBack() string {
 	if a.besideMain != "" {
 		return a.besideMain

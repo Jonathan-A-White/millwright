@@ -741,6 +741,86 @@ func TestMainRedBesideASlowTestKeepsTheSendBackWhenTheWaitIsNotWritten(t *testin
 	}
 }
 
+// mw-gq6.2295: main alone failing only tests the gate did not, and the merged tree
+// passing all the gate's alone, was noted as not the story's and then treated as
+// nothing known: the story was refused and its one send-back spent.
+
+// aMergedResultThatFailsSlowBesideMainsOther is a merged result that fails
+// TestSlow, main alone failing TestRed only and the merged tree alone answering
+// alone.
+func aMergedResultThatFailsSlowBesideMainsOther(t *testing.T, gate *aHostLoadedByTheMergedGate, alone func() (application.NamedRun, error), more func(*apptest.FakeTracker)) mergedAlone {
+	t.Helper()
+	gate.merged = []bool{false, true}
+	return aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){namedFailsRed, alone}, more)
+}
+
+func TestMainFailingOtherTestsThanTheStorysKeepsTheSendBack(t *testing.T) {
+	var before []string
+	got := aMergedResultThatFailsSlowBesideMainsOther(t, &aHostLoadedByTheMergedGate{}, namedPasses,
+		func(tracker *apptest.FakeTracker) { before = tracker.Stories() })
+
+	if got.report.SentBack != "" || got.sentBackState(t) != "" {
+		t.Fatalf("expected the send-back kept, got %q and state %q", got.report.SentBack, got.sentBackState(t))
+	}
+	if got.report.Reason != application.ReasonMergedTestsFail || got.report.Landed || got.gate.runs != 2 {
+		t.Errorf("expected the story refused as today, got reason %q, landed %v, %d gate runs", got.report.Reason, got.report.Landed, got.gate.runs)
+	}
+	want := "TestSlow passed alone on the merged tree and main alone fails none of them"
+	if !strings.Contains(got.mail, want) {
+		t.Errorf("expected the mail to say %q, got:\n%s", want, got.mail)
+	}
+	if got.report.MainRed != nil {
+		t.Errorf("expected no hold on main's red, got %+v", got.report.MainRed)
+	}
+	if state, err := got.tracker.StoryState(context.Background(), "mw-x.1", application.MainRedState); err != nil || state != "" {
+		t.Errorf("expected the story held on nothing, got %q (%v)", state, err)
+	}
+	if filed := theTestersFiled(t, got.tracker, before); len(filed) != 0 {
+		t.Errorf("expected no bug filed, got %+v", filed)
+	}
+}
+
+func TestMainFailingOtherTestsAndTheStorysFailingAloneIsSentBack(t *testing.T) {
+	got := aMergedResultThatFailsSlowBesideMainsOther(t, &aHostLoadedByTheMergedGate{}, namedFails, nil)
+
+	if got.report.SentBack == "" || got.report.Reason != application.ReasonMergedTestsFail {
+		t.Fatalf("expected the story sent back, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+	}
+}
+
+func TestMainFailingOtherTestsWithNoRunAloneIsSentBack(t *testing.T) {
+	for name, alone := range map[string]func() (application.NamedRun, error){
+		"cut at its bound": func() (application.NamedRun, error) {
+			return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+		},
+		"could not be run": func() (application.NamedRun, error) { return application.NamedRun{}, errors.New("no room on the disk") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := aMergedResultThatFailsSlowBesideMainsOther(t, &aHostLoadedByTheMergedGate{}, alone, nil)
+
+			if got.report.SentBack == "" {
+				t.Fatalf("expected the story sent back, got err %v, reason %q, why %q", got.err, got.report.Reason, got.report.Why)
+			}
+		})
+	}
+	t.Run("no room to make it", func(t *testing.T) {
+		// The drive fills once the run on main alone has been made.
+		gate := &aHostLoadedByTheMergedGate{merged: []bool{false, true}}
+		mainFailsAsTheHostFills := func() (application.NamedRun, error) {
+			gate.full = true
+			return namedFailsRed()
+		}
+		got := aMergedResultThatFails(t, gate, []func() (application.NamedRun, error){mainFailsAsTheHostFills, namedPasses}, nil)
+
+		if len(got.named.asked) != 1 {
+			t.Errorf("expected no run on the merged tree, got %q", got.named.asked)
+		}
+		if got.report.Landed || strings.Contains(got.mail, "send-back is kept") {
+			t.Errorf("expected the failure to stand as today, got landed %v and mail:\n%s", got.report.Landed, got.mail)
+		}
+	})
+}
+
 func TestMainRedBesideATestThatFailsAloneIsTheStorysAsBefore(t *testing.T) {
 	got := aGateRedBesideSlow(t, namedFails, nil)
 
