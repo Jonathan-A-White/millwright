@@ -59,7 +59,13 @@ func FailingFiles(output string) []FailedFile {
 			continue
 		}
 		seen[file] = true
-		files = append(files, FailedFile{File: file, Test: testAfter(line, file), Error: errorOf(lines, file)})
+		test := testAfter(line, file)
+		// A vitest suite that failed whole names no test: what follows its file is
+		// the file again, in brackets (mw-gq6.2312).
+		if _, title, ok := readVitestFailure(strings.TrimSpace(line)); ok && title == "" {
+			test = ""
+		}
+		files = append(files, FailedFile{File: file, Test: test, Error: errorOf(lines, file)})
 	}
 	return files
 }
