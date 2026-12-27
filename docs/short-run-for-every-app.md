@@ -1,6 +1,7 @@
 # The short run, app by app
 
 Design, mw-svhwiaj.7, 2026-12-27. The code was read at 67679fe3: lines move, names stay.
+<!-- toc: none -->
 
 In short: Postern gets the short run now, Kestrel after it. The factory itself does not: a short run would save it nothing,
 but two landings in three test twice, and once is enough. Every other app keeps running everything.
@@ -97,8 +98,7 @@ Go's own unit is the package, and "the packages that import what changed" is nea
 imports everything. Of 298 landings since 13 December, 244 reach over 95% of the test time.
 
 What costs is the second run. When main has moved (174 landings of 260) the tests run on the story's branch, which `mw check`
-has passed already, and again on the merged result, which is what lands. `tested-once` drops the first. Postern pays the
-same today (35 against 19), and Trade Tracker (6 against 3).
+has passed already, and again on the merged result, which is what lands. `tested-once` drops the first. Postern pays the same.
 
 ## 6. Every night, only what changed
 
