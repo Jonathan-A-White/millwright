@@ -4892,6 +4892,9 @@ also writes one line, `<drive> <free bytes> <unix seconds>`, to
 hours), and faulty, not cannot-tell, when there is no report or it is over a day old
 (mw-gq6.1429: the task is not installed or has stopped; naming `mw host wsl-flag
 --install-line`, which installs the task again with the new script), inert off WSL.
+An old report beside a `windows-state` whose last reading had under 1 GB of Windows
+memory free says that figure and Windows' memory first, not that the task has stopped
+(mw-gq6.2307).
 A task installed before this change writes no report until its line is run again. A WSL host that does see its drive (the Laptop's `/mnt/c`) needs no task: set `[doctor] windows_drive_mount = "/mnt/c"` (and `windows_drive_name`, default the mount's last name upper-cased, `C:`) in `~/.config/mw/config.toml` and the doctor and dispatch's reading write that report themselves from statfs of the mount before reading it (mw-gq6.1490); with the key unset or the mount absent (the desktop) the task's report is read as before. Test: `go test ./infrastructure/doctor -run WSLDriveFree`.
 
 **A WSL wall clock that steps back (mw-6ww.185.12).** The desktop's WSL2 wall clock
@@ -6884,7 +6887,9 @@ checkout and the vault that are empty on disk though the commit holds content (a
 empty is left alone); the beads env file there (its name only, never its contents); on WSL,
 windows-state's age and faults, fstrim's last run (a gap over 8 days) and, once D5 lands,
 wsl-disk-fits; on a host whose give-way marker stands, the Windows half's last renew (a gap over
-10 minutes); and the cap, `builder_jobs`, memory and swap totals. Tests: `go test ./application
+10 minutes; its cure is Windows' memory, not the paste, when the last windows-state says the
+give way tick task was stopped before it ended or had under 1 GB of memory free,
+mw-gq6.2307); and the cap, `builder_jobs`, memory and swap totals. Tests: `go test ./application
 -run HostFit`, `go test ./infrastructure/doctor -run BoostFit`, `go test ./cmd/mw -run HostFit`.
 
 **mayor-gone** respawns the Mayor when the window its own vault-local

@@ -124,8 +124,8 @@ func (w *WindowsState) Probe(ctx context.Context) (application.Verdict, string) 
 	if age > WindowsStateMaxAge {
 		w.last = fmt.Sprintf("%s is %s old", WindowsStateFile, minutes(age))
 		why := "the Windows task has stopped, or the PC is asleep or off"
-		if free, ok := memoryFree(st); ok && free < windowsStateShortMemoryBytes {
-			why = fmt.Sprintf("Windows was short of memory at that reading (%s free), so the task may be slow or stopped for want of it: look at Windows' memory first", gbFine(free))
+		if figure, short := shortMemory(st); short {
+			why = shortMemorySaid("that reading", figure) + ", so the task may be slow or stopped for want of it: look at Windows' memory first"
 		}
 		return application.DoctorFaulty, fmt.Sprintf("%s is %s old (it is written every 2 minutes, last at %s): %s; "+
 			"`mw host wsl-flag --install-line` prints the line that installs the task again", WindowsStateFile, minutes(age), st.one("time"), why)
@@ -286,6 +286,52 @@ func stoppedTaskFault(name string, st windowsStateLines) string {
 func memoryFree(st windowsStateLines) (int64, bool) {
 	free, err := strconv.ParseInt(st.one("memory_free"), 10, 64)
 	return free, err == nil && free >= 0
+}
+
+// shortMemory is the state's free Windows memory as a figure, when it is under
+// windowsStateShortMemoryBytes; false when it is not, or there is no reading.
+func shortMemory(st windowsStateLines) (figure string, short bool) {
+	free, ok := memoryFree(st)
+	if !ok || free >= windowsStateShortMemoryBytes {
+		return "", false
+	}
+	return gbFine(free), true
+}
+
+// shortMemorySaid says that Windows was short of memory at a reading.
+func shortMemorySaid(reading, figure string) string {
+	return fmt.Sprintf("Windows was short of memory at %s (%s free)", reading, figure)
+}
+
+// giveWayTickTask is the give way task that renews the marker every 5 minutes, as
+// `mw host giveway --install-line` registers it.
+const giveWayTickTask = "millwright give way (tick)"
+
+// GiveWayWantOfMemory says why the last windows-state, of whatever age, makes an
+// old give way renew a want of Windows memory, which no paste mends: the tick
+// task was stopped before it ended, or Windows had under
+// windowsStateShortMemoryBytes free (mw-gq6.2307). "" when it says neither, and
+// when there is no file or it cannot be read.
+func (w *WindowsState) GiveWayWantOfMemory() string {
+	path, err := w.path()
+	if err != nil {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	st := parseWindowsState(string(raw))
+	for _, t := range st.all("task") {
+		name, _, result, _ := splitBar(t)
+		if n, err := strconv.ParseUint(result, 10, 64); err == nil && name == giveWayTickTask && n == taskResultTerminated {
+			return "the last windows-state says the give way tick task was stopped before it ended"
+		}
+	}
+	if figure, short := shortMemory(st); short {
+		return fmt.Sprintf("Windows had %s of memory free at the last windows-state", figure)
+	}
+	return ""
 }
 
 // gbFine is gb to two places, for a figure under 1 GB.

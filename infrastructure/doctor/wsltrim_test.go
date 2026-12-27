@@ -626,3 +626,54 @@ func TestSystemdTimeReadsALocalZoneUTCAndUnixForms(t *testing.T) {
 		}
 	}
 }
+
+// On the desktop (2026-12-25) wsl-drive-free said only that the task had stopped
+// while windows-state's last reading beside it held 0.42 GB of memory free: no
+// install paste mends a task that Windows has no memory to run (mw-gq6.2307).
+func TestWSLDriveFreeOldReportSaysShortMemory(t *testing.T) {
+	const stopped = "the Windows task has stopped writing it"
+	old := func(memoryFree string) (string, []string) {
+		check := driveFreeCheck(t, "wsl", report("D:", 50, 48*time.Hour), false)
+		if memoryFree != "" {
+			state := "time 2026-11-22T12:00:00Z\nmemory_free " + memoryFree + "\n"
+			path := filepath.Join(filepath.Dir(check.Path), doctor.WindowsStateFile)
+			if err := os.WriteFile(path, []byte(state), 0o644); err != nil {
+				t.Fatalf("writing windows-state: %v", err)
+			}
+		}
+		var notes []string
+		check.Note = func(_ context.Context, text string) error { notes = append(notes, text); return nil }
+		verdict, reason := check.Probe(context.Background())
+		if verdict != application.DoctorFaulty || !strings.Contains(reason, "2 days old") {
+			t.Fatalf("memory_free %q: expected faulty saying 2 days old, got %v %q", memoryFree, verdict, reason)
+		}
+		if err := check.Cure(context.Background()); err != nil {
+			t.Fatalf("cure: %v", err)
+		}
+		return reason, notes
+	}
+
+	reason, notes := old("417738752")
+	memory := strings.Index(reason, "Windows was short of memory at windows-state's last reading (0.42 GB free)")
+	line := strings.Index(reason, "mw host wsl-flag --install-line")
+	if memory < 0 || line < 0 || memory > line {
+		t.Errorf("expected the memory and its figure said before the install line, got %q", reason)
+	}
+	if strings.Contains(reason, stopped) {
+		t.Errorf("a PC short of memory is not told its task has stopped, got %q", reason)
+	}
+	note := strings.Join(notes, "\n")
+	if m, l := strings.Index(note, "0.42 GB free"), strings.Index(note, "install-line"); m < 0 || l < 0 || m > l {
+		t.Errorf("expected the note to say the memory before the install line, got %q", note)
+	}
+
+	for _, free := range []string{"8000000000", "1000000000", "unknown", ""} {
+		reason, notes := old(free)
+		if strings.Contains(reason, "memory") || !strings.Contains(reason, stopped) {
+			t.Errorf("memory_free %q: expected the line as before, got %q", free, reason)
+		}
+		if note := strings.Join(notes, "\n"); strings.Contains(note, "memory") {
+			t.Errorf("memory_free %q: expected the note as before, got %q", free, note)
+		}
+	}
+}

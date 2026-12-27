@@ -260,6 +260,12 @@ func (p hostFitProbes) GiveWay(ctx context.Context) (bool, time.Time, error) {
 	return true, marker.Seen, nil
 }
 
+// GiveWayWantOfMemory implements application.HostFitProbes: what the last
+// windows-state says.
+func (p hostFitProbes) GiveWayWantOfMemory(context.Context) string {
+	return doctor.NewWindowsState().GiveWayWantOfMemory()
+}
+
 // Limits implements application.HostFitProbes.
 func (p hostFitProbes) Limits(context.Context) (application.HostFitLimits, error) {
 	var limits application.HostFitLimits

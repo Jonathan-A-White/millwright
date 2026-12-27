@@ -27,8 +27,10 @@ type fitProbes struct {
 	trimAt     time.Time
 	gives      bool
 	renewed    time.Time
-	limits     application.HostFitLimits
-	errs       map[string]error
+	// wantOfMemory is what GiveWayWantOfMemory says.
+	wantOfMemory string
+	limits       application.HostFitLimits
+	errs         map[string]error
 }
 
 func fitHost() *fitProbes {
@@ -71,6 +73,7 @@ func (p *fitProbes) FstrimLastRun(context.Context) (time.Time, error) {
 func (p *fitProbes) GiveWay(context.Context) (bool, time.Time, error) {
 	return p.gives, p.renewed, p.errs["giveway"]
 }
+func (p *fitProbes) GiveWayWantOfMemory(context.Context) string { return p.wantOfMemory }
 func (p *fitProbes) Limits(context.Context) (application.HostFitLimits, error) {
 	return p.limits, p.errs["limits"]
 }
@@ -376,4 +379,35 @@ func TestHostFitWindowsStateCureFollowsTheTaskThatFailed(t *testing.T) {
 			t.Fatalf("cure: %q", g.Cure)
 		}
 	})
+}
+
+// A give way tick that Windows had no memory to run leaves the renew old, and no
+// paste mends it (mw-gq6.2307).
+func TestHostFitGiveWayRenewShortOfMemory(t *testing.T) {
+	const (
+		stopped = "the last windows-state says the give way tick task was stopped before it ended"
+		short   = "Windows had 0.42 GB of memory free at the last windows-state"
+	)
+	for _, c := range []struct {
+		name, want string
+		why        string
+		renewed    time.Time
+	}{
+		{"the tick task stopped", application.HostFitCureMemory, stopped, fitNow.Add(-25 * time.Minute)},
+		{"0.42 GB of memory free", application.HostFitCureMemory, short, fitNow.Add(-25 * time.Minute)},
+		{"neither", application.HostFitCureGiveWay, "", fitNow.Add(-25 * time.Minute)},
+		{"a marker never written", application.HostFitCureGiveWay, short, time.Time{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := fitHost()
+			p.gives, p.renewed, p.wantOfMemory = true, c.renewed, c.why
+			g := gapNamed(t, runFit(p), "give-way-renew")
+			if g.Cure != c.want {
+				t.Fatalf("cure:\n got %q\nwant %q", g.Cure, c.want)
+			}
+			if c.want == application.HostFitCureMemory && !strings.Contains(g.Detail, c.why) {
+				t.Errorf("the detail does not say why the cure is memory: %q", g.Detail)
+			}
+		})
+	}
 }

@@ -487,3 +487,29 @@ func TestWindowsStateOldFileSaysWindowsWasShortOfMemoryAtThatReading(t *testing.
 		}
 	}
 }
+
+// mw host fit asks why an old give way renew is a want of memory (mw-gq6.2307).
+func TestWindowsStateGiveWayWantOfMemory(t *testing.T) {
+	for _, c := range []struct{ name, tick, memory, want string }{
+		{"the tick task stopped", "Ready|267014", "8000000000", "stopped before it ended"},
+		{"0.42 GB free", "Ready|0", "417738752", "0.42 GB of memory free"},
+		{"neither", "Ready|0", "8000000000", ""},
+		{"a tick task that failed otherwise", "Ready|1", "8000000000", ""},
+		{"no memory_free line", "Ready|0", "", ""},
+	} {
+		m := goodWindowsState()
+		m["task1"] = "millwright give way (tick)|" + c.tick + "|Interactive"
+		m["memory_free"] = c.memory
+		if c.memory == "" {
+			delete(m, "memory_free")
+		}
+		got := windowsStateCheck(t, "wsl", m).GiveWayWantOfMemory()
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: want %q, got %q", c.name, c.want, got)
+		}
+	}
+	absent := &doctor.WindowsState{Path: filepath.Join(t.TempDir(), doctor.WindowsStateFile)}
+	if got := absent.GiveWayWantOfMemory(); got != "" {
+		t.Errorf("no windows-state file: want nothing said, got %q", got)
+	}
+}
