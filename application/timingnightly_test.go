@@ -200,6 +200,68 @@ func TestARigWhoseSuiteRunsOnItsSuiteHostDoesNotWaitForASuiteOfToday(t *testing.
 	}
 }
 
+// The home's nightly makes no suite of a main that has not moved since its newest
+// result (mw-svhwiaj.50), so the timing run judges the rig without one; a suite
+// the home will make goes first as ever.
+func TestTheTimingRunWaitsForASuiteOfTodayOnlyWhenOneIsToCome(t *testing.T) {
+	for name, c := range map[string]struct {
+		result string
+		noHead bool
+		want   int
+	}{
+		"main unmoved":               {`{"rig":"lampas","sha":"bbb","passed":true}`, false, 1},
+		"main unmoved, suite failed": {`{"rig":"lampas","sha":"bbb","failing_files":[{"file":"a.test.ts"}]}`, false, 1},
+		"main moved":                 {`{"rig":"lampas","sha":"aaa","passed":true}`, false, 0},
+		"files skipped for load":     {`{"rig":"lampas","sha":"bbb","skipped_for_load":[{"command":"npm test"}]}`, false, 0},
+		"a head that cannot be read": {`{"rig":"lampas","sha":"bbb","passed":true}`, true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTimingNight(t)
+			f.rules.Require("lampas", domain.EpicRequirements{TimingTests: []string{"tests/timing/**"}, SuiteEpic: "mw-suite", NightlySuite: true})
+			suites := &apptest.FakeSuiteRecords{}
+			f.night.Suites = suites
+			if _, err := suites.PutSuiteFile(context.Background(), "lampas", "2026-10-20.json", c.result); err != nil {
+				t.Fatal(err)
+			}
+			if c.noHead {
+				f.night.Heads = apptest.NewFakeRigHeads()
+			}
+			if got := f.due(t); len(got) != c.want {
+				t.Errorf("due = %v, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// The follower makes a pass every second and each read of a head is a fetch: a
+// timing run that waits for the night's suite reads it once.
+func TestATimingRunWaitingForTheNightsSuiteReadsMainOnce(t *testing.T) {
+	f := newTimingNight(t)
+	f.rules.Require("lampas", domain.EpicRequirements{TimingTests: []string{"tests/timing/**"}, SuiteEpic: "mw-suite", NightlySuite: true})
+	suites := &apptest.FakeSuiteRecords{}
+	f.night.Suites = suites
+	if _, err := suites.PutSuiteFile(context.Background(), "lampas", "2026-10-20.json", `{"rig":"lampas","sha":"aaa","passed":true}`); err != nil {
+		t.Fatal(err)
+	}
+	heads := &countedHeads{FakeRigHeads: apptest.NewFakeRigHeads()}
+	heads.SetHead("/rigs/lampas", "bbb")
+	f.night.Heads = heads
+	for range 5 {
+		if got := f.due(t); len(got) != 0 {
+			t.Fatalf("due = %v with the night's suite still to come", got)
+		}
+	}
+	if heads.reads != 1 {
+		t.Errorf("main's head was read %d times in five passes, want once", heads.reads)
+	}
+	if _, err := suites.PutSuiteFile(context.Background(), "lampas", "2026-10-21.json", `{"rig":"lampas","sha":"bbb","passed":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.due(t); len(got) != 1 {
+		t.Errorf("not due once the night's suite was kept: %v", got)
+	}
+}
+
 func TestARigWithTimingTestsAndNoSuiteEpicIsSaidAndNotRun(t *testing.T) {
 	f := newTimingNight(t)
 	f.rules.Require("lampas", domain.EpicRequirements{TimingTests: []string{"tests/timing/**"}})
