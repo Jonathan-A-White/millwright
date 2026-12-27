@@ -673,7 +673,8 @@ be checked against it from the nights kept after 2026-11-04 (a result kept befor
 `lines`, and is read as one with none). The nightly `mw timing` waits for a calm
 host first and then takes the lock in the same way (the suite's lock is given back between
 its lines, so timing can run between them), and runs only after the suite's result of the
-day is kept when the rig asks for both. `Suite.Recheck` (the bug recheck) takes no lock
+day is kept when the rig asks for both; on a night when main is still at the newest result's
+sha the home makes no suite, so timing waits for none (mw-svhwiaj.50). `Suite.Recheck` (the bug recheck) takes no lock
 itself: its callers hold it (`rerunUnderGate`).
 
 What a re-run alone runs (mw-gq6.924): for a failing file of the `[tests]` line, the one step

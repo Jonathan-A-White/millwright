@@ -2576,7 +2576,11 @@ from **08:00 UTC** each day (about 3-4 am in the US) it runs `mw suite <rig> --f
 this host's `[rigs]` whose file says `nightly_suite = true`, one after the other, never two at once. It
 runs on the home only (`mw home`), never on the Boost, and a rig whose `runs/suite/<rig>/<today>.json`
 is already kept is not run again that day; a suite that could not be run is not tried again until the
-next day. The hour is a knob of the `[events]` table in `~/.config/mw/config.toml`:
+next day. **A rig whose main has not moved is not run** (mw-svhwiaj.50): when origin's main is still the
+sha of the newest kept result, passed or failed, a run would say nothing new. That is asked once a
+night, so a commit that lands later in the day waits for the next night. It runs all the same when no
+result is kept, when the newest skipped files for load (`skipped_for_load`), and when main's head
+cannot be read. The hour is a knob of the `[events]` table in `~/.config/mw/config.toml`:
 
 ```toml
 [events]
@@ -2587,8 +2591,10 @@ The pass is told in the log like any job: `scheduled` (`nightly suite of lampas`
 or `failed` (a suite that found failing files exits 1, so the job is `failed` and its bugs are filed
 and mailed as above). `mw status` shows a `SUITE` section with one line for each such rig: the date
 of its last result, main's short sha, then `all pass` or `<n> failing: <bead ids>` (the open
-bugs under the `suite_epic` that name the failing files), and `· not run for <n> days` once that
-result is two days old or more; a rig with no result yet says `never run`. See
+bugs under the `suite_epic` that name the failing files), and, once that result is two days old
+or more, `· main unchanged since the last run (<n> days)` when main is still at its sha, or
+`· not run for <n> days` when it has moved or the result skipped files for load; a rig with no result
+yet says `never run`. See
 `features/suite_nightly.feature` and the SUITE scenarios of `features/status.feature`.
 
 **The suite on its own host** (mw-t5shinh.15). One run a night finds a red main with some 38 stories
@@ -2609,7 +2615,8 @@ result's sha; a rig with no result yet is run at once, and a run that kept no re
 again before `suite_every` has passed. The newest result of a day replaces the earlier ones
 (`<date>.json`), and every reader (the home's nightly, `mw status`'s `SUITE` line, the timing run)
 takes the newest whoever kept it. The home's nightly, at its hour, runs only when the newest kept
-result is **more than 26 hours old**: a suite host that is down costs one day, not the suite. The
+result is **more than 26 hours old** and main has moved since it: a suite host that is down costs one
+day, not the suite. The
 timing run does not wait for a suite of today for such a rig, since main may not have moved.
 
 Four runs a day draw four times the flakes and four mails, so a run on `suite_host` has two dampers:

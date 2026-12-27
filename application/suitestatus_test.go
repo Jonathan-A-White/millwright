@@ -114,3 +114,46 @@ func TestSuiteBugsUnderAnEpicTooBigToList(t *testing.T) {
 		}
 	}
 }
+
+// TestSuiteStatusOfAHomesRigSaysWhetherMainMoved: the home's nightly runs only
+// when main has moved (mw-svhwiaj.50), so an old result of an unmoved main is
+// not late, and the open bugs of a failed one are still named.
+func TestSuiteStatusOfAHomesRigSaysWhetherMainMoved(t *testing.T) {
+	failed := `{"rig":"lampas","sha":"9f3c2ab1d","started":"2026-12-11T08:00:00Z","failing_files":[{"file":"src/a.test.ts"}]}`
+	skipped := `{"rig":"lampas","sha":"9f3c2ab1d","started":"2026-12-11T08:00:00Z","skipped_for_load":[{"command":"npm test","load":60,"cores":20}]}`
+	for name, c := range map[string]struct{ result, head, want string }{
+		"unmoved":                   {failed, "9f3c2ab1d", "lampas 2026-12-11 9f3c2ab1d: 1 failing: mw-suite.a · main unchanged since the last run (3 days)"},
+		"moved":                     {failed, "b7e1d4c02", "lampas 2026-12-11 9f3c2ab1d: 1 failing: mw-suite.a · not run for 3 days"},
+		"unmoved, files not judged": {skipped, "9f3c2ab1d", "lampas 2026-12-11 9f3c2ab1d: 1 failing · not run for 3 days"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker := apptest.NewFakeTracker()
+			tracker.AddEpic("mw-suite", domain.Path{Rig: "lampas"})
+			tracker.AddStory("mw-suite", domain.Story{ID: "mw-suite.a", Title: "[bug] lampas main: src/a.test.ts fails on main"})
+			if err := tracker.SetLabels("mw-suite.a", application.LabelBug, application.LabelSuite); err != nil {
+				t.Fatal(err)
+			}
+			rules := apptest.NewFakeEpicRules()
+			rules.Require("lampas", domain.EpicRequirements{NightlySuite: true, SuiteEpic: "mw-suite"})
+			records := &apptest.FakeSuiteRecords{}
+			if _, err := records.PutSuiteFile(context.Background(), "lampas", "2026-12-11.json", c.result); err != nil {
+				t.Fatal(err)
+			}
+			status := application.Status{
+				Tracker: tracker, Rigs: map[string]string{"lampas": "/rigs/lampas"}, Rules: rules, Suites: records,
+				SuiteHeads: suiteHeadAt(c.head), Now: func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
+			}
+			got := status.SuiteStatuses(context.Background())
+			if len(got) != 1 || got[0].Line() != c.want {
+				t.Errorf("got %+v, want the line %q", got, c.want)
+			}
+		})
+	}
+}
+
+// suiteHeadAt is the head of every rig's main, as status reads it.
+type suiteHeadAt string
+
+func (h suiteHeadAt) CommitOf(context.Context, string, string) (application.RigCommit, error) {
+	return application.RigCommit{Commit: string(h)}, nil
+}

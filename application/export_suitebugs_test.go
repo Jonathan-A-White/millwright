@@ -14,3 +14,7 @@ func (s Status) SuiteBugs(ctx context.Context, epic, day string, result SuiteRes
 func SnapshotRead(tracker WorkTracker) WorkTracker {
 	return snapshotRead{WorkTracker: tracker, taken: func() (WorkTracker, error) { return tracker, nil }}
 }
+
+// SuiteStatuses lets the tests read the lines of the SUITE section as the report
+// holds them.
+func (s Status) SuiteStatuses(ctx context.Context) []SuiteStatus { return s.suiteStatuses(ctx) }

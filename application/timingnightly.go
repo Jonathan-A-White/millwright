@@ -344,7 +344,8 @@ func timingComment(result TimingResult, failure TimingFailure, logPath string) s
 // due when a file a tagged test covers changed between the commit of its last
 // passing night and the head of its origin (none yet: always due). A rig whose
 // own file asks for the nightly suite waits for that suite's result of today,
-// so the two never run together. The run waits for a calm host, takes this
+// so the two never run together, unless main has not moved since the suite's
+// newest result and so none is to come (mw-svhwiaj.50). The run waits for a calm host, takes this
 // host's gate lock, and runs the rig's [tests] command with MW_TIMING=only in a
 // throwaway worktree of origin's main; a host that never calms skips the night,
 // and so does a red run on a host whose clock was stepping (mw-gq6.2306).
@@ -400,6 +401,9 @@ type NightlyTiming struct {
 
 	mu    sync.Mutex
 	tried map[string]string // rig -> the day it was last looked at
+	// awaits is, by rig, the day main was asked about and a suite of that day found
+	// to be coming, so that a pass that waits for it does not fetch again.
+	awaits map[string]string
 }
 
 // config is the rigs and tests tables as they are now.
@@ -487,6 +491,9 @@ func (n *NightlyTiming) Due(ctx context.Context) ([]TimingDue, error) {
 	type candidate struct {
 		rig   string
 		globs []string
+		// suite is the suite's newest result when it is of an earlier day: the run
+		// waits for today's unless main has not moved since.
+		suite *SuiteRecord
 	}
 	var candidates []candidate
 	var errs []error
@@ -518,29 +525,42 @@ func (n *NightlyTiming) Due(ctx context.Context) ([]TimingDue, error) {
 		// A rig whose suite runs on its suite host whenever main has moved (suite_every)
 		// has no suite of today to wait for: its newest result, whoever kept it, may
 		// be of an earlier day because main has not moved since (mw-t5shinh.15).
+		var old *SuiteRecord
 		if rules.NightlySuite && rules.SuiteEvery == 0 && n.Suites != nil {
 			suite, kept, err := n.Suites.LatestSuite(ctx, name)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("reading the last suite of %s: %w", name, err))
 				continue
 			}
-			if !kept || suite.Day < day {
-				// The suite goes first; the pass that finds its result runs this.
-				continue
+			if suite.Day < day {
+				if !kept || n.awaits[name] == day {
+					// The suite goes first; the pass that finds its result runs this.
+					continue
+				}
+				old = &suite
 			}
 		}
-		candidates = append(candidates, candidate{name, rules.TimingTests})
+		candidates = append(candidates, candidate{name, rules.TimingTests, old})
 	}
 	if len(candidates) == 0 {
 		return nil, errors.Join(errs...)
 	}
-	// Home last, for it reads a file in the vault: asked only when a rig is a candidate.
+	// Home late, for it reads a file in the vault: asked only when a rig is a candidate.
 	if at, err := n.Home(ctx); err != nil || !at {
 		return nil, errors.Join(append(errs, err)...)
 	}
 
 	var due []TimingDue
 	for _, c := range candidates {
+		// The home makes no suite of a main that has not moved since the newest
+		// result, so there is none to wait for; else the suite goes first.
+		if c.suite != nil && !mainUnmoved(ctx, n.Heads, rigs[c.rig], *c.suite) {
+			if n.awaits == nil {
+				n.awaits = map[string]string{}
+			}
+			n.awaits[c.rig] = day
+			continue
+		}
 		found, why, err := n.assess(ctx, rigs[c.rig], c.rig, c.globs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the timing run of %s: %w", c.rig, err))

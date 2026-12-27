@@ -3,7 +3,8 @@ Feature: The follower springs the nightly whole suite on the home
   at a quiet hour (08:00 UTC unless the config says another), on the home host
   only, by the follower: it runs mw suite <rig> --file for each such rig, one
   at a time, and the pass is told in the log as the job suite@<host>. A day
-  whose result is already kept is not run again.
+  whose result is already kept is not run again, and neither is a rig whose main
+  has not moved since its newest result.
 
   Background:
     Given the nightly follower is running on "laptop" and the home is "laptop"
@@ -86,6 +87,23 @@ Feature: The follower springs the nightly whole suite on the home
     When the nightly clock reads "2026-10-13 08:00" UTC
     And the nightly follower runs a cycle
     Then "mw suite lampas --file" was run 0 times
+
+  # mw-svhwiaj.50: the night's suite makes sense only when something changed.
+
+  Scenario: A rig whose main has not moved since its newest result is not run, that night or the next
+    Given the newest result of "lampas" began "2026-10-12 08:00" UTC at "abc"
+    And main's head of "lampas" is "abc"
+    And the nightly clock reads "2026-10-13 07:55" UTC
+    And the nightly follower runs a cycle
+    When the nightly clock reads "2026-10-13 08:00" UTC
+    And the nightly follower runs a cycle
+    And the nightly clock reads "2026-10-14 08:00" UTC
+    And the nightly follower runs a cycle
+    Then "mw suite lampas --file" was run 0 times
+    When main's head of "lampas" is "def"
+    And the nightly clock reads "2026-10-15 08:00" UTC
+    And the nightly follower runs a cycle
+    Then "mw suite lampas --file" was run 1 time
 
   Scenario: A different hour is the one the config names
     Given the nightly suite is sprung at hour 3
