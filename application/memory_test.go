@@ -3,6 +3,7 @@ package application_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -2635,5 +2636,145 @@ func TestAnAddWhoseMadeSlugIsTakenTakesTheNextFreeOne(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "first five words") {
 		t.Errorf("a given slug that is taken: %v", err)
+	}
+}
+
+// faultyVault is a vault whose commits and pushes fail as a test says: the
+// n-th push returns pushErrs[n], and past the end it goes. A commit whose
+// message holds commitFails is not made.
+type faultyVault struct {
+	recordingVault
+	pushErrs    []error
+	pushes      int
+	commitFails string
+}
+
+func (f *faultyVault) Commit(ctx context.Context, message string, paths []string) ([]string, error) {
+	if f.commitFails != "" && strings.Contains(message, f.commitFails) {
+		return nil, errors.New("index.lock exists")
+	}
+	return f.recordingVault.Commit(ctx, message, paths)
+}
+
+func (f *faultyVault) Push(context.Context) (int, error) {
+	f.pushes++
+	if f.pushes <= len(f.pushErrs) {
+		return 0, f.pushErrs[f.pushes-1]
+	}
+	return 1, nil
+}
+
+var errNoGitHub = errors.New("failed to connect to github.com port 443")
+
+const newClockFact = "The clock fixture starts at midnight UTC of the day."
+
+// addWithRoom adds newClockFact to aFullRig, which must demote alpha for it,
+// over the vault given.
+func addWithRoom(vault *faultyVault) (*editableFiles, *bytes.Buffer, error) {
+	files, m, out, _ := aFullRig()
+	m.Vault = vault
+	err := m.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "clk", Source: "mw-1", Kind: application.FactGotcha, MakeRoom: true,
+		Sentence: newClockFact,
+	})
+	return files, out, err
+}
+
+func TestAddWithMakeRoomWritesTheNewFactWhenTheDemotesPushFails(t *testing.T) {
+	vault := &faultyVault{pushErrs: []error{errNoGitHub}}
+	files, out, err := addWithRoom(vault)
+	if files.files["the-clock-fixture-starts-at.md"] == "" || !demoted(files, "alpha") {
+		t.Fatalf("the new fact is not written, or alpha not demoted: %v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "added the-clock-fixture-starts-at") || strings.Contains(out.String(), "not added") {
+		t.Errorf("said:\n%s", out)
+	}
+	if err == nil || !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+		t.Errorf("want the push's error, got %v", err)
+	}
+	if vault.pushes != 2 || len(vault.messages) != 2 {
+		t.Errorf("want two commits and two pushes, got %d pushes of %v", vault.pushes, vault.messages)
+	}
+	if !strings.Contains(out.String(), "the second push went") {
+		t.Errorf("does not say the second push carried both:\n%s", out)
+	}
+}
+
+func TestAddWithMakeRoomWritesTheNewFactWhenBothPushesFail(t *testing.T) {
+	vault := &faultyVault{pushErrs: []error{errNoGitHub, errNoGitHub}}
+	files, out, err := addWithRoom(vault)
+	if files.files["the-clock-fixture-starts-at.md"] == "" || len(vault.messages) != 2 {
+		t.Fatalf("the new fact is not written and committed: %v %v\n%s", err, vault.messages, out)
+	}
+	if !strings.Contains(out.String(), "added the-clock-fixture-starts-at") {
+		t.Errorf("said:\n%s", out)
+	}
+	if err == nil || !errors.Is(err, application.ErrVaultNotPushed) {
+		t.Fatalf("want the push's error, got %v", err)
+	}
+	if n := strings.Count(err.Error()+out.String(), "committed in the vault, not pushed"); n != 1 {
+		t.Errorf("said %d times that it is not pushed, want once: %v\n%s", n, err, out)
+	}
+	if !strings.Contains(err.Error(), "mw memory add kiln") {
+		t.Errorf("want the error of the add, got %v", err)
+	}
+}
+
+func TestSupersedeWithMakeRoomWritesTheNewFactWhenTheDemotesPushFails(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	vault := &faultyVault{pushErrs: []error{errNoGitHub}}
+	m.Vault = vault
+	err := m.Supersede(context.Background(), application.MemorySupersede{
+		Rig: "kiln", Old: "charly", Slug: "charly-new", Source: "mw-1", MakeRoom: true,
+		Sentence: "The charly fixture builds its vault in a temporary directory every run and removes it after.",
+	})
+	if files.files["charly-new.md"] == "" || !demoted(files, "alpha") {
+		t.Fatalf("the new fact is not written, or alpha not demoted: %v\n%s", err, out)
+	}
+	if !strings.Contains(files.files["charly.md"], "status: superseded") {
+		t.Errorf("charly is not superseded:\n%s", files.files["charly.md"])
+	}
+	if !strings.Contains(out.String(), "superseded charly with charly-new") {
+		t.Errorf("said:\n%s", out)
+	}
+	if err == nil || !errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the push's error, got %v", err)
+	}
+	if vault.pushes != 2 || len(vault.messages) != 2 {
+		t.Errorf("want two commits and two pushes, got %d pushes of %v", vault.pushes, vault.messages)
+	}
+}
+
+func TestAddWithMakeRoomWritesNothingNewWhenTheDemotesCommitFails(t *testing.T) {
+	vault := &faultyVault{commitFails: "demote"}
+	files, out, err := addWithRoom(vault)
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) || !strings.Contains(out.String(), "not added: ") {
+		t.Errorf("want not added with the commit's error, got %v\n%s", err, out)
+	}
+	if files.files["the-clock-fixture-starts-at.md"] != "" || vault.pushes != 0 {
+		t.Errorf("the new fact was written, or something pushed (%d)", vault.pushes)
+	}
+}
+
+func TestAddWithMakeRoomDemotesAllItNeedsAndPushesOnceMoreAfterAFailedPush(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	vault := &faultyVault{pushErrs: []error{errNoGitHub, errNoGitHub, errNoGitHub}}
+	m.Vault = vault
+	// Longer than alpha's line: bravo must be demoted too.
+	err := m.Add(context.Background(), application.MemoryAdd{
+		Rig: "kiln", Subject: "clk", Source: "mw-1", Kind: application.FactGotcha, MakeRoom: true,
+		Sentence: "The clock fixture starts at midnight UTC of the day and never moves unless a test moves it by hand.",
+	})
+	if !demoted(files, "alpha") || !demoted(files, "bravo") {
+		t.Fatalf("want alpha and bravo demoted: %v\n%s", err, out)
+	}
+	if size := renderSize(files); size > m.Budget {
+		t.Errorf("the render is %d/%d after the add", size, m.Budget)
+	}
+	if len(vault.messages) != 3 || vault.pushes != 2 {
+		t.Errorf("want three commits and two pushes, got %d pushes of %v", vault.pushes, vault.messages)
+	}
+	if !errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the push's error, got %v", err)
 	}
 }
