@@ -50,26 +50,64 @@ func commandWithin(t testing.TB, deadline time.Duration, name string, args ...st
 	return cmd
 }
 
-func TestACommandWhoseChildHangsFailsAtItsDeadlineWithItsOutput(t *testing.T) {
-	// The child prints, then leaves a grandchild holding the output pipe and
-	// sleeps: the two ways a CombinedOutput can wait forever.
-	// a real-time wait: the 1 s deadline is the subject; the sleeps outlast the hang guard
-	cmd := commandWithin(t, time.Second, "sh", "-c", "echo partial; sleep 300 & sleep 300")
-	// The sleeps outlast the hang guard: a command that waited for them would be
-	// ended by it, not by the 1 s deadline.
-	type ran struct {
-		out []byte
-		err error
+// watchedOutput is a command's output that says when "partial" has been
+// printed to it. exec writes it from one goroutine (give it as both Stdout and
+// Stderr), and got is read only after Wait has returned.
+type watchedOutput struct {
+	got  strings.Builder
+	seen chan struct{} // closed once got holds "partial"
+	done bool
+}
+
+func (w *watchedOutput) Write(p []byte) (int, error) {
+	w.got.Write(p)
+	if !w.done && strings.Contains(w.got.String(), "partial") {
+		w.done = true
+		close(w.seen)
 	}
-	got := hangguard.Call(t, "the hung child's run", func() ran {
-		out, err := cmd.CombinedOutput()
-		return ran{out, err}
+	return len(p), nil
+}
+
+func TestACommandWhoseChildHangsFailsAtItsDeadlineWithItsOutput(t *testing.T) {
+	// The child leaves a grandchild holding the output pipe, prints and sleeps:
+	// the two ways a Wait can last forever. The grandchild is first, so that it
+	// holds the pipe by the time the print is seen. The sleeps outlast the hang
+	// guard: a command that waited for them would be ended by it.
+	const hung = "sleep 300 & echo partial; sleep 300"
+
+	// The deadline ends the child. Nothing is asked of what it printed: on a
+	// loaded host sh may not have started by then.
+	// a real-time wait: the 1 s deadline is the subject
+	atDeadline := commandWithin(t, time.Second, "sh", "-c", hung)
+	err := hangguard.Call(t, "the run ended at its deadline", func() error {
+		_, err := atDeadline.CombinedOutput()
+		return err
 	})
-	out, err := got.out, got.err
 	if err == nil {
 		t.Fatal("a child killed at its deadline reported success")
 	}
-	if !strings.Contains(string(out), "partial") {
-		t.Fatalf("the hung child's output was lost: %q", out)
+
+	// What it had printed is kept. The child is ended as its deadline ends it,
+	// by cmd.Cancel, once it has been seen to print: no deadline guesses how
+	// soon that is.
+	cmd := command(t, "sh", "-c", hung)
+	out := &watchedOutput{seen: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-out.seen:
+	case <-time.After(settleBudget):
+		t.Fatalf("the child was not seen to print in %s", settleBudget)
+	}
+	if err := cmd.Cancel(); err != nil {
+		t.Fatalf("ending the child: %v", err)
+	}
+	if err := hangguard.Call(t, "the wait for the ended child", cmd.Wait); err == nil {
+		t.Fatal("a killed child reported success")
+	}
+	if got := out.got.String(); !strings.Contains(got, "partial") {
+		t.Fatalf("the hung child's output was lost: %q", got)
 	}
 }
