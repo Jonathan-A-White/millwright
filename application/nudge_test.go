@@ -23,6 +23,9 @@ func nudgeReport(t *testing.T, tracker *apptest.FakeTracker, nudge application.N
 	if nudge.Host == "" {
 		nudge.Host = "vps"
 	}
+	if nudge.Wait == nil {
+		nudge.Wait = noPause
+	}
 	if nudge.Now == nil {
 		nudge.Now = func() time.Time { return statusNow }
 	}
@@ -780,7 +783,7 @@ func TestNudgeReadsAPartRecordWithoutAnotherBdCall(t *testing.T) {
 		transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
 		counted := &countingTracker{WorkTracker: tracker}
 		n := application.Nudge{Tracker: counted, Notes: tracker, Host: "vps", Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive,
-			Now: func() time.Time { return statusNow }}
+			Wait: noPause, Now: func() time.Time { return statusNow }}
 		if _, err := n.Run(context.Background()); err != nil {
 			t.Fatalf("reading the quiet alarm: %v", err)
 		}
@@ -873,7 +876,7 @@ func TestNudgeReadsASpecsRecordWithoutAnotherBdCall(t *testing.T) {
 		tracker, transcripts := inSpecs(t)
 		counted := &countingTracker{WorkTracker: tracker}
 		n := application.Nudge{Tracker: counted, Notes: tracker, Host: "vps", Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive,
-			Now: func() time.Time { return statusNow }}
+			Wait: noPause, Now: func() time.Time { return statusNow }}
 		if _, err := n.Run(context.Background()); err != nil {
 			t.Fatalf("reading the quiet alarm: %v", err)
 		}
@@ -938,5 +941,126 @@ func TestNudgeNamesAStoryWhoseCheckGateRecordHidesNothing(t *testing.T) {
 				t.Fatalf("expected the story named as quiet, got %+v", clauses)
 			}
 		})
+	}
+}
+
+// noPause is Nudge.Wait for a test with nothing to happen between the two looks.
+func noPause(context.Context, time.Duration) error { return nil }
+
+// aBetweenLooks is a Nudge.Wait that does what happens between the alarm's two
+// looks, and counts how often the alarm waited and for how long.
+type aBetweenLooks struct {
+	happens func()
+	waits   []time.Duration
+	err     error
+}
+
+func (b *aBetweenLooks) wait(_ context.Context, d time.Duration) error {
+	b.waits = append(b.waits, d)
+	if b.happens != nil {
+		b.happens()
+	}
+	return b.err
+}
+
+// 2026-12-26 16:16Z: mw-u2w5klk.349.475 was called 'in progress 79 min, no mail,
+// transcript quiet 16 min' in the second between the end of its mw check --part 5,
+// which ran over 16 minutes, and the next line of its transcript: the part's
+// process was gone and the transcript not yet written.
+func TestNudgeSaysNothingOfAStoryWhoseTranscriptIsWrittenBeforeTheSecondLook(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.30", "A part just ended", "vps")
+	claim(t, tracker, "mw-gq6.30", 79*time.Minute)
+	transcripts := apptest.NewFakeTranscriptTail()
+	transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
+	runs := newPartRunFiles()
+	runs.put("mw-gq6.30", application.CheckPartRunFileName(1, 5), partRecordOf4242)
+	between := &aBetweenLooks{happens: func() { transcriptWritten(transcripts, "mw-gq6.30", 0) }}
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive, Wait: between.wait})
+
+	if len(clauses) != 0 {
+		t.Fatalf("expected no clause for a story whose transcript is written by the second look, got %+v", clauses)
+	}
+}
+
+func TestNudgeSaysNothingOfAStoryWithALiveProcessAtTheSecondLook(t *testing.T) {
+	for name, tc := range map[string]struct{ file, record string }{
+		"a check part":      {application.CheckPartRunFileName(1, 5), partRecordOf4242},
+		"the changed specs": {application.CheckSpecsRunFileName(1), specsRecordAt(0)},
+		"the gate":          {application.CheckGateRunFileName(1), specsRecordAt(0)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tracker, transcripts := inSpecs(t)
+			runs := newPartRunFiles()
+			between := &aBetweenLooks{happens: func() {
+				runs.put("mw-gq6.30", tc.file, tc.record)
+				runs.live[4242] = true
+			}}
+
+			clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, PartRuns: runs, PartAlive: runs.Alive, Wait: between.wait})
+
+			if len(clauses) != 0 {
+				t.Fatalf("expected no clause for a story with %s live at the second look, got %+v", name, clauses)
+			}
+		})
+	}
+}
+
+func TestNudgeNamesStoriesQuietAtBothLooksAfterOneWait(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	transcripts := apptest.NewFakeTranscriptTail()
+	for _, id := range []string{"mw-gq6.30", "mw-gq6.31"} {
+		storyOn(t, tracker, id, "Quiet at both looks", "vps")
+		claim(t, tracker, id, 79*time.Minute)
+		transcriptWritten(transcripts, id, 16*time.Minute)
+	}
+	between := &aBetweenLooks{}
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, Wait: between.wait})
+
+	got := map[string]string{}
+	for _, c := range clauses {
+		got[c.Key] = c.Text
+	}
+	for _, id := range []string{"mw-gq6.30", "mw-gq6.31"} {
+		if want := id + " in progress 79 min, no mail, transcript quiet 16 min"; len(clauses) != 2 || got[id] != want {
+			t.Fatalf("expected both stories named, one reading %q, got %+v", want, clauses)
+		}
+	}
+	if len(between.waits) != 1 || between.waits[0] != application.SecondLookAfter {
+		t.Fatalf("expected one wait of %s, got %v", application.SecondLookAfter, between.waits)
+	}
+}
+
+func TestNudgeDoesNotWaitWhenNoStoryIsAboutToBeNamed(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.30", "Talking", "vps")
+	claim(t, tracker, "mw-gq6.30", 79*time.Minute)
+	transcripts := apptest.NewFakeTranscriptTail()
+	transcriptWritten(transcripts, "mw-gq6.30", time.Minute)
+	between := &aBetweenLooks{}
+
+	nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, Wait: between.wait})
+
+	if len(between.waits) != 0 {
+		t.Fatalf("expected no wait, got %v", between.waits)
+	}
+}
+
+// A wait cut short by the context has given the session no time to write: what
+// the first look saw is what the alarm says.
+func TestNudgeKeepsTheFirstLookWhenTheWaitEndsEarly(t *testing.T) {
+	tracker := aTrackerPathedToVPS(t)
+	storyOn(t, tracker, "mw-gq6.30", "Quiet", "vps")
+	claim(t, tracker, "mw-gq6.30", 79*time.Minute)
+	transcripts := apptest.NewFakeTranscriptTail()
+	transcriptWritten(transcripts, "mw-gq6.30", 16*time.Minute)
+	between := &aBetweenLooks{err: context.Canceled, happens: func() { transcriptWritten(transcripts, "mw-gq6.30", 0) }}
+
+	clauses := nudgeReport(t, tracker, application.Nudge{Transcripts: transcripts, Rigs: nudgeRigs, Wait: between.wait})
+
+	if len(clauses) != 1 || clauses[0].Text != "mw-gq6.30 in progress 79 min, no mail, transcript quiet 16 min" {
+		t.Fatalf("expected the first look to stand, got %+v", clauses)
 	}
 }
