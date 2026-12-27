@@ -70,10 +70,11 @@ func (c *Checks) RunSpecs(ctx context.Context, rig, dir, base string) (applicati
 	if err != nil {
 		return application.SpecsChecked{}, fmt.Errorf("running `%s`: %w", command, err)
 	}
-	output, err := runInstalling(ctx, c.installBound, c.shell, toRun, dir, c.nice, c.commandEnv(rig))
+	output, silenced, err := c.runGuarded(ctx, toRun, dir, c.commandEnv(rig))
 	release()
 	run := application.SpecsChecked{Checked: application.Checked{Command: command, Output: output, Passed: err == nil, Read: c.readOf(v, "changed_specs", template, c.specs[rig])}, Specs: specs, LeftOut: leftOut}
-	if err == nil {
+	// A run ended for its silence is a red run (mw-gq6.2329).
+	if err == nil || silenced && ctx.Err() == nil {
 		return run, nil
 	}
 	var exited *exec.ExitError
