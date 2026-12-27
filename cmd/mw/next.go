@@ -60,9 +60,10 @@ func newNextCmd() *cobra.Command {
 			"its batch lands it. When mw check passed at that very commit (the tip line of its log), the rig's\n" +
 			"tests are not run again, and the ledger line says \"tested by mw check at <commit>\". The status,\n" +
 			"the sweep, the dispatch and the quiet alarm call a queued story alive, never stuck or abandoned.\n\n" +
-			"One mail goes to the Mayor from mw on this host — Landed, Refused (the checks turned the branch away),\n" +
-			"Sent back (to rebase) or Blocked (anything else stopped it) — holding this report; a mail that cannot be sent is said on\n" +
-			"stderr and changes nothing. A run that finds nothing to close sends none.\n\n" +
+			"One mail goes to the Mayor from mw on this host — Landed, Refused (the checks turned the branch away)\n" +
+			"or Blocked (anything else stopped it) — holding this report; a mail that cannot be sent is said on\n" +
+			"stderr and changes nothing. A run that finds nothing to close sends none, and nor does one that sends\n" +
+			"its story back, to rebase or to fix the merged tests: mw is handling that already.\n\n" +
 			"That ledger line and the seat's memory of the rig — the only two vault files a story may write — are\n" +
 			"committed by path first, under a plain message naming the story, so that a close-out's own writing\n" +
 			"does not stop the sync that follows. Anything else uncommitted in the vault still does, naming the\n" +

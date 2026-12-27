@@ -547,7 +547,7 @@ func (d StoryDetail) ClaimStarted() time.Time {
 
 // QuietSince is when the story's silence is counted from: the later of its
 // latest claim and its latest send-back, which put a fresh session to work on
-// it and mailed the Mayor the Sent back line.
+// it.
 func (d StoryDetail) QuietSince() time.Time {
 	since := d.ClaimStarted()
 	if since.IsZero() {

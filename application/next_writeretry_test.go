@@ -146,12 +146,8 @@ func TestASendBackWhoseWritesTimeOutTwiceIsRetriedAndLands(t *testing.T) {
 	if state, _ := run.tracker.StoryState(ctx, "mw-gq6.9", application.RunState); state != application.RunRunning {
 		t.Fatalf("expected %s=%s recorded for the fresh session, got %q", application.RunState, application.RunRunning, state)
 	}
-	if comments := run.tracker.Comments("mw-gq6.9"); len(comments) != 1 {
-		t.Fatalf("expected one comment on the story, got %q", comments)
-	}
-	inbox, _ := run.mail.Inbox(ctx, application.MayorMailbox)
-	if len(inbox) != 1 || !strings.HasPrefix(inbox[0].Subject, application.MailSentBack) {
-		t.Fatalf("expected one %q mail, got %+v", application.MailSentBack, inbox)
+	if comments := run.tracker.Comments("mw-gq6.9"); len(comments) != 1 || !strings.Contains(comments[0], "It was sent back once") {
+		t.Fatalf("expected one comment on the story saying it was sent back, got %q", comments)
 	}
 	if _, ok := run.vault.written["mw-gq6.9/"+application.UnrecordedFileName]; ok {
 		t.Fatalf("expected nothing kept as unrecorded, the writes all landed")

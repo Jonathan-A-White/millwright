@@ -2218,6 +2218,10 @@ the merged tests, or to rebase a conflict), a story that is not in progress, as 
 landed by hand is, is put in progress under this host's claim, so that `mw note --to-builder`
 reaches the session. A closed story, and one held over its claim since, are left as they are.
 
+A send-back mails the Mayor nothing (mw-gq6.2334): `mw` is handling it already, and it is told
+in the story's comment, its run state, the ledger line and the report. A send-back that cannot
+be made, and a story that stops after one, are mailed as any stopped close-out is.
+
 A gate in parts (mw-gq6.567). A Builder's tool call is cut off after 600 seconds by default, and
 `mw check`'s whole-gate run, or a gate waited on in the background, can outrun that
 on a loaded host. A host names such a rig's gate as parts in `[test_parts.<rig>]`

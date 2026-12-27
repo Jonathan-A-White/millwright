@@ -196,10 +196,9 @@ func reasonOf(err error) Reason {
 const (
 	MayorMailbox = "mayor"
 
-	MailLanded   = "Landed"
-	MailRefused  = "Refused"
-	MailBlocked  = "Blocked"
-	MailSentBack = "Sent back"
+	MailLanded  = "Landed"
+	MailRefused = "Refused"
+	MailBlocked = "Blocked"
 )
 
 // CheckLines is how much of a failed test run is written onto the story. Enough
@@ -627,7 +626,7 @@ type Next struct {
 	Now func() time.Time
 
 	// Mailbox is how the Mayor is told what became of the story: one mail at the
-	// end of a close-out that did something. A nil Mailbox sends none.
+	// end of a close-out that did something, none for a send-back. Nil sends none.
 	Mailbox Mailbox
 
 	// Out is where the report is printed. A nil Out prints nothing.
@@ -1889,7 +1888,6 @@ func (n Next) sendBack(ctx context.Context, c *closeOut, report *NextReport, lan
 		report.Notes = append(report.Notes, err.Error())
 	}
 	n.commit(ctx, c, report)
-	n.mailTheMayor(ctx, c, report, MailSentBack, note)
 	return ""
 }
 
@@ -2068,7 +2066,6 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 		report.Notes = append(report.Notes, err.Error())
 	}
 	n.commit(ctx, c, report)
-	n.mailTheMayor(ctx, c, report, MailSentBack, note)
 	return ""
 }
 

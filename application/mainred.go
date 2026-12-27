@@ -58,7 +58,7 @@ const (
 	MainRedFixed = "fixed"
 
 	// MailMainRed is the verdict a close-out's mail goes under for a story held
-	// on main's red, in place of Sent back or Refused.
+	// on main's red, which would else have been sent back or refused.
 	MailMainRed = "Main is red"
 
 	// ReasonMainRed is the code a story held on main's red is filed under.
@@ -1512,8 +1512,7 @@ func (n Next) tellPassedOver(ctx context.Context, c *closeOut, report *NextRepor
 // main's fix (it blocks the story), recorded as run=close-out-again with
 // mainred=<bead>, and nothing is merged, pushed, sent back or counted as an
 // attempt. The next dispatch tick that finds the bead closed runs the close-out
-// alone again, never a fresh Builder session. The mail says "Main is red", not
-// "Sent back".
+// alone again, never a fresh Builder session. The mail says "Main is red".
 //
 // It holds only a story it can name the carrying bead for and make wait on it:
 // when the bead could not be found or filed (the Mayor is mailed), or the
