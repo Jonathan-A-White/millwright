@@ -27,7 +27,7 @@ application/clocksteps_test.go 3
 application/doctor_early_test.go 4
 application/doctor_longprobe_test.go 1
 application/eventfollow_test.go 4
-application/eventgristspring_test.go 8
+application/eventgristspring_test.go 7
 application/eventship_test.go 1
 application/eventspring_test.go 1
 application/gateslotkeep_test.go 2
@@ -91,9 +91,8 @@ infrastructure/procs/freeze_test.go 1
 infrastructure/reaper/arm_test.go 1
 infrastructure/rig/advancelock_test.go 1
 infrastructure/rig/afterlanding_steps_test.go 2
-infrastructure/rig/checks_test.go 5
+infrastructure/rig/checks_test.go 4
 infrastructure/rig/landing_test.go 3
-infrastructure/rig/named_bound_test.go 1
 infrastructure/rig/slot_test.go 7
 infrastructure/rig/worktree_writers_test.go 3
 infrastructure/shellcmd/shellcmd_test.go 1
