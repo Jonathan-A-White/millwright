@@ -87,17 +87,18 @@ func TestStatusLeavesTheBatchSectionOutWhenAllHaveAnOutcome(t *testing.T) {
 }
 
 // mw-gq6.2294: a land begun by hand has no landing in the follower's state
-// directory, yet mw status said it had died. This host's live batch claim says
-// it runs; a claim run out, or another host's, leaves the batch named.
-func TestStatusDoesNotNameABatchUnderThisHostsLiveBatchClaim(t *testing.T) {
+// directory, yet mw status said it had died. A live batch claim says it runs, on
+// this host or another (mw-gq6.2331); a claim run out leaves the batch named.
+func TestStatusDoesNotNameABatchUnderALiveBatchClaim(t *testing.T) {
 	for name, c := range map[string]struct {
 		host    string
 		expires time.Duration
 		named   int
 	}{
-		"this host's, live":    {"desktop", 3 * time.Minute, 0},
-		"this host's, run out": {"desktop", -time.Minute, 1},
-		"another host's, live": {"laptop", 3 * time.Minute, 1},
+		"this host's, live":       {"desktop", 3 * time.Minute, 0},
+		"this host's, run out":    {"desktop", -time.Minute, 1},
+		"another host's, live":    {"laptop", 3 * time.Minute, 0},
+		"another host's, run out": {"laptop", -time.Minute, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dirs := &apptest.FakeBatchRefs{}
@@ -109,5 +110,17 @@ func TestStatusDoesNotNameABatchUnderThisHostsLiveBatchClaim(t *testing.T) {
 				t.Fatalf("expected %d batches named, got %+v", c.named, report.BatchesNoOutcome)
 			}
 		})
+	}
+}
+
+// A claim that cannot be read says of no landing, so the batch is named.
+func TestStatusNamesABatchUnderAClaimThatCannotBeRead(t *testing.T) {
+	dirs := &apptest.FakeBatchRefs{}
+	dirs.Leave("lampas", 7)
+	tracker := apptest.NewFakeTracker()
+	mustDo(t, tracker.SetNote(context.Background(), application.BatchClaimKey("lampas"), "no claim at all"))
+	report := statusOfBatchDirs(t, tracker, dirs, landingsAlive{})
+	if len(report.BatchesNoOutcome) != 1 {
+		t.Fatalf("expected the batch named, got %+v", report.BatchesNoOutcome)
 	}
 }

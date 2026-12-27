@@ -268,9 +268,11 @@ func (b BatchRef) Line() string {
 }
 
 // batchesWithoutOutcome are the batches BatchDirs finds with no outcome.txt whose
-// rig has no mw land running or waiting to be collected (Landings), and none
-// running under this host's batch claim: one still running has no outcome yet.
-// A Landings that cannot be read, or a vault that cannot be read, names none.
+// rig has no mw land running or waiting to be collected (Landings), and no live
+// batch claim of any host: one still running has no outcome yet, here or on
+// another host, whose folder is read from origin (mw-gq6.2331). A claim run out
+// or unreadable leaves the batch named. A Landings that cannot be read, or a
+// vault that cannot be read, names none.
 func (s Status) batchesWithoutOutcome(ctx context.Context) []BatchRef {
 	if s.BatchDirs == nil {
 		return nil
@@ -292,7 +294,7 @@ func (s Status) batchesWithoutOutcome(ctx context.Context) []BatchRef {
 	}
 	var out []BatchRef
 	for _, b := range bare {
-		if !alive[b.Rig] && (s.Host == "" || s.batchClaimedOn(ctx, b.Rig, s.now()) != s.Host) {
+		if !alive[b.Rig] && s.batchClaimedOn(ctx, b.Rig, s.now()) == "" {
 			out = append(out, b)
 		}
 	}
