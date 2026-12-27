@@ -1,0 +1,203 @@
+{
+ "epic": {
+  "key": "short-run-for-every-app",
+  "title": "The short run for the other apps whose tests are slow",
+  "priority": 2,
+  "defaults": {
+   "rig": "millwright",
+   "branch": "main",
+   "harness": "claude",
+   "model": "sonnet",
+   "effort": "high",
+   "formula": "tdd-feature",
+   "host": "auto"
+  },
+  "description": "The build stories of docs/short-run-for-every-app.md (mw-svhwiaj.7), Postern's first. File them under the epic that asked for the design: mw file docs/short-run-for-every-app.plan.json --parent mw-svhwiaj\n\n## Demo\nHis thread gets Postern's landing minutes before and after, over ten landings.\n",
+  "success_criteria": "Postern's median landing takes under 15 minutes of tests, over ten landings, and no real fault got past the short run unseen."
+ },
+ "stories": [
+  {
+   "key": "postern-pictures",
+   "title": "Postern's landing tests take the pictures only when something that can change a picture changed",
+   "priority": 2,
+   "needs": [],
+   "estimate": 45,
+   "files": "package.json,scripts/gate-shots.mjs,scripts/gate-shots.d.mts,scripts/shots-needed.mjs,tests/unit/gate-shots.test.ts,tests/unit/shots-needed.test.ts,CLAUDE.md",
+   "path": {
+    "rig": "postern",
+    "size": "S",
+    "model": "sonnet"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nTODAY: npm run gate:shots builds the app and runs the whole shots project on every check and landing: a median of 526 s of the 23 minutes of a whole check on the Yoga (33 checks, 13 to 27 December), the longest of its 8 parts. 32 of the 75 landings of those two weeks changed only the server, docs, unit tests, feature files, *.md and what a landing writes with its version: nothing in them can change a picture.\n\nWHAT: gate:shots first asks scripts/shots-needed.mjs, the rule npm run shots:latest already lives by, about the files changed since the merge-base with origin/main (committed, uncommitted and new). When none can change a picture it prints one line saying so and exits 0, building nothing. Otherwise it runs what it runs today.\n- It never skips on a doubt: no origin/main, a list that cannot be read, or no changed file at all (the nightly run stands on main itself) runs everything.\n- features/** joins the rule's list of paths that cannot change a picture.\n- What a landing writes with its version (the version in package.json and package-lock.json, its own entry in public/changelog.json, CHANGELOG.md) is no change here. shots:latest goes on counting public/changelog.json: leave its answer as it is.\nscripts/test-ocr-changed.mjs in spell-forge does the same for its photo specs.\n\nENOUGH ON ITS OWN: it needs no other story. Way back: put the old gate:shots line back in package.json.",
+   "acceptance": "1. tests/unit/gate-shots.test.ts, failing before the change: a change of server/**, docs/**, tests/unit/**, features/** or *.md alone, with or without a landing's version files, answers skip; one file of src/, public/ (not the changelog), tests/e2e/ or a config file answers run; no origin/main and an empty list answer run.\n2. On a scratch branch with one docs file changed, npm run gate:shots exits 0 in under 10 seconds and builds nothing (dist/ is not made); on one with one src file changed it runs the shots project as before. Both outputs are in the closing comment.\n3. npm run shots:latest decides as before: tests/unit/shots-latest.test.ts passes unedited, and tests/unit/shots-needed.test.ts gains only the features/ case.\nExpect: dispatch-to-landing down"
+  },
+  {
+   "key": "postern-reached",
+   "title": "Postern: npm run test:reached runs the tests a change can reach, a smoke run first, and stops at a red stage",
+   "priority": 2,
+   "needs": [
+    "kit-reached"
+   ],
+   "estimate": 90,
+   "files": "package.json,package-lock.json,scripts/test-reached.ts,scripts/tests/smoke.txt,scripts/tests/failed-before.txt,tests/unit/test-reached.test.ts,docs/test-reached.md,CLAUDE.md",
+   "path": {
+    "rig": "postern",
+    "size": "M",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nTODAY: a landing runs all 425 test files. Replayed with Lampas's rule over the 75 landings of 13 to 27 December, a change reaches a median of 6% of them: under a tenth in 41 landings, over half in 23, everything in 11.\n\nWHAT: npm run test:reached -- <changed files>, on pwa-kit/test-reached (kit-reached). This repo holds only what is Postern's own: which files are tests, which every test stands on, and the two lists. As Lampas's docs/test-reached.md: smoke, then the changed test files and the reached ones that failed before, then the rest; a red stage runs to its end and stops the next; --list prints each file and why.\n- The test globs and set-up files are read from vitest.config.ts, or a test fails when the two differ. Both of its projects count: main, and builds (one worker).\n- What tests/setup.ts imports brings the whole suite. src/cockpit/lastKnown.ts pulls in 23 more files, the data layer among them. Leave that: those files reach over half the tests anyway.\n- The smoke list is under 2 minutes in all: the app opens, a channel shows its posts, Needs you shows a card and a tap answers it, the composer sends. Name the files in the closing comment.\n- The server's Go tests (20 s) and the pictures (gate:shots) stay outside this command.\n\nWay back: nothing uses the command until postern-switch.",
+   "acceptance": "1. tests/unit/test-reached.test.ts, failing before the change: a changed component picks its own tests and not the whole suite; a changed vitest.config.ts or tests/setup.ts, or a changed dependency, picks everything; a version-only package.json picks nothing by itself.\n2. --list for each commit on main since 2026-12-13 (git log --first-parent) is summed up in the closing comment: the median share of test files is at most 15% (6% by the design's replay), and why each whole run was whole.\n3. A replay fixture holds every red check or landing of Postern found in the vault's runs/ whose commits are still there: the rule picks each failing test the change could reach, and one it does not pick is named with why.\n4. The smoke stage alone takes under 2 minutes (its time is in the closing comment), and a red test in stage 1 or 2 stops the later stages with a non-zero exit.\nExpect: dispatch-to-landing down"
+  },
+  {
+   "key": "postern-switch",
+   "title": "THE MAYOR: land Postern in batches on its short run, with the whole suite behind the first ten, and tell him in his thread",
+   "priority": 2,
+   "needs": [
+    "postern-pictures",
+    "postern-reached",
+    "nightly-switch"
+   ],
+   "estimate": 20,
+   "path": {
+    "rig": "postern",
+    "size": "XS",
+    "model": "sonnet"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nThe Mayor's own step, HELD so no Builder takes it.\n\n1. Postern's nightly run is on (nightly-switch), and postern-pictures and postern-reached are landed and verified.\n2. rigs/postern.toml: landing = \"batch\", batch_every = \"10m\" (as leaderboard), batch_min = 1, batch_max = 6 and the three batch_fixer keys as in rigs/spell-forge.toml. It is needed: a rig split in parts that lands each story runs all of them whatever line it names (application/benchmarkrecord.go, timedChecks), and the shadow run reads batches only.\n3. On every host that lands Postern: mw config set related_tests.postern 'npm ci --no-audit --no-fund && TZ=UTC npm run test:reached -- {files} && npm run typecheck && npm run lint && (cd server && go build ./... && go test ./...) && npm run gate:shots'\n4. On the home: mw config set shadow_suite.postern 10. Do it with step 3, not after it: Lampas's first comparison took three days to finish, and by its tenth landing only one had.\n5. The first short landing's minutes, then the ten-landing table with the whole-run comparisons, in his thread (--bead-channel mw-6ww.119.22).\n6. After ten with fewer than two real misses: builder_gate.postern related on each host.\nWay back: landing = \"each\", and delete the three config keys on each host.",
+   "acceptance": "1. The first short landing's gate.log opens with the line of step 3, and its line in metrics/factory.jsonl has gate_kind related; the minutes are posted in his thread.\n2. The ten-landing table is posted there: minutes, test files run, pictures taken or not, and how many whole-run comparisons finished, with their misses.\n3. The median of the ten is under 15 minutes (23 for one whole run on the Yoga, 25 a landing before), or the thread says why not.\nExpect: dispatch-to-landing down"
+  },
+  {
+   "key": "kit-reached",
+   "title": "pwa-kit/test-reached: Lampas's rule for the tests a change can reach, for any app to use",
+   "priority": 2,
+   "needs": [],
+   "estimate": 90,
+   "files": "package.json,README.md,vitest.config.ts,packages/test-reached/package.json,packages/test-reached/README.md,packages/test-reached/CHANGELOG.md,packages/test-reached/tsconfig.build.json,packages/test-reached/src/index.ts,packages/test-reached/src/reach.ts,packages/test-reached/src/pick.ts,packages/test-reached/src/run.ts,packages/test-reached/tests/reach.test.ts,packages/test-reached/tests/pick.test.ts,packages/test-reached/tests/run.test.ts",
+   "path": {
+    "rig": "pwa-kit",
+    "size": "M",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nPOSTERN WAITS FOR THIS ONE.\n\nWHAT: a package, exported as pwa-kit/test-reached, with what Lampas has in scripts/tests/reach.ts (349 lines that name nothing of Lampas) and the part of its scripts/test-reached.ts that is not Lampas's own: the pick (whole or not and why, the three stages, what no test reaches), --list, --replay and the run. Read both, and Lampas's docs/test-reached.md and tests/unit/test-reached.test.ts, at Lampas's main.\nAn app gives a config: isTest, isCode, isScript, the set-up files, alias, onlySome, byNameOnly, notARead, the build files, and the paths of its smoke and failed-before lists. The kit names no app, and no path of one, in code or tests.\n- typescript is a peer dependency: the rule parses with the app's own.\n- It is for a script, never for a page: nothing else of the kit imports it.\n- A helper tells an app's test whether its isTest and set-up files agree with its vitest config, since Lampas's hand copies needed two bugs (mw-svhwiaj.44, .45).\n\nWay back: no app uses it until its own story.",
+   "acceptance": "1. The generic cases of Lampas's tests/unit/test-reached.test.ts pass here against made-up trees: a runtime import, a type-only one, a string that names a file or its folder, a glob, a deleted file, a set-up file, a version-only package.json, a red stage that stops the next.\n2. npm run smoke (the consumer check) imports pwa-kit/test-reached from a packed copy, and npm run build, lint, typecheck and test pass.\n3. The same rule on the same input: the test files picked for five Lampas commits, one of them whole, are the same by Lampas's own script and by the kit with Lampas's settings; both counts for each are in the closing comment.\n4. The README shows the whole script an app writes, under 40 lines.\nExpect: none, because no app uses it yet",
+   "files_ok": "a new package"
+  },
+  {
+   "key": "nightly-moved",
+   "title": "The home's nightly whole suite runs only when the app's main moved since its last whole run",
+   "priority": 2,
+   "needs": [],
+   "estimate": 60,
+   "files": "application/suitenightly.go,application/suitenightly_test.go,application/suitestatus.go,application/suitestatus_test.go,application/timingnightly.go,application/timingnightly_test.go,features/suite_nightly.feature,README.md,docs/dispatch-gates.md",
+   "path": {
+    "rig": "millwright",
+    "size": "M",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nTODAY: a rig with nightly_suite = true and no suite_host is run by the home every night, whether or not anything landed (application/suitenightly.go, dueAt). Only the suite_host path asks whether main moved (movedSince).\n\nWHAT: the home's nightly asks the same: main's head is the newest kept result's sha, so the rig is not due. It runs all the same when that result is no whole answer: none is kept, or it was stopped or skipped files for load. A head that cannot be read runs, as now.\nTwo readers count on a result a day, and must not take a quiet night for a fault:\n- mw status: an old result is \"main unchanged since the last run\" for such a rig too (suiteMainUnchanged asks only a suite_host rig today).\n- The nightly timing run waits for a suite of today (application/timingnightly.go, \"The suite goes first\"): with main unmoved there is none to wait for.\n\nWay back: revert; the suite then runs every night.",
+   "acceptance": "1. Tests, each failing before the change: main at the newest result's sha at the nightly hour starts no suite, the next day too; one commit more starts it; no result, a result that skipped files for load, and a head that cannot be read each start it.\n2. A failed result with main unmoved starts no second run, and mw status goes on naming its open bugs.\n3. mw status says main unchanged, not \"not run for N days\", for a home rig whose main has not moved, and still says not run when it has.\n4. A rig with timing_tests whose suite was not due has its timing run judged without waiting for one (a test).\nSweep: every reader of LatestSuite (git grep) is named in the closing comment with what it does with an old result of an unmoved main.\nExpect: none, because no app but Lampas has a nightly run yet",
+   "callers_ok": "additive: one more reason for a rig not to be due; no signature changes"
+  },
+  {
+   "key": "nightly-switch",
+   "title": "THE MAYOR: turn the nightly whole run on for every app that lands through mw",
+   "priority": 2,
+   "needs": [
+    "nightly-moved"
+   ],
+   "estimate": 20,
+   "path": {
+    "rig": "millwright",
+    "size": "XS",
+    "model": "sonnet"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nThe Mayor's own step, HELD so no Builder takes it.\n\nAfter nightly-moved is on the home. In rigs/<rig>.toml: nightly_suite = true and suite_epic = \"<an open epic of that app, or one made for it>\", for postern first, then millwright, spell-forge, trade-tracker, legend, sermon-index, voice-kit, pwa-kit, cairn, bsv-kit, night-stack, learn-kit, leaderboard and whisper-hid. Not argus: it is a guest repo, and mw would file bugs against it.\nThe rigs that last landed in October or November can wait: nothing moves there.\nOne whole run of each of them is about 65 minutes of tests in all on a night when every one of them changed, against Lampas's 2 to 14 hours alone.\nWay back: delete the two keys.",
+   "acceptance": "1. The first night after it, runs/suite/postern/ holds a result, and mw status has a SUITE line for each rig named.\n2. The second night, a rig whose main did not move has no new result, and mw status says main unchanged.\nExpect: escaped bugs down"
+  },
+  {
+   "key": "names-slow",
+   "title": "mw status names an app whose landing tests take over 10 minutes and that has no short run",
+   "priority": 2,
+   "needs": [],
+   "estimate": 60,
+   "files": "application/shortrunwanted.go,application/shortrunwanted_test.go,application/status.go,application/status_render.go,domain/epicrules.go,infrastructure/vault/epicrules.go,infrastructure/vault/epicrules_test.go,cmd/mw/status.go,features/status.feature,docs/fuel-knobs.md,docs/codemap-detail.md",
+   "path": {
+    "rig": "millwright",
+    "size": "M",
+    "model": "sonnet"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nPROMISED him, 2026-12-23 14:50Z: \"Any app that grows past about 10 minutes moves to the short run.\" Nothing watches for it: from 23 to 27 December millwright's two-week median went from 8 minutes to 14 and Kestrel's from 9 to 10, and only this design saw it.\n\nWHAT: one line of mw status for each rig whose landings of the last 14 days, at least 5 of them, took a median of over 10 minutes of tests (gate_seconds of runs/<story>/result.json, which status already reads as Benchmark), and that names no [related_tests] line in force:\n  SHORT RUN WANTED  postern: 25 min of tests a landing (median of 63 in 14 days), and it has no short run (docs/short-run-for-every-app.md)\nA rig that has been looked at and is better without one says why in its rules file, no_short_run = \"<why>\", and is not named. Millwright's is the first: its landings reach every slow package anyway.\nThe 10 minutes, the 14 days and the 5 landings are one set of named constants.\n\nAFTER IT LANDS (the Mayor): no_short_run in rigs/millwright.toml, once every host's mw knows the key.\nWay back: revert.",
+   "acceptance": "1. Tests, each failing before the change: a rig at 11 minutes over 5 landings is named with its median and count; one at 9 minutes, one with 4 landings, one whose slow landings are 15 days old, one with a line in force and one with no_short_run are not.\n2. A rig put back on its whole gate by two real misses is not named here: SHORT GATE OFF says it already.\n3. no_short_run is read by the strict and the lenient read of a rig's file; empty, it is refused by the strict one.\n4. mw status --json carries the same finding, and docs/fuel-knobs.md has the key.\n5. On the vault as it stands, a hand run of mw status names postern: the line is in the closing comment.\nExpect: none, because it only tells",
+   "callers_ok": "additive: a new section and a new optional key; no signature changes"
+  },
+  {
+   "key": "tested-once",
+   "title": "On a rig that lands each story, a story mw check passed is tested once more at its landing, not twice, when main has moved",
+   "priority": 2,
+   "needs": [],
+   "estimate": 60,
+   "files": "application/nextqueue.go,application/next.go,application/epicbranch.go,application/testedonce_test.go,features/next.feature,docs/dispatch-gates.md,docs/land-rush.md",
+   "path": {
+    "rig": "millwright",
+    "size": "S",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nTHIS IS WHAT MILLWRIGHT NEEDS IN PLACE OF A SHORT RUN. Of its 260 landings of 13 to 27 December, 174 met a main that had moved and took a median of 18.6 minutes of tests; the 86 that met none took 8.0. The first run is of the story's branch, which mw check has as a rule just passed at the same commit; the second is of the merged result, which is what lands. Postern (35.0 against 18.6) and Trade Tracker (5.9 against 2.9) pay the same.\n\nTODAY: only a rig that lands in batches, or an epic branch, trusts a whole pass of mw check at the tip (application/nextqueue.go, readLanding: trustTheCheck). A rig that lands each trusts only the data scope's and the reached part's (markData).\n\nWHAT: on a rig that lands each, when the whole mw check passed at the branch's tip and the target's head at origin is not in the branch, the close-out trusts that pass and does not run the tests in the worktree. The merged result is then always tested whole before the push, as now: a target that has moved cannot become a fast-forward again.\nWhen main has not moved nothing changes: the tests run in the worktree, since no other run follows.\nThe ledger line says \"tested by mw check at <commit>: pass\", as a batch rig's does.\n\nVERIFY AFTER LANDING: the median gate_seconds of the next 20 millwright landings that met a moved main is under 12 minutes, against 18.6.\nWay back: revert.",
+   "acceptance": "1. Tests, each failing before the change: with a whole pass at the tip and main moved, the rig's tests run once, in the landing worktree and not in the story's; a red there refuses with merged-tests-fail and pushes nothing.\n2. Unchanged, each with a test: main not moved runs the tests in the worktree; a pass at an earlier commit is not trusted; a pass of the data scope or the reached part alone is trusted exactly as before; a rig in batches is as before.\n3. The changed specs run on the merged result, as now.\nExpect: dispatch-to-landing down",
+   "callers_ok": "additive: one more pass that is trusted; no exported signature changes"
+  },
+  {
+   "key": "kestrel-reached",
+   "title": "Kestrel: npm run test:reached, and the phone specs only when something a phone shows changed",
+   "priority": 2,
+   "needs": [
+    "kit-reached",
+    "postern-switch"
+   ],
+   "estimate": 90,
+   "files": "package.json,package-lock.json,scripts/test-reached.ts,scripts/tests/smoke.txt,scripts/tests/failed-before.txt,scripts/test-phone-changed.mjs,tests/unit/test-reached.test.ts,tests/unit/test-phone-changed.test.ts,docs/testing.md",
+   "path": {
+    "rig": "spell-forge",
+    "size": "M",
+    "model": "opus"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nONLY AFTER Postern's ten landings: and look first at Kestrel's median then. Under 10 minutes, close this as not needed.\n\nTODAY: one whole run is about 6 minutes of vitest, 5 of the 41 phone specs, and one of the rest. Replayed over the 135 landings of 13 to 27 December, a change reaches a median of 18% of the 299 test files but 44% of their seconds, and 26 of the 135 changed nothing a phone shows. So the short run is worth about a quarter: 12 minutes to 9.\n\nWHAT: 1. npm run test:reached on pwa-kit/test-reached, as postern-reached. tests/features/**/*.test.ts are tests too.\n2. A command that runs test:phone unless every changed file is one that cannot change what a phone shows (docs, tests/unit, features, *.md, a landing's version files). Never skips on a doubt, as scripts/test-ocr-changed.mjs beside it.\n\nWay back: nothing uses either until kestrel-switch.",
+   "acceptance": "1. tests/unit/test-reached.test.ts, failing before the change: a changed world picks its own tests and not the whole suite; a set-up file, vitest.config.ts or a changed dependency picks everything.\n2. --list for each commit on main since 2026-12-13 is summed up in the closing comment: the median share of the test files, and why each whole run was whole.\n3. tests/unit/test-phone-changed.test.ts, failing before the change: docs alone skips, one src file runs, no origin/main and no changed file at all run.\n4. The smoke stage alone takes under 2 minutes, with its time in the closing comment.\nExpect: dispatch-to-landing down"
+  },
+  {
+   "key": "kestrel-switch",
+   "title": "THE MAYOR: put Kestrel's short run in its landing gate, the whole suite behind the first ten, and post the table",
+   "priority": 2,
+   "needs": [
+    "kestrel-reached",
+    "nightly-switch"
+   ],
+   "estimate": 20,
+   "path": {
+    "rig": "spell-forge",
+    "size": "XS",
+    "model": "sonnet"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nThe Mayor's own step, HELD so no Builder takes it.\n\nAs postern-switch, without the change of landing mode: Kestrel lands in batches already. On every host that lands Kestrel, related_tests.spell-forge with npm run test:reached -- {files} in place of npm test and the phone command of kestrel-reached in place of npm run test:phone; on the home, shadow_suite.spell-forge 10, at the same time.\nWay back: delete the keys on each host.",
+   "acceptance": "1. The first short landing's line in metrics/factory.jsonl has gate_kind related, and the ten-landing table is posted in his thread (--bead-channel mw-6ww.119.22).\n2. If the median of the ten is not at least 2 minutes under the ten before, the keys are deleted and the thread says so.\nExpect: dispatch-to-landing down"
+  },
+  {
+   "key": "lampas-on-kit",
+   "title": "Lampas's npm run test:reached uses the kit's rule, so there is one copy of it",
+   "priority": 2,
+   "needs": [
+    "kit-reached",
+    "postern-switch"
+   ],
+   "estimate": 45,
+   "files": "package.json,package-lock.json,scripts/test-reached.ts,scripts/tests/reach.ts,tests/unit/test-reached.test.ts,docs/test-reached.md",
+   "path": {
+    "rig": "lampas",
+    "size": "S",
+    "model": "sonnet"
+   },
+   "description": "HIS WORDS (Postern, 2026-12-23 14:48Z, txid direct:6f82820a7a6adb3aecd92bb3bfb9b381d5955741f1c2193d4cf4f6cc081f3b0e): \"is there a reliable way that we can do this for all of our projects ... obviously the nightly run only makes sense if something changed for that project\"\n\nREAD FIRST: docs/short-run-for-every-app.md in millwright, the design.\n\nWHAT: scripts/test-reached.ts keeps only Lampas's own settings and calls pwa-kit/test-reached; scripts/tests/reach.ts goes. What it picks does not change. Not urgent: two copies cost nothing until one is mended.\n\nWay back: revert.",
+   "acceptance": "1. npm run test:reached -- --replay tests/fixtures/reached/landings.json gives the same answer as before the change: both outputs are in the closing comment.\n2. --list for ten commits of main, three of them whole, picks the same files before and after.\n3. scripts/tests/reach.ts is gone and nothing names it (git grep).\nExpect: none, because what runs does not change"
+  }
+ ]
+}
