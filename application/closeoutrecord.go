@@ -251,8 +251,9 @@ func (n Next) keepMailRecord(ctx context.Context, c *closeOut, report *NextRepor
 	n.keepOwed(ctx, c.id, record, report)
 }
 
-// keepOwed writes the record of what id's close-out still owes.
-func (n Next) keepOwed(ctx context.Context, id string, record owedMail, report *NextReport) {
+// keepOwed writes the record of what id's close-out still owes. One that cannot
+// be written is a note and the error.
+func (n Next) keepOwed(ctx context.Context, id string, record owedMail, report *NextReport) error {
 	text, err := json.Marshal(record)
 	if err == nil {
 		err = n.CloseOuts.Owe(ctx, id, string(text))
@@ -260,6 +261,7 @@ func (n Next) keepOwed(ctx context.Context, id string, record owedMail, report *
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("that the mail of %s is still to be sent, or has gone, could not be kept: %v", id, err))
 	}
+	return err
 }
 
 // mailTried is what becomes of the record once the closing mail has been tried
@@ -278,19 +280,19 @@ func (n Next) mailTried(ctx context.Context, c *closeOut, report *NextReport, un
 }
 
 // owesMail is whether an earlier close-out of c's story left its mail owed, and
-// no host has sent it since. Records that cannot be read say no, so that a mail
-// is never sent twice on a guess.
-func (n Next) owesMail(ctx context.Context, c *closeOut) bool {
+// no host has sent it since. Records that cannot be read are the error: no mail
+// is sent on a guess, and the record is not to be taken away.
+func (n Next) owesMail(ctx context.Context, c *closeOut) (bool, error) {
 	if n.CloseOuts == nil || c.detail.LandedMailed == c.attempt() {
-		return false
+		return false, nil
 	}
 	owed, err := n.CloseOuts.Owed(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
 	record, ok := owed[c.id]
 	var kept owedMail
-	return ok && (json.Unmarshal([]byte(record), &kept) != nil || !kept.Sent)
+	return ok && (json.Unmarshal([]byte(record), &kept) != nil || !kept.Sent), nil
 }
 
 // settleMail takes the record of id's mail away, once nothing is left to do.
@@ -313,24 +315,30 @@ func (d Dispatch) sendsOwedMail() bool {
 // (mw-gq6.2162), for sendFoundLanded and, failing that, a later tick. A record
 // the close-out left says more, and is kept. A Tester story lands nothing and
 // its verdict is its own to mail, so its record owes no mail (Sent): it is kept
-// for the paced lists naming the story (mw-gq6.2284).
-func (d Dispatch) oweFoundLanded(ctx context.Context, detail StoryDetail, found LandedAlready, report *DispatchReport) {
+// for the paced lists naming the story (mw-gq6.2284). It returns false when the
+// records cannot be read or this one cannot be written: the story must then not
+// be closed or held, since no later tick would know what it owes (mw-gq6.2321).
+func (d Dispatch) oweFoundLanded(ctx context.Context, detail StoryDetail, found LandedAlready, report *DispatchReport) (mayClose bool) {
 	if !d.sendsOwedMail() {
-		return
+		return true
 	}
 	id := detail.Story.ID
 	owed, err := d.CloseOuts.Owed(ctx)
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("%s: whether its close-out left its mail owed could not be read, so none is added: %v", id, err))
-		return
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: whether its close-out left its mail owed could not be read, so it is not closed or held, tried again next tick: %v", id, err))
+		return false
 	}
 	if _, kept := owed[id]; kept {
-		return
+		return true
 	}
 	said := NextReport{StoryID: id, Host: d.Host, Title: detail.Story.Title, Target: found.Target, LandedEarlier: true}
 	attempt := (&closeOut{id: id, detail: detail}).attempt()
-	d.owedCloser().keepOwed(ctx, id, owedMail{Attempt: attempt, Report: said, Found: true, Sent: IsTesterStory(detail)}, &said)
+	err = d.owedCloser().keepOwed(ctx, id, owedMail{Attempt: attempt, Report: said, Found: true, Sent: IsTesterStory(detail)}, &said)
 	report.Notes = append(report.Notes, said.Notes...)
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("%s: with no record of what its close-out owes, it is not closed or held, tried again next tick", id))
+	}
+	return err == nil
 }
 
 // sendFoundLanded finishes, in the same tick, the story mw dispatch has just

@@ -2762,7 +2762,8 @@ func (d Dispatch) target(detail StoryDetail) string {
 // and over. A story closed here, and a demo held here, has its ledger line
 // written, its findings filed and its Landed mail sent, if its close-out never
 // did (closeoutrecord.go, mw-gq6.2162, mw-gq6.2177, mw-gq6.2178); a demo that could not be held keeps its claim and
-// that record for the next tick, as a failed close does.
+// that record for the next tick, as a failed close does. One whose record cannot
+// be read or written is neither closed nor held (mw-gq6.2321).
 func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session string, found LandedAlready, report *DispatchReport) bool {
 	id := detail.Story.ID
 	found.StoryID, found.Session = id, session
@@ -2770,7 +2771,9 @@ func (d Dispatch) closeLanded(ctx context.Context, detail StoryDetail, session s
 		"which found the claim with a dead pane (%s) and its lease run out",
 		landedOn(found.Target), found.By, d.Host, session)
 	demo := isDemo(detail)
-	d.oweFoundLanded(ctx, detail, found, report)
+	if !d.oweFoundLanded(ctx, detail, found, report) {
+		return false
+	}
 	if demo {
 		// A demo is closed on the Governor's "Looks good" alone: held, not closed.
 		outcome = fmt.Sprintf("landed on %s already: %s; found by mw dispatch on %s, "+

@@ -352,7 +352,14 @@ var landedTail = []tailStep{
 			}
 			if t.batch == nil {
 				// A run again sends the mail only when an earlier one ended owing it.
-				send := !s.again || t.n.owesMail(t.ctx, s.c)
+				send := !s.again
+				if s.again {
+					var err error
+					if send, err = t.n.owesMail(t.ctx, s.c); err != nil {
+						s.owedUnread = true
+						s.report.Notes = append(s.report.Notes, fmt.Sprintf("%s: whether its mail is still owed could not be read, so none is sent now and its record is kept for mw dispatch: %v", s.c.id, err))
+					}
+				}
 				verdict, said := t.n.closingMail(t.ctx, s.c, s.report, s.again)
 				if send {
 					unsent := t.n.mailTheMayor(t.ctx, s.c, s.report, verdict, said)
@@ -479,6 +486,9 @@ type tailStory struct {
 	outcome string
 	// again is a close-out run again on a story an earlier one landed.
 	again bool
+	// owedUnread is a run again that could not read whether the mail is still
+	// owed: its record is kept, for mw dispatch to send from.
+	owedUnread bool
 	// nothingLanded is a bug closed as fixed on the target branch: a mail is owed
 	// for it only when passesOn says so (fixedOnMainFinish).
 	nothingLanded, passesOn bool
