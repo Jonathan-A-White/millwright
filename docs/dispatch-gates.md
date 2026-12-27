@@ -279,6 +279,14 @@ long as it takes, and refuses a changelog check that fails and a criterion that 
 test (mw-gq6.2245, mw-gq6.2270: a check whose gate result was already kept waited over
 9 minutes for a slot, and the call was killed).
 
+The gate of a whole check that runs in the call takes its test-runner slot inside the one
+deadline above (`runSlotChecks`, mw-gq6.2305). A wait that ends with no slot gives the
+merge slot and the gate lock back, runs and counts nothing, and ends in one line naming who
+holds the slots and the command to run again; a slot that comes too late for the gate to
+end inside the call does the same. The wait is no part of the time kept for the gate. A
+check started with `--background` or `--wait`, and the check's own worker process, wait for
+the slot as long as it takes.
+
 **Which slot a step takes.** A story whose branch is an epic branch, `epic/<epic id>`
 (`docs/epic-branch.md`), takes a merge slot of that branch's own, never the rig's
 (mw-svhwiaj.9): on this host the file `<rig>.merge-slot.epic-<epic id>` beside the

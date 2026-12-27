@@ -627,10 +627,12 @@ type runSlot struct {
 }
 
 // takeRunSlot takes one of the host's test-runner slots for a run of a part's
-// command line. In a call the wait is what is left of the check's one deadline,
-// which the merge slot and the calm host are waited for in too; a part worker is
-// a process of its own, which no call cuts off, and waits as long as it takes. A
-// runner that says nothing of its slots takes its own, inside the run.
+// command line, or of a whole check's tests (runSlotChecks). In a call the wait
+// is what is left of the check's one deadline, which the merge slot and the calm
+// host are waited for in too. A part worker is a process of its own, which no
+// call cuts off, as are a whole check's gate worker and a whole check started
+// with --background or --wait: they wait as long as it takes. A runner that says
+// nothing of its slots takes its own, inside the run.
 func (k Check) takeRunSlot(ctx context.Context, c *closeOut, label string) (runSlot, error) {
 	slot := runSlot{ctx: ctx, release: func() {}}
 	slots, ok := k.Parts.(RunSlotHolder)
@@ -646,7 +648,7 @@ func (k Check) takeRunSlot(ctx context.Context, c *closeOut, label string) (runS
 		return slot, nil
 	}
 	wait, cancel := ctx, context.CancelFunc(func() {})
-	if !k.PartWorker {
+	if k.keptToCall() || (k.Part != 0 && !k.PartWorker) {
 		wait, cancel = k.boundByClock(ctx, max(k.partSlotWait()-k.spentSince(ctx, k.began), runSlotNaming))
 	}
 	defer cancel()
@@ -693,6 +695,74 @@ func (k Check) runSlotRefusal(ctx context.Context, c *closeOut, attempt, n int, 
 	}
 	return fmt.Errorf("%s did not start: after %s %s, and nothing was run; that is the holders' wait and not a failure of the part: %s",
 		label, gateWaited(slot.waited), slot.held, again)
+}
+
+// CheckWholeRunSlotFileName is the name of the record of the waits of a whole
+// check of a story's attempt for one of the host's test-runner slots, in the
+// story's run directory (mw-gq6.2305).
+func CheckWholeRunSlotFileName(attempt int) string {
+	if attempt < 1 {
+		attempt = 1
+	}
+	return fmt.Sprintf("check-%d-run.slot", attempt)
+}
+
+// wholeGateLabel names a whole check's run of the rig's tests in the lines of its
+// wait for a test-runner slot.
+const wholeGateLabel = "the rig's gate"
+
+// runSlotChecks runs the rig's tests of a whole check with one of the host's
+// test-runner slots taken first (Check.takeRunSlot), so that in a call the wait
+// for it ends with the check's one deadline and not with the call cut off while
+// the merge slot and the gate lock are held (mw-gq6.2305). The wait is counted on
+// c's gate record as none of the gate's time. A wait that ends with no slot, or
+// one that left the gate no room in its call (fit), runs nothing: the line that
+// says so ends the check, and what holds the merge slot and the gate lock gives
+// them back as for any run that could not be made.
+type runSlotChecks struct {
+	k       Check
+	c       *closeOut
+	attempt int
+	fit     *callFit
+	inner   Checks
+}
+
+// Run implements Checks.
+func (r *runSlotChecks) Run(ctx context.Context, rig, dir string) (Checked, error) {
+	slot, err := r.k.takeRunSlot(ctx, r.c, wholeGateLabel)
+	if err != nil {
+		return Checked{}, err
+	}
+	if slot.held != "" {
+		return Checked{}, r.k.wholeRunSlotRefusal(ctx, r.c, r.attempt, slot)
+	}
+	defer slot.release()
+	r.c.gate.slotWaited += slot.waited
+	if slot.waited > 0 && r.fit != nil && r.fit.late() {
+		line := fmt.Sprintf("%s did not start: it needs about %s and only %s is left in this call%s, after waiting for a test-runner slot; nothing was run: %s; %s",
+			wholeGateLabel, gateWaited(r.fit.expected), gateWaited(r.fit.left()), r.fit.marginSaid(), wholeTry(r.c, wholeGateLabel, "").again, backgroundWay(r.c.id))
+		r.k.waiting.set(line)
+		return Checked{}, errors.New(line)
+	}
+	return r.inner.Run(slot.ctx, rig, dir)
+}
+
+// wholeRunSlotRefusal is runSlotRefusal for a whole check: who holds the slots
+// and the same check to run again, as the line the check ends with, so that
+// nothing is counted. A check handed back on them again in the same attempt is
+// counted as the one wait it is.
+func (k Check) wholeRunSlotRefusal(ctx context.Context, c *closeOut, attempt int, slot runSlot) error {
+	try := wholeTry(c, wholeGateLabel, CheckWholeRunSlotFileName(attempt))
+	line := fmt.Sprintf("%s did not start: after %s %s, and nothing was run; that is the holders' wait and not a failure of the %s: %s",
+		try.label, gateWaited(slot.waited), slot.held, try.noun, try.again)
+	if earlier := k.noteWait(ctx, c.id, try.record, slot.held, slot.since); earlier != "" {
+		k.noteLimit(ctx, c, slot.held, "the test-runner slots")
+		line = fmt.Sprintf("%s did not start: after %s %s, and nothing was run; they were taken when this check was tried at %s as well, which is counted once for this attempt and is not a failure of the %s%s",
+			try.label, gateWaited(slot.waited), slot.held, earlier, try.noun,
+			k.repeatedWaitEnd(ctx, c, try.label, try.again, ", and if the slots are taken again, comment on the story naming who holds them, and hand back"))
+	}
+	k.waiting.set(line)
+	return errors.New(line)
 }
 
 // slotTry is what a check that waits for the merge slot is called in the line it

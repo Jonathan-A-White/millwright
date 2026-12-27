@@ -12,6 +12,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/infrastructure/hostlock"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 )
 
@@ -724,3 +725,177 @@ func TestACheckPartsRunAloneWaitsForATestRunnerSlot(t *testing.T) {
 type loadFunc func() application.LoadReading
 
 func (f loadFunc) Load(context.Context) (application.LoadReading, error) { return f(), nil }
+
+// mw-gq6.2305: a whole mw check whose gate runs in the call took the merge slot
+// and the gate lock, then waited for a test-runner slot with no bound: the call
+// was cut off with nothing said while every other gate of the host waited on it.
+
+// slottedWholeRig is slottedPartRig's host for a whole check: the rig's tests are
+// a real shell line run by rig.Checks, which takes the host's one test-runner slot
+// around it, and the check holds the rig's merge slot and the host's gate lock.
+type slottedWholeRig struct {
+	*slottedPartRig
+	slots *rig.Slots
+	gate  *hostlock.Gate
+}
+
+func aSlottedWhole(t *testing.T) *slottedWholeRig {
+	t.Helper()
+	s := &slottedWholeRig{
+		slottedPartRig: aSlottedPart(t, "true"),
+		slots:          rig.NewSlots(rig.WithSlotPoll(5 * time.Millisecond)),
+		gate:           hostlock.NewGate(t.TempDir(), hostlock.WithGatePoll(5*time.Millisecond)),
+	}
+	checks := rig.NewChecks(rig.WithTestRuns(s.runs), rig.WithCommands(map[string]string{"millwright": "echo ran >> ran"}))
+	s.check.Part = 0
+	s.check.Checks, s.check.Parts = checks, checks
+	s.check.Slot, s.check.GateLock = s.slots, s.gate
+	return s
+}
+
+func (s *slottedWholeRig) runWhole() (application.CheckReport, error) {
+	return s.check.Run(context.Background(), "mw-x.1")
+}
+
+// expectLocksFree takes the merge slot alone and the gate lock, which a check that
+// still held either would keep from being had.
+func (s *slottedWholeRig) expectLocksFree(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	slot, err := s.slots.Take(ctx, s.rigDir, "the next close-out")
+	if err != nil {
+		t.Fatalf("expected the merge slot free: %v", err)
+	}
+	slot.Release(ctx)
+	turn, err := s.gate.Take(ctx, "the next gate", nil)
+	if err != nil {
+		t.Fatalf("expected the gate lock free: %v", err)
+	}
+	turn.Holding.Release(ctx)
+}
+
+// lastLine is the last line the check printed.
+func (s *slottedPartRig) lastLine() string {
+	lines := strings.Split(strings.TrimRight(s.out.String(), "\n"), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestCheckWholeHandsBackWhenNoTestRunnerSlotComesInsideItsCall(t *testing.T) {
+	s := aSlottedWhole(t)
+	s.takeTheSlot(t)
+
+	report, err := s.runWhole()
+
+	if err != nil {
+		t.Fatalf("expected a hand-back, which counts nothing, got %v\n%s", err, s.out.String())
+	}
+	if passed := s.clock.passed(); passed > application.CheckPartSlotWait {
+		t.Errorf("expected the call's wait to end after %s, it ended %s after it began", application.CheckPartSlotWait, passed)
+	}
+	for _, want := range []string{"  wait    the rig's gate did not start", otherRun, "nothing was run", "`mw check mw-x.1`"} {
+		if !strings.Contains(s.lastLine(), want) {
+			t.Errorf("expected the last line to say %q, got %q", want, s.lastLine())
+		}
+	}
+	if len(report.Refusals) != 0 || report.Passed() || application.CheckedTip(s.out.String()) != "" {
+		t.Errorf("expected nothing counted and no pass to trust, got passed %t, refusals %+v\n%s", report.Passed(), report.Refusals, s.out.String())
+	}
+	if got := s.ranCount(); got != 0 {
+		t.Errorf("expected the tests not to run, ran %d time(s)", got)
+	}
+	s.expectLocksFree(t)
+
+	// Handed back again in the same attempt, it is the one wait it is.
+	s.check.CallBegan = s.clock.now()
+	s.clock.start = s.clock.now()
+	if _, err := s.runWhole(); err != nil {
+		t.Fatalf("expected the second hand-back to count nothing either, got %v\n%s", err, s.out.String())
+	}
+	for _, want := range []string{"counted once for this attempt", "not a failure of the check", otherRun} {
+		if !strings.Contains(s.lastLine(), want) {
+			t.Errorf("expected the last line to say %q, got %q", want, s.lastLine())
+		}
+	}
+}
+
+func TestAWholeCheckRunsItsGateWhenATestRunnerSlotComesInTime(t *testing.T) {
+	s := aSlottedWhole(t)
+	free := s.takeTheSlot(t)
+	s.clock.polls = func(passed time.Duration) {
+		if passed >= 3*time.Minute {
+			free()
+		}
+	}
+	// 4 minutes and the quarter kept for a slow run: it ends inside the 6 that
+	// are left of the call.
+	s.check.GateExpected = func(context.Context, string) time.Duration { return 4 * time.Minute }
+
+	report, err := s.runWhole()
+
+	if err != nil || !report.Passed() {
+		t.Fatalf("expected the check to pass once the slot was free, got %v\n%s", err, s.out.String())
+	}
+	if s.clock.passed() < 3*time.Minute || s.ranCount() != 1 {
+		t.Errorf("expected the tests run once after 3m of waiting, ran %d time(s) after %s", s.ranCount(), s.clock.passed())
+	}
+	if !strings.Contains(s.out.String(), otherRun) {
+		t.Errorf("expected the wait to say whom it waited for, got %q", s.out.String())
+	}
+	s.expectLocksFree(t)
+}
+
+// The wait is none of the time the gate is given: a gate that the wait left no
+// room for in its call is not started.
+func TestAWholeCheckWhoseSlotWaitLeftNoRoomForItsGateDoesNotStartIt(t *testing.T) {
+	s := aSlottedWhole(t)
+	free := s.takeTheSlot(t)
+	s.clock.polls = func(passed time.Duration) {
+		if passed >= 6*time.Minute {
+			free()
+		}
+	}
+	s.check.GateExpected = func(context.Context, string) time.Duration { return 4 * time.Minute }
+
+	report, err := s.runWhole()
+
+	if err != nil || report.Passed() {
+		t.Fatalf("expected a hand-back, got %v\n%s", err, s.out.String())
+	}
+	for _, want := range []string{"needs about 4m", "test-runner slot", "nothing was run", "`mw check mw-x.1`"} {
+		if !strings.Contains(s.lastLine(), want) {
+			t.Errorf("expected the last line to say %q, got %q", want, s.lastLine())
+		}
+	}
+	if got := s.ranCount(); got != 0 {
+		t.Errorf("expected nothing to run, ran %d time(s)", got)
+	}
+	s.expectLocksFree(t)
+}
+
+// A check started with --background, and the process a check starts for a long
+// gate, are kept to no call: they wait for the slot as long as it takes.
+func TestAWholeCheckKeptToNoCallWaitsForATestRunnerSlot(t *testing.T) {
+	for _, name := range []string{"--background", "gate worker"} {
+		t.Run(name, func(t *testing.T) {
+			s := aSlottedWhole(t)
+			free := s.takeTheSlot(t)
+			s.clock.polls = func(passed time.Duration) {
+				if passed >= 20*time.Minute {
+					free()
+				}
+			}
+			s.check.CallBudget, s.check.KeepPlace = 0, 0
+			s.check.GateWorker = name == "gate worker"
+
+			report, err := s.runWhole()
+
+			if err != nil || !report.Passed() {
+				t.Fatalf("expected the check to wait and pass, got %v\n%s", err, s.out.String())
+			}
+			if s.clock.passed() < 20*time.Minute || s.ranCount() != 1 {
+				t.Errorf("expected the tests run once after 20m of waiting, ran %d time(s) after %s", s.ranCount(), s.clock.passed())
+			}
+		})
+	}
+}
