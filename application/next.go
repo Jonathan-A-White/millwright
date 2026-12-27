@@ -267,6 +267,10 @@ type Next struct {
 	GateParts   GateParts
 	GateRecords CheckRecords
 
+	// FirstRuns is where a gate with no Vault, mw check's, keeps what a first run
+	// that was run again printed (keepFirstRun); nil keeps none.
+	FirstRuns CheckRecords
+
 	// RelatedChecks runs a rig's related-tests line at the landing gate, in
 	// place of the rig's whole tests, on the files the branch changed
 	// (mw-gq6.601). Nil runs the whole tests: mw check never sets it.

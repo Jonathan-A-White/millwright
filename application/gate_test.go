@@ -354,7 +354,7 @@ func TestAWholeCheckThatPassesOnItsSecondRunKeepsWhatTheFirstRunPrinted(t *testi
 	records := &logRecords{dir: t.TempDir()}
 	if _, err := (application.Check{
 		Tracker: aStoryOnTheLaptop(), Landing: aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"}, Checks: checks,
-		Slot: w.slots, GateLock: w.gate, Records: records, Logs: records,
+		Slot: w.slots, GateLock: w.gate, Records: records, Logs: records, KeepFirstRuns: true,
 		Load:     &apptest.FakeHostLoad{Readings: []application.LoadReading{calm(), farOver(), calm()}},
 		LoadWait: func(context.Context, time.Duration) error { return nil },
 		Host:     "laptop", Remote: "origin",

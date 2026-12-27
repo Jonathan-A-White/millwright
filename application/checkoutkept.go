@@ -79,8 +79,8 @@ func CheckGateFlakedFileName(attempt, which int) string {
 // keepFirstRun keeps what first printed, a gate's failed run that has been made
 // again, so that what the second run says does not lose which tests failed
 // (mw-gq6.2335): in the next free CheckGateFlakedFileName of the close-out's
-// attempt, in the story's run or the batch's folder, with mw check's own records
-// standing for the vault it has none of. It reports the file's path from the
+// attempt, in the story's run or the batch's folder, mw check's in Next.FirstRuns
+// for it has no vault. It reports the file's path from the
 // vault's root, empty when nothing was kept: there was nothing to keep, or no
 // place to keep it, or the write failed, which is a note and never a refusal.
 //
@@ -89,7 +89,7 @@ func CheckGateFlakedFileName(attempt, which int) string {
 // the folder would stop (mw-gq6.1925).
 func (n Next) keepFirstRun(ctx context.Context, c *closeOut, report *NextReport, first Checked, again error) string {
 	id := cmp.Or(c.keepsIn, c.id)
-	var records CheckRecords = n.GateRecords
+	records := n.FirstRuns
 	if n.Vault != nil {
 		records = n.Vault
 	}

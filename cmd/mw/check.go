@@ -238,6 +238,7 @@ func newCheckCmd() *cobra.Command {
 				GateLock:       gateLock,
 				Parts:          checks,
 				Records:        mwVault(dir, host),
+				KeepFirstRuns:  true,
 				Vault:          dir,
 				Part:           part,
 				Whole:          whole,
