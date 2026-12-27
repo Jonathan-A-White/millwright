@@ -17,12 +17,14 @@ import (
 // or build that hangs would otherwise hold the host's gate lock for ever. It is
 // silence, not total time, so a long suite that goes on printing is never cut.
 //
-// The longest silence a passing gate is known to have had is under 20 minutes:
-// go test prints nothing of a package until it ends, and millwright's
-// infrastructure/beads took 1056s (17m36s) in the run log of mw-gq6.1302; the
-// longest whole part of Postern's gate was 1077s. 30 minutes is well past those
-// and past the 20 minutes millwright's Makefile gives a go test package, so go's
-// own report of a hung package is printed before this ends it.
+// The run logs keep no time per line, so they bound a passing silence only by
+// how long things took. go test prints nothing of a package until it ends, and
+// millwright's infrastructure/beads passed in 1056s (17m36s) in a gate log of
+// mw-gq6.1302; the longest passing part of Postern's gate took 1077s. Lampas
+// parts have passed after 3243s, printing as they go, with the longest silence
+// inside one not known. 30 minutes is past the two figures and past the 20
+// minutes millwright's Makefile gives a go test package, so go's own report of
+// a hung package is printed before this ends it.
 const SilenceCeiling = 30 * time.Minute
 
 // silenceWatch is the writer a command's output is copied to as it comes
