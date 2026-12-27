@@ -297,3 +297,93 @@ func TestATesterStoryFoundLandedReleasesThePacedLists(t *testing.T) {
 		expectNoMailAndNoRecord(t, s)
 	})
 }
+
+// mw-gq6.2321: mw dispatch closed a story it found landed though the owed
+// records could not be read or written, so its mail, its findings and the paced
+// lists naming it were lost.
+
+// unreadableOwed is close-out marks whose owed records cannot be read.
+type unreadableOwed struct{ *apptest.FakeCloseOutMarks }
+
+func (unreadableOwed) Owed(context.Context) (map[string]string, error) {
+	return nil, errors.New("the records are out of reach")
+}
+
+// unwritableOwed is close-out marks that can keep no owed record.
+type unwritableOwed struct{ *apptest.FakeCloseOutMarks }
+
+func (unwritableOwed) Owe(context.Context, string, string) error {
+	return errors.New("the disk is full")
+}
+
+// aStoryLandedWithoutItsClose is a story whose close-out ended after its push,
+// with no record left and the claim's lease run out.
+func aStoryLandedWithoutItsClose(t *testing.T) (*aLandedStory, *pacedAsked) {
+	t.Helper()
+	s, paced := newALandedStory(t), &pacedAsked{}
+	s.closeOutEndingAfterThePush(t)
+	s.leaseLapsed(t)
+	s.tick.Paced = paced
+	return s, paced
+}
+
+// expectStillClaimed: the story is open, claimed and unheld, nothing is mailed
+// or run, and the report says why.
+func expectStillClaimed(t *testing.T, s *aLandedStory, paced *pacedAsked, report application.DispatchReport, why string) {
+	t.Helper()
+	detail, err := s.tracker.ShowStory(context.Background(), "mw-x.1")
+	mustDo(t, err)
+	if detail.Closed() || detail.Assignee == "" || slices.Contains(detail.Labels, application.LabelHitl) {
+		t.Fatalf("expected the story still open, claimed and not held, got %+v\n%v", detail, report.Notes)
+	}
+	if mails := s.landedMails(t); len(mails) != 0 || len(paced.asked) != 0 || len(report.LandedAlready) != 0 {
+		t.Errorf("expected no mail, no list and nothing closed, got %+v, %v and %+v", mails, paced.asked, report.LandedAlready)
+	}
+	if said := strings.Join(report.Notes, "\n"); !strings.Contains(said, "mw-x.1: ") || !strings.Contains(said, why) {
+		t.Errorf("expected the report to say %q of the story, got:\n%s", why, said)
+	}
+}
+
+func TestAStoryFoundLandedWithUnreadableRecordsStillRunsThePacedLists(t *testing.T) {
+	s, paced := aStoryLandedWithoutItsClose(t)
+	s.tick.CloseOuts = unreadableOwed{s.marks}
+
+	expectStillClaimed(t, s, paced, s.dispatch(t), "the records are out of reach")
+
+	s.tick.CloseOuts = s.marks
+	report := s.dispatch(t)
+	s.dispatch(t)
+
+	if detail, err := s.tracker.ShowStory(context.Background(), "mw-x.1"); err != nil || !detail.Closed() {
+		t.Fatalf("expected the story closed, got %+v and %v", detail, err)
+	}
+	s.expectFiledAndMailedOnce(t)
+	paced.expectAskedOnceFor(t, "mw-x.1", report)
+}
+
+func TestADemoFoundLandedWithUnreadableRecordsIsNotHeld(t *testing.T) {
+	s, paced := aDemoLandedAlready(t), &pacedAsked{}
+	s.tick.Paced = paced
+	s.tick.CloseOuts = unreadableOwed{s.marks}
+
+	expectStillClaimed(t, s, paced, s.dispatch(t), "the records are out of reach")
+
+	s.tick.CloseOuts = s.marks
+	s.dispatch(t)
+
+	s.expectDemoHeld(t)
+	s.expectDemoFiledAndMailedOnce(t)
+}
+
+func TestAStoryFoundLandedWhoseRecordCannotBeWrittenIsNotClosed(t *testing.T) {
+	s, paced := aStoryLandedWithoutItsClose(t)
+	s.tick.CloseOuts = unwritableOwed{s.marks}
+
+	expectStillClaimed(t, s, paced, s.dispatch(t), "the disk is full")
+
+	s.tick.CloseOuts = s.marks
+	report := s.dispatch(t)
+
+	s.expectFiledAndMailedOnce(t)
+	paced.expectAskedOnceFor(t, "mw-x.1", report)
+}

@@ -1408,3 +1408,31 @@ func TestAStoryMailedFromAnotherHostIsNotMailedAgain(t *testing.T) {
 		s.expectDemoFiledAndMailedOnce(t)
 	})
 }
+
+// mw-gq6.2321: a close-out run again that could not read the owed records sent
+// no mail, closed the story and took the record of the mail away.
+func TestACloseOutRunAgainThatCannotReadTheRecordsKeepsTheMailOwed(t *testing.T) {
+	s := newALandedStory(t)
+	next := s.next
+	next.Tracker = diesBeforeClose{s.tracker}
+	func() {
+		defer func() {
+			if got := recover(); got != processGone {
+				t.Errorf("expected the close-out to end before the close, got %v", got)
+			}
+		}()
+		_, _ = next.Run(context.Background(), "mw-x.1")
+	}()
+	s.processGoneNow(t)
+	again := s.next
+	again.CloseOuts = unreadableOwed{s.marks}
+
+	report, err := again.Run(context.Background(), "mw-x.1")
+	mustDo(t, err)
+
+	if !strings.Contains(strings.Join(report.Notes, "\n"), "the records are out of reach") {
+		t.Errorf("expected the close-out to say the records could not be read, got %v", report.Notes)
+	}
+	s.dispatch(t)
+	s.expectFiledAndMailedOnce(t)
+}

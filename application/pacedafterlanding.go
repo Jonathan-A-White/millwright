@@ -71,7 +71,7 @@ func (p PacedAfterLanding) ReleaseAfter(ctx context.Context, landed []string) []
 // end of its walk, after its grist smoke (walkBatch).
 func (n Next) releasePaced(t *tail, s *tailStory) {
 	n.runPacedLists(t, s)
-	if t.batch == nil && s != nil && s.closeErr == nil {
+	if t.batch == nil && s != nil && s.closeErr == nil && !s.owedUnread {
 		n.settleMail(t.ctx, s.c.id, t.once)
 	}
 }
