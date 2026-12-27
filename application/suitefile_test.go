@@ -596,3 +596,123 @@ func TestSuiteFileSaysHowTheRunAloneAtAMovedMainWent(t *testing.T) {
 		})
 	}
 }
+
+// voidRuns are runs alone that fail without running a test of src/dates.test.ts,
+// and what mw says of each: the server's port taken, and a build that failed.
+var voidRuns = map[string]struct {
+	output string
+	why    string
+}{
+	"port in use": {
+		"Error: http://localhost:5142 is already used, make sure that nothing is running on the port/url.\n",
+		"its server could not start: Error: http://localhost:5142 is already used, make sure that nothing is running on the port/url.",
+	},
+	"build failed": {
+		"> tsc -b && vite build\nsrc/dates.ts(3,1): error TS2304: Cannot find name 'x'.\n",
+		"it failed without running a test of the file: src/dates.ts(3,1): error TS2304: Cannot find name 'x'.",
+	},
+}
+
+// A run alone at a moved main that ran no test says nothing of the file: the bug
+// is filed as it stands and says the run could not say, never that the test
+// failed there (mw-gq6.2332).
+func TestSuiteFileRunAloneThatRanNoTest(t *testing.T) {
+	for name, c := range voidRuns {
+		t.Run(name, func(t *testing.T) {
+			suite, tracker, mailbox, again := movedSuite(t, true, application.Checked{Output: c.output})
+			_, story := onlyBug(t, suite, tracker)
+			if *again != 1 {
+				t.Errorf("expected the file run alone once at the new head, got %d runs", *again)
+			}
+			if strings.Contains(story.Description, "failed there too") {
+				t.Errorf("expected nothing saying it failed there, got:\n%s", story.Description)
+			}
+			want := "Main moved on from 11541bc0d (the run's sha) to 82a89e71c; the run alone there could not say: " + c.why
+			if !strings.Contains(story.Description, want) {
+				t.Errorf("expected the description to say %q, got:\n%s", want, story.Description)
+			}
+			note := "main moved to 82a89e71c since 11541bc0d but the run alone there could not say: " + c.why
+			if body := mailBody(t, mailbox); !strings.Contains(body, note) {
+				t.Errorf("expected the mail to say %q, got:\n%s", note, body)
+			}
+		})
+	}
+}
+
+// The re-run before a suite bug is dispatched says the same of a run that ran no
+// test: it could not say, not that the check still fails (mw-gq6.2332).
+func TestADispatchSaysAReCheckThatRanNoTestCouldNotSay(t *testing.T) {
+	const spec = "src/dates.test.ts"
+	for name, c := range voidRuns {
+		t.Run(name, func(t *testing.T) {
+			dispatch, tracker, _, _, _ := aFactory(t)
+			tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "[bug] millwright main: " + spec + " fails on main", Overrides: domain.Path{Files: spec}})
+			if err := tracker.SetLabels("mw-gq6.1", application.LabelBug, application.LabelSuite); err != nil {
+				t.Fatal(err)
+			}
+			heads := apptest.NewFakeRigHeads()
+			heads.SetHead("/rigs/millwright", "9f3c2ab41d0e")
+			dispatch.Rechecks = application.Suite{
+				Trees: &apptest.FakeSuiteTrees{}, Heads: heads,
+				Runner: &apptest.FakeSuiteRunner{Respond: func(string, string) (application.Checked, error) {
+					return application.Checked{Output: c.output}, nil
+				}},
+				Rigs:  map[string]string{"millwright": "/rigs/millwright"},
+				Tests: map[string]string{"millwright": "npm test"},
+			}
+
+			report, err := dispatch.Run(context.Background())
+			if err != nil {
+				t.Fatalf("dispatching: %v", err)
+			}
+			if ids := startedIDs(report); len(ids) != 1 {
+				t.Fatalf("started %v, want the bug dispatched", ids)
+			}
+			if reason := tracker.CloseReason("mw-gq6.1"); reason != "" {
+				t.Errorf("a run that ran no test must not close the bug, got %q", reason)
+			}
+			got := report.Started[0].Recheck
+			if strings.Contains(got, "still fails") {
+				t.Errorf("expected nothing saying it still fails, got %q", got)
+			}
+			if want := "at 9f3c2ab41 could not say: " + c.why; !strings.Contains(got, spec) || !strings.Contains(got, want) {
+				t.Errorf("expected the line to name %s and say %q, got %q", spec, want, got)
+			}
+		})
+	}
+}
+
+// A re-run that ran the test and failed still says so, when the bug names the
+// spec by a shorter path than the runner prints (mw-gq6.2332).
+func TestADispatchSaysAReCheckThatRanTheTestStillFails(t *testing.T) {
+	for name, spec := range map[string]string{"the runner's path": "src/dates.test.ts", "a shorter path": "dates.test.ts"} {
+		t.Run(name, func(t *testing.T) {
+			dispatch, tracker, _, _, _ := aFactory(t)
+			tracker.AddStory("mw-gq6", domain.Story{ID: "mw-gq6.1", Title: "[bug] millwright main: " + spec + " fails on main", Overrides: domain.Path{Files: spec}})
+			if err := tracker.SetLabels("mw-gq6.1", application.LabelBug, application.LabelSuite); err != nil {
+				t.Fatal(err)
+			}
+			heads := apptest.NewFakeRigHeads()
+			heads.SetHead("/rigs/millwright", "9f3c2ab41d0e")
+			dispatch.Rechecks = application.Suite{
+				Trees: &apptest.FakeSuiteTrees{}, Heads: heads,
+				Runner: &apptest.FakeSuiteRunner{Respond: func(string, string) (application.Checked, error) {
+					return application.Checked{Output: "FAIL  src/dates.test.ts > parses dates\nAssertionError: expected 1 to be 2\n"}, nil
+				}},
+				Rigs:  map[string]string{"millwright": "/rigs/millwright"},
+				Tests: map[string]string{"millwright": "npm test"},
+			}
+
+			report, err := dispatch.Run(context.Background())
+			if err != nil {
+				t.Fatalf("dispatching: %v", err)
+			}
+			if ids := startedIDs(report); len(ids) != 1 {
+				t.Fatalf("started %v, want the bug dispatched", ids)
+			}
+			if got := report.Started[0].Recheck; !strings.Contains(got, "still fails at 9f3c2ab41") {
+				t.Errorf("expected the line to say it still fails, got %q", got)
+			}
+		})
+	}
+}

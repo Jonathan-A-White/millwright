@@ -168,7 +168,8 @@ func findingsFinder(detail StoryDetail) string {
 // claimed (mw-gq6.414, mw-gq6.775). A check that passes closes the story (no
 // session, no claim, no worktree) and fixed is true. Otherwise the story is
 // dispatched as it always was, and said is what the re-run came to for its line:
-// that the check still fails, why it could not be run, or that the bug names none.
+// that the check still fails, that the run could not say (it ran no test of it),
+// why it could not be run, or that the bug names none.
 // Nothing is re-run in a dry run, and nothing for a story that is not a bug, or is
 // a flaky file's bug.
 //
@@ -215,6 +216,8 @@ func (d Dispatch) recheckBug(ctx context.Context, detail StoryDetail, path domai
 	case err != nil:
 		d.noteRecheckSkip(ctx, report, id, "not re-run on main first: "+firstLine(err.Error()))
 		return fmt.Sprintf("not re-run on main first: %v", oneLine(err.Error())), false
+	case !found.Passed && found.Void != "":
+		return fmt.Sprintf("re-run on main first: %s (%s) at %s could not say: %s", check, check.Source, short(found.Sha), found.Void), false
 	case !found.Passed:
 		return fmt.Sprintf("re-run on main first: %s (%s) still fails at %s", check, check.Source, short(found.Sha)), false
 	}

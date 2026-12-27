@@ -1152,8 +1152,8 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 			default:
 				log.section(again, alone.Output)
 				file.Alone, file.Flaky = aloneFailed, false
-				if n := testFilesRun(alone.Output); n > 1 {
-					file.Alone, file.Void = fmt.Sprintf("recheck void: the runner ran %d test files, not %s alone", n, failed.File), true
+				if why := voidRecheck(dir, failed.File, alone); why != "" {
+					file.Alone, file.Void = "recheck void: "+why, true
 				} else if alone.Passed {
 					// A pass that skipped tests may have skipped the failing ones: it is
 					// no proof the file is flaky, so it stays a failing file (mw-gq6.2099).
@@ -1163,8 +1163,6 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 					} else {
 						file.Alone, file.Flaky = "passed", true
 					}
-				} else if why := voidRecheck(dir, failed.File, alone); why != "" {
-					file.Alone, file.Void = "recheck void: "+why, true
 				}
 			}
 			result.Failing = append(result.Failing, file)
@@ -1259,10 +1257,18 @@ func skippedIn(output string) int {
 	return n
 }
 
-// voidRecheck says why a run of file alone that failed says nothing of the file,
-// or "" when it is the file failing again: a run whose server could not start,
-// or one whose output names no failing test of the file, ran none of it.
+// voidRecheck says why a run of file alone says nothing of the file, or "" when
+// it does: a run of more than one test file was not run alone, whether it passed
+// or not, and a failed run whose server could not start, or whose output names no
+// failing test of the file, ran none of it. file may be a shorter spelling of the
+// path the runner prints, as a bug's Check line may be.
 func voidRecheck(dir, file string, alone Checked) string {
+	if n := testFilesRun(alone.Output); n > 1 {
+		return fmt.Sprintf("the runner ran %d test files, not %s alone", n, file)
+	}
+	if alone.Passed {
+		return ""
+	}
 	output := domain.StripANSI(alone.Output)
 	for _, line := range strings.Split(output, "\n") {
 		if portInUse.MatchString(line) {
@@ -1270,7 +1276,7 @@ func voidRecheck(dir, file string, alone Checked) string {
 		}
 	}
 	for _, failed := range FailingFilesIn(dir, output) {
-		if failed.File == file {
+		if failed.File == file || strings.HasSuffix(failed.File, "/"+file) {
 			return ""
 		}
 	}
@@ -1288,6 +1294,9 @@ type SpecRecheck struct {
 	// Skipped is how many tests the run said it skipped (zero when it did not say).
 	Skipped int
 	Tail    string
+	// Void is why a run that did not pass says nothing of the spec (voidRecheck),
+	// or "" when the spec failed.
+	Void string
 }
 
 // Total is how many tests the run counted: those that passed and those it skipped.
@@ -1553,6 +1562,9 @@ func (s Suite) RecheckBetween(ctx context.Context, rig, spec string, gate Rechec
 	}
 	if all := skippedCount.FindAllStringSubmatch(output, -1); len(all) > 0 {
 		found.Skipped, _ = strconv.Atoi(all[len(all)-1][1])
+	}
+	if !checked.Passed {
+		found.Void = voidRecheck(dir, spec, checked)
 	}
 	return found, nil
 }
