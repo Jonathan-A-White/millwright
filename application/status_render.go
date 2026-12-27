@@ -614,6 +614,10 @@ func (r StatusReport) String() string {
 		// Not clipped: the line ends with the command that clears it.
 		b.WriteString(ShortGateOffHeading + "  " + off.Line() + "\n\n")
 	}
+	for _, wanted := range r.ShortRunsWanted {
+		// Not clipped: the line ends with the design to read.
+		b.WriteString(ShortRunWantedHeading + "  " + wanted.Line() + "\n\n")
+	}
 
 	r.writeSuite(&b)
 	r.writeLandRush(&b)

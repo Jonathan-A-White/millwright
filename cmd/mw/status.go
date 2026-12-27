@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os/exec"
@@ -32,7 +33,8 @@ import (
 // phone. It is read-only and zero-token — it starts no session, and it writes
 // nothing to beads, the ledger, git or tmux.
 func newStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show what is running, ready and blocked on this host",
 		Long: "status reads this host's running stories (with the tmux session name to attach to), what\n" +
@@ -63,6 +65,10 @@ func newStatusCmd() *cobra.Command {
 			"A WAITING ON THE MAYOR section lists each hands bead (hitl) with no step filed yet, which\n" +
 			"the postern view says waits on the Mayor, with its bead, its age and what it waits on. It\n" +
 			"costs one read of the notes, and builds and keeps nothing of the view.\n\n" +
+			"A SHORT RUN WANTED line names a rig whose landings of the last 14 days, 5 or more, took a median\n" +
+			"of over 10 minutes of tests, with no related-tests line in force (this host's [related_tests], or a\n" +
+			"batch that landed on one) and no no_short_run = \"<why>\" in its rig's file.\n\n" +
+			"--json prints the report as one JSON object in place of the text.\n\n" +
 			"A TICKS section says how this host's timers are doing, counted from the logs mw dispatch and\n" +
 			"mw millhand tick keep: the time of the last good run of each and how many runs since have\n" +
 			"failed, with local network faults counted apart. It is left out on a host that keeps no log.\n" +
@@ -244,7 +250,16 @@ func newStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = application.Status{
+			related, err := config.RelatedTests()
+			if err != nil {
+				return err
+			}
+			// --json is the report as it was read, in place of its text.
+			printed := cmd.OutOrStdout()
+			if asJSON {
+				printed = io.Discard
+			}
+			report, err := application.Status{
 				MaxTurns:         maxTurns,
 				MaxTurnsSaid:     maxTurnsSaid,
 				HeavyNet:         heavy,
@@ -317,11 +332,17 @@ func newStatusCmd() *cobra.Command {
 				Benchmarks:       vault.Benchmarks{Vault: files},
 				Bench:            benchmarkLimits(bench),
 				Causes:           tracker,
-				Out:              cmd.OutOrStdout(),
+				RelatedTests:     related,
+				Out:              printed,
 			}.Run(cmd.Context())
-			return err
+			if err != nil || !asJSON {
+				return err
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(report)
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the report as one JSON object")
+	return cmd
 }
 
 // statusTracker is the tracker every section of mw status reads from. It keeps

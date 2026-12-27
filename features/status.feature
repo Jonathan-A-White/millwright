@@ -847,6 +847,18 @@ Feature: mw status
     And the report says "trade-tracker/feature/sonnet: par off 56% over 1 landed"
     And the report does not say "FLAG"
 
+  Scenario: An app whose landing tests take over 10 minutes and that has no short run is named
+    Given these close-outs were benchmarked:
+      | host   | rig     | kind                   | running | gate | actual | par  | landed |
+      | laptop | postern | postern/feature/sonnet | 1       | 660  | 3600   | 3600 | yes    |
+      | laptop | postern | postern/feature/sonnet | 1       | 660  | 3600   | 3600 | yes    |
+      | laptop | postern | postern/feature/sonnet | 1       | 660  | 3600   | 3600 | yes    |
+      | laptop | postern | postern/feature/sonnet | 1       | 660  | 3600   | 3600 | yes    |
+      | laptop | postern | postern/feature/sonnet | 1       | 660  | 3600   | 3600 | yes    |
+    When mw status reads the host
+    Then reading status succeeds
+    And the report says "SHORT RUN WANTED  postern: 11 min of tests a landing (median of 5 in 14 days), and it has no short run (docs/short-run-for-every-app.md)"
+
   Scenario: A story labelled hitl and hitl:review is listed as waiting for the Governor, saying review
     Given a status story "mw-gq6.60" filed under it
     And the status story "mw-gq6.60" is labelled "hitl" and "hitl:review"

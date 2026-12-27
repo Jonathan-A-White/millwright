@@ -390,12 +390,12 @@ type Status struct {
 	// Nil leaves it out.
 	BoxIntegrity BoxIntegrity
 
-	// Benchmarks, when set, is the book of past close-outs' benchmarks, read for
-	// the BENCHMARKS section: each host's usual gate time against its latest,
-	// what each host landed at each running count, and how well the par of each
-	// kind has held (mw-t0z3fu.2), by Bench's thresholds. Nil leaves it out.
-	Benchmarks BenchmarkBook
-	Bench      BenchmarkSettings
+	// Benchmarks, when set, is the book of past close-outs, read for BENCHMARKS
+	// (mw-t0z3fu.2), by Bench's thresholds, and for SHORT RUN WANTED with
+	// RelatedTests, this host's [related_tests] (mw-svhwiaj.52). Nil: neither.
+	Benchmarks   BenchmarkBook
+	Bench        BenchmarkSettings
+	RelatedTests map[string]string
 
 	// Causes, when set, is read for the CAUSES MISSING section: the stories
 	// refused in the last CausesMissingWindow that no cause is recorded for
@@ -813,9 +813,9 @@ type StatusReport struct {
 	// box, and the harness crashes it had in the last day. Empty when the
 	// cloud was not read.
 	BoxHarness []BoxHarness
-	// Benchmarks is what the close-outs measured, and nil when not asked, not
-	// read or there is none yet.
-	Benchmarks *BenchmarkReport
+	// Benchmarks is what the close-outs measured, nil when not asked or none.
+	Benchmarks      *BenchmarkReport
+	ShortRunsWanted []ShortRunWanted // slow rigs with no short run
 	// CausesMissing are the stories refused lately with no cause recorded.
 	CausesMissing []StoryDetail
 	// GristSmoke is the last grist smoke of each app, and nil when not asked or
@@ -1260,7 +1260,7 @@ func (s Status) Run(ctx context.Context) (StatusReport, error) {
 					gone = DestroyedBox(s.CloudPlan, book)
 				}
 			}
-			report.Benchmarks = ReadBenchmarks(past, s.Bench, gone)
+			report.Benchmarks, report.ShortRunsWanted = ReadBenchmarks(past, s.Bench, gone), s.shortRunsWanted(ctx, past, report.ShortGatesOff)
 		}
 	}
 	if causesRead != nil {
