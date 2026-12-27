@@ -14,6 +14,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 // timingNight is the nightly timing run of the rig lampas over fakes: a clock
@@ -603,5 +604,130 @@ func TestNightlyTimingNamesAGoTestFailure(t *testing.T) {
 	}
 	if epic, _ := f.tracker.ShowEpic(context.Background(), "mw-suite"); len(epic.Stories) != 1 {
 		t.Errorf("filed %d bugs, want one", len(epic.Stories))
+	}
+}
+
+// steppingTimingNight is a timing night whose host's wall clock steps back steps
+// times while the tests run, which take no time by the night's clock: a watch of
+// under an hour, counted as an hour (mw-gq6.2306). The run passes or fails as
+// passed says.
+func steppingTimingNight(t *testing.T, steps int, passed bool) *timingNight {
+	t.Helper()
+	f := newTimingNight(t)
+	back := make([]time.Duration, steps)
+	for i := range back {
+		back[i] = -1300 * time.Millisecond
+	}
+	clock := newScriptedClock(back...)
+	f.night.Clock = clock
+	f.runner.Respond = func(string, string, map[string]string) (application.Checked, error) {
+		select {
+		case <-clock.drained:
+		case <-hangguard.After():
+			t.Error("the timing run's watcher never read the clocks while the tests ran")
+		}
+		if passed {
+			return application.Checked{Passed: true}, nil
+		}
+		return application.Checked{Output: " FAIL  tests/timing/sw.test.ts > backs off\nAssertionError: expected 3 to be 2\n"}, nil
+	}
+	return f
+}
+
+// mw-gq6.2306: on a host whose clock keeps stepping back a timing test fails for
+// the clock alone, so the run is skipped, as one on a host still busy is.
+func TestATimingRunOnAHostWhoseClockStepsFilesNothing(t *testing.T) {
+	f := steppingTimingNight(t, 40, false)
+	// An open timing bug for the file: not commented on either.
+	open, err := f.tracker.CreateStory(context.Background(), application.NewStory{
+		EpicID: "mw-suite", Title: "[bug] lampas main: tests/timing/sw.test.ts fails its timing run",
+		Labels: []string{application.LabelBug, application.LabelTiming},
+	})
+	mustDo(t, err)
+	err = f.night.Job().Run(context.Background())
+	var skipped *application.SkippedPassError
+	if !errors.As(err, &skipped) {
+		t.Fatalf("run = %v, want a skipped pass", err)
+	}
+	const line = "desktop's wall clock stepped back 40 times"
+	if !strings.Contains(skipped.Why, line) || !strings.Contains(f.out.String(), "timing  the timing run of lampas was skipped") || !strings.Contains(f.out.String(), line) {
+		t.Errorf("the skip does not name the host and the count: %q, log %q", skipped.Why, f.out.String())
+	}
+	if got := f.bugs(t); len(got) != 1 {
+		t.Errorf("a run on a stepping clock filed a bug: %+v", got)
+	}
+	if got := f.tracker.Comments(open); len(got) != 0 {
+		t.Errorf("a run on a stepping clock commented: %v", got)
+	}
+	if got := f.records.Paths(); len(got) != 0 {
+		t.Errorf("a skipped run kept %v", got)
+	}
+	// The next night tries again.
+	f.night.Now = func() time.Time { return time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC) }
+	if got := f.due(t); !reflect.DeepEqual(got, []string{"lampas"}) {
+		t.Errorf("due the next night = %v, want lampas", got)
+	}
+}
+
+func TestATimingRunOnAHostWhoseClockSteppedSeldomFilesItsBug(t *testing.T) {
+	f := steppingTimingNight(t, 3, false)
+	mustDo(t, f.night.Job().Run(context.Background()))
+	if got := f.bugs(t); len(got) != 1 {
+		t.Errorf("filed %d bugs, want one", len(got))
+	}
+}
+
+func TestAGreenTimingRunOnAHostWhoseClockStepsIsKeptAsPassed(t *testing.T) {
+	f := steppingTimingNight(t, 40, true)
+	mustDo(t, f.night.Job().Run(context.Background()))
+	kept, ok := f.records.File("runs/timing/lampas/2026-10-21.json")
+	if !ok || !strings.Contains(kept, `"passed": true`) {
+		t.Errorf("the green run was not kept as passed: %q (%v)", kept, f.records.Paths())
+	}
+}
+
+// doctorNames leaves host's doctor verdict naming check faulty an hour before the
+// timing night's time.
+func (f *timingNight) doctorNames(t *testing.T, host, check string) {
+	t.Helper()
+	verdict := application.DoctorVerdict{At: f.night.Now().Add(-time.Hour), Faulty: []application.DoctorFinding{{Check: check, Reason: "said by the doctor"}}}
+	mustDo(t, f.tracker.SetNote(context.Background(), application.DoctorVerdictKey(host), verdict.Note()))
+}
+
+// mw-gq6.2306: the night's timing run passes over a host whose last doctor run
+// names its clock or its Windows side faulty, as the night's suite does.
+func TestTheNightlyTimingRunIsPassedOverAHostTheDoctorNamesFaultyWhenAnotherCanTakeIt(t *testing.T) {
+	for _, check := range []string{"clock-steps", "windows-state"} {
+		f := newTimingNight(t)
+		f.doctorNames(t, "desktop", check) // a calm home: only its doctor passes it over
+		elsewhere := &apptest.FakeNightlyElsewhere{Hosts: []application.BatchRoom{free("cloud9", 2)}}
+		f.place(elsewhere, func() string { return "" })
+		mustDo(t, f.night.Job().Run(context.Background()))
+		if got, want := elsewhere.Ran(), []string{"cloud9 timing lampas"}; !reflect.DeepEqual(got, want) || len(f.runner.Ran()) != 0 {
+			t.Errorf("%s: expected the timing run on cloud9 and not at home, got %v and %+v", check, got, f.runner.Ran())
+		}
+		if want := "desktop's doctor names " + check + " faulty, so it runs on cloud9"; !strings.Contains(f.out.String(), want) {
+			t.Errorf("%s: expected the log to say %q, got:\n%s", check, want, f.out.String())
+		}
+	}
+}
+
+func TestTheNightlyTimingRunRunsOnAHostTheDoctorNamesFaultyWhenNoOtherCanTakeIt(t *testing.T) {
+	f := newTimingNight(t)
+	f.doctorNames(t, "desktop", "clock-steps")
+	f.doctorNames(t, "cloud9", "clock-steps")
+	elsewhere := &apptest.FakeNightlyElsewhere{Hosts: []application.BatchRoom{free("cloud9", 2)}}
+	f.place(elsewhere, func() string { return "" })
+	mustDo(t, f.night.Job().Run(context.Background()))
+	if got := elsewhere.Ran(); len(got) != 0 || len(f.runner.Ran()) != 1 {
+		t.Fatalf("expected the timing run at home, got %v and %+v", got, f.runner.Ran())
+	}
+	for _, want := range []string{
+		"cloud9 takes no nightly timing of lampas: its doctor names clock-steps faulty",
+		"desktop's doctor names clock-steps faulty and no other host can take it, so it runs on desktop",
+	} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("expected the log to say %q, got:\n%s", want, f.out.String())
+		}
 	}
 }

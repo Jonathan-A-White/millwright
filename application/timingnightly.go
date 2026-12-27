@@ -346,7 +346,8 @@ func timingComment(result TimingResult, failure TimingFailure, logPath string) s
 // own file asks for the nightly suite waits for that suite's result of today,
 // so the two never run together. The run waits for a calm host, takes this
 // host's gate lock, and runs the rig's [tests] command with MW_TIMING=only in a
-// throwaway worktree of origin's main; a host that never calms skips the night.
+// throwaway worktree of origin's main; a host that never calms skips the night,
+// and so does a red run on a host whose clock was stepping (mw-gq6.2306).
 // A rig is tried once a day by this follower, whether or not it ran.
 type NightlyTiming struct {
 	// Hour is the UTC hour of the day from which the run is due: the suite's.
@@ -369,8 +370,11 @@ type NightlyTiming struct {
 	Trees   SuiteTrees
 	Heads   RigHeads
 	Runner  TimingRunner
-	Uptime  Uptimes
-	Filer   TimingFiler
+	// Clock is Suite's: how the host's wall clock is watched while the timing
+	// command runs (mw-gq6.2306); nil watches nothing.
+	Clock  HostClock
+	Uptime Uptimes
+	Filer  TimingFiler
 	// Load, LoadPoll, LoadBound and LoadWait are the calm wait's: Suite's own.
 	Load      HostLoad
 	LoadPoll  time.Duration
@@ -693,7 +697,8 @@ func (n *NightlyTiming) RunNow(ctx context.Context, rig string) (skipped string,
 }
 
 // runRig makes one rig's timing run. A host that never calmed within the bound
-// is no error: the night is skipped, and skipped says so, naming the load.
+// is no error: the night is skipped, and skipped says so, naming the load. So is
+// a red run on a stepping clock, and skipped names the count of its steps.
 func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped string, err error) {
 	rig := due.Rig
 	_, allTests := n.config()
@@ -768,7 +773,7 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 	before := n.uptime(ctx)
 	started := n.now()
 	n.say("  run     %s at %s on %s: %s\n", rig, short(head.Commit), head.Branch, tests)
-	checked, err := n.Runner.RunTiming(ctx, rig, dir, tests, TimingEnv(TimingOnly, due.Globs))
+	checked, stepped, err := n.watchedRun(ctx, rig, dir, tests, due.Globs)
 	if err != nil {
 		return "", fmt.Errorf("running `%s` in %s: %w", tests, dir, err)
 	}
@@ -805,7 +810,7 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 			started = n.now()
 			before = n.uptime(ctx)
 			n.say("  run     %s at %s on %s: %s (again)\n", rig, short(head.Commit), head.Branch, tests)
-			second, err := n.Runner.RunTiming(ctx, rig, dir, tests, TimingEnv(TimingOnly, due.Globs))
+			second, steppedAgain, err := n.watchedRun(ctx, rig, dir, tests, due.Globs)
 			if err != nil {
 				return "", fmt.Errorf("running `%s` in %s again: %w", tests, dir, err)
 			}
@@ -814,10 +819,20 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 			}
 			ranTwice = ranTwiceSaid("the timing tests", n.Host, busy, checked, second)
 			n.say("  timing  %s\n", ranTwice)
-			checked = second
+			checked, stepped = second, steppedAgain
 			finished = n.now()
 			after = n.uptime(ctx)
 		}
+	}
+
+	// A test that needs a real clock can fail for a stepping one alone, and there
+	// is no run alone here to tell which file did (mw-gq6.2306): a red run is
+	// skipped, as on a host still busy, and nothing of it is kept or filed.
+	if !checked.Passed && clockStepping(stepped, finished.Sub(started)) {
+		skipped = fmt.Sprintf("the timing run of %s was skipped: its tests failed while %s's wall clock stepped back %d %s, over %d an hour; nothing is filed and the next night tries again",
+			rig, n.Host, stepped, plural(stepped, "time", "times"), SuiteClockStepsAnHour)
+		n.say("  timing  %s\n", skipped)
+		return skipped, nil
 	}
 
 	result := TimingResult{
@@ -866,6 +881,15 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 		}
 	}
 	return "", nil
+}
+
+// watchedRun runs the timing command once in dir with the host's wall clock
+// watched through it, as Suite watches a command line; stepped is how many times
+// the clock went back meanwhile.
+func (n *NightlyTiming) watchedRun(ctx context.Context, rig, dir, command string, globs []string) (checked Checked, stepped int, err error) {
+	stop := WatchClockSteps(ctx, n.Clock)
+	checked, err = n.Runner.RunTiming(ctx, rig, dir, command, TimingEnv(TimingOnly, globs))
+	return checked, len(stop()), err
 }
 
 // ranTwiceSaid is ranTwice for two runs: how they went.

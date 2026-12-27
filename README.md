@@ -4911,7 +4911,10 @@ run and passed alone is set aside: kept in the result, not filed or commented on
 night is not a pass (`mw status` SUITE says how many, and whose clock). A file that failed
 alone too is filed as ever. The home's nightly suite is also not started on a host whose
 last doctor run named `clock-steps` or `windows-state` faulty while another can take it.
-Test: `go test ./application -run 'ClockKeepsStepping|TheDoctorNames'`.
+The nightly timing run watches the clock and passes over such a host in the same way
+(mw-gq6.2306); it runs no file alone, so a red run on a clock stepping over that line is
+skipped whole and nothing of it is filed (`docs/timing-tests.md`).
+Test: `go test ./application -run 'ClockKeepsStepping|HostWhoseClock|TheDoctorNames'`.
 
 **Restart or compact WSL with no visit to the desk (mw-gq6.1039).** WSL on the
 desktop is sealed from Windows, so nothing inside it can start a Windows program;
