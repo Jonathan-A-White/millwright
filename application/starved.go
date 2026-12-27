@@ -25,7 +25,7 @@ const StarvedAfter = time.Hour
 // him to do about such a wait, and each mail wakes his seat for a turn: at
 // StarvedAfter, 23 of 28 'Starved:' mails in two days were waits, for with many
 // rigs sharing few hosts an hour's wait is the ordinary state. A fault is still
-// mailed at StarvedAfter. 6 hours is provisional, the Mayor's number.
+// mailed at StarvedAfter. The 6 hours are the Mayor's number.
 const StarvedWaitMailAfter = 6 * time.Hour
 
 // DispatchTimerPeriod is how often mw-dispatch.timer runs a host's dispatch
