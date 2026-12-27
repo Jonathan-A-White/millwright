@@ -322,6 +322,10 @@ type BatchReport struct {
 	// failingOwner is the one story of the batch whose branch alone changed
 	// the files of the tests that failed (findFailingOwner); empty when none.
 	failingOwner string
+	// passedAlone and mainFails are what the runs alone showed of the failing
+	// tests of the gate judged last (judgedGateOnTheBatch): those that passed on
+	// the batch, and those main alone failed too.
+	passedAlone, mainFails []string
 	// changelogChecked are the stories whose What's new line the rig's changelog
 	// check has been run on in this batch (changelogWhy), each with the why it was
 	// refused or empty, so a batch made again neither runs it twice nor merges
@@ -791,7 +795,7 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 	// not held for a fixer or for the drain to land them in parts
 	// (mw-qqxlwm3.6).
 	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed && report.Fixer == nil {
-		b.findFailingOwner(ctx, rigDir, report, gate.passedAlone)
+		b.findFailingOwner(ctx, rigDir, report, report.passedAlone)
 		if redo, remade := b.leaveRedStoryOut(ctx, &dir, rigDir, rules, report, nr, report.failingOwner); remade {
 			gate = redo
 		}

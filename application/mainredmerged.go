@@ -125,6 +125,9 @@ type aloneOnTheTree struct {
 	shown []string
 	// failed are the tests a run on the tree showed to fail there too.
 	failed []string
+	// mainFails are the failing tests of the gate that the run on main alone
+	// failed too.
+	mainFails []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
 	// besideMain is why the send-back is kept of a story that could not be held
@@ -393,6 +396,7 @@ func (b BatchLand) mainAlone(ctx context.Context, dir, rigDir string, report *Ba
 // holdsOnMain allows; else main's red is a note and the gate stands as it ran.
 func (b BatchLand) judgedGateOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, holdsOnMain bool) (gate gated, onMain bool) {
 	redAt, ran := report.RedAt, report.gate.seconds
+	report.passedAlone, report.mainFails = nil, nil
 	gate = b.runGate(ctx, dir, rigDir, report, nr)
 	if gate.Err != nil || gate.Checked.NotRun || gate.Checked.Passed {
 		return gate, false
@@ -401,6 +405,8 @@ func (b BatchLand) judgedGateOnTheBatch(ctx context.Context, dir, rigDir string,
 	// What an earlier gate's check said of main is not said of this one's tests.
 	nr.MainLabels, nr.MainNotChecked = "", ""
 	bc, red := b.mainAlone(ctx, dir, rigDir, report, nr, gate.Checked)
+	// What the runs alone showed is read by whoever reads this gate's output next.
+	report.passedAlone, report.mainFails = bc.alone.shown, bc.alone.mainFails
 	// A batch whose failing tests fail on the target branch alone is not the
 	// stories' to fix: no fixer is started, and the batch is held on the bead that
 	// carries main's red (mw-gq6.645).
@@ -415,9 +421,7 @@ func (b BatchLand) judgedGateOnTheBatch(ctx context.Context, dir, rigDir string,
 	}
 	// Failing tests that pass alone on main and on the batch are no verdict yet on
 	// any story (mw-gq6.2232).
-	gate = b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate, took, redAt)
-	gate.passedAlone = bc.alone.shown
-	return gate, false
+	return b.gateAgainOnTheBatch(ctx, dir, rigDir, report, nr, bc, gate, took, redAt), false
 }
 
 // gateRerun is a batch's gate run again whole: the load the first run failed at
@@ -471,9 +475,9 @@ func atLoad(reading LoadReading) string {
 // asked, by name on tree, the tree they failed on, alone, by run
 // (runNamedBounded), in the gate turn of the caller. It says whether they passed
 // there, and how long that took, and keeps on c.alone.shown those that did,
-// where others of them failed too. A run that cannot be made (no room, cut at its
-// bound) is false with the reason in a note, and today's label and words stand; so
-// is no tree, with no note.
+// where others of them failed too; its note then names each as it went. A run
+// that cannot be made (no room, cut at its bound) is false with the reason in a
+// note, and today's label and words stand; so is no tree, with no note.
 func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tree *failedTree, tests []string,
 	run func(dir string, names []string) (NamedRun, error, string)) (bool, time.Duration) {
 	if tree == nil {
@@ -531,7 +535,11 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 			}
 			c.alone.shown = passedAmongTheFailed(tests, got.Output)
 			c.alone.failed = slices.DeleteFunc(slices.Clone(tests), func(test string) bool { return slices.Contains(c.alone.shown, test) })
-			report.Notes = append(report.Notes, fmt.Sprintf("%s fails alone on %s too (checked in %s)", names, tree.name(), n.now().Sub(began).Round(time.Second)))
+			said := fmt.Sprintf("%s fails alone on %s too", strings.Join(c.alone.failed, ", "), tree.name())
+			if len(c.alone.shown) > 0 {
+				said += fmt.Sprintf(", and %s passes alone there", strings.Join(c.alone.shown, ", "))
+			}
+			report.Notes = append(report.Notes, fmt.Sprintf("%s (checked in %s)", said, n.now().Sub(began).Round(time.Second)))
 		default:
 			passed = true
 			c.alone.shown = tests

@@ -706,6 +706,17 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}
 		return label
 	}
+	// shownLabel is label, but for a test the run on the tree showed to pass where
+	// it did not clear them all: that test is told as passing there (mw-gq6.2286).
+	shownLabel := func(test, otherwise string) string {
+		switch {
+		case c.alone.tree == nil || !slices.Contains(c.alone.shown, test):
+			return label(test, otherwise)
+		case added[test]:
+			return c.alone.tree.newLabel()
+		}
+		return c.alone.tree.aloneLabel()
+	}
 	var asked, held []string // held are the tests main has
 	askedSeen := map[string]bool{}
 	for _, test := range tests {
@@ -728,7 +739,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			labelMain(report, labelNote(tests, c.alone.tree.name(), func(string) string { return c.alone.tree.newLabel() }))
 			return nil
 		}
-		labelMain(report, labelNote(tests, at, func(string) string { return NotOnMain }))
+		labelMain(report, labelNote(tests, at, func(test string) string { return shownLabel(test, NotOnMain) }))
 		return nil
 	}
 	runOnMain := func() (NamedRun, error, string) { return runIn(dir, asked) }
@@ -806,7 +817,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			return nil
 		}
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone passes %s (checked in %s): %s", strings.Join(held, ", "), took.Round(time.Second), whose()))
-		labelMain(report, labelNote(tests, at, func(test string) string { return label(test, BranchOnly) }))
+		labelMain(report, labelNote(tests, at, func(test string) string { return shownLabel(test, BranchOnly) }))
 		return nil
 	}
 	onMain := map[string]bool{}
@@ -842,15 +853,15 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	if !allOnMain {
 		othersPass, _ = n.passesOnTheFailedTree(ctx, c, report, c.alone.tree, others, runIn)
 	}
+	c.alone.mainFails = slices.DeleteFunc(slices.Clone(tests), func(test string) bool { return !failsOnMain(test) })
 	// What main fails is main's red where main fails them all, or where every
 	// other one passes alone on the tree, which shows none of them to be the
 	// story's (mw-gq6.2256): the story is held on those alone, and the run after
 	// the hold judges the others afresh.
-	var mains, mainNames []string // the tests main fails, and main's names for them
-	for _, test := range tests {
-		if failsOnMain(test) {
-			mains, mainNames = append(mains, test), append(mainNames, onTarget[test])
-		}
+	mains := c.alone.mainFails
+	var mainNames []string // main's names for the tests it fails
+	for _, test := range mains {
+		mainNames = append(mainNames, onTarget[test])
 	}
 	isRed := allOnMain || (othersPass && len(mains) > 0)
 	// Main fails them on this host. When this host is not the home, the home is
@@ -868,13 +879,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 			}
 			return FailsOnMainToo
 		}
-		switch {
-		case othersPass && added[test]:
-			return c.alone.tree.newLabel()
-		case othersPass:
-			return c.alone.tree.aloneLabel()
-		}
-		return label(test, BranchOnly)
+		return shownLabel(test, BranchOnly)
 	}))
 	if !allOnMain {
 		said := ""
