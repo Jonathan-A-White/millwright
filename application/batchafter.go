@@ -86,6 +86,38 @@ func (t *tail) keepStepDone(step tailStep, s *tailStory) {
 	}
 }
 
+// keepStoryNotes keeps on s the notes its step added to the batch's, since nr and
+// report were counted, for its Landed mail, which holds them as mw next's own
+// does (mw-gq6.2314). Those made once the record of the mail is kept are written
+// on it too, should a late one be sent. A step taken once has no story's notes,
+// those of keptSteps keep their failures alone (keepFailed), and what the mailing
+// notes comes after the mail.
+func (t *tail) keepStoryNotes(step tailStep, s *tailStory, nr, report int) {
+	if step.scope != perStory || s == nil || step.name == stepLandedMail || slices.Contains(keptSteps, step.name) {
+		return
+	}
+	added := slices.Concat(t.batch.nr.Notes[nr:], t.batch.report.Notes[report:])
+	if len(added) == 0 {
+		return
+	}
+	s.notes = append(s.notes, added...)
+	if !s.owed {
+		return
+	}
+	keeper := t.keeper()
+	owed, err := keeper.CloseOuts.Owed(t.ctx)
+	if err != nil {
+		t.batch.nr.Notes = append(t.batch.nr.Notes, fmt.Sprintf("what %s noted of %s could not be kept for its mail: %v", t.batch.report.Label(), s.c.id, err))
+		return
+	}
+	var record owedMail
+	if json.Unmarshal([]byte(owed[s.c.id]), &record) != nil || record.After == nil {
+		return
+	}
+	record.Report.Notes = append(record.Report.Notes, added...)
+	keeper.keepOwed(t.ctx, s.c.id, record, t.batch.nr)
+}
+
 // unrunSteps are the steps after the close a late finish does not run.
 var unrunSteps = []struct{ row, name string }{
 	{stepAfterLanding, "the after-landing command"},

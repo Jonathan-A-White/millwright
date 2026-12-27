@@ -516,3 +516,128 @@ func TestABatchMailSaysItsBackendStageFailed(t *testing.T) {
 		}
 	}
 }
+
+// shutLedger is a vault whose ledger takes no line.
+type shutLedger struct{ *fakeVault }
+
+func (shutLedger) AppendToLedger(context.Context, string, string) error {
+	return errors.New("the disk is full")
+}
+
+// noLandedState is a tracker that records no story as landed.
+type noLandedState struct{ *apptest.FakeTracker }
+
+func (n noLandedState) SetStoryState(ctx context.Context, id, dimension, value, reason string) error {
+	if value == application.RunLanded {
+		return errors.New("the state is shut")
+	}
+	return n.FakeTracker.SetStoryState(ctx, id, dimension, value, reason)
+}
+
+// noFormulaRead is a tracker whose formulas cannot be read, so none is closed.
+type noFormulaRead struct{ *apptest.FakeTracker }
+
+func (noFormulaRead) OpenMolecule(context.Context, string) (application.Molecule, error) {
+	return application.Molecule{}, errors.New("the formula is shut")
+}
+
+// expectEachMailSaysItsOwnNote lands the batch of s, or ends it before its
+// mails and dispatches when late, and wants line, with the id of its story in
+// place of {id}, said once in that story's Landed mail and in no other.
+func expectEachMailSaysItsOwnNote(t *testing.T, s *aBatchThatLands, late bool, line string) {
+	t.Helper()
+	if late {
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+		s.dispatch(t)
+	} else {
+		s.land(t)
+	}
+	for _, mail := range s.expectEachFiledAndMailedOnce(t) {
+		for id := range batchFindings {
+			want := 0
+			if strings.HasSuffix(mail.Subject, id) {
+				want = 1
+			}
+			said := strings.ReplaceAll(line, "{id}", id)
+			if got := strings.Count(mail.Body, said); got != want {
+				t.Errorf("expected %q said %d time(s) in %q, got %d in:\n%s", said, want, mail.Subject, got, mail.Body)
+			}
+		}
+	}
+}
+
+// mw-gq6.2314: a batch's Landed mail took none of the notes its story's steps
+// added to the batch's report, so a ledger line not appended read as written.
+func TestABatchMailSaysALedgerLineNotAppended(t *testing.T) {
+	for name, late := range map[string]bool{"mailed by mw land": false, "mailed late": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newABatchThatLands(t)
+			n := &s.batch.land.Next
+			n.Vault = shutLedger{n.Vault.(*fakeVault)}
+
+			expectEachMailSaysItsOwnNote(t, s, late, "the line for {id} could not be appended to the builder seat's ledger: the disk is full")
+		})
+	}
+}
+
+// mw-gq6.2314, the sweep: the other notes of a story's steps.
+func TestABatchMailSaysItsStepsNotes(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		fails func(*testing.T, *aBatchThatLands)
+		line  string
+	}{
+		{"a worktree not removed", func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.Worktrees = &fakeWorktrees{RemoveErr: errors.New("it is busy")}
+		}, "/{id} could not be taken away: it is busy"},
+		{"a run state not written", func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.Tracker = noLandedState{s.batch.tracker}
+		}, "{id} could not be recorded as run=landed: the state is shut"},
+		{"a formula not closed", func(t *testing.T, s *aBatchThatLands) {
+			for id := range batchFindings {
+				mustDo(t, s.batch.tracker.SetStoryMetadata(context.Background(), id,
+					map[string]string{application.MoleculeField: "mw-mol-" + id}))
+			}
+			s.batch.land.Next.Tracker = noFormulaRead{s.batch.tracker}
+		}, "of {id} could not be closed: the formula is shut"},
+	} {
+		for _, late := range []bool{false, true} {
+			name := c.name
+			if late {
+				name += ", mailed late"
+			}
+			t.Run(name, func(t *testing.T) {
+				s := newABatchThatLands(t)
+				c.fails(t, s)
+
+				expectEachMailSaysItsOwnNote(t, s, late, c.line)
+			})
+		}
+	}
+}
+
+// mw-gq6.2314, the sweep: a batch commits each story's ledger line by itself,
+// and notes one it could not on the batch's report.
+func TestABatchMailSaysItsLedgerLineNotCommitted(t *testing.T) {
+	const shut = "the index is locked"
+	for name, late := range map[string]bool{"mailed by mw land": false, "mailed late": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newABatchThatLands(t)
+			s.batch.land.Next.Files = &apptest.FakeVaultFiles{CommitErr: errors.New(shut)}
+			if late {
+				s.endingBeforeTheMails(t)
+				s.processGoneNow(t)
+				s.dispatch(t)
+			} else {
+				s.land(t)
+			}
+
+			for _, mail := range s.expectEachFiledAndMailedOnce(t) {
+				if got := strings.Count(mail.Body, shut); got != 1 {
+					t.Errorf("expected the commit not made said once in %q, got %d in:\n%s", mail.Subject, got, mail.Body)
+				}
+			}
+		})
+	}
+}
