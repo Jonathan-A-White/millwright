@@ -301,7 +301,7 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		}
 		if rec.Result == specsNotRun && rec.Error != "" {
 			// Failed on a host that never calmed: not run again, so not a verdict.
-			return SpecsChecked{}, &runAgainNotStarted{what: changedSpecsWhole, first: rec.checked().Checked, why: errors.New(rec.Error)}
+			return SpecsChecked{}, &runAgainStopped{what: changedSpecsWhole, first: rec.checked().Checked, why: errors.New(rec.Error)}
 		}
 		if k.Out != nil {
 			for _, note := range rec.Notes {

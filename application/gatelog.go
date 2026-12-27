@@ -258,13 +258,19 @@ func (n Next) keepGateLog(ctx context.Context, c *closeOut, report *NextReport, 
 // the tests by name first, then the last lines of the run, then where the whole
 // of it is kept.
 func (n Next) failedTestsDetail(ctx context.Context, c *closeOut, report *NextReport, checked Checked, where string) string {
-	var detail []string
-	if block := FailingTestsBlock(checked.Output); block != "" {
-		detail = append(detail, block)
-	}
-	detail = append(detail, "The last lines of `"+checked.Command+"` in "+where+":\n\n"+fenced(checked.Tail(CheckLines)))
+	detail := ranDetail(checked, where)
 	if kept := n.keepGateLog(ctx, c, report, checked); kept != "" {
 		detail = append(detail, kept)
 	}
 	return strings.Join(detail, "\n\n")
+}
+
+// ranDetail is what a failed run says for itself: its failing tests by name and
+// its last lines.
+func ranDetail(checked Checked, where string) []string {
+	var detail []string
+	if block := FailingTestsBlock(checked.Output); block != "" {
+		detail = append(detail, block)
+	}
+	return append(detail, "The last lines of `"+checked.Command+"` in "+where+":\n\n"+fenced(checked.Tail(CheckLines)))
 }
