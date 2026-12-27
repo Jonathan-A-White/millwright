@@ -1478,3 +1478,19 @@ func TestRetryRefusalCountsThisHostsBatchClaimAsALandingOfTheRig(t *testing.T) {
 		})
 	}
 }
+
+// mw-gq6.2331: another host's live batch claim is named in the refusal as mw
+// status names it, not as a story still waiting for its batch.
+func TestRetryRefusalNamesTheOtherHostItsBatchLandsOn(t *testing.T) {
+	tracker := apptest.NewFakeTracker()
+	aQueuedRetryStory(t, tracker, "mw-gq6.1", statusNow.Add(-time.Hour))
+	aBatchClaimOn(t, tracker, "millwright", "laptop", statusNow.Add(3*time.Minute))
+	var out strings.Builder
+	retry := aRetry(tracker, &fakeRetryLanding{}, &apptest.FakeVaultFiles{}, &out)
+	retry.Notes, retry.Now = tracker, func() time.Time { return statusNow }
+
+	_, err := retry.Run(context.Background(), "mw-gq6.1")
+	if err == nil || !strings.Contains(err.Error(), "its batch landing on laptop") {
+		t.Fatalf("expected a refusal naming the host the batch lands on, got %v", err)
+	}
+}

@@ -774,7 +774,9 @@ func (r Retry) queuedWhy(ctx context.Context, detail StoryDetail, rig string) st
 	wait := QueuedWait(detail, batchJobsRunning(ctx, r.Log)[rig])
 	// A land begun by hand runs under this host's batch claim alone (mw-gq6.2294).
 	host, landing := BatchLandsOn(ctx, r.Notes, rig, r.now())
-	wait.Landing = landing && host == r.Host
+	if wait.Landing = landing && host == r.Host; !wait.Landing {
+		wait.LandingOn = host
+	}
 	return fmt.Sprintf("its work is done and it is %s (the batch of %s lands %s from origin): "+
 		"retrying it, with --force or without, would run a second attempt while the batch lands the first, so nothing was touched. "+
 		"Retry it once the batch has landed it or its queued state is gone; if no batch will take it, clear that first: bd update %s --remove-label %s:%s",
