@@ -846,10 +846,11 @@ func (b BatchLand) landIn(ctx context.Context, dir, rigDir string, rules domain.
 		report.Held = gate.Err.Error()
 		report.leftQueued = after == "" && ranNothingYet
 		return
-	case isHostFarOverBeforeTheRun(gate.Err):
+	case isHostFarOverBeforeTheRun(gate.Err), isInstallHung(gate.Err):
 		// The host far over its cores after the wait, and nothing run: the host's
 		// load as much as a host still busy, so the stories stay queued and no
-		// Held is mailed (mw-gq6.1928).
+		// Held is mailed (mw-gq6.1928). An install step hung past its bound twice
+		// is the host's too, and no test ran (mw-gq6.2322).
 		report.Held = fmt.Sprintf("%s could not be run%s: %v", gateOnTheBatch, after, gate.Err)
 		report.leftQueued = after == "" && ranNothingYet
 		return

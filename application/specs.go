@@ -63,7 +63,7 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 			if names := FailingTestsShort(first.Output); names != "" {
 				failing = " [" + names + "]"
 			}
-			return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs failed %s%s and were not run again: %s", where, failing, firstLine(waitErr.Error())),
+			return Refusal{notRunReason(waitErr), fmt.Sprintf("the rig's changed specs failed %s%s and were not run again: %s", where, failing, firstLine(waitErr.Error())),
 				n.firstRunSaid(ctx, c, report, stopped, dir)}, true
 		}
 	}
@@ -75,7 +75,7 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 		if said != "" {
 			gave = "gave no verdict"
 		}
-		return Refusal{ReasonTestsNotRun, fmt.Sprintf("the rig's changed specs %s %s in %s: %v", gave, where, dir, err), said}, true
+		return Refusal{notRunReason(err), fmt.Sprintf("the rig's changed specs %s %s in %s: %v", gave, where, dir, err), said}, true
 	case len(run.Specs) == 0, run.Passed:
 		return Refusal{}, false
 	case run.NotRun:
@@ -106,6 +106,16 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 // changedSpecsWhole names a whole run of the changed specs in the notes and the
 // words of a run again after the failing specs passed alone.
 const changedSpecsWhole = "the rig's changed specs"
+
+// notRunReason is why a command that could not be run stops a close-out: the
+// host's, handed back, for an install hung past its bound twice (mw-gq6.2322),
+// else tests-not-run.
+func notRunReason(err error) Reason {
+	if isInstallHung(err) {
+		return ReasonHostBusy
+	}
+	return ReasonTestsNotRun
+}
 
 // specsFailedRun says run is a run of the changed specs that was made and failed.
 func specsFailedRun(run SpecsChecked, err error) bool {

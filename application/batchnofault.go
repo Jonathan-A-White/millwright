@@ -82,7 +82,7 @@ func (r BatchReport) gateRanNothing(g gated) bool {
 	if g.Err == nil || r.leftOutRed || r.ranAgain || r.Fixer != nil {
 		return false
 	}
-	return errors.Is(g.Err, ErrHandedOn) || isGivesWay(g.Err) || isHostStillBusy(g.Err) || isHostFarOverBeforeTheRun(g.Err)
+	return errors.Is(g.Err, ErrHandedOn) || isGivesWay(g.Err) || isHostStillBusy(g.Err) || isHostFarOverBeforeTheRun(g.Err) || isInstallHung(g.Err)
 }
 
 // keepMetric appends the batch's line to metrics/factory.jsonl and names the

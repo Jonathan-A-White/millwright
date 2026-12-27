@@ -198,3 +198,6 @@ func (b BatchLand) KeepTheBatchRecords(ctx context.Context, report *BatchReport)
 func (k Check) HeldLineSaid(holder string) string {
 	return k.heldLine(slotTry{label: "its tests"}, holder, time.Minute)
 }
+
+// GateRanNothingForTest is BatchReport.gateRanNothing of a gate that ended in err.
+func GateRanNothingForTest(r BatchReport, err error) bool { return r.gateRanNothing(gated{Err: err}) }

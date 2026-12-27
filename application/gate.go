@@ -104,16 +104,45 @@ func (e HostStillBusyError) Error() string {
 	return fmt.Sprintf("host still at load %.1f of %d: the batch waits for the next landing", e.Reading.Load, e.Reading.Cores)
 }
 
+// InstallHungError is why a rig's install step, an `npm ci` or `npm install` of
+// a gate, a new worktree or a landing's generator, did not finish: it was still
+// running past its bound, was ended with its process group, and was again when
+// run once more (mw-gq6.2322). It is the host's, not the story's: a close-out
+// hands the story back for its close-out alone, as it does for a HostBusyError.
+type InstallHungError struct {
+	// Step is the install command, as the rig's line has it.
+	Step  string
+	Bound time.Duration
+	// At is the last of what the step had printed when it was ended the second time.
+	At string
+}
+
+func (e *InstallHungError) Error() string {
+	at := e.At
+	if at == "" {
+		at = "nothing printed"
+	}
+	return fmt.Sprintf("`%s` was still running after its bound of %s, and was again when run once more (it was at: %s): that is a fault of the host and not of the story, so nothing is counted against the story",
+		e.Step, gateWaited(e.Bound), at)
+}
+
 // isHostStillBusy reports whether err is a HostStillBusyError.
 func isHostStillBusy(err error) bool {
 	var busy HostStillBusyError
 	return errors.As(err, &busy)
 }
 
-// isHostBusy reports whether err is a HostBusyError.
+// isHostBusy reports whether err is the host's fault and not the story's, so
+// that its close-out alone is run again: a HostBusyError, or an InstallHungError.
 func isHostBusy(err error) bool {
 	var busy HostBusyError
-	return errors.As(err, &busy)
+	return errors.As(err, &busy) || isInstallHung(err)
+}
+
+// isInstallHung reports whether err is an InstallHungError.
+func isInstallHung(err error) bool {
+	var hung *InstallHungError
+	return errors.As(err, &hung)
 }
 
 func (n Next) loadPoll() time.Duration {

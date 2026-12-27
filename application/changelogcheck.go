@@ -84,7 +84,9 @@ func (n Next) changelogCheckRefusal(ctx context.Context, c *closeOut, report *Ne
 	defer release()
 	checked, err := n.GateParts.RunLine(held, c.path.Rig, dir, rules.ChangelogCheck)
 	if err != nil {
-		return notRun("in "+dir, err)
+		refusal, stop := notRun("in "+dir, err)
+		refusal.Reason = notRunReason(err)
+		return refusal, stop
 	}
 	if checked.Passed {
 		return Refusal{}, false

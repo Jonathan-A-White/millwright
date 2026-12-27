@@ -1582,6 +1582,10 @@ func (n Next) land(ctx context.Context, c *closeOut, report *NextReport) (NextRe
 		if ctx.Err() != nil {
 			return n.interrupted(ctx, c, report)
 		}
+		if isInstallHung(landErr) {
+			// An install of the merge or its gate hung twice: the host's (mw-gq6.2322).
+			return n.handBack(ctx, c, report, ReasonHostBusy, firstLine(landErr.Error()))
+		}
 		if r := reasonOf(landErr); r == ReasonHostBusy || errors.Is(landErr, ErrSlotCap) {
 			// The host's load, or a slot not had back after a wait, not the story: only the close-out is run again.
 			return n.handBack(ctx, c, report, r, firstLine(landErr.Error()))
