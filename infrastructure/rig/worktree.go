@@ -325,14 +325,15 @@ func (w *Worktrees) noteSetup(dir, note string) {
 // setUp installs the packages of a node rig in a worktree just cut, so that a
 // session finds node_modules where it starts (mw-gq6.1126). A rig with no
 // package-lock.json is left alone. A rig whose own checkout holds a node_modules
-// with binaries in its .bin (hasBinaries) has a copy of it made in the worktree
-// (mw-gq6.1674) by copyNodeModules, whose files are hard links to the
+// with binaries in its .bin (hasBinaries), installed as the worktree's
+// package-lock.json names (unlikeLock, mw-f2wn7fq), has a copy of it made in the
+// worktree (mw-gq6.1674) by copyNodeModules, whose files are hard links to the
 // checkout's, so that an npm ci in the worktree does not empty the checkout's
 // one copy (mw-gq6.1914); the copy is kept out of git, whatever the rig's
-// .gitignore says of node_modules; one whose checkout has none, or none usable,
-// is installed. A failed install takes the worktree and its branch away again
-// and fails the Add with npm's own words, so the story is not started on a tree
-// that lacks its packages.
+// .gitignore says of node_modules; one whose checkout has none, none usable, or
+// one unlike the lock is installed, and the note says why. A failed install
+// takes the worktree and its branch away again and fails the Add with npm's own
+// words, so the story is not started on a tree that lacks its packages.
 func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error {
 	w.noteSetup(dir, "")
 	if _, err := os.Stat(filepath.Join(dir, "package-lock.json")); err != nil {
@@ -341,12 +342,17 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 	if _, err := os.Stat(filepath.Join(dir, "node_modules")); err == nil {
 		return nil
 	}
-	if hasBinaries(filepath.Join(rigDir, "node_modules")) {
-		if err := copyNodeModules(filepath.Join(rigDir, "node_modules"), filepath.Join(dir, "node_modules")); err != nil {
-			return w.setUpFailed(ctx, rigDir, dir, branch, fmt.Errorf("node_modules of %s could not be copied into the new worktree %s, so the story is not started: %w", rigDir, dir, err))
+	why := "this host has no checkout of the rig with node_modules to link from"
+	if modules := filepath.Join(rigDir, "node_modules"); hasBinaries(modules) {
+		unlike := unlikeLock(filepath.Join(dir, "package-lock.json"), modules)
+		if unlike == "" {
+			if err := copyNodeModules(modules, filepath.Join(dir, "node_modules")); err != nil {
+				return w.setUpFailed(ctx, rigDir, dir, branch, fmt.Errorf("node_modules of %s could not be copied into the new worktree %s, so the story is not started: %w", rigDir, dir, err))
+			}
+			w.keepOutOfGit(ctx, dir, "/node_modules")
+			return nil
 		}
-		w.keepOutOfGit(ctx, dir, "/node_modules")
-		return nil
+		why = "the checkout's node_modules is not what package-lock.json names: " + unlike
 	}
 	started := time.Now()
 	out, err := w.npmCi(ctx, dir)
@@ -361,8 +367,9 @@ func (w *Worktrees) setUp(ctx context.Context, rigDir, dir, branch string) error
 		}
 		return w.setUpFailed(ctx, rigDir, dir, branch, failure)
 	}
-	w.noteSetup(dir, fmt.Sprintf("ran npm ci in the new worktree (%d s), as this host has no checkout of the rig with node_modules to link from",
-		int(time.Since(started).Round(time.Second)/time.Second)))
+	w.keepOutOfGit(ctx, dir, "/node_modules")
+	w.noteSetup(dir, fmt.Sprintf("ran npm ci in the new worktree (%d s), as %s",
+		int(time.Since(started).Round(time.Second)/time.Second), why))
 	return nil
 }
 

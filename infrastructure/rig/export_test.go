@@ -28,3 +28,6 @@ func LeaveWritersAloneForTest(w *Worktrees) {
 func SetRunBoundForTest(c *Checks, bound func(context.Context, time.Duration) (context.Context, context.CancelFunc)) {
 	c.boundRun = bound
 }
+
+// UnlikeLockForTest is unlikeLock, the comparison of an install with a lock.
+var UnlikeLockForTest = unlikeLock

@@ -9,6 +9,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -44,6 +45,8 @@ func aNodeRigRegenerating(t *testing.T) string {
 	if err := os.Chmod(filepath.Join(here, "node_modules/.bin/gen"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// What npm writes of an install, which agrees with the rig's "{}" lock.
+	write(t, here, "node_modules/.package-lock.json", "{}\n")
 	write(t, here, "data/private/input.txt", "ch2 regenerated\nch3 c\n")
 	return here
 }
@@ -181,6 +184,30 @@ func TestAGeneratorOfANodeRigWhoseCheckoutHasAnEmptyNodeModulesGetsNpmCiInTheLan
 				t.Errorf("expected the checkout's own node_modules left as it was")
 			}
 		})
+	}
+}
+
+// A checkout behind the lock gave the generator the old packages (mw-f2wn7fq).
+func TestAnUnlikeNodeModulesOfTheCheckoutIsNotCopiedIntoTheLanding(t *testing.T) {
+	here := aNodeRigRegenerating(t)
+	write(t, here, "node_modules/.package-lock.json", `{"packages": {"node_modules/old-kit": {"version": "0.0.1"}}}`+"\n")
+	// The checkout's generator would write what is not wanted, were it copied.
+	write(t, here, "node_modules/.bin/gen", "#!/bin/sh\necho stale > \"$1\"\n")
+	before := snapshotTree(t, filepath.Join(here, "node_modules"))
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: "node_modules/.bin/gen docs/gen.txt"}}}
+
+	landed, left, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithNpm(aFakeNpm(t))), rules)
+	if err != nil {
+		t.Fatalf("expected npm ci to give the landing its node_modules, got %v", err)
+	}
+	if got := run(t, here, "git", "show", landed.Commit+":docs/gen.txt"); !strings.Contains(got, "ch2 regenerated") {
+		t.Errorf("expected what the installed generator writes, got %q", got)
+	}
+	if strings.TrimSpace(left) != "" {
+		t.Errorf("expected nothing left uncommitted in the landing, got %q", left)
+	}
+	if after := snapshotTree(t, filepath.Join(here, "node_modules")); !reflect.DeepEqual(before, after) {
+		t.Errorf("the checkout's node_modules changed:\nbefore %v\nafter  %v", before, after)
 	}
 }
 

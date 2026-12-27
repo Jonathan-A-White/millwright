@@ -457,6 +457,8 @@ func TestAFreshWorktreeOfANodeRigWithNothingToLinkFromIsInstalledWithNpmCi(t *te
 func aCheckoutWithBinaries(t *testing.T, here string) {
 	t.Helper()
 	write(t, here, "node_modules/.bin/tsx", "#!/bin/sh\n")
+	// What npm writes of an install, which agrees with aNodeRig's "{}" lock.
+	write(t, here, "node_modules/.package-lock.json", "{}\n")
 }
 
 func TestSetUpLinksTheCheckoutsNodeModulesIntoAFreshWorktree(t *testing.T) {
@@ -584,6 +586,142 @@ func TestAnNpmCiInAFreshWorktreeLeavesTheCheckoutsNodeModulesAlone(t *testing.T)
 	after := snapshotTree(t, filepath.Join(here, "node_modules"))
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("the checkout's node_modules changed with the worktree's npm ci:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// theLock is a package-lock.json, or the node_modules/.package-lock.json of an
+// install, that holds bsv-kit at the given commit, fetched by the given scheme.
+func theLock(scheme, commit string) string {
+	return `{"lockfileVersion": 3, "packages": {"node_modules/bsv-kit": {"version": "0.1.0", "resolved": "` +
+		scheme + `://git@github.com/example/bsv-kit.git#` + commit + `"}}}` + "\n"
+}
+
+func TestANodeModulesIsComparedWithThePackageLockThatNamesIt(t *testing.T) {
+	const (
+		leftPad  = `"node_modules/left-pad": {"version": "1.3.0"}`
+		onSSH    = `"node_modules/kit": {"version": "0.1.0", "resolved": "git+ssh://git@github.com/example/kit.git#1111111"}`
+		onHTTPS  = `"node_modules/kit": {"version": "0.1.0", "resolved": "git+https://github.com/example/kit.git#1111111"}`
+		another  = `"node_modules/kit": {"version": "0.1.0", "resolved": "git+ssh://git@github.com/example/kit.git#fec787f"}`
+		rootOnly = `"": {"name": "app", "version": "1.0.0"}`
+	)
+	for name, tc := range map[string]struct {
+		lock, installed string
+		want            string // "" is alike
+	}{
+		"alike":                        {lock: rootOnly + "," + leftPad + "," + onSSH, installed: leftPad + "," + onSSH},
+		"a version differs":            {lock: leftPad, installed: `"node_modules/left-pad": {"version": "1.2.0"}`, want: "node_modules/left-pad is version 1.2.0, not 1.3.0"},
+		"a commit differs":             {lock: onSSH, installed: another, want: "node_modules/kit is at commit fec787f, not 1111111"},
+		"an entry the lock has not":    {lock: leftPad, installed: leftPad + "," + onSSH, want: "node_modules/kit is installed, and package-lock.json does not have it"},
+		"a needed entry not installed": {lock: leftPad + "," + onSSH, installed: leftPad, want: "node_modules/kit is not installed"},
+		"optional ones not installed": {lock: leftPad + `,"node_modules/a": {"version": "1.0.0", "optional": true},` +
+			`"node_modules/b": {"version": "1.0.0", "devOptional": true},"node_modules/c": {"version": "1.0.0", "peer": true}`, installed: leftPad},
+		"ssh against https of one commit": {lock: onSSH, installed: onHTTPS},
+		"workspace entries": {lock: `"packages/app": {"version": "1.0.0"},"packages/app/node_modules/left-pad": {"version": "1.0.0"},` +
+			`"node_modules/app": {"resolved": "packages/app", "link": true}`, installed: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "package-lock.json", `{"packages": {`+tc.lock+`}}`)
+			write(t, dir, "node_modules/.package-lock.json", `{"packages": {`+tc.installed+`}}`)
+
+			got := rig.UnlikeLockForTest(filepath.Join(dir, "package-lock.json"), filepath.Join(dir, "node_modules"))
+			if got != tc.want {
+				t.Errorf("unlike = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for name, record := range map[string]string{"no .package-lock.json": "", "an unreadable .package-lock.json": "half a fi"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "package-lock.json", "{}\n")
+			if record != "" {
+				write(t, dir, "node_modules/.package-lock.json", record)
+			}
+			got := rig.UnlikeLockForTest(filepath.Join(dir, "package-lock.json"), filepath.Join(dir, "node_modules"))
+			if !strings.Contains(got, "node_modules/.package-lock.json is missing or cannot be read") {
+				t.Errorf("unlike = %q, want the record named as missing or unreadable", got)
+			}
+		})
+	}
+}
+
+// addOverACheckoutHolding cuts a worktree of a node rig whose package-lock.json
+// names bsv-kit at commit 1111111, from a checkout whose node_modules was
+// installed with the given .package-lock.json.
+func addOverACheckoutHolding(t *testing.T, installed string) (worktrees *rig.Worktrees, here, dir, log string) {
+	t.Helper()
+	here, npm, log := aNodeRig(t, false)
+	ctx := context.Background()
+	worktrees = rig.New(rig.WithNpm(npm))
+	run(t, here, "git", "pull", "-q", "--ff-only", "origin", "main")
+	identify(t, here)
+	write(t, here, "package-lock.json", theLock("git+ssh", "1111111"))
+	run(t, here, "git", "commit", "-qam", "Lock bsv-kit")
+	run(t, here, "git", "push", "-q", "origin", "main")
+	aCheckoutWithBinaries(t, here)
+	write(t, here, "node_modules/bsv-kit/index.js", "module.exports = 1\n")
+	write(t, here, "node_modules/.package-lock.json", installed)
+	before := snapshotTree(t, filepath.Join(here, "node_modules"))
+
+	if err := worktrees.Fetch(ctx, here); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	dir = application.WorktreeDir(here, "mw-a.1")
+	if err := worktrees.Add(ctx, here, dir, application.StoryBranch("mw-a.1"), application.StartPoint(rig.DefaultRemote, "main")); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	if after := snapshotTree(t, filepath.Join(here, "node_modules")); !reflect.DeepEqual(before, after) {
+		t.Errorf("the checkout's node_modules changed with Add:\nbefore %v\nafter  %v", before, after)
+	}
+	return worktrees, here, dir, log
+}
+
+// A rig checkout is moved forward by git, but nothing installs there, so its
+// node_modules falls behind the lock and the Builder started on old packages
+// (mw-f2wn7fq).
+func TestSetUpRunsNpmCiWhenTheCheckoutsNodeModulesIsNotWhatThePackageLockNames(t *testing.T) {
+	worktrees, _, dir, log := addOverACheckoutHolding(t, theLock("git+ssh", "fec787f"))
+
+	ran, _ := os.ReadFile(log)
+	if want := dir + ": ci --no-audit --no-fund\n"; string(ran) != want {
+		t.Errorf("npm was run as %q, want %q", ran, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "node_modules", "bsv-kit")); err == nil {
+		t.Error("the checkout's old bsv-kit was copied into the worktree")
+	}
+	note := worktrees.SetupNote(dir)
+	if !strings.Contains(note, "the checkout's node_modules is not what package-lock.json names: node_modules/bsv-kit") {
+		t.Errorf("the setup note is %q, want it to name the entry that is unlike", note)
+	}
+	// The rig's .gitignore says nothing of node_modules, and the copy it used to
+	// get was kept out of git.
+	if status := run(t, dir, "git", "status", "--porcelain"); strings.TrimSpace(status) != "" {
+		t.Errorf("the worktree is not clean after npm ci: %q", status)
+	}
+}
+
+func TestSetUpCopiesACheckoutsNodeModulesThatIsWhatThePackageLockNames(t *testing.T) {
+	worktrees, here, dir, log := addOverACheckoutHolding(t, theLock("git+https", "1111111"))
+
+	if ran, err := os.ReadFile(log); err == nil {
+		t.Errorf("npm ran although the checkout's node_modules is what the lock names: %s", ran)
+	}
+	if note := worktrees.SetupNote(dir); note != "" {
+		t.Errorf("the setup note is %q, want none", note)
+	}
+	for _, name := range []string{"node_modules/bsv-kit/index.js", "node_modules/.bin/tsx"} {
+		theirs, err := os.Stat(filepath.Join(here, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("the worktree has no %s: %v", name, err)
+		}
+		if !os.SameFile(theirs, own) {
+			t.Errorf("%s of the worktree is not a hard link to the checkout's", name)
+		}
 	}
 }
 
