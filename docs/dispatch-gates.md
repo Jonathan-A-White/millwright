@@ -701,6 +701,14 @@ the changed specs' process (`SpecsStarter`), the whole check's process (`GateSta
 for the slot and gate lock for up to 40 minutes and write nothing while they wait, so
 silence is not a hang there.
 
+Under all of those, the adapter itself bounds every command line a rig's tests are run by
+(`rig.Checks`: the gate, a batch's gate, the changed specs, the related and named lines, the
+changelog check, mw-gq6.2329): one that writes nothing for `rig.SilenceCeiling` (30 minutes;
+silence, never total time) has its process group ended, its output ends with an `mw:` line
+naming the command, the silence, the ceiling and the last it printed, and the run is a red
+run like any other, never the host's fault, as an endless loop in the story's code looks the
+same. A landing's generator is bounded by `rig.RegenerateLimit` (10 minutes) in all.
+
 A foreground whole check of an unsplit rig whose gate usually takes at least the whole
 call on this host (`Check.GateExpected` at or past `CheckCallBudget`) is not started in
 the call, which the tool would cut off at 600 seconds with nothing said and the gate

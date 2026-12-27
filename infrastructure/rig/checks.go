@@ -64,8 +64,11 @@ type Checks struct {
 	// installBound is the most one run of an npm ci or npm install may take
 	// (WithInstallBound), InstallBound unless it says otherwise.
 	installBound time.Duration
-	read         func() (GateLines, error)
-	now          func() time.Time
+	// silenceCeiling is the longest a command line may write nothing
+	// (WithSilenceCeiling), SilenceCeiling unless it says otherwise.
+	silenceCeiling time.Duration
+	read           func() (GateLines, error)
+	now            func() time.Time
 	// boundRun puts a run's own bound on its context: context.WithTimeout, but
 	// for a test that keeps the bound by a clock of its own (mw-gq6.2272).
 	boundRun func(context.Context, time.Duration) (context.Context, context.CancelFunc)
@@ -160,6 +163,16 @@ func WithInstallBound(d time.Duration) CheckOption {
 	}
 }
 
+// WithSilenceCeiling names how long a rig's command line may write nothing
+// before it is ended, instead of SilenceCeiling.
+func WithSilenceCeiling(d time.Duration) CheckOption {
+	return func(c *Checks) {
+		if d > 0 {
+			c.silenceCeiling = d
+		}
+	}
+}
+
 // WithTimingTests gives each rig's commands MW_TIMING=skip and MW_TIMING_TESTS
 // as the rig's timing_tests globs, by rig name (application.TimingEnv), so the
 // tests that need a real clock leave the gate and the suite runs. A rig the map
@@ -177,7 +190,7 @@ func WithTimingTests(timing map[string][]string) CheckOption {
 // NewChecks returns the checks of a rig whose tests are DefaultCommand, unless
 // an option says otherwise.
 func NewChecks(opts ...CheckOption) *Checks {
-	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now, boundRun: context.WithTimeout, installBound: InstallBound}
+	c := &Checks{commands: map[string]string{}, command: DefaultCommand, parts: map[string][]application.GatePart{}, data: map[string]application.DataScope{}, specs: map[string]string{}, related: map[string]string{}, relatedNamed: map[string]bool{}, always: map[string][]string{}, named: map[string]string{}, timing: map[string][]string{}, git: Program, shell: Shell, now: time.Now, boundRun: context.WithTimeout, installBound: InstallBound, silenceCeiling: SilenceCeiling}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -298,8 +311,14 @@ func (c *Checks) runLineWith(ctx context.Context, rig, dir, command string, extr
 		runCtx, cancel = c.boundRun(ctx, bound)
 		defer cancel()
 	}
-	output, err := runInstalling(runCtx, c.installBound, c.shell, command, dir, c.nice, env)
+	output, silenced, err := c.runGuarded(runCtx, command, dir, env)
 	release()
+	// A command ended for its silence is a red run and no fault of the host: an
+	// endless loop in the story's own code looks the same, and would be handed
+	// back for ever (mw-gq6.2329).
+	if silenced && ctx.Err() == nil {
+		return application.Checked{Command: command, Output: output}, nil
+	}
 	if err != nil && ctx.Err() == nil && runCtx.Err() != nil {
 		return application.Checked{}, &application.RunCutError{Bound: application.RunBoundOf(ctx)}
 	}

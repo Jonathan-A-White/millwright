@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/domain"
@@ -675,4 +677,37 @@ func TestEveryFileOfTheLampasRigsRegeneratedFilesIsRegeneratedWhenOnlyTheBranchC
 	if got[notes] {
 		t.Errorf("expected the hand-written %s left alone, got %v", notes, landed.Regenerated)
 	}
+}
+
+// A generator whose child sleeps for ever and holds the output pipe is ended
+// with that child at its limit, not waited for.
+func TestAGeneratorThatLeavesAChildIsEndedAtItsLimit(t *testing.T) {
+	here := twoStoriesRegenerating(t, "docs/gen.txt")
+	pidfile := filepath.Join(t.TempDir(), "child.pid")
+	command := "echo generating; sleep 1000 & echo $! > " + pidfile + "; wait"
+	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: command}}}
+
+	_, left, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithRegenerateLimit(3*time.Second)), rules)
+
+	var conflict *application.MergeConflict
+	if !errors.As(err, &conflict) {
+		t.Fatalf("expected a merge conflict, got %v", err)
+	}
+	for _, want := range []string{"limit of 3s", "its last lines: generating", "docs/gen.txt"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the error to say %q, got %v", want, err)
+		}
+	}
+	if strings.TrimSpace(left) != "" {
+		t.Errorf("expected the merge undone, got %q", left)
+	}
+	said, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatalf("reading the child's pid: %v", err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(said)))
+	if err != nil {
+		t.Fatalf("a pid that is none: %q", said)
+	}
+	assertEnded(t, []int{child})
 }

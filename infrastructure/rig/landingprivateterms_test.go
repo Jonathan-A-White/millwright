@@ -9,11 +9,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
+	"github.com/Jonathan-A-White/millwright/internal/hangguard"
 )
 
 const inventedTerm = "zorblax"
@@ -134,4 +136,33 @@ func TestPrivateTermsALandingOfARigWithoutTheCheckPushesWhatItHolds(t *testing.T
 	if err := aLandingOf(t, here, "mw/story"); err != nil {
 		t.Fatalf("expected a rig that tracks no check to push, got %v", err)
 	}
+}
+
+// A check script that leaves a child holding its output is not waited for: the
+// child is ended with the script's process group (mw-gq6.2329).
+func TestPrivateTermsACheckThatLeavesAChildDoesNotHoldThePush(t *testing.T) {
+	here, _ := aRig(t)
+	pidfile := filepath.Join(t.TempDir(), "child.pid")
+	if err := os.MkdirAll(filepath.Join(here, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, here, "scripts/check-private-terms.sh", "#!/bin/sh\nsleep 1000 &\necho $! > "+pidfile+"\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "The check")
+	run(t, here, "git", "push", "-q", "origin", "main")
+	aBranchAppending(t, here, "mw/story", "README.md", "a line")
+
+	if err := hangguard.Call(t, "the landing", func() error { return aLandingOf(t, here, "mw/story") }); err != nil {
+		t.Fatalf("expected the push, got %v", err)
+	}
+
+	said, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatalf("reading the child's pid: %v", err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(said)))
+	if err != nil {
+		t.Fatalf("a pid that is none: %q", said)
+	}
+	assertEnded(t, []int{child})
 }

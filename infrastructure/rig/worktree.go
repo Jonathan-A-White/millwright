@@ -61,9 +61,11 @@ type Worktrees struct {
 	// directory, for SetupNote to hand on.
 	npm string
 	// npmBound is the most one run of an npm ci of this adapter's own may take.
-	npmBound   time.Duration
-	setupMu    sync.Mutex
-	setupNotes map[string]string
+	npmBound time.Duration
+	// regenerateLimit is the most one generator of a landing may run.
+	regenerateLimit time.Duration
+	setupMu         sync.Mutex
+	setupNotes      map[string]string
 }
 
 // Worktrees satisfies the port.
@@ -114,6 +116,16 @@ func WithNpmBound(d time.Duration) Option {
 	}
 }
 
+// WithRegenerateLimit names the most one generator of a rig's
+// regenerated_files may run in a landing, instead of RegenerateLimit.
+func WithRegenerateLimit(d time.Duration) Option {
+	return func(w *Worktrees) {
+		if d > 0 {
+			w.regenerateLimit = d
+		}
+	}
+}
+
 // WithMergeScript replaces the trim-safe merge driver mw carries
 // (millwright.TrimMergeScript) on every merge and rebase: for a test that needs
 // a driver that fails.
@@ -151,7 +163,7 @@ func WithBuildStretch(times int) Option {
 
 // New returns a Worktrees that runs git as this host has it.
 func New(opts ...Option) *Worktrees {
-	w := &Worktrees{program: Program, remote: DefaultRemote, npm: Npm, npmBound: InstallBound, raceWait: DefaultRaceWait, refreshLimit: GrindRefreshLimit,
+	w := &Worktrees{program: Program, remote: DefaultRemote, npm: Npm, npmBound: InstallBound, regenerateLimit: RegenerateLimit, raceWait: DefaultRaceWait, refreshLimit: GrindRefreshLimit,
 		writersWait: writersWait,
 		endProcess:  func(pid int) error { return syscall.Kill(pid, syscall.SIGKILL) }}
 	for _, opt := range opts {
