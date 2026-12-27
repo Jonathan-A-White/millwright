@@ -506,7 +506,8 @@ var _ application.Rebases = (*Worktrees)(nil)
 
 // Rebase implements application.Rebases: `git rebase onto` in dir. A rebase
 // that stops on a conflict is aborted, leaving dir on the commit it was on, and
-// reported as false, with a MergeConflict naming the files when git said them; one that cannot even be undone is an error.
+// reported as false, with a MergeConflict naming the files; one that fails with
+// no file unmerged, or that cannot even be undone, is an ordinary error.
 //
 // A plain rebase drops every merge commit of the branch, and with it the
 // conflict resolution the merge held (mw-gq6.1404). A branch holding a merge
@@ -529,14 +530,17 @@ func (w *Worktrees) Rebase(ctx context.Context, dir, onto string) (bool, error) 
 	}
 	defer driver.Remove()
 	if _, err := w.git(ctx, dir, append(driver.Config(), "rebase", onto)...); err != nil {
-		conflicted := w.unmergedPaths(ctx, dir)
+		conflicted, unread := w.unmergedPaths(ctx, dir)
 		if _, abort := w.git(ctx, dir, "rebase", "--abort"); abort != nil {
 			return false, fmt.Errorf("%w (and the half-made rebase in %s could not be undone: %v)", err, dir, abort)
 		}
 		if len(conflicted) > 0 {
 			return false, &application.MergeConflict{Files: conflicted, Said: fmt.Sprintf("%v: %v", application.ErrMergeConflict, err)}
 		}
-		return false, nil
+		if unread != nil {
+			return false, fmt.Errorf("the rebase could not be made, and the files left unmerged could not be read (%s): %w", oneLine(unread.Error()), err)
+		}
+		return false, fmt.Errorf("the rebase could not be made, with no file in conflict: %w", err)
 	}
 	return true, nil
 }

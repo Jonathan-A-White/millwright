@@ -213,7 +213,10 @@ their second set-aside.
 
 Whatever the cause, a story set aside by a second batch is handed back the same
 way and not queued again (mw-gq6.1631, mw-gq6.1632). Only a red gate on the
-merged part holds the merged part.
+merged part holds the merged part. The one exception to the count is a merge git
+would not make with no file in conflict (a lock left behind, a full disk, an
+unrelated history): that is no verdict on the story, which is set aside
+uncounted and stays queued, the report saying why (mw-gq6.2293).
 
 Green with nothing set aside lands the batch: each story is closed
 `run=landed` with a ledger line naming the batch, a chain stamp and a Landed

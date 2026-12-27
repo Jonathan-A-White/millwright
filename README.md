@@ -2362,7 +2362,9 @@ that does not merge into the target alone either (a trial merge without the othe
 stories) conflicts with main, not the batch: no later batch can clear that, so it
 is handed back to a Builder to rebase at once, unless nothing merged and the batch
 is given its fixer. A story set aside a second time, for any reason, is handed
-back too. The
+back too. The one exception is a merge git would not make with no file in
+conflict (a lock left behind, a full disk, an unrelated history): that is no
+verdict on the story, which is set aside uncounted and stays queued. The
 version is raised once, with one changelog entry per story, and the rig's tests
 run once on the batch under the host's gate lock and calm rule. Only when they
 pass is main pushed, a fast-forward: each story is closed run=landed with a
