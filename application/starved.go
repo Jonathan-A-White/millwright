@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -18,6 +19,14 @@ import (
 // lampas sat with 0 running from 18:38Z to 22:41Z under a failing grist smoke
 // that also held its own fix, and nothing said so but the Governor's eyes.
 const StarvedAfter = time.Hour
+
+// StarvedWaitMailAfter is how long a rig that only waits for a host's room is
+// starved before the Mayor is mailed of it (mw-gq6.2298). There is nothing for
+// him to do about such a wait, and each mail wakes his seat for a turn: at
+// StarvedAfter, 23 of 28 'Starved:' mails in two days were waits, for with many
+// rigs sharing few hosts an hour's wait is the ordinary state. A fault is still
+// mailed at StarvedAfter. 6 hours is provisional, the Mayor's number.
+const StarvedWaitMailAfter = 6 * time.Hour
 
 // DispatchTimerPeriod is how often mw-dispatch.timer runs a host's dispatch
 // (contrib/systemd/mw-dispatch.timer, OnCalendar=hourly); a host with an event
@@ -376,7 +385,7 @@ func StarvedAlarms(rigs []StarvedRig, work WorkInHand, now time.Time) []DamperAl
 			wait = waits
 		}
 		identity := strings.Join(append([]string{rig}, slices.Sorted(slices.Values(ready))...), "\t")
-		alarms = append(alarms, DamperAlarm{Principle: StarvedPrinciple, Text: text, Beads: ready, Identity: identity, Wait: wait})
+		alarms = append(alarms, DamperAlarm{Principle: StarvedPrinciple, Text: text, Beads: ready, Identity: identity, Wait: wait, Waited: now.Sub(r.Since)})
 	}
 	return alarms
 }
@@ -691,8 +700,9 @@ const StarvedRigName = "starved-rig"
 // the rig starts, and a later starving is mailed again. It changes nothing else.
 // A rig held only by load, or by the cap a tutor in use puts on the host, is a
 // wait for the host's room, not a fault: it is mailed once for a starving,
-// whichever of the two holds it, and the check stays ok (mw-gq6.870, mw-gq6.984), so it never reaches the
-// Governor as a faulty verdict, a note or a failed unit.
+// whichever of the two holds it, and only once it has lasted StarvedWaitMailAfter
+// (mw-gq6.2298), and the check stays ok (mw-gq6.870, mw-gq6.984), so it never
+// reaches the Governor as a faulty verdict, a note or a failed unit.
 type StarvedRigCheck struct {
 	// Host is this host, named in the mail.
 	Host string
@@ -727,10 +737,11 @@ const StarvedWaitMailedKey = "starved.wait-mailed"
 // Probe implements DoctorCheck: faulty, one clause for each rig starved by a
 // fault, when any is; cannot-tell when the notes or the work cannot be read; ok
 // otherwise. A rig held only by load (no room on the host) is a wait, not a
-// fault, and is the Mayor's alone: the probe mails him of it once, as a dry run
-// does not, and the check stays ok, so no faulty verdict, note or exit status
-// carries it further (mw-gq6.870). With no Mailed to keep what was mailed, a
-// wait is not mailed, rather than mailed on every tick.
+// fault, and is the Mayor's alone: the probe mails him of it once, when it has
+// lasted StarvedWaitMailAfter, as a dry run does not, and the check stays ok, so
+// no faulty verdict, note or exit status carries it further (mw-gq6.870). With no
+// Mailed to keep what was mailed, a wait is not mailed, rather than mailed on
+// every tick.
 func (c *StarvedRigCheck) Probe(ctx context.Context) (Verdict, string) {
 	c.found = nil
 	alarms, err := c.Alarms(ctx)
@@ -755,7 +766,7 @@ func (c *StarvedRigCheck) Probe(ctx context.Context) (Verdict, string) {
 		case waitErr != nil:
 			return DoctorCannotTell, waitErr.Error()
 		case len(waits) > 0:
-			return DoctorOK, fmt.Sprintf("%s waits for room on the host, not a fault; the Mayor is told", strings.Join(rigNames(waits), ", "))
+			return DoctorOK, c.waitWords(ctx, waits)
 		}
 		return DoctorOK, ""
 	}
@@ -765,6 +776,25 @@ func (c *StarvedRigCheck) Probe(ctx context.Context) (Verdict, string) {
 		lines[i] = a.Text
 	}
 	return DoctorFaulty, strings.Join(lines, "; ")
+}
+
+// waitWords is the probe's reason for rigs that only wait for room. It says the
+// Mayor is told only of those a mail has named (mw-gq6.2298): a young wait is
+// mailed to nobody, and with no Mailed nothing is.
+func (c *StarvedRigCheck) waitWords(ctx context.Context, waits []DamperAlarm) string {
+	words := fmt.Sprintf("%s waits for room on the host, not a fault", strings.Join(rigNames(waits), ", "))
+	if c.Mailed == nil {
+		return words
+	}
+	mailed := c.mailedSoFar(ctx)
+	told := slices.DeleteFunc(slices.Clone(waits), func(a DamperAlarm) bool { return !mailed[a.Identity] })
+	switch len(told) {
+	case 0:
+		return words
+	case len(waits):
+		return words + "; the Mayor is told"
+	}
+	return words + "; the Mayor is told of " + strings.Join(rigNames(told), ", ")
 }
 
 // rigNames is the rig each alarm's text begins with.
@@ -895,8 +925,8 @@ func (c *StarvedRigCheck) untold(ctx context.Context, alarms []DamperAlarm) []Da
 // either note, and keeps their identities in the note under key first; they are
 // dropped again if the mail fails. It holds the claim from the look to the mail,
 // so that of two hosts at once one mails, and the other finds it told, or mails
-// it itself when the first's mail failed. lead starts the mail. Nothing is sent,
-// and no claim taken, when every alarm was told of.
+// it itself when the first's mail failed. lead starts the mail, and is "" for
+// faults. Nothing is sent, and no claim taken, when every alarm was told of.
 func (c *StarvedRigCheck) tellOfNew(ctx context.Context, key string, alarms []DamperAlarm, lead string) error {
 	if c.Mailed == nil {
 		return c.mailMayor(ctx, alarms, lead)
@@ -924,10 +954,11 @@ func (c *StarvedRigCheck) tellOfNew(ctx context.Context, key string, alarms []Da
 	return err
 }
 
-// tellOfWaits mails the Mayor of the rigs waiting for room, once a starving
-// whichever host sees them first. A dry run, or no Mailed, mails nothing and
-// changes nothing.
+// tellOfWaits mails the Mayor of the rigs that have waited for room for
+// StarvedWaitMailAfter, once a starving whichever host sees them first. A dry
+// run, or no Mailed, mails nothing and changes nothing.
 func (c *StarvedRigCheck) tellOfWaits(ctx context.Context, waits []DamperAlarm) error {
+	waits = slices.DeleteFunc(slices.Clone(waits), func(a DamperAlarm) bool { return a.Waited < StarvedWaitMailAfter })
 	if c.Mailed == nil || DoctorDryRun(ctx) || len(waits) == 0 {
 		return nil
 	}
@@ -935,10 +966,14 @@ func (c *StarvedRigCheck) tellOfWaits(ctx context.Context, waits []DamperAlarm) 
 }
 
 // mailMayor sends the Mayor one mail of these alarms, one line each, after lead.
+// The subject of a fault's mail (no lead) says it is over StarvedAfter; that of a
+// wait's says how long the shortest of its rigs really waited (mw-gq6.2298).
 func (c *StarvedRigCheck) mailMayor(ctx context.Context, alarms []DamperAlarm, lead string) error {
 	body := []string{}
+	over := StarvedAfter
 	if lead != "" {
 		body = append(body, lead, "")
+		over = slices.MinFunc(alarms, func(a, b DamperAlarm) int { return cmp.Compare(a.Waited, b.Waited) }).Waited
 	}
 	for _, a := range alarms {
 		body = append(body, a.Line())
@@ -947,7 +982,7 @@ func (c *StarvedRigCheck) mailMayor(ctx context.Context, alarms []DamperAlarm, l
 	return c.Mail(ctx, NewMessage{
 		From:    SeatIdentity(MwSeat, c.Host),
 		To:      MayorMailbox,
-		Subject: fmt.Sprintf("%s: %s has ready stories and none running for over %s", MailStarved, strings.Join(rigNames(alarms), ", "), elapsed(StarvedAfter)),
+		Subject: fmt.Sprintf("%s: %s has ready stories and none running for over %s", MailStarved, strings.Join(rigNames(alarms), ", "), elapsed(over)),
 		Body:    strings.Join(body, "\n"),
 	})
 }

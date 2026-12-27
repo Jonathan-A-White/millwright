@@ -184,6 +184,10 @@ the `held-for` stories excepted) and none running or started, the host's dispatc
 rig held that way for over an hour (`application.StarvedAfter`) with a story
 ready and none running is an alarm: `mw doctor` (check `starved-rig`) mails the
 Mayor once per episode, and `mw status` prints the same line first under DAMPERS.
+A rig that only waits for a host's room (no room, a close-out waiting for calm,
+or a full cap) is no fault and is mailed only once it has been held that way for
+6 hours (`application.StarvedWaitMailAfter`, mw-gq6.2298); `mw status` shows it
+from the first hour all the same.
 It clears when a story of the rig starts. The hold is named from the gate that
 passed most of the rig's stories over, by `application.StarvedHolds`; a new gate
 is mapped there too, and a test says so.

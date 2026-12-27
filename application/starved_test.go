@@ -773,7 +773,7 @@ func TestAStarvedAlarmHeldOnlyByLoadMailsTheMayorAndIsNeverAFault(t *testing.T) 
 	for i, host := range []string{"laptop", "desktop"} {
 		now := doctorNow
 		doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now,
-			aStarvedRigCheckOnHost(host, statusNow.Add(time.Duration(7*i)*time.Second), tracker, mailbox))
+			aStarvedRigCheckOnHost(host, statusNow.Add(3*time.Hour+time.Duration(7*i)*time.Second), tracker, mailbox))
 		// Ticks later it is the same wait: never faulty, never damped.
 		for tick := range 4 {
 			report, err := doctor.Run(ctx, "", false)
@@ -794,7 +794,7 @@ func TestAStarvedAlarmHeldByLoadIsMailedAgainOnceItClearedAndIsRaisedAgain(t *te
 	tracker := aLoadHeldRig(t)
 	mailbox := apptest.NewFakeMailbox()
 	now := doctorNow
-	doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now, aStarvedRigCheckOnHost("laptop", statusNow, tracker, mailbox))
+	doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now, aStarvedRigCheckOnHost("laptop", statusNow.Add(3*time.Hour), tracker, mailbox))
 	run := func() {
 		t.Helper()
 		if _, err := doctor.Run(ctx, "", false); err != nil {
@@ -821,7 +821,7 @@ func TestADryRunOfAWaitForRoomMailsNothing(t *testing.T) {
 	tracker := aLoadHeldRig(t)
 	mailbox := apptest.NewFakeMailbox()
 	now := doctorNow
-	doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now, aStarvedRigCheckOnHost("laptop", statusNow, tracker, mailbox))
+	doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now, aStarvedRigCheckOnHost("laptop", statusNow.Add(3*time.Hour), tracker, mailbox))
 	if _, err := doctor.Run(ctx, "", true); err != nil {
 		t.Fatal(err)
 	}
@@ -870,7 +870,7 @@ func aWaitingRigCheck(t *testing.T) (*apptest.FakeTracker, *apptest.FakeMailbox,
 	tracker := starvedFixture(t, 4*time.Hour)
 	mailbox := apptest.NewFakeMailbox()
 	now := doctorNow
-	doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now, aStarvedRigCheckOnHost("laptop", statusNow, tracker, mailbox))
+	doctor := aDoctor(apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}, &now, aStarvedRigCheckOnHost("laptop", statusNow.Add(3*time.Hour), tracker, mailbox))
 	return tracker, mailbox, func() {
 		t.Helper()
 		if _, err := doctor.Run(ctx, "", false); err != nil {
@@ -1699,4 +1699,108 @@ func TestPruningAClearedStarvedAlarmKeepsAnotherHostsClaim(t *testing.T) {
 	if got := mailedIdentities(t, tracker); !slices.Equal(got, []string{"lampas", "trade-tracker"}) {
 		t.Errorf("expected the cleared alarm dropped and yoga's claim kept, got %q", got)
 	}
+}
+
+// aRigStarvedFromNow is millwright's two stories ready and held from statusNow by
+// hold, with a mailbox. tick runs a doctor's starved-rig check once the rig has
+// been starved for ago, and gives the check's verdict and reason.
+func aRigStarvedFromNow(t *testing.T) (holdBy func(hold, reason string), mailbox *apptest.FakeMailbox, tracker *apptest.FakeTracker, tick func(ago time.Duration) (string, string)) {
+	t.Helper()
+	tracker = starvedFixture(t, time.Hour)
+	mailbox = apptest.NewFakeMailbox()
+	holdBy = func(hold, reason string) {
+		t.Helper()
+		note := application.StarvedRig{Rig: "millwright", Since: statusNow, Hold: hold, Reason: reason}
+		if err := tracker.SetNote(context.Background(), application.StarvedKey("vps"), application.FormatStarved([]application.StarvedRig{note})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holdBy(application.StarvedHolds["no-room"], "laptop has no room: load 34.3 of 20 cores")
+	state, log := apptest.NewFakeDoctorState(), &apptest.FakeDoctorLog{}
+	now := doctorNow
+	check := aStarvedRigCheckOnHost("laptop", statusNow, tracker, mailbox)
+	survey := application.DamperSurvey{Tracker: tracker, Notes: tracker}
+	doctor := aDoctor(state, log, &now, check)
+	tick = func(ago time.Duration) (string, string) {
+		t.Helper()
+		check.Alarms = func(ctx context.Context) ([]application.DamperAlarm, error) {
+			return survey.Starved(ctx, statusNow.Add(ago))
+		}
+		now = doctorNow.Add(ago)
+		report, _ := doctor.Run(context.Background(), "", false)
+		if len(report.Results) != 1 {
+			t.Fatalf("expected one result, got %+v", report.Results)
+		}
+		return report.Results[0].Verdict, report.Results[0].Reason
+	}
+	return holdBy, mailbox, tracker, tick
+}
+
+// mw-gq6.2298: 23 of 28 'Starved:' mails in two days said a rig waited for room,
+// which the Mayor can do nothing about. Such a wait is mailed only after
+// StarvedWaitMailAfter.
+func TestAWaitForRoomIsMailedOnlyAfterSixHours(t *testing.T) {
+	_, mailbox, tracker, tick := aRigStarvedFromNow(t)
+	for _, ago := range []time.Duration{time.Hour + 5*time.Minute, 5*time.Hour + 55*time.Minute} {
+		if verdict, reason := tick(ago); verdict != "ok" {
+			t.Errorf("at %s: expected ok, got %v %q", ago, verdict, reason)
+		}
+		if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 0 {
+			t.Fatalf("at %s: expected no mail of a wait, got %+v", ago, inbox)
+		}
+		if kept, _ := tracker.Note(context.Background(), application.StarvedWaitMailedKey); kept != "" {
+			t.Errorf("at %s: expected nothing kept as mailed, got %q", ago, kept)
+		}
+	}
+	for _, ago := range []time.Duration{6*time.Hour + 5*time.Minute, 7 * time.Hour} {
+		tick(ago)
+		inbox := mailsToTheMayor(t, mailbox)
+		if len(inbox) != 1 {
+			t.Fatalf("at %s: expected the wait mailed once, got %+v", ago, inbox)
+		}
+		// The mail names the time really waited, not the hour a fault is mailed at.
+		if !strings.Contains(inbox[0].Subject, "6h05m") || strings.Contains(inbox[0].Subject, "1h00m") {
+			t.Errorf("expected the subject to name 6h05m waited, got %q", inbox[0].Subject)
+		}
+		if !strings.Contains(inbox[0].Body, "none running for 6h05m") {
+			t.Errorf("expected the line to name 6h05m waited, got %q", inbox[0].Body)
+		}
+	}
+}
+
+func TestAWaitNotYetMailedDoesNotSayTheMayorIsTold(t *testing.T) {
+	_, _, _, tick := aRigStarvedFromNow(t)
+	verdict, reason := tick(time.Hour + 5*time.Minute)
+	if verdict != "ok" || !strings.Contains(reason, "millwright waits for room") || strings.Contains(reason, "the Mayor is told") {
+		t.Errorf("expected ok and a wait nobody is told of, got %v %q", verdict, reason)
+	}
+	verdict, reason = tick(6*time.Hour + 5*time.Minute)
+	if verdict != "ok" || !strings.Contains(reason, "millwright waits for room") || !strings.Contains(reason, "the Mayor is told") {
+		t.Errorf("expected ok and a wait the Mayor is told of, got %v %q", verdict, reason)
+	}
+}
+
+func TestAFaultIsStillMailedAtOneHourAndAWaitThatBecomesAFaultIsMailedThen(t *testing.T) {
+	t.Run("a fault from the start", func(t *testing.T) {
+		holdBy, mailbox, _, tick := aRigStarvedFromNow(t)
+		holdBy("smoke hold", "the grist smoke of cairn failed")
+		tick(time.Hour + 5*time.Minute)
+		if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 1 {
+			t.Fatalf("expected a fault mailed at 1h05m, got %+v", inbox)
+		}
+	})
+	t.Run("a wait that turns into a fault", func(t *testing.T) {
+		holdBy, mailbox, _, tick := aRigStarvedFromNow(t)
+		tick(time.Hour + 5*time.Minute)
+		if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 0 {
+			t.Fatalf("expected no mail of the wait, got %+v", inbox)
+		}
+		holdBy("smoke hold", "the grist smoke of cairn failed")
+		for _, ago := range []time.Duration{2 * time.Hour, 2*time.Hour + 5*time.Minute, 7 * time.Hour} {
+			tick(ago)
+			if inbox := mailsToTheMayor(t, mailbox); len(inbox) != 1 || !strings.Contains(inbox[0].Body, "smoke hold") {
+				t.Fatalf("at %s: expected the fault mailed once, got %+v", ago, inbox)
+			}
+		}
+	})
 }

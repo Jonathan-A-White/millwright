@@ -137,6 +137,9 @@ type DamperAlarm struct {
 	// Wait marks an alarm that is a wait on a host's room (load), not a fault:
 	// the Mayor's to know and nobody's to be paged for (mw-gq6.870).
 	Wait bool
+	// Waited, set for a starved rig, is how long none of it had run when the
+	// alarm was judged: a wait is mailed only when it is long (mw-gq6.2298).
+	Waited time.Duration
 	// Detail, when set, says for a bead of the alarm what of it counts, on the one
 	// line the bead has in FullList.
 	Detail map[string]string
