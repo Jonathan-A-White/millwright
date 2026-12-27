@@ -579,7 +579,8 @@ while the key was set once it is gone.
 
 `mw check <story> --whole` puts the one part aside, the reached one or the data scope, and runs
 every part of the rig's gate, as without the key; on a rig that lands in batches `mw next`
-trusts its last call and its parts, and one that lands each runs its gate again, as before. Both gates have a part 1 in the same run directory, so the
+trusts its last call and its parts, and one that lands each trusts its last call alone, where the
+target has moved (below). Both gates have a part 1 in the same run directory, so the
 first line of a part's record says which it is of: `tip <commit> reached`, `tip <commit> whole`,
 or no word for the rig's parts and the data scope when nothing was put aside. A record of one is
 never read as the other's, and an mw from before the word reads neither, and runs the gate.
@@ -587,6 +588,22 @@ A branch that leaves no file for the line (it only deleted some), a rig with no
 `[related_tests]` line, and one whose shadow runs put it back on its whole gate, are gated
 whole, and the check's first lines say why. The batch gate and the nightly suite do not read
 the key. The way back is to delete it.
+
+On a rig that lands each story, `mw next` tests a story `mw check` has passed once more, not
+twice (`trustOnAMovedTarget`, `application/nextqueue.go`, mw-svhwiaj.53). Of millwright's 260
+landings of 13 to 27 December, the 174 that met a moved main took a median of 18.6 minutes of
+tests, for a run in the worktree and one on the merged result; the 86 that met none took 8.0.
+
+| The last `mw check` of the attempt | The target at origin | What `mw next` runs |
+|-|-|-|
+| whole, passed at the branch's tip | has commits the branch lacks | the merged result alone, whole, with its changed specs; red there is `merged-tests-fail` and nothing is pushed |
+| whole, passed at the branch's tip | has not moved | the worktree, since no other run follows |
+| passed at an earlier commit, failed, or none | either | the worktree, then the merged result if there is one |
+| the data scope or the reached part alone | either | as above: its record at the tip is trusted for the worktree, and a merged result is tested whole |
+
+The ledger line of the first says "tested by mw check at <commit>: pass; the merged result was
+tested by mw next". Parts of the rig's gate that passed with no last `mw check` after them are not
+trusted there. The way back is to revert the commit: no key turns it off.
 
 A step of an epic branch needs no key (mw-svhwiaj.10, docs/epic-branch.md). A story whose branch is
 `epic/<epic id>`, of a rig that names a `[related_tests]` line in force, is checked as above: the line

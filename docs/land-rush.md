@@ -93,6 +93,11 @@ the line names both ("parts 2, 3 of 3 at <commit>: pass; part 1 (lint) run at
 close-out"). The batch's own gate still runs the whole suite and the specs on what is
 pushed, which is why only a batch rig does this.
 
+A rig that lands each story by itself trusts a whole `mw check` that passed at the tip too,
+but only where the target has moved (`trustOnAMovedTarget`, `application/nextqueue.go`,
+mw-svhwiaj.53): the landing is then a merge commit, and `mw next` runs the whole suite and the
+changed specs on it before it pushes. [dispatch-gates.md](dispatch-gates.md) has the cases.
+
 ## The batch
 
 The follower's `batch-land` job (home only, never on the Boost) runs

@@ -190,8 +190,8 @@ type dataState struct {
 
 // landedOutcome is the outcome of a story that landed by itself: that mw next
 // re-ran the rig's tests, or, when a check that passed at the tip was trusted in
-// place of the rig's gate in the worktree (the data's own, or any on an epic
-// branch), that. A merge that was no
+// place of the rig's gate in the worktree (the data's own, any on an epic branch,
+// or a whole one where the target had moved), that. A merge that was no
 // fast-forward was tested whole all the same, and the line says so.
 func (c *closeOut) landedOutcome(landed Landed, report *NextReport) string {
 	outcome := fmt.Sprintf("%s, %d commits, mw next re-ran the rig's tests: pass", landed.LandedAs(c.target), report.Commits)
