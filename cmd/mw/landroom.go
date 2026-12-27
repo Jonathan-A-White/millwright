@@ -40,6 +40,7 @@ func runLandRoom(ctx context.Context, rigName string, out io.Writer) error {
 	if reading, err := landRoomLoad.Load(ctx); err == nil {
 		room.Load = reading
 		room.DiskShort = reading.DiskShortWhy(roomLimits(limits))
+		room.MemoryShort = reading.MemoryShortWhy(roomLimits(limits))
 	}
 	if holder := hostGateHolder(); holder != nil {
 		room.GateHeldBy = holder()

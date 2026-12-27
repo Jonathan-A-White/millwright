@@ -144,10 +144,10 @@ func (p NightlyPlace) homeTakes(ctx context.Context, kind string) bool {
 }
 
 // freest is the freest host of rooms with room that the nightly kind of rig may
-// be run on, but the home, those in but, a drained box, a disk-short host and,
-// for the night's suite, a host its doctor names faulty (doctorFault), the last
-// three of which are said (notDrained, sayDiskShort). A rig whose file cannot be
-// read has none.
+// be run on, but the home, those in but, a drained box, a host short of disk or
+// memory and, for the night's suite, a host its doctor names faulty
+// (doctorFault), the last three of which are said (notDrained, sayShort). A rig
+// whose file cannot be read has none.
 func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []BatchRoom, but map[string]bool) (string, bool) {
 	if kind == NightlyTimingKind {
 		rooms = withMwTiming(rooms)
@@ -166,7 +166,7 @@ func (p NightlyPlace) freest(ctx context.Context, kind, rig string, rooms []Batc
 		p.say("  %s takes no nightly %s of %s: %s\n", host, kind, rig, why)
 	}
 	left = notDrained(ctx, p.Notes, left, passedOver)
-	sayDiskShort(left, passedOver)
+	sayShort(left, passedOver)
 	var sound []BatchRoom
 	for _, r := range left {
 		if r.Host != p.Host && r.Free() {

@@ -861,3 +861,87 @@ func TestANightlyRunPassesOverADiskShortHostAndSaysWhy(t *testing.T) {
 		t.Errorf("expected %q said, got %q", want, out.String())
 	}
 }
+
+// mw-gq6.2302: a host under its memory floor takes no batch from another host
+// either: the same floor refuses its lone runs and its fixer.
+
+const desktopIsShortOfMemory = "512 MB free, under 2048 MB"
+
+// roomShortOfMemory is a room as the far end says it, with a memory line.
+func roomShortOfMemory(t *testing.T, host string, load float64) application.BatchRoom {
+	t.Helper()
+	room, err := application.ParseBatchRoom(host, free(host, load).String()+"memory: "+desktopIsShortOfMemory+"\n")
+	mustDo(t, err)
+	return room
+}
+
+func TestABatchRoomWithAMemoryLineIsNotFreeAndSaysItAgainAsItIsRead(t *testing.T) {
+	room := roomShortOfMemory(t, "desktop", 0.5)
+	if room.Free() {
+		t.Fatalf("expected a host short of memory to have no room, got %+v", room)
+	}
+	again, err := application.ParseBatchRoom("desktop", room.String())
+	mustDo(t, err)
+	if !reflect.DeepEqual(again, room) {
+		t.Fatalf("expected %+v read back, got %+v", room, again)
+	}
+}
+
+// An mw from before prints no memory line, and its room reads as it did.
+func TestABatchRoomWithNoMemoryLineIsReadAsBefore(t *testing.T) {
+	room, err := application.ParseBatchRoom("desktop", "rig: yes\ngate: free\nload: 0.5 8 0\ntiming: yes\n")
+	mustDo(t, err)
+	want := application.BatchRoom{Host: "desktop", HasRig: true, HasTiming: true, Load: application.LoadReading{Load: 0.5, Cores: 8}}
+	if !reflect.DeepEqual(room, want) || !room.Free() {
+		t.Fatalf("expected the free room %+v, got %+v", want, room)
+	}
+}
+
+func TestADueBatchPassesOverTheHostShortOfMemoryAndSaysWhyOnce(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	var out bytes.Buffer
+	a.landings.Out = &out
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	a.elsewhere.Hosts = []application.BatchRoom{roomShortOfMemory(t, "cloud1", 0.1), free("cloud9", 4)}
+	a.run()
+	if got, want := a.elsewhere.Landed(), []string{"cloud9 lampas"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected the batch landed on cloud9, not on the freer cloud1 short of memory, got %v", got)
+	}
+	if want, n := "lampas: cloud1 takes no batch: "+desktopIsShortOfMemory, strings.Count(out.String(), "cloud1 takes no batch"); n != 1 || !strings.Contains(out.String(), want) {
+		t.Errorf("expected %q said once, got %q", want, out.String())
+	}
+}
+
+// A host short of its disk and of memory is told of once, with both.
+func TestAHostShortOfDiskAndMemoryIsSaidOnceWithBoth(t *testing.T) {
+	a := newBatchWithRoomElsewhere(t)
+	var out bytes.Buffer
+	a.landings.Out = &out
+	a.load.Reading = application.LoadReading{Load: 26, Cores: 20}
+	both := roomShortOfMemory(t, "cloud1", 0.1)
+	both.DiskShort = desktopIsBlind
+	a.elsewhere.Hosts = []application.BatchRoom{both}
+	a.run()
+	want := "lampas: cloud1 takes no batch: " + desktopIsShortOfMemory + "; " + desktopIsBlind
+	if n := strings.Count(out.String(), "cloud1 takes no batch"); n != 1 || !strings.Contains(out.String(), want) {
+		t.Errorf("expected %q said once, got %q", want, out.String())
+	}
+}
+
+func TestANightlyRunPassesOverAHostShortOfMemoryAndSaysWhyOnce(t *testing.T) {
+	var out bytes.Buffer
+	place := application.NightlyPlace{
+		Elsewhere: &apptest.FakeNightlyElsewhere{Hosts: []application.BatchRoom{roomShortOfMemory(t, "cloud1", 0.1), free("cloud9", 4)}},
+		Load:      &apptest.FakeHostLoad{Reading: application.LoadReading{Load: 26, Cores: 20}},
+		Host:      "laptop",
+		Out:       &out,
+	}
+	host, ok := place.Choose(context.Background(), application.NightlySuiteKind, "lampas")
+	if !ok || host != "cloud9" {
+		t.Fatalf("expected the nightly suite on cloud9, got %q %v", host, ok)
+	}
+	want := "cloud1 takes no nightly suite of lampas: " + desktopIsShortOfMemory
+	if n := strings.Count(out.String(), "cloud1 takes no nightly"); n != 1 || !strings.Contains(out.String(), want) {
+		t.Errorf("expected %q said once, got %q", want, out.String())
+	}
+}
