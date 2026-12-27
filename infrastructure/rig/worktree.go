@@ -534,7 +534,8 @@ var _ application.Rebases = (*Worktrees)(nil)
 // Rebase implements application.Rebases: `git rebase onto` in dir. A rebase
 // that stops on a conflict is aborted, leaving dir on the commit it was on, and
 // reported as false, with a MergeConflict naming the files; one that fails with
-// no file unmerged, or that cannot even be undone, is an ordinary error.
+// no file unmerged, one that never began (mw-gq6.2328), or one that cannot even
+// be undone, is an ordinary error.
 //
 // A plain rebase drops every merge commit of the branch, and with it the
 // conflict resolution the merge held (mw-gq6.1404). A branch holding a merge
@@ -559,7 +560,11 @@ func (w *Worktrees) Rebase(ctx context.Context, dir, onto string) (bool, error) 
 	if _, err := w.git(ctx, dir, append(driver.Config(), "rebase", onto)...); err != nil {
 		conflicted, unread := w.unmergedPaths(ctx, dir)
 		if _, abort := w.git(ctx, dir, "rebase", "--abort"); abort != nil {
-			return false, fmt.Errorf("%w (and the half-made rebase in %s could not be undone: %v)", err, dir, abort)
+			if w.rebasing(ctx, dir) {
+				return false, fmt.Errorf("%w (and the half-made rebase in %s could not be undone: %v)", err, dir, abort)
+			}
+			// It never began: a file unmerged now was unmerged before it.
+			conflicted = nil
 		}
 		if len(conflicted) > 0 {
 			return false, &application.MergeConflict{Files: conflicted, Said: fmt.Sprintf("%v: %v", application.ErrMergeConflict, err)}
@@ -570,6 +575,22 @@ func (w *Worktrees) Rebase(ctx context.Context, dir, onto string) (bool, error) 
 		return false, fmt.Errorf("the rebase could not be made, with no file in conflict: %w", err)
 	}
 	return true, nil
+}
+
+// rebasing reports whether a rebase is in progress in dir: whether git's
+// rebase-merge or rebase-apply folder is there. It asks even when ctx is done,
+// as a rebase cut off part way is still half made.
+func (w *Worktrees) rebasing(ctx context.Context, dir string) bool {
+	for _, folder := range []string{"rebase-merge", "rebase-apply"} {
+		said, err := w.git(context.WithoutCancel(ctx), dir, "rev-parse", "--path-format=absolute", "--git-path", folder)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(strings.TrimSpace(said)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // AddNote implements application.CommitNotes: `git notes --ref=<ref> add -f -m

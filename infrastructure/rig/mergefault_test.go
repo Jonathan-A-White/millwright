@@ -198,3 +198,91 @@ func TestARebaseThatFailsWithNoFileUnmergedIsAnErrorAndNoConflict(t *testing.T) 
 		t.Errorf("expected the branch left on %s, it is on %s", head, got)
 	}
 }
+
+// aBranchToRebase is a rig on branch mw/one, one commit beyond main, with main
+// moved on beside it.
+func aBranchToRebase(t *testing.T) string {
+	t.Helper()
+	here, _ := aRig(t)
+	run(t, here, "git", "checkout", "-q", "-b", "mw/one", "main")
+	write(t, here, "README.md", "one's README\n")
+	run(t, here, "git", "commit", "-qam", "README one")
+	run(t, here, "git", "checkout", "-q", "main")
+	write(t, here, "two.md", "two\n")
+	run(t, here, "git", "add", "-A")
+	run(t, here, "git", "commit", "-qm", "Two")
+	run(t, here, "git", "checkout", "-q", "mw/one")
+	return here
+}
+
+// git refuses a rebase on a dirty tree before it begins, so there is nothing to
+// undo and nothing to say of an undo (mw-gq6.2328).
+func TestARebaseThatNeverBeganSaysNothingOfAnUndo(t *testing.T) {
+	here := aBranchToRebase(t)
+	run(t, here, "git", "config", "rebase.autoStash", "false")
+	write(t, here, "README.md", "not yet committed\n")
+	head := run(t, here, "git", "rev-parse", "HEAD")
+
+	rebased, err := rig.New().Rebase(context.Background(), here, "main")
+	if rebased || err == nil || application.Conflicted(err) {
+		t.Fatalf("expected an ordinary error, got %v, %v", rebased, err)
+	}
+	for _, want := range []string{"the rebase could not be made, with no file in conflict", "You have unstaged changes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the error to say %q, got %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "could not be undone") {
+		t.Errorf("expected no word of an undo for a rebase that never began, got %v", err)
+	}
+	if got := run(t, here, "git", "rev-parse", "HEAD"); got != head {
+		t.Errorf("expected the branch left on %s, it is on %s", head, got)
+	}
+}
+
+// Files a merge left unmerged before the rebase was asked for are no conflict of
+// the rebase's: git refuses it before it begins (mw-gq6.2328).
+func TestARebaseRefusedOverFilesAlreadyUnmergedIsNoConflict(t *testing.T) {
+	here := aBranchToRebase(t)
+	run(t, here, "git", "checkout", "-q", "-b", "mw/other", "main")
+	write(t, here, "README.md", "the other's README\n")
+	run(t, here, "git", "commit", "-qam", "README other")
+	run(t, here, "git", "checkout", "-q", "mw/one")
+	merge := gittest.Command("git", "merge", "-q", "mw/other")
+	merge.Dir = here
+	if merge.Run() == nil {
+		t.Fatal("expected the merge to stop on a conflict")
+	}
+
+	rebased, err := rig.New().Rebase(context.Background(), here, "main")
+	if rebased || err == nil || application.Conflicted(err) {
+		t.Fatalf("expected an ordinary error, got %v, %v", rebased, err)
+	}
+	if strings.Contains(err.Error(), "could not be undone") {
+		t.Errorf("expected no word of an undo for a rebase that never began, got %v", err)
+	}
+}
+
+// A rebase in progress whose abort is refused is half made, and that is said.
+func TestARebaseInProgressThatCannotBeAbortedSaysItCouldNotBeUndone(t *testing.T) {
+	stuck := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = --abort ]; then echo cannot abort >&2; exit 1; fi\ndone\nexec git \"$@\"\n"
+	if err := os.WriteFile(stuck, []byte(script), 0o755); err != nil {
+		t.Fatalf("writing the git that cannot abort: %v", err)
+	}
+	here := aBranchToRebase(t)
+	run(t, here, "git", "checkout", "-q", "main")
+	write(t, here, "README.md", "main's README\n")
+	run(t, here, "git", "commit", "-qam", "README main")
+	run(t, here, "git", "checkout", "-q", "mw/one")
+
+	rebased, err := rig.New(rig.WithProgram(stuck)).Rebase(context.Background(), here, "main")
+	if rebased || err == nil || application.Conflicted(err) {
+		t.Fatalf("expected an ordinary error, got %v, %v", rebased, err)
+	}
+	for _, want := range []string{"the half-made rebase in " + here + " could not be undone", "cannot abort"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected the error to say %q, got %v", want, err)
+		}
+	}
+}
