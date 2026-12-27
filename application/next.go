@@ -2300,7 +2300,7 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 		if gate.Said != "" {
 			why += " (" + gate.Said + ")"
 		}
-		if failing := FailingTestsShort(checked.Output); failing != "" {
+		if failing := said.shown.short(checked.Output); failing != "" {
 			why += " [" + failing + "]"
 		}
 		if all && !mergedRun {
@@ -2308,7 +2308,7 @@ func (n Next) refusalsRead(ctx context.Context, c *closeOut, report *NextReport,
 				why += fmt.Sprintf("; %s has %d commits this branch was cut before, which may fix it: mw next goes on to the merged result with them", c.target, behind)
 			}
 		}
-		detail := n.failedTestsDetail(ctx, c, report, checked, where)
+		detail := n.failedTestsDetailShown(ctx, c, report, checked, where, said.shown)
 		// A failure the target branch has alone is main's red, not the story's:
 		// a close-out holds the story on main's fix instead of refusing it, and
 		// a check says so (mw-gq6.645).

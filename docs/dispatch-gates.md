@@ -907,6 +907,13 @@ from the second run's failing tests, which are not run alone again, and `Held` s
 run's passed alone on the batch. Failing alone on the batch too, failing on main alone, or not
 run (no room, cut at its bound: a note says why), the batch is judged as that gate was before.
 
+What passed alone on the tree that failed, and what main alone fails too, is named as failing by
+no words of the red (mw-gq6.2324): a story's refusal, an epic level, and the story left out of a
+batch name only the tests left to answer for, and tell the others on a line of their own (`passed
+alone on <tree>: ...`, `fails on main alone too: ...`; a batch's in its notes, not in the story's
+words). Where none is left the words say so. A gate run again whole that failed again keeps its
+own words.
+
 | The gate of the batch | The tree the tests are run alone on | Today's road, when the gate is red |
 |-|-|-|
 | the first, of the batch as merged | its landing worktree | the batch is held on main's red, or a story is left out, or the fixer is started |

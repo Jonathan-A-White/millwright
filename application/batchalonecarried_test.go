@@ -1,11 +1,15 @@
 package application_test
 
 import (
+	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/application/apptest"
+	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // mw-gq6.2286: what a run alone showed of some failing tests, and what main alone
@@ -211,5 +215,199 @@ func TestARunAloneCutShortLeavesTheWordsLabelsAndSuspectAsToday(t *testing.T) {
 	asToday(t, a)
 	if !strings.Contains(a.notes(), "TestOne, TestTwo fails alone on the batch too") {
 		t.Errorf("expected today's note on the run alone, got:\n%s", a.notes())
+	}
+}
+
+// mw-gq6.2324: the same knowledge was not carried to a story's own refusal, an
+// epic level, the words of a left-out story or the note of a skipped run alone.
+
+// refusalSaid is what a close-out told of a story it refused or held: its why,
+// its comments and its mail.
+func refusalSaid(m mergedAlone) string {
+	return m.report.Why + "\n" + strings.Join(m.tracker.Comments("mw-x.1"), "\n") + "\n" + m.mail
+}
+
+// wantOnlyTheFailedNamed wants said to hold a failing-tests block of TestTwo
+// alone, and one line that says TestOne passed alone on tree.
+func wantOnlyTheFailedNamed(t *testing.T, said, tree string) {
+	t.Helper()
+	for _, want := range []string{"Failing tests (1):\n- --- FAIL: TestTwo", "passed alone on " + tree + ": TestOne"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("expected %q, got:\n%s", want, said)
+		}
+	}
+	for _, unwanted := range []string{"- --- FAIL: TestOne", "Failing tests (2)"} {
+		if strings.Contains(said, unwanted) {
+			t.Errorf("expected no %q, got:\n%s", unwanted, said)
+		}
+	}
+}
+
+func wantWhyFailing(t *testing.T, why, failing string) {
+	t.Helper()
+	if !strings.Contains(why, "["+failing+"]") {
+		t.Errorf("expected the why to say [%s], got %q", failing, why)
+	}
+}
+
+// onABatchRig closes the story out as one of a rig that lands in batches, whose
+// tests fail in the worktree and with the target merged in.
+func onABatchRig(gate *aGateLoadedAsItFails) func(*application.Next) {
+	return func(n *application.Next) {
+		rules := apptest.NewFakeEpicRules()
+		rules.Require("millwright", domain.EpicRequirements{Landing: domain.LandingSettings{Mode: domain.LandingBatch}})
+		n.Rules, n.Checks, n.Load, n.LoadWait = rules, gate, gate, gate.wait
+		n.Landing.(*aLandingAt).BehindCount = 1 // the target has moved
+	}
+}
+
+func TestAStorysRefusalNamesNoTestThatPassedAlone(t *testing.T) {
+	alone := []func() (application.NamedRun, error){namedPasses, namedFailsWith(twoAlone)}
+	t.Run("in the worktree", func(t *testing.T) {
+		gate := &aGateLoadedAsItFails{passes: []bool{false}}
+		gate.output = twoStoriesRed
+		got := aWorktreeThatFails(t, gate, alone...)
+
+		wantWhyFailing(t, got.report.Why, "failing: --- FAIL: TestTwo")
+		wantOnlyTheFailedNamed(t, refusalSaid(got.mergedAlone), "the story's tree")
+	})
+	t.Run("with the target merged in before the landing", func(t *testing.T) {
+		gate := &aGateLoadedAsItFails{passes: []bool{false}}
+		gate.output = twoStoriesRed
+		got := aMergedResultClosedOut(t, &aHostLoadedByTheMergedGate{}, alone, nil, io.Discard, onABatchRig(gate))
+
+		if !strings.Contains(got.report.Why, "merged into the branch") {
+			t.Fatalf("expected the merged run refused, got %q, notes %s", got.report.Why, got.notes())
+		}
+		wantWhyFailing(t, got.report.Why, "failing: --- FAIL: TestTwo")
+		wantOnlyTheFailedNamed(t, refusalSaid(got), "the merged tree")
+	})
+	t.Run("on the merged result of the landing", func(t *testing.T) {
+		got := aMergedResultThatFails(t, &aHostLoadedByTheMergedGate{merged: []bool{false}, output: twoStoriesRed}, alone, nil)
+
+		if got.report.Reason != application.ReasonMergedTestsFail {
+			t.Fatalf("expected merged-tests-fail, got %q, why %q, notes %s", got.report.Reason, got.report.Why, got.notes())
+		}
+		wantOnlyTheFailedNamed(t, refusalSaid(got), "the merged tree")
+	})
+}
+
+func TestAStoryWhoseFailingTestsAreAllLeftOutIsNotToldItNamesNone(t *testing.T) {
+	t.Run("main fails one and the other passes alone, at mw check", func(t *testing.T) {
+		tracker := apptest.NewFakeTracker()
+		tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+		tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
+		gate := &aGateLoadedAsItFails{passes: []bool{false}}
+		gate.load, gate.output = 2, twoStoriesRed
+		report, err := application.Check{
+			Tracker: tracker, Checks: gate, Load: gate, LoadWait: gate.wait,
+			Landing:     &aFastForwardLanding{aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}},
+			NamedChecks: &namedRunsIn{answers: []func() (application.NamedRun, error){namedFailsWith(twoAlone), namedPasses}},
+			Host:        "laptop", Remote: "origin",
+			Rigs: map[string]string{"millwright": "/rigs/millwright"},
+			Out:  io.Discard,
+		}.Run(context.Background(), "mw-x.1")
+
+		if len(report.Refusals) != 1 {
+			t.Fatalf("expected one refusal, got err %v, refusals %v", err, report.Refusals)
+		}
+		said := report.Refusals[0].Why + "\n" + report.Refusals[0].Said
+		for _, want := range []string{"No failing test is left to answer for.", "passed alone on the story's tree: TestOne", "fails on main alone too: TestTwo"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("expected %q, got:\n%s", want, said)
+			}
+		}
+		if strings.Contains(said, "names no test") || strings.Contains(said, "Failing tests (") {
+			t.Errorf("expected no list and no word that the output names no test, got:\n%s", said)
+		}
+	})
+	t.Run("a story left out after the run again failed", func(t *testing.T) {
+		a := aBatchThatFailsUnderLoad(t, []bool{false, false, true}, false, namedPasses, namedPasses)
+		a.gate.outputs = []string{twoStoriesRed}
+		a.land.Next.Vault.(*fakeVault).written["batch-millwright-595/"+application.ResultFileName] =
+			`{"subtype":"error_max_turns","is_error":true,"result":"I ran out.\nCAUSE mw-e.2: its test expects 3"}`
+		a.run(t)
+
+		why := theLeftOutWords(t, a, "mw-e.2")
+		if !strings.Contains(why, "(no failing test is left to answer for)") || strings.Contains(why, "names no test") {
+			t.Errorf("expected the words to say no failing test is left, got %q", why)
+		}
+		if !strings.Contains(a.notes(), "passed alone on the batch: TestOne, TestTwo") {
+			t.Errorf("expected a note that names the tests left out, got:\n%s", a.notes())
+		}
+	})
+}
+
+func TestALeftOutStorysWordsNameNoTestMainFails(t *testing.T) {
+	onMain := namedFailsWith("--- FAIL: TestOne (1.00s)\n    one_test.go:9: no\nFAIL\n")
+	a := aBatchOfTwoRedStories(t, twoStoriesRed, namedFailsWith(twoAlone))
+	a.named.answers = []func() (application.NamedRun, error){onMain, namedFailsWith(twoAlone), namedPasses}
+	a.run(t)
+
+	why := theLeftOutWords(t, a, "mw-e.2")
+	if !strings.Contains(why, "failing: --- FAIL: TestTwo)") || strings.Contains(why, "TestOne") {
+		t.Errorf("expected the words to name TestTwo and not TestOne, got %q", why)
+	}
+	if !strings.Contains(a.notes(), "fails on main alone too: TestOne") {
+		t.Errorf("expected a note that says TestOne fails on main alone too, got:\n%s", a.notes())
+	}
+}
+
+func TestASkippedRunAloneNoteNamesOnlyTheSkippedTest(t *testing.T) {
+	skipped := func(output string) func() (application.NamedRun, error) {
+		return func() (application.NamedRun, error) {
+			return application.NamedRun{Ran: true, Checked: application.Checked{Command: "make test", Passed: true, Output: output}}, nil
+		}
+	}
+	t.Run("one of them", func(t *testing.T) {
+		gate := &aGateLoadedAsItFails{passes: []bool{false}}
+		gate.output = twoStoriesRed
+		got := aWorktreeThatFails(t, gate, namedPasses, skipped("--- SKIP: TestTwo (0.00s)\nPASS\n"))
+
+		want := "TestTwo was not run alone on the story's tree: TestTwo skipped itself on the story's tree, and TestOne passes alone there"
+		if !strings.Contains(got.notes(), want) || strings.Contains(got.notes(), "TestOne, TestTwo was not run alone") {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+		wantWhyFailing(t, got.report.Why, "failing: --- FAIL: TestTwo")
+	})
+	t.Run("every one", func(t *testing.T) {
+		gate := &aGateLoadedAsItFails{passes: []bool{false}}
+		gate.output = twoStoriesRed
+		got := aWorktreeThatFails(t, gate, namedPasses, skipped("--- SKIP: TestOne (0.00s)\n--- SKIP: TestTwo (0.00s)\nPASS\n"))
+
+		want := "TestOne, TestTwo was not run alone on the story's tree: TestOne, TestTwo skipped itself on the story's tree"
+		if !strings.Contains(got.notes(), want) || strings.Contains(got.notes(), "passes alone there") {
+			t.Errorf("expected a note that says %q, got:\n%s", want, got.notes())
+		}
+	})
+}
+
+// specsSlowOnce is a rig's changed-specs command that fails TestSpec once and
+// passes when it is run again.
+type specsSlowOnce struct{ runs int }
+
+func (s *specsSlowOnce) RunSpecs(context.Context, string, string, string) (application.SpecsChecked, error) {
+	s.runs++
+	checked := application.Checked{Command: "make specs", Passed: s.runs > 1}
+	if !checked.Passed {
+		checked.Output = "--- FAIL: TestSpec (1.00s)\nFAIL\n"
+	}
+	return application.SpecsChecked{Specs: []string{"spec_test.go"}, Checked: checked}, nil
+}
+
+// What the changed specs' run alone showed says nothing of a later red gate.
+func TestASpecThatPassedAloneIsNotToldOfALaterRedGate(t *testing.T) {
+	cut := func() (application.NamedRun, error) {
+		return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+	}
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false}, output: twoStoriesRed}
+	got := aMergedResultClosedOut(t, gate, []func() (application.NamedRun, error){namedPasses, namedPasses, cut}, nil, io.Discard,
+		func(n *application.Next) { n.SpecChecks = &specsSlowOnce{} })
+
+	if got.report.Reason != application.ReasonMergedTestsFail || !strings.Contains(got.notes(), "TestSpec passes alone on") {
+		t.Fatalf("expected a spec run alone and then merged-tests-fail, got %q, why %q, notes %s", got.report.Reason, got.report.Why, got.notes())
+	}
+	if said := refusalSaid(got); strings.Contains(said, "passed alone on the merged tree: TestSpec") {
+		t.Errorf("expected no word of TestSpec beside the gate's failing tests, got:\n%s", said)
 	}
 }

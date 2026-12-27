@@ -137,6 +137,20 @@ type aloneOnTheTree struct {
 	besideMain string
 }
 
+// redShown is what the runs alone leave no evidence against the story. Where the
+// gate was run again whole (passed), a second red keeps its own words, which
+// name what passed alone and then failed in both runs: nothing is left out.
+func (a aloneOnTheTree) redShown() redShown {
+	if len(a.passed) > 0 {
+		return redShown{}
+	}
+	shown := redShown{mainFails: a.mainFails}
+	if a.tree != nil {
+		shown.passed, shown.tree = a.shown, a.tree.name()
+	}
+	return shown
+}
+
 // mainFailsNoneOfThem keeps that main's run failed other tests only, and that
 // tests, all the gate failed, passed alone on the tree (mw-gq6.2295): none is
 // told to be the story's, and none is main's to hold it on.
@@ -245,7 +259,7 @@ func (n Next) landJudged(ctx context.Context, c *closeOut, report *NextReport) (
 	took := time.Duration((c.gate.seconds - before) * float64(time.Second))
 	red := n.mainAlone(ctx, c, report, c.mergedFailed, StartPoint(n.remote(), c.target))
 	if red != nil || len(c.alone.passed) == 0 {
-		return landed, red, err
+		return landed, red, c.alone.redShown().reword(err, c.mergedFailed.Output)
 	}
 	// The next run is the second of this gate: only its failure counts.
 	busy, first := c.gate.at, c.mergedFailed
@@ -292,6 +306,8 @@ type rigsSaid struct {
 	mergedRun, onward bool
 	// red is main's red, when main alone fails the failing tests too.
 	red *MainRed
+	// shown is what the runs alone showed to be no evidence against the story.
+	shown redShown
 }
 
 // rigsGate runs the rig's tests in the worktree the session left, and, on a rig
@@ -323,6 +339,7 @@ func (n Next) rigsGate(ctx context.Context, c *closeOut, report *NextReport, all
 	if failed() && !said.onward {
 		n.judgedBeforeTheLanding(ctx, c, report, &said, base, time.Duration((c.gate.seconds-ran)*float64(time.Second)))
 	}
+	said.shown = c.alone.redShown()
 	c.alone = aloneOnTheTree{} // the look at a merged result of the landing starts afresh
 	return said
 }
@@ -499,6 +516,16 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 		report.Notes = append(report.Notes, fmt.Sprintf("%s was not run alone on %s: %s", names, tree.name(), why))
 		return false, 0
 	}
+	// Some skipped themselves: only they were not run, and the others passed.
+	onlySkipped := func(skipped []string) {
+		c.alone.shown = slices.DeleteFunc(slices.Clone(tests), func(test string) bool { return slices.Contains(skipped, test) })
+		why := strings.Join(skipped, ", ") + " skipped itself on " + tree.name()
+		if len(c.alone.shown) > 0 {
+			names = strings.Join(skipped, ", ")
+			why += fmt.Sprintf(", and %s passes alone there", strings.Join(c.alone.shown, ", "))
+		}
+		notRun(why)
+	}
 	if why := n.waitForRoomFor(ctx, c, report, tree.aloneRun()); why != "" {
 		return notRun(n.Host + " has no room: " + why)
 	}
@@ -537,8 +564,7 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 		case got.NotRun:
 			notRun("the command to run them by name did not start: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
 		case len(skipped) > 0:
-			c.alone.shown = slices.DeleteFunc(slices.Clone(tests), func(test string) bool { return slices.Contains(skipped, test) })
-			notRun(strings.Join(skipped, ", ") + " skipped itself on " + tree.name())
+			onlySkipped(skipped)
 		case !got.Passed:
 			if !slices.ContainsFunc(TestNamesOf(got.Output), func(name string) bool { return slices.Contains(tests, name) }) {
 				notRun("the run failed without naming a test, it ended: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))

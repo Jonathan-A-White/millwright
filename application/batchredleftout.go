@@ -68,9 +68,13 @@ func (b BatchLand) leaveRedStoryOut(ctx context.Context, dir *string, rigDir str
 	report.Held = ""
 
 	out.Why = "its tests failed on the batch"
-	if failing := failingTestsShortBut(report.Gate.Output, report.passedAlone); failing != "" {
+	// What passed alone or main fails too is not the story's, and is told in the
+	// batch's notes rather than in its words (mw-gq6.2324).
+	shown := redShown{passed: report.passedAlone, mainFails: report.mainFails, tree: "the batch"}
+	if failing := shown.short(report.Gate.Output); failing != "" {
 		out.Why += " (" + failing + ")"
 	}
+	report.Notes = append(report.Notes, shown.lines()...)
 	out.Why += ", so the rest of the batch went on without it"
 	b.say("%s: %s left out for its failing tests; the other %s made again and tested without it", report.Label(), id, countStories(len(rest)))
 
@@ -101,10 +105,20 @@ func (b BatchLand) leaveRedStoryOut(ctx context.Context, dir *string, rigDir str
 }
 
 // failingTestsShortBut is FailingTestsShort less the tests of passed, which
-// passed alone on the batch (mw-gq6.2286): a line that names one is left out, and
-// so is a line of vitest's that holds only the title of one, unless a test still
-// named has that title too.
+// are no evidence against a story (mw-gq6.2286): see failingLinesBut.
 func failingTestsShortBut(output string, passed []string) string {
+	lines := failingLinesBut(output, passed)
+	if len(lines) == 0 {
+		return ""
+	}
+	shown := min(len(lines), FailingTestsInLedger)
+	return "failing: " + strings.Join(lines[:shown], "; ") + moreWords(len(lines)-shown)
+}
+
+// failingLinesBut is the lines of FailingTests less those of the tests of passed:
+// a line that names one is left out, and so is a line of vitest's that holds only
+// the title of one, unless a test still named has that title too.
+func failingLinesBut(output string, passed []string) []string {
 	lines, _ := FailingTests(output, math.MaxInt)
 	isPassed := func(line string) bool {
 		return slices.ContainsFunc(TestNamesOf(line), func(name string) bool { return slices.Contains(passed, name) })
@@ -130,9 +144,5 @@ func failingTestsShortBut(output string, passed []string) string {
 		has := func(full string) bool { return full == title || strings.HasSuffix(full, "> "+title) }
 		return slices.ContainsFunc(gone, has) && !slices.ContainsFunc(kept, has)
 	})
-	if len(lines) == 0 {
-		return ""
-	}
-	shown := min(len(lines), FailingTestsInLedger)
-	return "failing: " + strings.Join(lines[:shown], "; ") + moreWords(len(lines)-shown)
+	return lines
 }
