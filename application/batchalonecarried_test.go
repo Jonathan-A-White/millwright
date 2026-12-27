@@ -381,3 +381,33 @@ func TestASkippedRunAloneNoteNamesOnlyTheSkippedTest(t *testing.T) {
 		}
 	})
 }
+
+// specsSlowOnce is a rig's changed-specs command that fails TestSpec once and
+// passes when it is run again.
+type specsSlowOnce struct{ runs int }
+
+func (s *specsSlowOnce) RunSpecs(context.Context, string, string, string) (application.SpecsChecked, error) {
+	s.runs++
+	checked := application.Checked{Command: "make specs", Passed: s.runs > 1}
+	if !checked.Passed {
+		checked.Output = "--- FAIL: TestSpec (1.00s)\nFAIL\n"
+	}
+	return application.SpecsChecked{Specs: []string{"spec_test.go"}, Checked: checked}, nil
+}
+
+// What the changed specs' run alone showed says nothing of a later red gate.
+func TestASpecThatPassedAloneIsNotToldOfALaterRedGate(t *testing.T) {
+	cut := func() (application.NamedRun, error) {
+		return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+	}
+	gate := &aHostLoadedByTheMergedGate{merged: []bool{false}, output: twoStoriesRed}
+	got := aMergedResultClosedOut(t, gate, []func() (application.NamedRun, error){namedPasses, namedPasses, cut}, nil, io.Discard,
+		func(n *application.Next) { n.SpecChecks = &specsSlowOnce{} })
+
+	if got.report.Reason != application.ReasonMergedTestsFail || !strings.Contains(got.notes(), "TestSpec passes alone on") {
+		t.Fatalf("expected a spec run alone and then merged-tests-fail, got %q, why %q, notes %s", got.report.Reason, got.report.Why, got.notes())
+	}
+	if said := refusalSaid(got); strings.Contains(said, "passed alone on the merged tree: TestSpec") {
+		t.Errorf("expected no word of TestSpec beside the gate's failing tests, got:\n%s", said)
+	}
+}

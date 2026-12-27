@@ -200,6 +200,10 @@ func (n Next) changedSpecsPassAlone(ctx context.Context, c *closeOut, report *Ne
 	if c.turns == nil {
 		defer n.holdingWhole(c, report, n.waitForTheGateLock(ctx, c, report, tree.aloneRun()))()
 	}
+	// What it shows is of the changed specs, not of the gate: what was known of
+	// the gate's tests is kept, so no later red is worded by it (mw-gq6.2324).
+	was := c.alone
+	defer func() { c.alone = was }()
 	passed, _ := n.passesOnTheFailedTree(ctx, c, report, tree, tests, n.runNamedBounded(ctx, c.path.Rig))
 	return passed
 }
