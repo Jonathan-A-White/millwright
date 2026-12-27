@@ -57,7 +57,7 @@ type SuiteFiler struct {
 	Rules   EpicRules
 	Mailbox Mailbox
 	Host    string
-	// Again, when it is set, is how a file that failed twice is run alone once
+	// Again, when it is set, is how a file that is not flaky is run alone once
 	// more at the rig's main when main is no longer the sha the suite ran at,
 	// before a new bug is filed for it: a file that passes there is filed as
 	// nothing (mw-gq6.1654). nil files every failing file as it stands.
@@ -173,7 +173,7 @@ func (f SuiteFiler) fileOne(ctx context.Context, epic EpicDetail, report SuiteRe
 	story := NewStory{
 		EpicID:      epic.ID,
 		Title:       suiteBugTitle(report.Result.Rig, file),
-		Description: suiteBugDescription(report, file, movedTo.sha),
+		Description: suiteBugDescription(report, file, movedTo),
 		Acceptance:  fmt.Sprintf("1. %s passes on main 5 runs in a row (a shell loop, uptime beside each). 2. The rig's gate passes.\n3. Sweep: none, because the nightly whole suite (mw suite) already runs every file of the rig and found this one.", file.File),
 		Overrides:   path,
 		Labels:      []string{LabelBug, LabelSuite},
@@ -191,18 +191,20 @@ func (f SuiteFiler) fileOne(ctx context.Context, epic EpicDetail, report SuiteRe
 }
 
 // atMain is what running a file alone at a main that moved on says: the head it
-// ran at (empty when it did not run) and whether the file passed there.
+// ran at (empty when it did not run), whether the file passed there with no test
+// skipped, and the tests a pass that skipped some skipped.
 type atMain struct {
-	sha    string
-	passed bool
+	sha     string
+	passed  bool
+	skipped int
 }
 
-// movedOn runs a file that failed twice alone at the rig's origin's main when
+// movedOn runs a file that is not flaky alone at the rig's origin's main when
 // main is no longer the sha the suite ran at (mw-gq6.1654), the same run alone
 // that a suite bug's recheck makes. A main that has not moved is not run again;
-// a file that failed once and passed alone is not either, for one more pass
-// says nothing of a flake. A head that cannot be read or a run that cannot be
-// made files the bug as it stands, with a note saying so.
+// a flaky file is not either, for one more pass says nothing of a flake. A head
+// that cannot be read or a run that cannot be made files the bug as it stands,
+// with a note saying so.
 func (f SuiteFiler) movedOn(ctx context.Context, report SuiteReport, file SuiteFile) (atMain, []string) {
 	rig := report.Result.Rig
 	if f.Again == nil || file.Flaky {
@@ -225,7 +227,11 @@ func (f SuiteFiler) movedOn(ctx context.Context, report SuiteReport, file SuiteF
 	// A pass that skipped tests may have skipped the failing ones (a real-data test
 	// that waits on an environment variable): it is no proof the file mended, so
 	// the bug is filed as it stands (mw-gq6.2096).
-	return atMain{sha: again.Sha, passed: again.Passed && again.Skipped == 0}, nil
+	there := atMain{sha: again.Sha, passed: again.Passed && again.Skipped == 0}
+	if again.Passed {
+		there.skipped = again.Skipped
+	}
+	return there, nil
 }
 
 // openSuiteBug is the open bead under the suite epic that holds file's failure:
@@ -288,6 +294,9 @@ func suiteBugTitle(rig string, file SuiteFile) string {
 	if file.Flaky {
 		return fmt.Sprintf("[bug] %s main: %s%s (failed, then passed alone)", rig, file.File, flakyOnMain)
 	}
+	if file.AloneSkipped > 0 {
+		return fmt.Sprintf("[bug] %s main: %s %s", rig, file.File, passedWithSkips(file.AloneSkipped))
+	}
 	return fmt.Sprintf("[bug] %s main: %s fails on main", rig, file.File)
 }
 
@@ -295,6 +304,9 @@ func suiteBugTitle(rig string, file SuiteFile) string {
 func suiteHow(file SuiteFile) string {
 	if file.Flaky {
 		return "flaky (failed in the whole run, then passed alone)"
+	}
+	if file.AloneSkipped > 0 {
+		return passedWithSkips(file.AloneSkipped) + " (no proof either way: a skipped test may be the one that failed)"
 	}
 	return "failed twice (in the whole run and again alone)"
 }
@@ -306,14 +318,18 @@ func suiteDay(report SuiteReport) string {
 	return report.Result.Started
 }
 
-// suiteBugDescription is the description of a new bug. movedTo, when it is not
-// empty, is the head main had moved on to when the file was run alone again
-// there and failed (mw-gq6.1654).
-func suiteBugDescription(report SuiteReport, file SuiteFile, movedTo string) string {
+// suiteBugDescription is the description of a new bug. movedTo, when its sha is
+// not empty, is how the file's run alone went at the head main had moved on to:
+// it failed there, or passed with tests skipped (mw-gq6.1654, mw-gq6.2297).
+func suiteBugDescription(report SuiteReport, file SuiteFile, movedTo atMain) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s on %s main at %s: %s.\n\n", file.File, report.Result.Rig, report.Result.Sha, suiteHow(file))
-	if movedTo != "" {
-		fmt.Fprintf(&b, "Main moved on from %s (the run's sha) to %s; the file was run alone at %s as well and failed there too.\n\n", report.Result.Sha, movedTo, movedTo)
+	if movedTo.sha != "" {
+		went := "failed there too"
+		if movedTo.skipped > 0 {
+			went = fmt.Sprintf("passed there, with %d %s skipped", movedTo.skipped, plural(movedTo.skipped, "test", "tests"))
+		}
+		fmt.Fprintf(&b, "Main moved on from %s (the run's sha) to %s; the file was run alone at %s as well and %s.\n\n", report.Result.Sha, movedTo.sha, movedTo.sha, went)
 	}
 	if file.Test != "" {
 		fmt.Fprintf(&b, "First failing test: %s\n\n", file.Test)

@@ -188,6 +188,8 @@ type SuiteLoad struct {
 // Void is a file whose run alone said nothing of it: it could not be run, or it
 // failed without running the file's test (a port in use, a build that failed),
 // which is the tooling's fault and no bug of the file (mw-gq6.625).
+// AloneSkipped is the number of tests a run alone that passed said it skipped:
+// such a file is neither flaky nor shown to fail twice (mw-gq6.2099).
 type SuiteFile struct {
 	File  string `json:"file"`
 	Phase string `json:"phase"`
@@ -196,6 +198,14 @@ type SuiteFile struct {
 	Flaky bool   `json:"flaky"`
 	Void  bool   `json:"void,omitempty"`
 	Alone string `json:"alone"`
+
+	AloneSkipped int `json:"alone_skipped,omitempty"`
+}
+
+// passedWithSkips says, of a file that failed in the whole run, that its run
+// alone passed and skipped n tests (mw-gq6.2297).
+func passedWithSkips(n int) string {
+	return fmt.Sprintf("failed, then passed alone with %d %s skipped", n, plural(n, "test", "tests"))
 }
 
 // SuiteLine is one command line a suite ran and the seconds it ran, not
@@ -344,6 +354,8 @@ func (r SuiteReport) String() string {
 			how = "flaky: passed alone"
 		case file.Void:
 			how = file.Alone + " (tooling: not filed)"
+		case file.AloneSkipped > 0:
+			how = passedWithSkips(file.AloneSkipped)
 		}
 		fmt.Fprintf(&b, "  %s  %s", file.File, how)
 		if file.Test != "" {
@@ -1147,6 +1159,7 @@ func (s Suite) Run(ctx context.Context, rig string) (SuiteReport, error) {
 					// no proof the file is flaky, so it stays a failing file (mw-gq6.2099).
 					if skipped := skippedIn(alone.Output); skipped > 0 {
 						file.Alone = fmt.Sprintf("passed alone but skipped %d tests: no proof it is flaky", skipped)
+						file.AloneSkipped = skipped
 					} else {
 						file.Alone, file.Flaky = "passed", true
 					}

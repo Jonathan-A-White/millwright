@@ -490,3 +490,109 @@ func TestSuiteFileFilesAFileWhosePassAloneAtTheNewHeadSkippedTests(t *testing.T)
 		t.Errorf("expected nothing said of a file not filed, got:\n%s", body)
 	}
 }
+
+// skippedAloneSuite is movedSuite's run, but src/dates.test.ts passes when run
+// alone in the run's own tree with 14 tests skipped, as Lampas's
+// tests/e2e/study-this.spec.ts did on 2026-12-26 (mw-gq6.2297).
+func skippedAloneSuite(t *testing.T, moves bool, atHead application.Checked) (application.Suite, *apptest.FakeTracker) {
+	t.Helper()
+	suite, tracker, _, _ := movedSuite(t, moves, atHead)
+	runner := suite.Runner.(*apptest.FakeSuiteRunner)
+	answer := runner.Respond
+	runner.Respond = func(dir, command string) (application.Checked, error) {
+		if command == "npm test -- src/dates.test.ts" && !strings.Contains(dir, application.RecheckTreePrefix) {
+			return application.Checked{Passed: true, Output: "Tests  51 passed | 14 skipped (65)\n"}, nil
+		}
+		return answer(dir, command)
+	}
+	return suite, tracker
+}
+
+// onlyBug runs suite and reads the one bug it filed.
+func onlyBug(t *testing.T, suite application.Suite, tracker *apptest.FakeTracker) (application.SuiteReport, application.StoryDetail) {
+	t.Helper()
+	report, err := suite.Run(context.Background(), "lampas")
+	if err != nil {
+		t.Fatalf("running the suite: %v", err)
+	}
+	stories := tracker.Stories()
+	if len(stories) != 1 {
+		t.Fatalf("expected one bug filed, got %v", stories)
+	}
+	story, err := tracker.ShowStory(context.Background(), stories[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report, story
+}
+
+// A lone run that passed with tests skipped is no proof either way, and is not
+// a failure: the bug and the printed report say it passed (mw-gq6.2297).
+func TestSuiteFileSaysAFileThatPassedAloneWithTestsSkippedDidNotFailTwice(t *testing.T) {
+	suite, tracker := skippedAloneSuite(t, false, application.Checked{})
+	report, story := onlyBug(t, suite, tracker)
+
+	const said = "failed, then passed alone with 14 tests skipped"
+	if want := "[bug] lampas main: src/dates.test.ts " + said; story.Story.Title != want {
+		t.Errorf("title: got %q, want %q", story.Story.Title, want)
+	}
+	if !strings.Contains(story.Description, said) {
+		t.Errorf("expected the description to say %q, got:\n%s", said, story.Description)
+	}
+	for _, unwanted := range []string{"failed twice", "fails on main", "failed there too"} {
+		if strings.Contains(story.Story.Title, unwanted) || strings.Contains(story.Description, unwanted) {
+			t.Errorf("expected nothing saying %q, got %q and:\n%s", unwanted, story.Story.Title, story.Description)
+		}
+	}
+	if line := "  src/dates.test.ts  " + said + "  "; !strings.Contains(report.String(), line) {
+		t.Errorf("expected the report to say %q, got:\n%s", line, report.String())
+	}
+}
+
+// The bug already open for the file is still found by its title, and the
+// comment on it says the third case too.
+func TestSuiteFileCommentsOnTheOpenBugOfAFileThatPassedAloneWithTestsSkipped(t *testing.T) {
+	suite, tracker := skippedAloneSuite(t, false, application.Checked{})
+	_, story := onlyBug(t, suite, tracker)
+	if _, err := suite.Run(context.Background(), "lampas"); err != nil {
+		t.Fatalf("running the suite again: %v", err)
+	}
+	if stories := tracker.Stories(); len(stories) != 1 {
+		t.Fatalf("expected no second bug, got %v", stories)
+	}
+	comments := tracker.Comments(story.Story.ID)
+	if len(comments) != 1 || !strings.Contains(comments[0], "failed, then passed alone with 14 tests skipped") || strings.Contains(comments[0], "failed twice") {
+		t.Errorf("expected one comment saying it passed alone with tests skipped, got %q", comments)
+	}
+}
+
+// With main moved on, the run alone at its head is said as it went: passed with
+// tests skipped, or failed (mw-gq6.2297).
+func TestSuiteFileSaysHowTheRunAloneAtAMovedMainWent(t *testing.T) {
+	passedWithSkips := application.Checked{Passed: true, Output: "Tests  56 passed | 9 skipped (65)\n"}
+	failed := application.Checked{Output: "FAIL  src/dates.test.ts > parses dates\nAssertionError: expected 1 to be 2\n"}
+	const passedThere = "the file was run alone at 82a89e71c as well and passed there, with 9 tests skipped."
+	const failedThere = "the file was run alone at 82a89e71c as well and failed there too."
+
+	for name, c := range map[string]struct {
+		skippedHere bool
+		atHead      application.Checked
+		want        string
+		unwanted    string
+	}{
+		"skipped here, passed with skips there": {true, passedWithSkips, passedThere, "failed there too"},
+		"skipped here, failed there":            {true, failed, failedThere, "passed there"},
+		"failed twice, passed with skips there": {false, passedWithSkips, passedThere, "failed there too"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			suite, tracker, _, _ := movedSuite(t, true, c.atHead)
+			if c.skippedHere {
+				suite, tracker = skippedAloneSuite(t, true, c.atHead)
+			}
+			_, story := onlyBug(t, suite, tracker)
+			if !strings.Contains(story.Description, c.want) || strings.Contains(story.Description, c.unwanted) {
+				t.Errorf("expected the description to say %q and not %q, got:\n%s", c.want, c.unwanted, story.Description)
+			}
+		})
+	}
+}
