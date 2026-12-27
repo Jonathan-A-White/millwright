@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 )
@@ -15,6 +16,10 @@ import (
 // privateTermsCheck is the script a rig that is public tracks to hold that no
 // commit it publishes carries a term of the private list (mw-t5shinh.19).
 const privateTermsCheck = "scripts/check-private-terms.sh"
+
+// privateTermsLimit is the longest that script may run before a push is refused
+// for it: it reads the added lines of a branch's commits and no more.
+const privateTermsLimit = 10 * time.Minute
 
 // checkPrivateTerms is what Push does before it sends anything (mw-gq6.1543): a
 // push sends every commit of the branch the remote lacks, so each of them is
@@ -34,14 +39,17 @@ func (w *Worktrees) checkPrivateTerms(ctx context.Context, landingDir, remote, b
 	if _, err := w.git(ctx, landingDir, "rev-parse", "--verify", "-q", "refs/remotes/"+remote+"/"+branch); err == nil {
 		span = "refs/remotes/" + remote + "/" + branch + "..HEAD"
 	}
-	cmd := exec.CommandContext(ctx, "sh", script, "--commits="+span, landingDir)
-	cmd.Dir = landingDir
-	said, err := cmd.CombinedOutput()
+	// The rig's own script, run by runLine so that nothing it leaves running is
+	// waited for, and stopped at a limit of its own (mw-gq6.2329).
+	limited, cancel := context.WithTimeout(ctx, privateTermsLimit)
+	defer cancel()
+	line := shellWords([]string{"sh", script, "--commits=" + span, landingDir})
+	said, err := runLine(limited, Shell, line, landingDir, 0, nil)
 	if err == nil {
 		return nil
 	}
 	var exit *exec.ExitError
-	text := strings.TrimSpace(string(said))
+	text := strings.TrimSpace(said)
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return fmt.Errorf("%w: %s", application.ErrPushPrivateTerm, text)
 	}

@@ -1,12 +1,10 @@
 package rig
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -35,14 +33,12 @@ func WithRegenerator(run Regenerator) Option {
 	return func(w *Worktrees) { w.regenerator = run }
 }
 
-// runShell is the Regenerator of a host: `sh -c <command>` in dir.
+// runShell is the Regenerator of a host: `sh -c <command>` in dir, run by
+// runLine, so that a context that ends takes everything the generator started
+// with it: a child left holding the output would else be waited for past the
+// limit (mw-gq6.2329).
 func runShell(ctx context.Context, dir, command string) (string, error) {
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir = dir
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	return out.String(), err
+	return runLine(ctx, "sh", command, dir, 0, nil)
 }
 
 // regeneratedBy are the entries of the rig's regenerated_files that list file.
@@ -123,10 +119,14 @@ func (w *Worktrees) regenerateFiles(ctx context.Context, dir string, entries []d
 		for _, command := range order {
 			if !ran[command] {
 				ran[command] = true
-				limited, cancel := context.WithTimeout(ctx, RegenerateLimit)
+				limited, cancel := context.WithTimeout(ctx, w.regenerateLimit)
 				said, err := run(limited, dir, command)
+				over := limited.Err() != nil && ctx.Err() == nil
 				cancel()
 				if err != nil {
+					if over {
+						err = fmt.Errorf("it was still running at its limit of %s, so its process group was ended: %w", w.regenerateLimit, err)
+					}
 					return nil, refused(stopped, "CONFLICT (regenerated): %s by `%s` failed: %v; its last lines: %s",
 						strings.Join(mine[command], ", "), command, err, lastLines(said))
 				}
