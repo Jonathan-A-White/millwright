@@ -61,6 +61,26 @@ func (r SuiteRecord) Began() time.Time {
 	return time.Time{}
 }
 
+// answersFor says whether r is the whole suite's answer for the commit head: it
+// is of that commit, and no failure of it was skipped for the host's load. A run
+// that stopped keeps no result, so it is never one. Passed or failed, a run of the
+// same commit would say no more (mw-svhwiaj.50).
+func (r SuiteRecord) answersFor(head string) bool {
+	return head != "" && r.Result.Sha == head && len(r.Result.SkippedForLoad) == 0
+}
+
+// mainUnmoved says whether the home's nightly has nothing to run for the rig
+// checked out at dir: latest answers for main's head as the origin has it now. A
+// head that cannot be read, or nothing to read it with, is not known to be
+// unmoved, so the suite runs. Each call fetches: ask it once a night.
+func mainUnmoved(ctx context.Context, heads RigHeads, dir string, latest SuiteRecord) bool {
+	if heads == nil || !latest.answersFor(latest.Result.Sha) { // no head can make it one
+		return false
+	}
+	head, err := heads.Resolve(ctx, dir, "")
+	return err == nil && latest.answersFor(head.Commit)
+}
+
 // ParseSuiteRecord reads one kept result file, named for its day.
 func ParseSuiteRecord(day, contents string) (SuiteRecord, error) {
 	var result SuiteResult
@@ -79,7 +99,11 @@ func ParseSuiteRecord(day, contents string) (SuiteRecord, error) {
 // home then runs its nightly only when the newest kept result, whoever kept it,
 // began more than 26 hours ago (mw-t5shinh.15).
 //
-// From Hour on, a rig whose newest kept result is not of today's date is due.
+// From Hour on, a rig whose newest kept result is not of today's date is due,
+// unless main's head is still the commit that result is of (mw-svhwiaj.50): a rig
+// where nothing landed has no suite that night. That is asked once a night, so a
+// commit that lands later in the day waits for the next night. A result that
+// skipped files for load is no whole answer, and is run again all the same.
 // The passes run the due rigs one after the other, so two suites never run
 // together; the pass is the job's, and the follower keeps a job in flight at
 // most once. A rig is tried once a day by this follower, whether or not its run
@@ -101,9 +125,9 @@ type NightlySuite struct {
 	Home func(ctx context.Context) (bool, error)
 	// Host is this host's name, which a rig's suite_host is compared with.
 	Host string
-	// Heads reads the head of a rig's main, as the suite host asks whether it has
-	// moved since the newest result. Nil is a head that is not known to be the
-	// result's, so that the time alone decides.
+	// Heads reads the head of a rig's main, as the suite host and the home ask
+	// whether it has moved since the newest result. Nil is a head that is not known
+	// to be the result's, so that the time alone decides.
 	Heads RigHeads
 	// Run does mw suite <rig> --file.
 	Run func(ctx context.Context, rig string) error
@@ -115,7 +139,7 @@ type NightlySuite struct {
 	Now func() time.Time
 
 	mu    sync.Mutex
-	tried map[string]string // rig -> the day it was last begun
+	tried map[string]string // rig -> the day it was last begun, or found with main unmoved
 	// triedAt is when a suite host's run of a rig was last begun, for the rigs
 	// that run every suite_every: a run that keeps no result is not begun again
 	// before suite_every has passed.
@@ -178,6 +202,7 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var atHome []string
+	newest := map[string]SuiteRecord{} // of the rigs in atHome that have a result
 	var errs []error
 	since = map[string]time.Time{}
 	for _, name := range names {
@@ -222,18 +247,26 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 			continue
 		}
 		atHome = append(atHome, name)
+		if kept {
+			newest[name] = latest
+		}
 		since[name] = time.Date(now.Year(), now.Month(), now.Day(), n.Hour, 0, 0, 0, time.UTC)
 	}
 	if len(atHome) > 0 {
-		// Home last, for it reads a file in the vault: asked only when a rig is due.
+		// Home late, for it reads a file in the vault: asked only when a rig is due.
 		if at, err := n.Home(ctx); err != nil {
 			errs = append(errs, err)
 		} else if at {
 			home = map[string]bool{}
 			for _, name := range atHome {
+				// Main's head last of all, for reading it is a fetch.
+				if latest, kept := newest[name]; kept && mainUnmoved(ctx, n.Heads, rigs[name], latest) {
+					n.markTried(name, day)
+					continue
+				}
 				home[name] = true
+				due = append(due, name)
 			}
-			due = append(due, atHome...)
 			sort.Strings(due)
 		}
 	}
@@ -241,6 +274,14 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 		return nil, nil, nil, errors.Join(errs...)
 	}
 	return due, home, since, errors.Join(errs...)
+}
+
+// markTried keeps rig from being asked about again on day. n.mu is held.
+func (n *NightlySuite) markTried(rig, day string) {
+	if n.tried == nil {
+		n.tried = map[string]string{}
+	}
+	n.tried[rig] = day
 }
 
 // movedSince says whether the suite host is to run the suite of rig now: no
@@ -277,19 +318,16 @@ func (n *NightlySuite) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return SkippedPass("no suite run: no rig is due (none asks for it, each has its result, or this host is neither the home nor a rig's suite host)")
+		return SkippedPass("no suite run: no rig is due (none asks for it, each has its result or a main that has not moved since it, or this host is neither the home nor a rig's suite host)")
 	}
 	day := n.now().Format("2006-01-02")
 	n.mu.Lock()
-	if n.tried == nil {
-		n.tried = map[string]string{}
-	}
 	if n.triedAt == nil {
 		n.triedAt = map[string]time.Time{}
 	}
 	at := n.now()
 	for _, name := range due {
-		n.tried[name] = day
+		n.markTried(name, day)
 		n.triedAt[name] = at
 	}
 	n.mu.Unlock()
