@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/Jonathan-A-White/millwright/domain"
 )
 
 // SuiteHeading heads the section naming, for each rig that runs the nightly
@@ -16,8 +14,8 @@ import (
 const SuiteHeading = "SUITE"
 
 // SuiteStale is how many days old the newest kept result of a rig's suite may
-// be before mw status says it has not run: the nightly run is one a day, so a
-// result of yesterday is only the night before.
+// be before mw status says it has not run, when main has moved since: the nightly
+// run is one a day, so a result of yesterday is only the night before.
 const SuiteStale = 2
 
 // SuiteBug is where one failing file of a suite result stands: on an open bead
@@ -49,8 +47,8 @@ type SuiteStatus struct {
 	ClockSteps   int
 	// DaysAgo is how many UTC days before the report the result is of.
 	DaysAgo int
-	// MainUnchanged says main's head is still the commit the result is of, so a
-	// suite host rightly ran nothing since: the result is old but not late.
+	// MainUnchanged says main's head is still the commit the result is of, so the
+	// home or a suite host rightly ran nothing since: the result is old but not late.
 	MainUnchanged bool
 	// NotDue says the rig's suite_every has not yet passed since the result
 	// began, so that the suite host is not yet to run another.
@@ -165,7 +163,7 @@ func (s Status) suiteStatuses(ctx context.Context) []SuiteStatus {
 			}
 			onSuiteHost := rules.SuiteEvery > 0 && rules.SuiteHost != ""
 			one.NotDue = onSuiteHost && s.now().Sub(latest.Began()) <= rules.SuiteEvery
-			one.MainUnchanged = s.suiteMainUnchanged(ctx, s.Rigs[name], rules, latest)
+			one.MainUnchanged = s.suiteMainUnchanged(ctx, s.Rigs[name], latest)
 			one.Bugs = s.suiteBugs(ctx, rules.SuiteEpic, latest.Day, latest.Result)
 		}
 		out = append(out, one)
@@ -173,18 +171,19 @@ func (s Status) suiteStatuses(ctx context.Context) []SuiteStatus {
 	return out
 }
 
-// suiteMainUnchanged says whether a rig that runs its suite on a suite host has
-// had no suite since its newest result because main has not moved: its head, as
-// the checkout has it, is the result's sha. The suite host runs only when main
-// has moved and suite_every has passed, so only then is an old result no
-// lateness. A rig on the home's nightly run, no head to read, or one that
-// cannot be read, is not said to be unchanged.
-func (s Status) suiteMainUnchanged(ctx context.Context, dir string, rules domain.EpicRequirements, latest SuiteRecord) bool {
-	if s.SuiteHeads == nil || dir == "" || rules.SuiteEvery <= 0 || rules.SuiteHost == "" || latest.Result.Sha == "" {
+// suiteMainUnchanged says whether a rig has had no suite since its newest result
+// because main has not moved: its head, as the checkout has it, is the result's
+// sha. The home's nightly and a suite host both run only when main has moved
+// (mw-svhwiaj.50, mw-t5shinh.15), so only then is an old result no lateness. A
+// result that skipped files for load is run again by the home whether or not main
+// moved, so an old one is late. No head to read, or one that cannot be read, is
+// not said to be unchanged.
+func (s Status) suiteMainUnchanged(ctx context.Context, dir string, latest SuiteRecord) bool {
+	if s.SuiteHeads == nil || dir == "" {
 		return false
 	}
 	head, err := s.SuiteHeads.CommitOf(ctx, dir, "origin/HEAD")
-	return err == nil && head.Commit == latest.Result.Sha
+	return err == nil && latest.answersFor(head.Commit)
 }
 
 // suiteBugs says, for each file the result says failed and in the order the
