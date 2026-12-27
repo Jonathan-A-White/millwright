@@ -739,8 +739,21 @@ whole check's tests are (`Check.runPartAgain`, mw-gq6.1060, after mw-gq6.228): o
 second run counts and is the part's record, and the output says the part ran twice. A
 wait that ends with the host still busy, or with too little of the call left, hands the
 part back (first failure not counted, nothing kept) with the command to run it again. A
-failure read between the cores and twice them counts at once. A part run by its own
-process (`PartWorker`) judges by the load after it only.
+part run by its own process (`PartWorker`) judges by the load after it only.
+
+A failure read between the cores and twice them, or on a calm host, does not count at once
+where its output names the failing tests (`Check.runPartAlone`, mw-gq6.2303): they are run
+alone in the story's worktree, as the landing gates, a batch and `mw epic level` run theirs
+(`Next.passesOnTheFailedTree`, through the rig's named-tests line, with a test-runner slot
+of the part's own, after the same wait for room). Main is not asked. Where they pass there,
+the part is run again whole, once, after the wait for a calm host, and that run is the
+part's record; the output says what passed alone and at what loads. Where they fail there
+too, the output names no test, or the run alone cannot be made, the failure stands and a
+line says which. All of it ends inside the call: where the run alone or the run again no
+longer fits what is left of it, and the run alone did not fail, the part is handed back, the
+failure not counted. It is done once at most for a part in an attempt
+(`check-<attempt>-part-<n>.alone` in the story's run): the next red of that part counts at
+once.
 
 A command line of `mw suite` that fails while the host is that busy is run once more the same
 way (mw-gq6.1069). A `[tests]` line run as parts, a shadow run's too, runs again only the
@@ -893,7 +906,7 @@ Every place mw runs the rig's tests, and what it takes (for a step of an epic br
 | `mw land` batch gate (and its changed specs) | yes, alone, yielded while it waits for the lock or calm | yes | yes |
 | `mw check`, whole, rig not split | yes, shared | yes (after the slot) | yes |
 | `mw check`, changed specs | yes, shared | yes | yes |
-| `mw check --part N` | only a part that is not slot-free, taken after the calm wait | no | yes, before the part and before its slot, within the same 9 minutes, ending in one line naming the load and `--part N` (mw-gq6.987); a part that failed far over its cores is run once more after the same wait (mw-gq6.1060) |
+| `mw check --part N` | only a part that is not slot-free, taken after the calm wait | no | yes, before the part and before its slot, within the same 9 minutes, ending in one line naming the load and `--part N` (mw-gq6.987); a part that failed far over its cores is run once more after the same wait (mw-gq6.1060); any other red part has the failing tests it names run alone in the story's worktree, and where they pass there it is run again whole, once, after the same wait, once at most for a part in an attempt (mw-gq6.2303) |
 | `mw check --no-slot` | no | no | no, the escape hatch |
 | `mw dispatch` bug recheck and `mw next` fixed-on-main recheck (`rerunUnderGate`) | no | yes, a short wait, else "not re-checked" | yes |
 | nightly `mw timing` | no | yes | yes; tests that failed while the host was far over its cores are run once more after the same wait, and the second run counts (mw-gq6.1063) |
