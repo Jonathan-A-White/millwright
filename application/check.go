@@ -607,7 +607,10 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	}
 	// The commit the checks are run at, when the worktree holds nothing else.
 	tip := k.cleanTip(ctx, c)
-	tests := &lastChecks{inner: k.Checks}
+	// Each run takes a test-runner slot of the host first (runSlotChecks); the fit
+	// of the gate to the call is filled in below.
+	slotted := &runSlotChecks{k: k, c: c, attempt: report.Attempt, inner: k.Checks}
+	tests := &lastChecks{inner: slotted}
 	checks := Checks(tests)
 	load := k.Load
 	loadBound, handBack := k.LoadBound, func(ctx context.Context, reading LoadReading, since time.Time, waited time.Duration, again bool) error {
@@ -652,6 +655,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 			fmt.Fprintf(k.Out, "  note    %s\n", k.noFigureLine(c.id))
 		}
 	}
+	slotted.fit = fit
 	var gateLock GateLock
 	var afterCalm func(held Holding) error
 	switch {
