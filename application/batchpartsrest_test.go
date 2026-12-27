@@ -837,3 +837,73 @@ func TestASecondPartsRestKeepsTheFirsts(t *testing.T) {
 		q.runAsks(t, "only=lp-2 without=")
 	})
 }
+
+// mw-gq6.2318: a half of a failed landing in parts, held red itself, has a batch
+// number of its own, which ended the rest of the whole landing: the stories
+// outside the half were begun again at once, on the red they just had.
+
+func TestAFailedHalfsOwnLineDoesNotEndTheRest(t *testing.T) {
+	ctx := context.Background()
+	j := newLandingJob(t)
+	j.rule("lampas", domain.LandingBatch)
+	for _, id := range []string{"lp-1", "lp-2", "lp-3", "lp-4"} {
+		j.queued("lampas", id, 600)
+	}
+	history := &apptest.FakeBatchMetrics{}
+	mustDo(t, history.AppendBatch(ctx, heldBatch(j.now.Add(-time.Hour), 1078, "lp-1", "lp-2", "lp-3", "lp-4")))
+	failing := true
+	landings := j.landingsOn(j.tracker)
+	landings.History = history
+	// The first half is held with no red of its own, the second held red as batch
+	// 1079, and lp-3 of it fails alone. After that every part lands.
+	landings.LandScoped = func(ctx context.Context, _ string, scope application.LandScope) error {
+		if !failing {
+			j.landScopedOf(ctx, scope)
+			mustDo(t, history.AppendBatch(ctx, application.BatchMetric{Kind: application.BatchKind, At: j.now, Rig: "lampas",
+				Batch: 1080, Stories: len(scope.Only), IDs: scope.Only, Outcome: application.BatchGreen}))
+			return nil
+		}
+		j.asked = append(j.asked, "only="+strings.Join(scope.Only, ",")+" without=")
+		line := heldLine
+		if reflect.DeepEqual(scope.Only, []string{"lp-3", "lp-4"}) {
+			line = redLine
+		}
+		mustDo(t, history.AppendBatch(ctx, line(j.now, scope.Only)))
+		return errors.New("held: the rig's tests on the batch failed")
+	}
+	q := aQuietPart{j: j, history: history, job: landings.Job()}
+	if err := q.job.Run(ctx); err == nil {
+		t.Fatal("expected the pass to fail with the held parts")
+	}
+	if want := []string{"only=lp-1,lp-2 without=", "only=lp-3,lp-4 without=", "only=lp-3 without="}; !reflect.DeepEqual(j.asked, want) {
+		t.Fatalf("expected both halves, then lp-3 alone, got %v", j.asked)
+	}
+	failing = false
+
+	// The half held red is landed in parts at once.
+	q.runAsks(t, "only=lp-3 without=", "only=lp-4 without=")
+	// The stories outside it rest.
+	q.runAsks(t)
+	j.now = j.now.Add(domain.DefaultBatchEvery - time.Minute)
+	q.runAsks(t)
+	if left := j.stillQueued("lp-1", "lp-2"); len(left) != 2 {
+		t.Fatalf("expected lp-1 and lp-2 left queued before batch_every, still queued: %v (asked %v)", left, j.asked)
+	}
+	j.now = j.now.Add(2 * time.Minute)
+	mustDo(t, q.job.Run(ctx))
+	if left := j.stillQueued("lp-1", "lp-2"); len(left) != 0 {
+		t.Fatalf("expected lp-1 and lp-2 begun again after batch_every, still queued: %v (asked %v)", left, j.asked)
+	}
+}
+
+func TestABatchNamingAStoryTheRestDoesNotStillEndsTheRest(t *testing.T) {
+	ctx := context.Background()
+	f := newAFailedPart(t, heldLine) // lp-1 and lp-2 of batch 1078 rest
+	// A new batch of the queue, with lp-2 and a story the rest does not name.
+	mustDo(t, f.history.AppendBatch(ctx, heldBatch(f.j.now, 1081, "lp-2", "lp-9")))
+	_ = f.job.Run(ctx) // lp-2 in parts, which fails again
+	mustDo(t, f.job.Run(ctx))
+	if left := f.j.stillQueued("lp-1", "lp-5", "lp-6"); len(left) != 0 {
+		t.Fatalf("expected lp-1 begun again at once with the rest of the queue, still queued: %v (asked %v)", left, f.j.asked)
+	}
+}
