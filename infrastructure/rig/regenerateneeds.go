@@ -15,9 +15,10 @@ const regenerateLinkCap = 200
 
 // provide gives a generator's run what a landing worktree, cut bare from the
 // target, lacks (mw-gq6.1672): the rig's node_modules, for a node rig (one with
-// a package-lock.json), copied from the rig checkout (copyNodeModules) when it holds binaries in its
+// a package-lock.json), with each workspace's own (mw-gq6.2333), copied from the
+// rig checkout (copyRigModules) when it holds binaries in its
 // node_modules/.bin (mw-gq6.1905) and is what the landing's package-lock.json
-// names (unlikeLock, mw-f2wn7fq), or installed with npm ci when the checkout has
+// names (unlikeCheckout, mw-f2wn7fq), or installed with npm ci when the checkout has
 // none, none usable or an unlike one; and a link to each of the
 // checkout's ignored paths the landing lacks (a lampas generator reads
 // data/lxx/morpheus, which no commit holds). The links are made only for the run
@@ -60,23 +61,24 @@ func (w *Worktrees) provide(ctx context.Context, dir string) (undo func(), err e
 			// found` (mw-gq6.1905). It is installed over, in the landing, as a
 			// checkout with none is, and so are one that is not what the lock names
 			// (mw-f2wn7fq) and a landing whose checkout cannot be found.
-			modules := filepath.Join(rigDir, "node_modules")
-			if rigDir != "" && hasBinaries(modules) && unlikeLock(filepath.Join(dir, "package-lock.json"), modules) == "" {
+			if rigDir != "" && hasBinaries(filepath.Join(rigDir, "node_modules")) && unlikeCheckout(filepath.Join(dir, "package-lock.json"), rigDir) == "" {
 				// A copy of hard links, not a link to the checkout's directory: a
 				// generator that runs npm ci would empty the checkout's one copy
 				// (mw-gq6.1914).
-				to := filepath.Join(dir, "node_modules")
-				if err := copyNodeModules(modules, to); err != nil {
+				copied, err := copyRigModules(rigDir, dir)
+				if err != nil {
 					undo()
 					return func() {}, fmt.Errorf("node_modules of %s could not be copied into the landing: %v", rigDir, err)
 				}
-				made = append(made, to)
+				for _, name := range copied {
+					made = append(made, filepath.Join(dir, filepath.FromSlash(name)))
+				}
 			} else if said, err := w.npmCi(ctx, dir); err != nil {
 				return undo, fmt.Errorf("npm ci in the landing failed, so the generator has no node_modules: %w; its last lines: %s", err, lastLines(said))
 			} else {
 				// What npm ci installed stays for the run of git add -A, whatever
 				// the rig's .gitignore says of node_modules.
-				w.keepOutOfGit(ctx, dir, "/node_modules")
+				w.keepInstalledOutOfGit(ctx, dir)
 			}
 		}
 	}

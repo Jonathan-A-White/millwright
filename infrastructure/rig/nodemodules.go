@@ -23,6 +23,9 @@ type lockedPackage struct {
 	Peer        bool   `json:"peer"`
 }
 
+// needed reports whether an install that lacks the package is short of it.
+func (p lockedPackage) needed() bool { return !p.Optional && !p.DevOptional && !p.Peer }
+
 // commit is the commit a git dependency is resolved to: what follows '#' in
 // resolved, whatever scheme it was fetched by; "" for a package from a registry.
 func (p lockedPackage) commit() string {
@@ -50,8 +53,10 @@ func lockedPackages(path string) (map[string]lockedPackage, error) {
 // node_modules/.package-lock.json, and counts a missing or unreadable one as
 // unlike. Unlike are: an installed entry the lock lacks, or whose version or git
 // commit differs from the lock's; and an entry of the lock that is not
-// installed and is not optional, devOptional or peer. Workspace entries (a key
-// not under node_modules/, or a link) are not compared.
+// installed and is not optional, devOptional or peer. A workspace's own entry
+// and a link are not compared. An entry in a workspace's own node_modules
+// (packages/w/node_modules/x) is compared when it is installed; whether one is
+// there at all is unlikeCheckout's to say.
 func unlikeLock(lock, modules string) string {
 	named, err := lockedPackages(lock)
 	if err != nil {
@@ -72,12 +77,13 @@ func unlikeLock(lock, modules string) string {
 	for _, key := range keys {
 		want, inLock := named[key]
 		have, isInstalled := installed[key]
+		atRoot := strings.HasPrefix(key, "node_modules/")
 		switch {
-		case !strings.HasPrefix(key, "node_modules/") || want.Link || have.Link:
+		case (!atRoot && !strings.Contains(key, "/node_modules/")) || want.Link || have.Link:
 		case !inLock:
 			return key + " is installed, and package-lock.json does not have it"
 		case !isInstalled:
-			if !want.Optional && !want.DevOptional && !want.Peer {
+			if atRoot && want.needed() {
 				return key + " is not installed"
 			}
 		case have.Version != want.Version:
@@ -87,6 +93,91 @@ func unlikeLock(lock, modules string) string {
 		}
 	}
 	return ""
+}
+
+// inWorkspace splits the key of a package-lock.json's entry that is installed
+// in a workspace's own node_modules (packages/w/node_modules/x) into the
+// workspace's directory (packages/w). It reports false for an entry under the
+// root's node_modules, a workspace itself, and one outside the rig's tree.
+func inWorkspace(key string) (dir string, ok bool) {
+	dir, _, ok = strings.Cut(key, "/node_modules/")
+	if !ok || strings.HasPrefix(key, "node_modules/") || !filepath.IsLocal(filepath.FromSlash(key)) {
+		return "", false
+	}
+	return dir, true
+}
+
+// workspaceModules are the node_modules below the root that the
+// package-lock.json at lock installs into, one a workspace, as sorted paths from
+// the rig's root with slashes. A lock that cannot be read names none.
+func workspaceModules(lock string) []string {
+	named, err := lockedPackages(lock)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	for key := range named {
+		if dir, ok := inWorkspace(key); ok {
+			found = append(found, dir+"/node_modules")
+		}
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
+}
+
+// unlikeCheckout is unlikeLock of the node_modules of the rig checkout at
+// rigDir, and then whether each package the lock needs in a workspace's own
+// node_modules is there on disk (mw-gq6.2333): npm's record at the root still
+// names one whose directory was taken away.
+func unlikeCheckout(lock, rigDir string) string {
+	if unlike := unlikeLock(lock, filepath.Join(rigDir, "node_modules")); unlike != "" {
+		return unlike
+	}
+	named, err := lockedPackages(lock)
+	if err != nil {
+		return "package-lock.json cannot be read"
+	}
+	var missing []string
+	for key, want := range named {
+		if _, ok := inWorkspace(key); !ok || want.Link || !want.needed() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(rigDir, filepath.FromSlash(key))); err != nil {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return slices.Min(missing) + " is not installed"
+}
+
+// copyRigModules copies into dir the node_modules of the rig checkout at rigDir,
+// the root's and each workspace's own that dir's package-lock.json names
+// (copyNodeModules). One whose workspace dir lacks, one dir has already and one
+// the checkout lacks are passed over. It returns what it made, as paths from
+// dir's root with slashes; on a failure it takes them away again.
+func copyRigModules(rigDir, dir string) (made []string, err error) {
+	for _, name := range append([]string{"node_modules"}, workspaceModules(filepath.Join(dir, "package-lock.json"))...) {
+		from, to := filepath.Join(rigDir, filepath.FromSlash(name)), filepath.Join(dir, filepath.FromSlash(name))
+		if _, err := os.Stat(from); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Dir(to)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if _, err := os.Lstat(to); err == nil {
+			continue
+		}
+		if err := copyNodeModules(from, to); err != nil {
+			for _, gone := range made {
+				_ = os.RemoveAll(filepath.Join(dir, filepath.FromSlash(gone)))
+			}
+			return nil, err
+		}
+		made = append(made, name)
+	}
+	return made, nil
 }
 
 // copyNodeModules gives dst a node_modules of its own made from the rig
