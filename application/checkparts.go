@@ -504,18 +504,30 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	}
 	// A part that failed while the host was far over its cores is run once more
 	// when it calms, as a whole check's tests are, and only that run counts
-	// (mw-gq6.1060). before is the reading the part began at.
-	var ranTwice string
+	// (mw-gq6.1060). before is the reading the part began at. Any other failure
+	// has its failing tests run alone, and where they pass the part is run again
+	// (mw-gq6.2303).
+	var runSaid []string
 	if !checked.Passed && !checked.NotRun {
 		again, err := k.runPartAgain(ctx, c, report.Attempt, k.Part, label, part, checked, before, fit)
 		if err != nil {
 			return report, fmt.Errorf("checking %s: %w", c.id, err)
 		}
-		if again.Said != "" {
-			checked, ranTwice, ranFrom = again.Again, again.Said, again.From
-			if !checked.Passed && !checked.NotRun {
-				k.keepFailedRun(ctx, c, report.Attempt, tip, checked)
+		rerun := again.Said != ""
+		if rerun {
+			checked, runSaid, ranFrom = again.Again, []string{again.Said}, again.From
+		} else {
+			alone, err := k.runPartAlone(ctx, c, report.Attempt, k.Part, label, part, checked, again.Busy, fit, k.callNow().Sub(ranFrom))
+			if err != nil {
+				return report, fmt.Errorf("checking %s: %w", c.id, err)
 			}
+			runSaid = alone.Said
+			if alone.Again != nil {
+				checked, ranFrom, rerun = *alone.Again, alone.From, true
+			}
+		}
+		if rerun && !checked.Passed && !checked.NotRun {
+			k.keepFailedRun(ctx, c, report.Attempt, tip, checked)
 		}
 	}
 	// The record says which commit the part ran at only when nothing else was in
@@ -544,8 +556,8 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	if c.data != nil && c.data.reached == nil {
 		fmt.Fprintf(&said, "%s\n", c.data.line())
 	}
-	if ranTwice != "" {
-		fmt.Fprintf(&said, "  %s\n", ranTwice)
+	for _, line := range runSaid {
+		fmt.Fprintf(&said, "  %s\n", line)
 	}
 	if kept := k.keptFailuresSaid(ctx, c, report.Attempt, checked.Passed); kept != "" {
 		fmt.Fprintf(&said, "  %s\n", kept)
