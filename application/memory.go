@@ -318,6 +318,32 @@ func (m Memory) record(ctx context.Context, subject string, paths ...string) err
 	return recordInVault(ctx, m.Vault, m.Warn, "mw memory "+subject, paths)
 }
 
+// commitOnly is a vault that commits and leaves the push to a later write.
+type commitOnly struct{ RecordVault }
+
+// Push implements RecordVault: nothing is pushed.
+func (commitOnly) Push(context.Context) (int, error) { return 0, nil }
+
+// recordAfterRoom is record for the write that follows a make-room, unpushed
+// being the error of make-room's push when it did not go (else nil). The verb
+// goes on when its own push does not go either: ending is the error it is to end
+// with once it has said what it wrote, the later push's when that failed too.
+// When the later push goes it carries make-room's commit, which is said, and the
+// ending is still make-room's error, so a push that did not go is never silent.
+func (m Memory) recordAfterRoom(ctx context.Context, unpushed error, subject string, paths ...string) (ending, err error) {
+	err = m.record(ctx, subject, paths...)
+	switch {
+	case unpushed == nil:
+		return nil, err
+	case errors.Is(err, ErrVaultNotPushed):
+		return err, nil
+	case err != nil:
+		return nil, err
+	}
+	fmt.Fprintln(m.Out, "the second push went: it carried make-room's commit too")
+	return unpushed, nil
+}
+
 // putAndRecord is put then record, for the verbs that write one fact.
 func (m Memory) putAndRecord(ctx context.Context, rig string, fact RigFact, subject string) error {
 	path, err := m.put(ctx, rig, fact)
@@ -329,7 +355,9 @@ func (m Memory) putAndRecord(ctx context.Context, rig string, fact RigFact, subj
 
 // Add writes a new current fact. It ends by saying plainly what happened:
 // "added <slug>" (with the near facts named), or "not added: <why>" with the
-// error returned, so the exit code matches the sentence.
+// error returned, so the exit code matches the sentence. A push that does not
+// go in make-room does not stop it: the fact is written, "added" is said and the
+// command then ends with the push's error (mw-gq6.2301).
 func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	if !req.NoBoot && strings.TrimSpace(req.Question) != "" {
 		return m.notAdded(fmt.Errorf("--question goes with --boot no"))
@@ -348,6 +376,7 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 		return m.notAdded(fmt.Errorf("it nearly repeats the current fact %s: %q; retire or supersede that one, or pass --not-twin \"<why>\" if this is not a twin", twin.Slug, twin.Sentence))
 	}
 	var written []string
+	var unpushed error
 	demotedNew := false
 	if req.NoBoot {
 		_, _, facts, err := m.load(ctx, req.Rig)
@@ -370,7 +399,7 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 			return m.notAdded(err)
 		}
 		if cost > free {
-			err := m.makeRoom(ctx, req.Rig, cost, &fact, false)
+			err := m.makeRoom(ctx, req.Rig, cost, &fact, false, true)
 			var noRoom errNoRoom
 			switch {
 			case errors.As(err, &noRoom):
@@ -382,6 +411,8 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 				}
 				written = append(written, paths...)
 				demotedNew = true
+			case errors.Is(err, ErrVaultNotPushed):
+				unpushed = err
 			case err != nil:
 				return m.notAdded(err)
 			}
@@ -392,7 +423,8 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 		return m.notAdded(err)
 	}
 	// A fact written but not committed is not "not added": record's error says so.
-	if err := m.record(ctx, "add "+req.Rig+" "+fact.Slug, append(written, path)...); err != nil {
+	ending, err := m.recordAfterRoom(ctx, unpushed, "add "+req.Rig+" "+fact.Slug, append(written, path)...)
+	if err != nil {
 		return err
 	}
 	said := "added " + fact.Slug
@@ -417,7 +449,10 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	if err := m.warnPushedOutByAdd(ctx, req.Rig, fact); err != nil {
 		return err
 	}
-	return m.warnOverBudget(ctx, req.Rig, fact, "add")
+	if err := m.warnOverBudget(ctx, req.Rig, fact, "add"); err != nil {
+		return err
+	}
+	return ending
 }
 
 // demoteNew makes fact a demoted one (boot: no) with the question make-room would
@@ -750,11 +785,12 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 		return err
 	}
 	var roomPaths []string
+	var unpushed error
 	demotedNew := false
 	if req.MakeRoom && m.Budget > 0 && !successor.Unbooted {
 		cost, free := m.supersedeCost(about, files, old, successor)
 		if cost > free {
-			err := m.makeRoom(ctx, req.Rig, cost, &successor, false)
+			err := m.makeRoom(ctx, req.Rig, cost, &successor, false, true)
 			var noRoom errNoRoom
 			switch {
 			case errors.As(err, &noRoom):
@@ -765,9 +801,10 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 				}
 				roomPaths = paths
 				demotedNew = true
-			case err != nil:
+			case err != nil && !errors.Is(err, ErrVaultNotPushed):
 				return err
 			default:
+				unpushed = err
 				// make-room may have demoted the old fact itself: read it again.
 				_, files, facts, err = m.load(ctx, req.Rig)
 				if err != nil {
@@ -797,7 +834,8 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if evalPath != "" {
 		paths = append(paths, evalPath)
 	}
-	if err := m.record(ctx, "supersede "+req.Rig+" "+old.Slug+" with "+slug, paths...); err != nil {
+	ending, err := m.recordAfterRoom(ctx, unpushed, "supersede "+req.Rig+" "+old.Slug+" with "+slug, paths...)
+	if err != nil {
 		return err
 	}
 	if err := m.sayRender(ctx, req.Rig, successor); err != nil {
@@ -808,7 +846,7 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 		said += " demoted: no room in the boot render"
 	}
 	fmt.Fprintln(m.Out, said)
-	return nil
+	return ending
 }
 
 // supersedeCost is how many bytes a supersede adds to the rig's boot render (the
@@ -1278,7 +1316,7 @@ func (m Memory) Promote(ctx context.Context, rig, slug string, makeRoom bool) er
 			return err
 		}
 		if cost > free {
-			if err := m.makeRoom(ctx, rig, cost, &fact, false); err != nil {
+			if err := m.makeRoom(ctx, rig, cost, &fact, false, false); err != nil {
 				var noRoom errNoRoom
 				if errors.As(err, &noRoom) {
 					fmt.Fprintf(m.Out, "not promoted: %v\n", err)
@@ -1742,12 +1780,16 @@ func (m Memory) MakeRoom(ctx context.Context, req MemoryMakeRoom) error {
 	if req.Bytes < 0 {
 		return fmt.Errorf("--bytes must be 0 or more")
 	}
-	return m.makeRoom(ctx, req.Rig, req.Bytes, nil, req.DryRun)
+	return m.makeRoom(ctx, req.Rig, req.Bytes, nil, req.DryRun, false)
 }
 
 // makeRoom is MakeRoom; extra is a fact about to be added, which the questions
-// must still find their facts beside once it is there.
-func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigFact, dryRun bool) error {
+// must still find their facts beside once it is there. With pastPush, for a
+// caller that writes and pushes after it, a demotion whose push does not go does
+// not stop the rest: they are committed without a push of their own, the
+// caller's push carrying them all, and that first push's error (ErrVaultNotPushed)
+// is returned once they are made.
+func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigFact, dryRun, pastPush bool) error {
 	if m.Budget <= 0 {
 		return fmt.Errorf("there is no boot render budget to make room under")
 	}
@@ -1792,18 +1834,23 @@ func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigF
 			m.Budget-after, bytes, size, m.Budget, MakeRoomDecisionDays, MakeRoomKeepDays, decisionsSkipped, noun)}
 	}
 	fmt.Fprintf(m.Out, "render before: %d/%d bytes\n", size, m.Budget)
+	var unpushed error
 	for _, move := range moves {
 		if dryRun {
 			fmt.Fprintf(m.Out, "would demote %s  (Q: %s)\n  %s (tier: %s)\n", move.slug, move.question, move.slug, roomTierNames[move.tier])
 			continue
 		}
 		if err := m.Demote(ctx, rig, move.slug, move.question); err != nil {
-			return err
+			if !pastPush || !errors.Is(err, ErrVaultNotPushed) {
+				return err
+			}
+			// m is a copy: the caller's vault still pushes.
+			unpushed, m.Vault = err, commitOnly{m.Vault}
 		}
 		fmt.Fprintf(m.Out, "make-room took %s (tier: %s)\n", move.slug, roomTierNames[move.tier])
 	}
 	fmt.Fprintf(m.Out, "render after: %d/%d bytes\n", after, m.Budget)
-	return nil
+	return unpushed
 }
 
 // The tiers of facts make-room takes, in the order it takes them.

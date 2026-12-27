@@ -467,6 +467,17 @@ type RecordVault interface {
 // tracks no remote branch: nothing to push to, which is not a push that failed.
 var ErrVaultNoUpstream = errors.New("the vault's branch tracks no remote branch")
 
+// ErrVaultNotPushed is what, by errors.Is, a verb's error says when its commit
+// is made in the vault and the push after it did not go: the commit is kept for
+// the next push to carry, so a verb with more to write may go on (mw-gq6.2301).
+var ErrVaultNotPushed = errors.New("committed in the vault, not pushed")
+
+// notPushed marks an error as ErrVaultNotPushed and leaves its words as they are.
+type notPushed struct{ error }
+
+func (e notPushed) Unwrap() error        { return e.error }
+func (e notPushed) Is(target error) bool { return target == ErrVaultNotPushed }
+
 // ErrVaultBeingWritten is what VaultFiles' Pull and Push say, wrapped, of a
 // git that refused to rebase because tracked files had changed under it and
 // were not yet committed: a sibling mw command on this host (a close-out, a
@@ -502,9 +513,9 @@ func commitWritten(ctx context.Context, vault vaultCommitter, message string, pa
 // else's uncommitted change is not swept into the commit: only the paths are.
 // A commit that fails is an error, the files being written and not recorded; so
 // is a push that fails after Push has rebased onto the remote and tried again
-// (mw-gq6.583), the commit being kept for the next sync to carry. A vault that
-// tracks no remote has nothing to push to: that is said on warn and is no error
-// (mw-gq6.501).
+// (mw-gq6.583), the commit being kept for the next sync to carry: that error is
+// ErrVaultNotPushed. A vault that tracks no remote has nothing to push to: that
+// is said on warn and is no error (mw-gq6.501).
 func recordInVault(ctx context.Context, vault RecordVault, warn io.Writer, message string, paths []string) error {
 	if vault == nil {
 		return nil
@@ -524,7 +535,7 @@ func recordInVault(ctx context.Context, vault RecordVault, warn io.Writer, messa
 			}
 			return nil
 		}
-		return said
+		return notPushed{said}
 	}
 	return nil
 }
