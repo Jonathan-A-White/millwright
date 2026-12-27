@@ -184,6 +184,10 @@ func FailingTests(output string, limit int) (names []string, more int) {
 // comment, empty when the output names none.
 func FailingTestsBlock(output string) string {
 	names, more := FailingTests(output, FailingTestsListed)
+	return failingBlock(names, more)
+}
+
+func failingBlock(names []string, more int) string {
 	if len(names) == 0 {
 		return ""
 	}
@@ -213,6 +217,79 @@ func moreWords(more int) string {
 		return ""
 	}
 	return fmt.Sprintf(" (and %d more)", more)
+}
+
+// noneLeftToAnswerFor is said in place of the failing tests when every one the
+// output names is left out (redShown).
+const noneLeftToAnswerFor = "no failing test is left to answer for"
+
+// redShown is what was shown of a red gate's failing tests that is no evidence
+// against the story (mw-gq6.2324): those that passed alone on the tree named
+// tree, and those main alone fails too. Its words name the rest as failing, and
+// tell each of these on a line of its own. The zero redShown leaves none out.
+type redShown struct {
+	passed, mainFails []string
+	tree              string
+}
+
+func (s redShown) leftOut() []string { return slices.Concat(s.passed, s.mainFails) }
+
+// short is FailingTestsShort of what is left to answer for.
+func (s redShown) short(output string) string {
+	if failing := failingTestsShortBut(output, s.leftOut()); failing != "" || FailingTestsShort(output) == "" {
+		return failing
+	}
+	return noneLeftToAnswerFor
+}
+
+// lines names the tests left out, a line for those that passed alone and one for
+// those main fails.
+func (s redShown) lines() []string {
+	var lines []string
+	if len(s.passed) > 0 {
+		lines = append(lines, "passed alone on "+s.tree+": "+strings.Join(s.passed, ", "))
+	}
+	if len(s.mainFails) > 0 {
+		lines = append(lines, "fails on main alone too: "+strings.Join(s.mainFails, ", "))
+	}
+	return lines
+}
+
+// block is FailingTestsBlock of what is left to answer for, with the lines of
+// the tests left out under it.
+func (s redShown) block(output string) string {
+	all := FailingTestsBlock(output)
+	if all == "" || len(s.leftOut()) == 0 {
+		return all
+	}
+	names := failingLinesBut(output, s.leftOut())
+	shown := min(len(names), FailingTestsListed)
+	left := failingBlock(names[:shown], len(names)-shown)
+	if left == "" {
+		left = strings.ToUpper(noneLeftToAnswerFor[:1]) + noneLeftToAnswerFor[1:] + "."
+	}
+	return strings.Join(append([]string{left}, s.lines()...), "\n")
+}
+
+// rewordedRed is a red gate's error with other words: what it says of the
+// failing tests is what is left to answer for.
+type rewordedRed struct {
+	words string
+	err   error
+}
+
+func (e *rewordedRed) Error() string { return e.words }
+
+func (e *rewordedRed) Unwrap() error { return e.err }
+
+// reword is err, the refusal of a red gate that printed output, with the list of
+// failing tests in it replaced by that of what is left to answer for.
+func (s redShown) reword(err error, output string) error {
+	block := FailingTestsBlock(output)
+	if err == nil || block == "" || len(s.leftOut()) == 0 {
+		return err
+	}
+	return &rewordedRed{words: strings.Replace(err.Error(), block, s.block(output), 1), err: err}
 }
 
 // CapGateLog is output cut to GateLogCap bytes: the head and the tail kept,
@@ -258,7 +335,13 @@ func (n Next) keepGateLog(ctx context.Context, c *closeOut, report *NextReport, 
 // the tests by name first, then the last lines of the run, then where the whole
 // of it is kept.
 func (n Next) failedTestsDetail(ctx context.Context, c *closeOut, report *NextReport, checked Checked, where string) string {
-	detail := ranDetail(checked, where)
+	return n.failedTestsDetailShown(ctx, c, report, checked, where, redShown{})
+}
+
+// failedTestsDetailShown is failedTestsDetail naming as failing only what shown
+// leaves to answer for.
+func (n Next) failedTestsDetailShown(ctx context.Context, c *closeOut, report *NextReport, checked Checked, where string, shown redShown) string {
+	detail := ranDetailShown(checked, where, shown)
 	if kept := n.keepGateLog(ctx, c, report, checked); kept != "" {
 		detail = append(detail, kept)
 	}
@@ -268,8 +351,12 @@ func (n Next) failedTestsDetail(ctx context.Context, c *closeOut, report *NextRe
 // ranDetail is what a failed run says for itself: its failing tests by name and
 // its last lines.
 func ranDetail(checked Checked, where string) []string {
+	return ranDetailShown(checked, where, redShown{})
+}
+
+func ranDetailShown(checked Checked, where string, shown redShown) []string {
 	var detail []string
-	if block := FailingTestsBlock(checked.Output); block != "" {
+	if block := shown.block(checked.Output); block != "" {
 		detail = append(detail, block)
 	}
 	return append(detail, "The last lines of `"+checked.Command+"` in "+where+":\n\n"+fenced(checked.Tail(CheckLines)))

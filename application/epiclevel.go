@@ -120,10 +120,18 @@ type EpicLevelReport struct {
 	Tail    string
 	// FailedAlone are the failing tests of a red that stands which failed when run
 	// alone on the merged tree too, and PassedAlone those that passed there before
-	// the tests run again whole failed.
-	FailedAlone []string
-	PassedAlone []string
-	Notes       []string
+	// the tests run again whole failed. PassedBeside are those that passed alone
+	// there while others did not, and so are not named as failing.
+	FailedAlone  []string
+	PassedAlone  []string
+	PassedBeside []string
+	Notes        []string
+}
+
+// beside is the tests of a red level that passed alone on the merged tree beside
+// others, as its words tell them.
+func (r EpicLevelReport) beside() redShown {
+	return redShown{passed: r.PassedBeside, tree: (&failedTree{merged: true}).name()}
 }
 
 // NotLevel says whether main could not be brought in: a conflict or a red run.
@@ -165,7 +173,11 @@ func (r EpicLevelReport) String() string {
 		lines = append(lines, "  files   "+strings.Join(r.Files, ", "))
 	}
 	if r.Outcome == EpicLevelRed {
-		lines = append(lines, "  tests   "+r.Command+": "+r.Failing, r.Tail)
+		lines = append(lines, "  tests   "+r.Command+": "+r.Failing)
+		for _, line := range r.beside().lines() {
+			lines = append(lines, "  tests   "+line)
+		}
+		lines = append(lines, r.Tail)
 	}
 	for _, note := range r.Notes {
 		lines = append(lines, "  note    "+note)
@@ -389,7 +401,7 @@ func (l EpicLevel) mergeRules(ctx context.Context, rig string) (domain.MergeRule
 // line. A red run is judged by its failing tests run alone first
 // (runAgainIfAlonePasses). An error is a run that says nothing of the branch.
 func (l EpicLevel) tested(ctx context.Context, c *closeOut, nr *NextReport, r *EpicLevelReport, dir, what string) error {
-	r.FailedAlone, r.PassedAlone = nil, nil // of an earlier try's run
+	r.FailedAlone, r.PassedAlone, r.PassedBeside = nil, nil, nil // of an earlier try's run
 	ran := c.gate.seconds
 	gate := l.Next.gateOnACalmHost(ctx, c, nr, dir, what, RelatedSpan{Base: r.MainAt})
 	if gate.Err == nil && !gate.Checked.NotRun && !gate.Checked.Passed {
@@ -411,7 +423,7 @@ func (l EpicLevel) tested(ctx context.Context, c *closeOut, nr *NextReport, r *E
 		r.Command = checked.Command
 	default:
 		r.Outcome, r.Command, r.Tail = EpicLevelRed, checked.Command, checked.Tail(CheckLines)
-		if r.Failing = FailingTestsShort(checked.Output); r.Failing == "" {
+		if r.Failing = r.beside().short(checked.Output); r.Failing == "" {
 			r.Failing = "its output names no test"
 		}
 	}
@@ -443,7 +455,7 @@ func (l EpicLevel) runAgainIfAlonePasses(ctx context.Context, c *closeOut, nr *N
 	c.alone.tree = tree
 	busy := c.gate.at
 	if passed, _ := n.passesOnTheFailedTree(ctx, c, nr, tree, tests, n.runNamedBounded(ctx, r.Rig)); !passed {
-		r.FailedAlone = c.alone.failed
+		r.FailedAlone, r.PassedBeside = c.alone.failed, c.alone.shown
 		return failed
 	}
 	names := strings.Join(tests, ", ")
@@ -510,6 +522,9 @@ func (l EpicLevel) mail(r EpicLevelReport) NewMessage {
 	found := "Conflicted files: " + strings.Join(r.Files, ", ")
 	if r.Outcome == EpicLevelRed {
 		found = fmt.Sprintf("`%s`, on the files the epic changed: %s\n\n%s", r.Command, r.Failing, fenced(r.Tail))
+		for _, line := range r.beside().lines() {
+			found += "\n\n" + line
+		}
 		switch {
 		case len(r.FailedAlone) > 0:
 			found += fmt.Sprintf("\n\n%s failed when run alone on the merged tree too.", strings.Join(r.FailedAlone, ", "))

@@ -521,3 +521,25 @@ func TestALevelRunsItsFailingTestsAloneOnceAtMost(t *testing.T) {
 		t.Errorf("asked %q by name, %d mails, %q", named.asked, box.Writes(), log.seen())
 	}
 }
+
+// mw-gq6.2324: a test that passed alone on the merged tree beside one that
+// failed there is not named as failing: it is told on a line of its own.
+func TestALevelsRedNamesNoTestThatPassedAlone(t *testing.T) {
+	l, _, _, _, _, box := aRedLevel(&levelLanding{}, twoStoriesRed, failedOnMain(twoAlone), false)
+	reports, err := l.Run(context.Background(), "mw-x", "")
+	if err != nil || len(reports) != 1 || reports[0].Outcome != application.EpicLevelRed {
+		t.Fatalf("got %+v, %v", reports, err)
+	}
+	if got := reports[0].Failing; got != "failing: --- FAIL: TestTwo" {
+		t.Errorf("expected only TestTwo failing, got %q", got)
+	}
+	const passed = "passed alone on the merged tree: TestOne"
+	if said := reports[0].String(); !strings.Contains(said, passed) || !strings.Contains(said, "failing: --- FAIL: TestTwo") {
+		t.Errorf("expected the report to say %q, got:\n%s", passed, said)
+	}
+	inbox, _ := box.Inbox(context.Background(), application.MayorMailbox)
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, passed) ||
+		!strings.Contains(inbox[0].Body, ": failing: --- FAIL: TestTwo\n") {
+		t.Errorf("expected one mail that names TestTwo failing and says %q, got %+v", passed, inbox)
+	}
+}
