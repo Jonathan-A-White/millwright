@@ -19,7 +19,9 @@ import (
 // the dampers, the icebox and each host's keys; each asked bd afresh, five
 // lists of 2 to 4.5 s and eight kv lists a run (mw-gq6.659). With the cache
 // those are one read each, and a molecule's open steps, an epic's children,
-// BeadGraph, StoriesSince and a note are answered from them.
+// BeadGraph, StoriesSince and a note are answered from them (StoriesSince of a
+// real since asks bd for less when the list is not held and no kept connection
+// answers, listingSince).
 //
 // The cache is for one run: it is never aged out, and a Gateway that is to
 // live on (the follower, the postern server) must not be given it. A write
@@ -202,9 +204,10 @@ func (g *Gateway) listing(ctx context.Context, leave ...string) ([]bead, error) 
 	return withoutTypes(kept, leave), nil
 }
 
-// listFromBd is one bd list of every bead but those of the types in leave.
-func (g *Gateway) listFromBd(ctx context.Context, leave []string) ([]bead, error) {
-	args := []string{"list", "--all", "--limit", "0"}
+// listFromBd is one bd list of every bead but those of the types in leave,
+// narrowed by the flags in narrow.
+func (g *Gateway) listFromBd(ctx context.Context, leave []string, narrow ...string) ([]bead, error) {
+	args := append([]string{"list", "--all", "--limit", "0"}, narrow...)
 	if len(leave) > 0 {
 		args = append(args, "--exclude-type", strings.Join(leave, ","))
 	}
