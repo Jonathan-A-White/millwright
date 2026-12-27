@@ -30,6 +30,12 @@ const MayorNeedAfter = 30 * time.Minute
 // story has gone with nothing mailed about it.
 const TranscriptLive = 15 * time.Minute
 
+// SecondLookAfter is how long the quiet alarm waits before it reads again what
+// it read of the stories it is about to name. A check's process ends a moment
+// before its session next writes its transcript, and a single look falling in
+// that moment sees neither (mw-gq6.2300).
+const SecondLookAfter = 10 * time.Second
+
 // SpecsRunHides is how long after it began a live changed-specs process, or a
 // live whole check's gate process, keeps its story out of the quiet alarm.
 // Nothing kills a hung one, as killHungPart does a part, so past this the alarm
@@ -202,6 +208,10 @@ type Nudge struct {
 	// Now is the clock elapsed time is measured against. The zero value reads
 	// the real one.
 	Now func() time.Time
+
+	// Wait waits d, or until ctx ends, which it says as its error: the pause
+	// before the second look. A nil Wait waits on the real clock.
+	Wait func(ctx context.Context, d time.Duration) error
 }
 
 // CloudBoxesDown is DownHosts over the cloud's book: a host is a down box when
@@ -279,6 +289,7 @@ func (n Nudge) Run(ctx context.Context) ([]NudgeClause, error) {
 	if giveWay.Stands(ctx, n.Host, now) {
 		running = nil
 	}
+	var quietStories []quietStory
 	for _, detail := range running {
 		since := detail.QuietSince()
 		if detail.Hitl() || since.IsZero() {
@@ -289,21 +300,7 @@ func (n Nudge) Run(ctx context.Context) ([]NudgeClause, error) {
 		if _, running := closing[detail.Story.ID]; running {
 			continue
 		}
-		// A session waiting inside mw check --part N writes nothing to its
-		// transcript for as long as the part runs, which a rig's builder_call
-		// lets be most of an hour: a story whose current attempt has a part with
-		// a live process is being worked. A hung part is killed by mw itself, so
-		// the alarm returns after it (mw-gq6.2115).
-		if PartRunning(ctx, n.PartRuns, n.PartAlive, detail.Story.ID, max(detail.Attempts, 1)) {
-			continue
-		}
-		// The same of one waiting inside mw check for the changed specs, whose
-		// process may itself be waiting for the merge slot (mw-gq6.2130).
-		if SpecsRunning(ctx, n.PartRuns, n.PartAlive, detail.Story.ID, max(detail.Attempts, 1), now) {
-			continue
-		}
-		// And of one waiting on the whole check's gate process (mw-gq6.2140).
-		if GateRunning(ctx, n.PartRuns, n.PartAlive, detail.Story.ID, max(detail.Attempts, 1), now) {
+		if n.workerRunning(ctx, detail, now) {
 			continue
 		}
 		// Only the run state is judged here: the formula's open steps, the
@@ -346,8 +343,9 @@ func (n Nudge) Run(ctx context.Context) ([]NudgeClause, error) {
 				text += fmt.Sprintf(", transcript quiet %d min", minutes(quiet))
 			}
 		}
-		clauses = append(clauses, NudgeClause{Key: detail.Story.ID, Text: text})
+		quietStories = append(quietStories, quietStory{detail, NudgeClause{Key: detail.Story.ID, Text: text}})
 	}
+	clauses = append(clauses, n.secondLook(ctx, quietStories, s.now)...)
 
 	if n.Mayor != nil {
 		// Needs that cannot be read are left out rather than every other
@@ -416,6 +414,58 @@ func (n Nudge) Run(ctx context.Context) ([]NudgeClause, error) {
 
 	clauses = append(clauses, n.floorClauses(ctx, work)...)
 	return append(clauses, n.cloudClauses(ctx, now)...), nil
+}
+
+// quietStory is a story the first look found quiet, with the clause naming it.
+type quietStory struct {
+	detail StoryDetail
+	clause NudgeClause
+}
+
+// workerRunning says whether the story's current attempt has a process of
+// mw check alive: its session waits in that call and writes nothing to the
+// transcript.
+func (n Nudge) workerRunning(ctx context.Context, detail StoryDetail, now time.Time) bool {
+	id, attempt := detail.Story.ID, max(detail.Attempts, 1)
+	// A part of mw check --part N runs for as long as a rig's builder_call lets
+	// it, which may be most of an hour. A hung part is killed by mw itself, so
+	// the alarm returns after it (mw-gq6.2115).
+	return PartRunning(ctx, n.PartRuns, n.PartAlive, id, attempt) ||
+		// The changed specs' process may itself be waiting for the merge slot
+		// (mw-gq6.2130).
+		SpecsRunning(ctx, n.PartRuns, n.PartAlive, id, attempt, now) ||
+		// And the whole check's gate process (mw-gq6.2140).
+		GateRunning(ctx, n.PartRuns, n.PartAlive, id, attempt, now)
+}
+
+// secondLook reads the stories about to be named once more, SecondLookAfter
+// later, after one wait for all of them: one with a process of mw check now
+// alive, or a transcript written within TranscriptLive, is working and is not
+// named (mw-gq6.2300). The clauses of the others stand as the first look worded
+// them, and all of them stand when the wait ends early. There is no wait when
+// no story is about to be named, or there is nothing to read a second time.
+func (n Nudge) secondLook(ctx context.Context, quiet []quietStory, clock func() time.Time) []NudgeClause {
+	wait := n.Wait
+	if wait == nil {
+		wait = sleepContext
+	}
+	readable := n.Transcripts != nil || (n.PartRuns != nil && n.PartAlive != nil)
+	looked := len(quiet) > 0 && readable && wait(ctx, SecondLookAfter) == nil
+
+	var clauses []NudgeClause
+	for _, q := range quiet {
+		if looked {
+			now := clock()
+			if n.workerRunning(ctx, q.detail, now) {
+				continue
+			}
+			if written, known := n.lastWrite(ctx, q.detail); known && now.Sub(written) <= TranscriptLive {
+				continue
+			}
+		}
+		clauses = append(clauses, q.clause)
+	}
+	return clauses
 }
 
 // floorClauses are the clauses for the rigs under their feature floor, as the

@@ -5251,8 +5251,11 @@ transcript, nor is one whose changed specs `mw check` is running as a process of
 until 2 hours after that process began — and every other host a
 story is pathed to for one whose last recorded sync, as this host last heard
 it, is older than `nudge_sync_stale_minutes` (default 20) — both in
-`~/.config/mw/config.toml` (*What a host is told*). It writes nothing: no
-story is claimed, no note is left, no mail is sent. See `application/nudge.go`.
+`~/.config/mw/config.toml` (*What a host is told*). Before it names a story it
+waits 10 seconds, once for all of them, and looks again, so that one whose
+`mw check` had only just ended, its transcript not yet written, is not named.
+It writes nothing: no story is claimed, no note is left, no mail is sent. See
+`application/nudge.go`.
 
 The window is found from the vault's `.mayor-acting`, free text the Mayor
 writes: a window id (`@12`), the window's name (`mayor-2026-09-19-10`), or
