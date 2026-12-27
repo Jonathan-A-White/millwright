@@ -85,21 +85,26 @@ func (b *BatchLandings) restParts(rig string, e restedParts) {
 
 // partsResting gives the stories the rests of rig rest now, and drops those that
 // have ended: after every, the rig's batch_every, or with another batch held red
-// together. Of a part that did not fail none rest while no batch is held red
-// together (together 0). While a line is waited for (waiting) a rest of another
-// batch rests nothing but is kept: a line still to come may show its batch is
-// still the rig's. b.mu is held.
-func (b *BatchLandings) partsResting(rig string, together int, every time.Duration, now time.Time, waiting bool) []string {
+// together. Of a failed one a batch of its own stories alone is not another, but
+// one of its parts held red (mw-gq6.2318): those it names, named, are landed in
+// parts now, and the others still rest. Of a part that did not fail none rest
+// while no batch is held red together (together 0). While a line is waited for
+// (waiting) a rest of another batch number rests nothing, a part's too, but is
+// kept: a line still to come may show its batch is still the rig's. b.mu is held.
+func (b *BatchLandings) partsResting(rig string, together int, named []string, every time.Duration, now time.Time, waiting bool) []string {
 	var ids []string
 	stand := slices.DeleteFunc(b.rest.parts[rig], func(e restedParts) bool {
 		if now.Sub(e.at) >= every {
 			return true
 		}
-		if together != 0 && e.batch != together {
+		other := together != 0 && e.batch != together
+		if other && (waiting || !e.failed || slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(e.ids, id) })) {
 			return !waiting
 		}
-		if together != 0 || e.failed {
-			ids = append(ids, e.ids...)
+		for _, id := range e.ids {
+			if (other && !slices.Contains(named, id)) || (!other && (together != 0 || e.failed)) {
+				ids = append(ids, id)
+			}
 		}
 		return false
 	})
@@ -270,12 +275,14 @@ func (b *BatchLandings) noteTookNothing(ctx context.Context, d batchDue) {
 // while the history lacks a landing just waited for, all of held and of every
 // landing waited for too, with none to land in parts. A landing is waited for, and
 // a part's rest lasts, no longer than every, the rig's batch_every, and a part's
-// ends too when another batch is held red together. together is 0 when none is.
+// ends too when another batch is held red together (partsResting). together is 0
+// when none is.
 // lines are the history's of the rig. b.mu is held.
 func (b *BatchLandings) partsRested(rig string, together int, held, queued []string, lines []BatchMetric, every time.Duration, now time.Time) (parts, rested []string) {
 	waits := slices.DeleteFunc(b.rest.unseen[rig], func(u unseenLanding) bool { return now.Sub(u.at) >= every })
 	waiting := slices.ContainsFunc(waits, func(u unseenLanding) bool { return !u.arrived(lines) })
-	resting := b.partsResting(rig, together, every, now, waiting)
+	line, _ := HeldRedTogether(lines) // of batch together, when that is not 0
+	resting := b.partsResting(rig, together, line.IDs, every, now, waiting)
 	if waiting {
 		b.rest.unseen[rig] = waits
 		resting = append(resting, held...)
