@@ -192,11 +192,13 @@ func (f SuiteFiler) fileOne(ctx context.Context, epic EpicDetail, report SuiteRe
 
 // atMain is what running a file alone at a main that moved on says: the head it
 // ran at (empty when it did not run), whether the file passed there with no test
-// skipped, and the tests a pass that skipped some skipped.
+// skipped, the tests a pass that skipped some skipped, and why a run that failed
+// said nothing of the file (SpecRecheck.Void).
 type atMain struct {
 	sha     string
 	passed  bool
 	skipped int
+	void    string
 }
 
 // movedOn runs a file that is not flaky alone at the rig's origin's main when
@@ -227,9 +229,13 @@ func (f SuiteFiler) movedOn(ctx context.Context, report SuiteReport, file SuiteF
 	// A pass that skipped tests may have skipped the failing ones (a real-data test
 	// that waits on an environment variable): it is no proof the file mended, so
 	// the bug is filed as it stands (mw-gq6.2096).
-	there := atMain{sha: again.Sha, passed: again.Passed && again.Skipped == 0}
+	there := atMain{sha: again.Sha, passed: again.Passed && again.Skipped == 0, void: again.Void}
 	if again.Passed {
 		there.skipped = again.Skipped
+	}
+	if there.void != "" {
+		// The test never ran there: the bug is filed as it stands (mw-gq6.2332).
+		return there, []string{fmt.Sprintf("main moved to %s since %s but the run alone there could not say: %s", short(there.sha), short(report.Result.Sha), there.void)}
 	}
 	return there, nil
 }
@@ -320,11 +326,14 @@ func suiteDay(report SuiteReport) string {
 
 // suiteBugDescription is the description of a new bug. movedTo, when its sha is
 // not empty, is how the file's run alone went at the head main had moved on to:
-// it failed there, or passed with tests skipped (mw-gq6.1654, mw-gq6.2297).
+// it failed there, passed with tests skipped, or could not say
+// (mw-gq6.1654, mw-gq6.2297, mw-gq6.2332).
 func suiteBugDescription(report SuiteReport, file SuiteFile, movedTo atMain) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s on %s main at %s: %s.\n\n", file.File, report.Result.Rig, report.Result.Sha, suiteHow(file))
-	if movedTo.sha != "" {
+	if movedTo.void != "" {
+		fmt.Fprintf(&b, "Main moved on from %s (the run's sha) to %s; the run alone there could not say: %s\n\n", report.Result.Sha, movedTo.sha, movedTo.void)
+	} else if movedTo.sha != "" {
 		went := "failed there too"
 		if movedTo.skipped > 0 {
 			went = fmt.Sprintf("passed there, with %d %s skipped", movedTo.skipped, plural(movedTo.skipped, "test", "tests"))
