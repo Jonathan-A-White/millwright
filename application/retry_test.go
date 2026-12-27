@@ -1454,3 +1454,27 @@ func TestRetryOfAStoryWhoseWorktreeIsAHuskReadsNothingInItAndBundlesTheBranch(t 
 		t.Errorf("expected the report to say the worktree had lost its link to git, got:\n%s", out.String())
 	}
 }
+
+// mw-gq6.2294: the refusal of a queued story names its wait as mw status does,
+// so a land of its rig begun by hand, known by this host's live batch claim
+// alone, is said to be landing now.
+func TestRetryRefusalCountsThisHostsBatchClaimAsALandingOfTheRig(t *testing.T) {
+	for name, c := range map[string]struct {
+		expires time.Duration
+		landing bool
+	}{"live": {3 * time.Minute, true}, "run out": {-time.Minute, false}} {
+		t.Run(name, func(t *testing.T) {
+			tracker := apptest.NewFakeTracker()
+			aQueuedRetryStory(t, tracker, "mw-gq6.1", statusNow.Add(-time.Hour))
+			aBatchClaimOn(t, tracker, "millwright", "vps", statusNow.Add(c.expires))
+			var out strings.Builder
+			retry := aRetry(tracker, &fakeRetryLanding{}, &apptest.FakeVaultFiles{}, &out)
+			retry.Notes, retry.Now = tracker, func() time.Time { return statusNow }
+
+			_, err := retry.Run(context.Background(), "mw-gq6.1")
+			if err == nil || strings.Contains(err.Error(), "its batch is landing now") != c.landing {
+				t.Fatalf("expected a refusal saying landing now = %t, got %v", c.landing, err)
+			}
+		})
+	}
+}

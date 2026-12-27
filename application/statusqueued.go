@@ -36,6 +36,7 @@ type BatchWait struct {
 	// Landing says an `mw land` of the story's rig is alive on this host, though
 	// no batch-land job event names the rig: the job names the rigs it was
 	// scheduled for, and a pass lands a rig that fell due after (mw-gq6.858).
+	// One begun by hand is known by this host's batch claim (mw-gq6.2294).
 	Landing bool
 	// GateHeldBy is whose gate holds the host's gate lock while the rig's lander
 	// waits for it, empty when it does not wait.
@@ -116,10 +117,6 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 	}
 	jobs := s.batchJobsRunning(ctx)
 	landing := s.landingRigs(ctx)
-	holder := ""
-	if s.GateHolder != nil && len(landing) > 0 {
-		holder = s.GateHolder()
-	}
 	every := map[string]time.Duration{}
 	now := s.now()
 	lands := map[string]string{} // rig -> the other host its batch lands on
@@ -129,6 +126,17 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 		queuedIn[d.Merged().Rig] = append(queuedIn[d.Merged().Rig], d.Story.ID)
 	}
 	held := s.heldWaits(ctx, queuedIn)
+	for rig := range queuedIn {
+		if host := s.batchClaimedOn(ctx, rig, now); host != "" && host == s.Host {
+			landing[rig] = true
+		} else {
+			lands[rig] = host
+		}
+	}
+	holder := ""
+	if s.GateHolder != nil && len(landing) > 0 {
+		holder = s.GateHolder()
+	}
 	for _, d := range queued {
 		rig := d.Merged().Rig
 		if _, read := every[rig]; !read {
@@ -141,9 +149,6 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 		}
 		w := QueuedWait(d, jobs[rig])
 		w.Landing, w.Every = landing[rig], every[rig]
-		if _, read := lands[rig]; !read {
-			lands[rig] = s.batchLandsElsewhere(ctx, rig, now)
-		}
 		w.LandingOn = lands[rig]
 		if w.Landing && holder != "" && !ownBatch(holder, rig) {
 			w.GateHeldBy = holder
@@ -155,32 +160,30 @@ func (s Status) batchWaits(ctx context.Context, work WorkInHand) map[string]Batc
 	return waits
 }
 
-// batchLandsElsewhere is the other host rig's batch claim says it is landing on,
-// "" when none is, or it is this host's own (whose lines say the rest), or the
-// claim cannot be read.
-func (s Status) batchLandsElsewhere(ctx context.Context, rig string, now time.Time) string {
+// batchClaimedOn is the host whose live batch claim says rig's batch is landing
+// on it, "" when none does or the claim cannot be read. This host's own counts
+// as a landing of the rig here: every `mw land` takes it, one begun by hand too,
+// which no Landings names (mw-gq6.2294).
+func (s Status) batchClaimedOn(ctx context.Context, rig string, now time.Time) string {
 	if s.Notes == nil {
 		return ""
 	}
-	host, landing := BatchLandsOn(ctx, s.Notes, rig, now)
-	if !landing || host == s.Host {
-		return ""
-	}
+	host, _ := BatchLandsOn(ctx, s.Notes, rig, now)
 	return host
 }
 
-// landingRigs are the rigs with an `mw land` alive on this host: the landing
-// itself is the sign the rig's queue is being landed, whatever the job's events
-// name. A Landings that cannot be read names none.
+// landingRigs are the rigs with an `mw land` the follower began alive on this
+// host: the landing itself is the sign the rig's queue is being landed, whatever
+// the job's events name. A Landings that is absent or cannot be read names none.
 func (s Status) landingRigs(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
 	if s.Landings == nil {
-		return nil
+		return out
 	}
 	names, err := s.Landings.Pending(ctx)
 	if err != nil {
-		return nil
+		return out
 	}
-	out := make(map[string]bool, len(names))
 	for _, name := range names {
 		out[name] = true
 	}
@@ -265,9 +268,9 @@ func (b BatchRef) Line() string {
 }
 
 // batchesWithoutOutcome are the batches BatchDirs finds with no outcome.txt whose
-// rig has no mw land running or waiting to be collected (Landings): one still
-// running has no outcome yet. Whether a land runs that cannot be read, or a
-// vault that cannot be read, names none.
+// rig has no mw land running or waiting to be collected (Landings), and none
+// running under this host's batch claim: one still running has no outcome yet.
+// A Landings that cannot be read, or a vault that cannot be read, names none.
 func (s Status) batchesWithoutOutcome(ctx context.Context) []BatchRef {
 	if s.BatchDirs == nil {
 		return nil
@@ -289,7 +292,7 @@ func (s Status) batchesWithoutOutcome(ctx context.Context) []BatchRef {
 	}
 	var out []BatchRef
 	for _, b := range bare {
-		if !alive[b.Rig] {
+		if !alive[b.Rig] && (s.Host == "" || s.batchClaimedOn(ctx, b.Rig, s.now()) != s.Host) {
 			out = append(out, b)
 		}
 	}

@@ -201,3 +201,45 @@ func TestStatusSaysAStoryIsInTheBatchOnlyWhenItsMarkNamesOne(t *testing.T) {
 		}
 	})
 }
+
+// aBatchClaimOn keeps millwright's or another rig's batch claim for host on
+// tracker, its lease running out at expires, as mw land writes it.
+func aBatchClaimOn(t *testing.T, tracker *apptest.FakeTracker, rig, host string, expires time.Time) {
+	t.Helper()
+	lease := application.CrossSlotLease{Holder: "mw land on " + host, Host: host, Token: "t1",
+		Taken: statusNow.Add(-70 * time.Minute), Expires: expires}
+	mustDo(t, tracker.SetNote(context.Background(), application.BatchClaimKey(rig), lease.Note()))
+}
+
+// mw-gq6.2294: an mw land begun by hand is in no state directory of the
+// follower's, so mw status called the queued stories of its rig QUEUED TOO LONG,
+// with no batch running, while it ran. This host's live batch claim says it runs.
+func TestStatusCountsThisHostsBatchClaimAsALandingOfTheRig(t *testing.T) {
+	printed := func(t *testing.T, expires time.Time) string {
+		t.Helper()
+		q := newAQueuedStoryOnMillwright(t)
+		aBatchClaimOn(t, q.tracker, "millwright", "vps", expires)
+		report, err := application.Status{
+			Tracker: q.tracker, Notes: q.tracker, Batches: q.history, Landings: landingsAlive{},
+			MainHead: func(context.Context, string, string) (string, error) { return q.head, nil },
+			Host:     "vps", Seat: "builder", HostSilence: 2 * time.Hour,
+			Now: func() time.Time { return statusNow },
+		}.Run(context.Background())
+		if err != nil {
+			t.Fatalf("reading status: %v", err)
+		}
+		return strings.Join(strings.Fields(report.String()), " ")
+	}
+	t.Run("live", func(t *testing.T) {
+		got := printed(t, statusNow.Add(3*time.Minute))
+		if !strings.Contains(got, "its batch is landing now") || strings.Contains(got, "QUEUED TOO LONG") {
+			t.Fatalf("expected the story's batch said to be landing now, got:\n%s", got)
+		}
+	})
+	t.Run("run out", func(t *testing.T) {
+		got := printed(t, statusNow.Add(-time.Minute))
+		if !strings.Contains(got, "QUEUED TOO LONG") || strings.Contains(got, "its batch is landing now") {
+			t.Fatalf("expected a claim run out to count for nothing, got:\n%s", got)
+		}
+	})
+}
