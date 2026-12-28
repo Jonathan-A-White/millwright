@@ -50,25 +50,36 @@ func TestRunnerRunsAUserStepHere(t *testing.T) {
 // A step past its limit is stopped, everything it started with it.
 func TestRunnerStopsAStepAtItsLimit(t *testing.T) {
 	runner := hands.NewRunner("/usr/local/sbin/mw-hands-root")
-	// Two seconds: the output must hold "begun", which a loaded host can take
-	// more than a fraction of a second to start the step and print (mw-gq6.922).
-	runner.UserLimit = 2 * time.Second
 
 	// The sleep outlasts the hang guard: a run that waited for it is ended by the
 	// guard, not by its limit.
+	//
+	// The output must hold "begun", and a loaded host can take longer than a
+	// short limit to start the step and print (mw-gq6.922). The step leaves a
+	// mark once it has printed: until a run leaves it, run again with a longer
+	// limit, and judge the last run whole (mw-gq6.2337). The mark, not the
+	// output, decides: a run that lost its output is not run again.
 	type ran struct {
 		outcome application.HandsOutcome
 		err     error
 	}
-	got := hangguard.Call(t, "the step", func() ran {
-		outcome, err := runner.Run(context.Background(), userJob("echo begun; sleep 600"))
-		return ran{outcome, err}
-	})
+	var got ran
+	for _, limit := range []time.Duration{2 * time.Second, 30 * time.Second} {
+		runner.UserLimit = limit
+		printed := filepath.Join(t.TempDir(), "printed")
+		got = hangguard.Call(t, "the step", func() ran {
+			outcome, err := runner.Run(context.Background(), userJob("echo begun; : >"+printed+"; sleep 600"))
+			return ran{outcome, err}
+		})
+		if _, err := os.Stat(printed); err == nil {
+			break
+		}
+	}
 	outcome, err := got.outcome, got.err
 	if err != nil {
 		t.Fatalf("running: %v", err)
 	}
-	if outcome.Exit != 124 || !strings.Contains(outcome.Output, "begun") || !strings.Contains(outcome.Output, "gave up") {
+	if outcome.Exit != 124 || !strings.Contains(outcome.Output, "begun") || !strings.Contains(outcome.Output, "gave up on step s after "+runner.UserLimit.String()) {
 		t.Fatalf("expected the step stopped, exit 124, got %+v", outcome)
 	}
 }

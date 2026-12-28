@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,17 +30,31 @@ func TestRunKeepsWhatTheCommandPrintedOutAndErrTogether(t *testing.T) {
 
 func TestRunGivesUpAfterTheTimeoutAndSaysSo(t *testing.T) {
 	// The sleep outlasts the hang guard: a run that waited for it is ended by the
-	// guard, not by its 200 ms.
+	// guard, not by its limit.
+	//
+	// The limit is the subject, so it cannot be taken away, and a loaded host can
+	// start sh later than a short one ends it. The script leaves a mark once it
+	// has printed: until a run leaves it, run again with a longer limit, and
+	// judge the last run whole (mw-gq6.2337). The mark, not the output, decides:
+	// a run that lost its output is not run again.
 	type ran struct {
 		out string
 		err error
 	}
-	got := hangguard.Call(t, "the command", func() ran {
-		out, err := New(200*time.Millisecond).Run(context.Background(), t.TempDir(), "echo before; sleep 600; echo after")
-		return ran{out, err}
-	})
+	var got ran
+	var limit time.Duration
+	for _, limit = range []time.Duration{200 * time.Millisecond, 3 * time.Second, 30 * time.Second} {
+		dir := t.TempDir()
+		got = hangguard.Call(t, "the command", func() ran {
+			out, err := New(limit).Run(context.Background(), dir, "echo before; : >printed; sleep 600; echo after")
+			return ran{out, err}
+		})
+		if _, err := os.Stat(filepath.Join(dir, "printed")); err == nil {
+			break
+		}
+	}
 	out, err := got.out, got.err
-	if err == nil || !strings.Contains(err.Error(), "gave up after 200ms") {
+	if err == nil || !strings.Contains(err.Error(), "gave up after "+limit.String()) {
 		t.Errorf("error %v, want one saying it gave up", err)
 	}
 	if out != "before\n" {

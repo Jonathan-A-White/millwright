@@ -72,27 +72,44 @@ func TestAProgramThatIsNotThereIsAFailedRun(t *testing.T) {
 }
 
 func TestACommandThatOutlivesItsLimitIsStoppedAndReportedAsAFailure(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "finished")
 	// The shell starts sleep as a child and does not exec it, as a make would
 	// start a compiler: stopping the shell alone would leave the sleep running.
 	//
-	//
 	// The sleep outlasts the hang guard: a run that waited for it is ended by the
 	// guard, not by its limit.
-	after := rig.NewAfterLanding(
-		rig.WithAfterLimit(2*time.Second),
-		rig.WithAfterCommands(map[string]string{"millwright": "echo started; sleep 600; touch " + marker}),
+	//
+	// A loaded host can start sh later than a short limit stops it. The command
+	// leaves a mark once it has printed: until a run leaves it, run again with a
+	// longer limit, and judge the last run whole (mw-gq6.2337). The mark, not the
+	// output, decides: a run that lost its output is not run again.
+	var (
+		marker string
+		stopAt time.Duration
+		ran    application.Ran
+		err    error
 	)
-
-	ran, err := runAfterWithinTheHangGuard(t, after, "millwright")
+	for _, limit := range []time.Duration{2 * time.Second, 15 * time.Second} {
+		dir := t.TempDir()
+		printed := filepath.Join(dir, "printed")
+		marker = filepath.Join(dir, "finished")
+		stopAt = limit * time.Duration(application.AfterLandingStretch)
+		after := rig.NewAfterLanding(
+			rig.WithAfterLimit(limit),
+			rig.WithAfterCommands(map[string]string{"millwright": "echo started; : >" + printed + "; sleep 600; touch " + marker}),
+		)
+		ran, err = runAfterWithinTheHangGuard(t, after, "millwright")
+		if _, statErr := os.Stat(printed); statErr == nil {
+			break
+		}
+	}
 
 	if err != nil {
 		t.Fatalf("expected a command that took too long to be reported, not to fail the run: %v", err)
 	}
-	if ran.Succeeded() || ran.TimedOut != 4*time.Second || !strings.Contains(ran.Output, "started") {
+	if ran.Succeeded() || ran.TimedOut != stopAt || !strings.Contains(ran.Output, "started") {
 		t.Errorf("expected a stopped run that says its limit and keeps what it printed, got %+v", ran)
 	}
-	if line := ran.Line(); !strings.Contains(line, "stopped after 4s, still running") {
+	if line := ran.Line(); !strings.Contains(line, "stopped after "+stopAt.String()+", still running") {
 		t.Errorf("expected the line to say it was stopped, got %q", line)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -382,19 +399,34 @@ func (l *lateRead) now() time.Time {
 // The time each step of a line took is kept: the steps that ended, with the one
 // the run was stopped in, add up to the time the run took (mw-gq6.2076).
 func TestTheTimesOfTheStepsOfAStoppedLineAddUpToItsTime(t *testing.T) {
-	// Step 2's start is read over half a second late: its time goes to step 1.
-	clock := &lateRead{mark: application.AfterLandingStepMark(2, 3, "sleep 1"), late: 600 * time.Millisecond}
-	after := rig.NewAfterLanding(
-		rig.WithAfterLimit(2*time.Second),
-		rig.WithAfterCommands(map[string]string{"millwright": "sleep 1 && sleep 1 && sleep 30"}),
-		rig.WithAfterCommandsFrom(nil, clock.now),
+	// A loaded host can take longer than a short limit to reach step 3. Step 3
+	// leaves a mark once it has begun: until a run leaves it, run again with a
+	// longer limit, and judge the last run whole (mw-gq6.2337).
+	var (
+		ran    application.Ran
+		err    error
+		stopAt time.Duration
 	)
-	ctx := application.WithRunProgress(context.Background(), clock)
-	ran, err := after.Run(ctx, "millwright", t.TempDir())
+	for _, limit := range []time.Duration{2 * time.Second, 20 * time.Second} {
+		printed := filepath.Join(t.TempDir(), "printed")
+		stopAt = limit * time.Duration(application.AfterLandingStretch)
+		// Step 2's start is read over half a second late: its time goes to step 1.
+		clock := &lateRead{mark: application.AfterLandingStepMark(2, 3, "sleep 1"), late: 600 * time.Millisecond}
+		after := rig.NewAfterLanding(
+			rig.WithAfterLimit(limit),
+			rig.WithAfterCommands(map[string]string{"millwright": "sleep 1 && sleep 1 && { : >" + printed + "; sleep 600; }"}),
+			rig.WithAfterCommandsFrom(nil, clock.now),
+		)
+		ctx := application.WithRunProgress(context.Background(), clock)
+		ran, err = after.Run(ctx, "millwright", t.TempDir())
+		if _, statErr := os.Stat(printed); statErr == nil {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("expected a stopped line to be reported: %v", err)
 	}
-	if ran.TimedOut != 4*time.Second || ran.Step != 3 || len(ran.StepTook) != 3 {
+	if ran.TimedOut != stopAt || ran.Step != 3 || len(ran.StepTook) != 3 {
 		t.Fatalf("expected a line stopped in step 3 with three times, got %+v", ran)
 	}
 	var sum time.Duration
@@ -410,7 +442,7 @@ func TestTheTimesOfTheStepsOfAStoppedLineAddUpToItsTime(t *testing.T) {
 	if first, two := ran.StepTook[0], ran.StepTook[0]+ran.StepTook[1]; first < time.Second || two < 2*time.Second {
 		t.Errorf("expected step 1 to take at least 1s and steps 1 and 2 at least 2s, got %v", ran.StepTook)
 	}
-	if line := ran.Line(); !strings.Contains(line, "the whole line was stopped after 4s") || !strings.Contains(line, "step 3 ") {
+	if line := ran.Line(); !strings.Contains(line, "the whole line was stopped after "+stopAt.String()) || !strings.Contains(line, "step 3 ") {
 		t.Errorf("expected the line to say the whole was stopped and give the steps, got %q", line)
 	}
 }

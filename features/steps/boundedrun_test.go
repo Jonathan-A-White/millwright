@@ -52,24 +52,37 @@ func waitDead(t *testing.T, pid int) {
 }
 
 func TestRunBoundedReportsAHungChildAndKillsIt(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "pid")
 	// The shell waits on a child that never ends (it outlasts the hang guard), as
 	// a launch line waits on a fifo reader that has no writer: a run that waits
-	// for it is ended by the hang guard, not by its 300ms bound.
+	// for it is ended by the hang guard, not by its bound.
+	//
+	// A loaded host can start sh later than a short bound ends it. The pid file
+	// is written after the print: until a run writes it, run again with a longer
+	// bound, and judge the last run whole (mw-gq6.2337). The file, not the
+	// output, decides: a run that lost its output is not run again.
 	type ran struct {
 		out []byte
 		err error
 	}
-	got := hangguard.Call(t, "the hung child's run", func() ran {
-		out, err := runBounded(`the session ends as its launch line runs it`, 300*time.Millisecond,
-			"sh", "-c", "echo said-this; sleep 600 & echo $! > "+pidFile+"; wait")
-		return ran{out, err}
-	})
+	var got ran
+	var bound time.Duration
+	var pidFile string
+	for _, bound = range []time.Duration{300 * time.Millisecond, 3 * time.Second, 30 * time.Second} {
+		pidFile = filepath.Join(t.TempDir(), "pid")
+		got = hangguard.Call(t, "the hung child's run", func() ran {
+			out, err := runBounded(`the session ends as its launch line runs it`, bound,
+				"sh", "-c", "echo said-this; sleep 600 & echo $! > "+pidFile+"; wait")
+			return ran{out, err}
+		})
+		if raw, err := os.ReadFile(pidFile); err == nil && strings.HasSuffix(string(raw), "\n") {
+			break
+		}
+	}
 	out, err := got.out, got.err
 	if err == nil {
 		t.Fatalf("expected the hung child to be reported, got no error (output %q)", out)
 	}
-	for _, want := range []string{`the session ends as its launch line runs it`, "300ms", "said-this"} {
+	for _, want := range []string{`the session ends as its launch line runs it`, bound.String(), "said-this"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("expected the error to say %q, got: %v", want, err)
 		}
