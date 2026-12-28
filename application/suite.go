@@ -1257,9 +1257,41 @@ func skippedIn(output string) int {
 	return n
 }
 
+// packageNotRun is go test's line for a package it could not build or set up,
+// none of whose tests ran.
+var packageNotRun = regexp.MustCompile(`^FAIL\s+\S+ \[(?:build|setup) failed\]\s*$`)
+
+// ranNoTest says why the output of a failed run shows that it ran no test, or ""
+// when it does not show that: its server could not start, or go test says a
+// package was not built or set up and no failing test is named. voidRecheck and
+// a finding's command (FindingAnswer.Void) both decide it here (mw-gq6.2368).
+func ranNoTest(output string) string {
+	output = domain.StripANSI(output)
+	notRun := ""
+	for _, line := range strings.Split(output, "\n") {
+		if portInUse.MatchString(line) {
+			return "its server could not start: " + strings.TrimSpace(line)
+		}
+		if notRun == "" && packageNotRun.MatchString(line) {
+			notRun = strings.TrimSpace(line)
+		}
+	}
+	if notRun == "" {
+		return ""
+	}
+	// go test's own FAIL line of such a package is no test's name.
+	names, _ := FailingTests(output, math.MaxInt)
+	for _, name := range names {
+		if !strings.HasSuffix(name, " failed]") {
+			return ""
+		}
+	}
+	return "it failed without running a test: " + notRun
+}
+
 // voidRecheck says why a run of file alone says nothing of the file, or "" when
 // it does: a run of more than one test file was not run alone, whether it passed
-// or not, and a failed run whose server could not start, or whose output names no
+// or not, and a failed run that ran no test (ranNoTest), or whose output names no
 // failing test of the file, ran none of it. file may be a shorter spelling of the
 // path the runner prints, as a bug's Check line may be.
 func voidRecheck(dir, file string, alone Checked) string {
@@ -1269,12 +1301,10 @@ func voidRecheck(dir, file string, alone Checked) string {
 	if alone.Passed {
 		return ""
 	}
-	output := domain.StripANSI(alone.Output)
-	for _, line := range strings.Split(output, "\n") {
-		if portInUse.MatchString(line) {
-			return "its server could not start: " + strings.TrimSpace(line)
-		}
+	if why := ranNoTest(alone.Output); why != "" {
+		return why
 	}
+	output := domain.StripANSI(alone.Output)
 	for _, failed := range FailingFilesIn(dir, output) {
 		if failed.File == file || strings.HasSuffix(failed.File, "/"+file) {
 			return ""

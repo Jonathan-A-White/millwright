@@ -440,6 +440,10 @@ func (f TesterFiler) fixedOnMain(ctx context.Context, testerID, rig, seenAt stri
 		return "", ""
 	}
 	if ask.answer.Ran && !ask.answer.Passed {
+		if ask.answer.Void != "" {
+			f.say("  note: the command `%s` could not say at main %s, so the finding is filed: %s\n", command, short(ask.answer.Sha), ask.answer.Void)
+			return "", ""
+		}
 		return "", ask.answer.Sha
 	}
 	fixed, how := foundFixedOnMain(command, nil, ask.answer)
@@ -456,8 +460,8 @@ func (f TesterFiler) fixedOnMain(ctx context.Context, testerID, rig, seenAt stri
 
 // reproducedWhereSeen says whether command shows the fault at seenAt, the commit
 // the Tester story names: it failed there, or it named a test that commit did
-// not have. When it passed there, or the commit could not be read, a note says
-// why and the finding is filed.
+// not have. When it passed there or ran no test, or the commit could not be
+// read, a note says why and the finding is filed.
 func (f TesterFiler) reproducedWhereSeen(ctx context.Context, testerID, rig, seenAt, command string) bool {
 	at, ok := f.Main.(FindingRecheckerAt)
 	if !ok || seenAt == "" {
@@ -476,6 +480,10 @@ func (f TesterFiler) reproducedWhereSeen(ctx context.Context, testerID, rig, see
 	}
 	if !answer.Ran {
 		f.say("  note: the command `%s` did not run at %s, where the Tester saw the fault, so the finding is filed\n", command, short(seenAt))
+		return false
+	}
+	if answer.Void != "" {
+		f.say("  note: the command `%s` could not say at %s, where the Tester saw the fault, so the finding is filed: %s\n", command, short(seenAt), answer.Void)
 		return false
 	}
 	ran := !foundNoTestsToRun.MatchString(answer.Tail) || !strings.HasPrefix(command, "go test")

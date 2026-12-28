@@ -132,6 +132,9 @@ func (n Next) closeAsFixedOnMain(ctx context.Context, c *closeOut, report *NextR
 	case err != nil:
 		report.Notes = append(report.Notes, fmt.Sprintf("%s says the bug is fixed on %s, but its check was not re-run there: %s", c.id, c.target, firstLine(err.Error())))
 		return NextReport{}, false, nil
+	case !found.Passed && found.Void != "":
+		report.Notes = append(report.Notes, fmt.Sprintf("%s says the bug is fixed on %s, but %s at %s could not say: %s", c.id, c.target, check, short(found.Sha), found.Void))
+		return NextReport{}, false, nil
 	case !found.Passed:
 		report.Notes = append(report.Notes, fmt.Sprintf("%s says the bug is fixed on %s, but %s still fails there at %s", c.id, c.target, check, short(found.Sha)))
 		return NextReport{}, false, nil

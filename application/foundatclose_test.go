@@ -1588,3 +1588,144 @@ func TestAFindingIsNotJoinedToAFormulaStepClosedSinceItsBranchForked(t *testing.
 		})
 	}
 }
+
+// ranNoTestRuns are failed runs of a finding's go test that ran no test, and why
+// mw says each could not say (mw-gq6.2368). The port's line is well above the end
+// of the run, so it is read from the whole output.
+var ranNoTestRuns = map[string]struct {
+	output string
+	why    string
+}{
+	"port in use": {
+		"listen tcp 127.0.0.1:5142: bind: address already in use\n" + strings.Repeat("shutting down\n", 20),
+		"its server could not start: listen tcp 127.0.0.1:5142: bind: address already in use",
+	},
+	"build failed": {
+		"# example.com/app/application\napplication/a_test.go:3:2: undefined: Bar\nFAIL\texample.com/app/application [build failed]\nFAIL\n",
+		"it failed without running a test: FAIL\texample.com/app/application [build failed]",
+	},
+	"setup failed": {
+		"# example.com/app/application\napplication/a_test.go:3:2: no required module provides package x\nFAIL\texample.com/app/application [setup failed]\nFAIL\n",
+		"it failed without running a test: FAIL\texample.com/app/application [setup failed]",
+	},
+}
+
+// ranTestRuns are failed runs of a finding's go test that ran a test.
+var ranTestRuns = map[string]string{
+	"a test failed": "--- FAIL: TestDiagramsRedrawn (0.00s)\n    a_test.go:9: wrong\nFAIL\nFAIL\texample.com/app/application\t0.1s\n",
+	"a test failed beside a package not built": "--- FAIL: TestDiagramsRedrawn (0.00s)\n    a_test.go:9: wrong\nFAIL\texample.com/app/application\t0.1s\n" +
+		"FAIL\texample.com/app/other [build failed]\nFAIL\n",
+}
+
+// findingRuns is a Suite that reads a finding with runs that print what
+// outputs says, the first on main and the next where the fault was seen; an
+// empty output is a pass.
+func findingRuns(rig, main, finder string, outputs ...string) application.Suite {
+	runs := 0
+	suite, _ := recheckSuite(&apptest.FakeSuiteRunner{Respond: func(_, command string) (application.Checked, error) {
+		if !strings.HasPrefix(command, "go test") {
+			return application.Checked{}, nil // the count of a named file's lines
+		}
+		out := outputs[min(runs, len(outputs)-1)]
+		runs++
+		if out == "" {
+			return application.Checked{Passed: true, Output: "ok  \texample.com/app/application\t0.1s\n"}, nil
+		}
+		return application.Checked{Output: out}, nil
+	}})
+	suite.Rigs = map[string]string{rig: "/rigs/" + rig}
+	heads := apptest.NewFakeRigHeads()
+	heads.SetHead("/rigs/"+rig, main)
+	heads.AddCommit("/rigs/"+rig, finder)
+	suite.Heads = heads
+	return suite
+}
+
+// A run of a finding's command that ran no test says nothing of the finding
+// (mw-gq6.2368): on main no sha is kept as where it failed and the bug is filed;
+// where the fault was seen it is no reproduction, so a pass on main drops nothing.
+func TestFindingRunThatRanNoTestIsNotAFailure(t *testing.T) {
+	const mainSha, finderSha = "21bc605c1d9e", "0123456789abcdef"
+	comment := "Done.\nFound, not fixed:\n" + reproFinding + "\nFor the rig memory: nothing"
+	landed := func(t *testing.T, outputs ...string) (filed []application.StoryDetail, body, notes string) {
+		t.Helper()
+		filed, body, report := landedWithFindings(t, comment, findingRuns("millwright", mainSha, finderSha, outputs...))
+		return filed, body, strings.Join(report.Notes, "\n")
+	}
+	tested := func(t *testing.T, outputs ...string) (filed application.TesterFiled, description, said string) {
+		t.Helper()
+		finding := testerFinding()
+		finding.Acceptance = "go test ./application -run TestReaderKeepsItsPage passes\nSweep: every viewport effect in src/ is grepped for state it drops"
+		tracker, rules := testerFileEpic(t)
+		var out strings.Builder
+		filed, err := application.TesterFiler{Tracker: tracker, Rules: rules, Out: &out,
+			Main: findingRuns("lampas", mainSha, "abc1234", outputs...)}.File(context.Background(), "mw-e.2", finding)
+		mustDo(t, err)
+		if filed.ID != "" {
+			d, err := tracker.ShowStory(context.Background(), filed.ID)
+			mustDo(t, err)
+			description = d.Description
+		}
+		return filed, description, out.String()
+	}
+
+	for name, c := range ranNoTestRuns {
+		t.Run(name+" on main", func(t *testing.T) {
+			filed, _, notes := landed(t, c.output)
+			if len(filed) != 1 || strings.Contains(filed[0].Description, "Main's sha") {
+				t.Fatalf("expected one bug filed naming no commit, got %+v", filed)
+			}
+			if !strings.Contains(notes, "could not say") || !strings.Contains(notes, c.why) {
+				t.Errorf("expected a note that the run could not say, and why (%q), got %q", c.why, notes)
+			}
+		})
+		t.Run(name+" on main, from a Tester", func(t *testing.T) {
+			filed, description, said := tested(t, c.output)
+			if filed.ID == "" || strings.Contains(description, "Main's sha") {
+				t.Fatalf("expected the finding filed naming no commit, got %+v:\n%s", filed, description)
+			}
+			if !strings.Contains(said, "could not say") || !strings.Contains(said, c.why) {
+				t.Errorf("expected it said that the run could not say, and why (%q), got %q", c.why, said)
+			}
+		})
+		t.Run(name+" at the finder's commit", func(t *testing.T) {
+			filed, body, notes := landed(t, "", c.output)
+			if len(filed) != 1 || strings.Contains(body, "already fixed on main") {
+				t.Fatalf("expected the finding filed, not taken as fixed, got %+v and:\n%s", filed, body)
+			}
+			if !strings.Contains(notes, "could not say at the finder's commit "+finderSha[:9]) || !strings.Contains(notes, c.why) {
+				t.Errorf("expected a note that the run at the finder's commit could not say, and why (%q), got %q", c.why, notes)
+			}
+		})
+		t.Run(name+" where the Tester saw it", func(t *testing.T) {
+			filed, description, said := tested(t, "", c.output)
+			if filed.ID == "" || filed.FixedOnMain != "" || strings.Contains(description, "Main's sha") {
+				t.Fatalf("expected the finding filed, not taken as fixed, got %+v:\n%s", filed, description)
+			}
+			if !strings.Contains(said, "could not say at abc1234") || !strings.Contains(said, c.why) {
+				t.Errorf("expected it said that the run there could not say, and why (%q), got %q", c.why, said)
+			}
+		})
+	}
+
+	for name, output := range ranTestRuns {
+		t.Run(name+" on main", func(t *testing.T) {
+			filed, _, notes := landed(t, output)
+			if len(filed) != 1 || !strings.Contains(filed[0].Description, "\nMain's sha: "+mainSha+"\n") || strings.Contains(notes, "could not say") {
+				t.Errorf("expected the bug filed naming the commit it failed at, got %+v with notes %q", filed, notes)
+			}
+			tester, description, said := tested(t, output)
+			if tester.ID == "" || !strings.Contains(description, "\nMain's sha: "+mainSha+"\n") || strings.Contains(said, "could not say") {
+				t.Errorf("expected the Tester's finding filed naming the commit it failed at, got %+v:\n%s\n%s", tester, description, said)
+			}
+		})
+		t.Run(name+" at the finder's commit", func(t *testing.T) {
+			if filed, body, _ := landed(t, "", output); len(filed) != 0 || !strings.Contains(body, "already fixed on main") {
+				t.Errorf("expected the finding dropped as fixed, got %+v and:\n%s", filed, body)
+			}
+			if tester, _, _ := tested(t, "", output); tester.ID != "" || tester.FixedOnMain == "" {
+				t.Errorf("expected the Tester's finding dropped as fixed, got %+v", tester)
+			}
+		})
+	}
+}

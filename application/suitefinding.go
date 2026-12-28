@@ -75,6 +75,10 @@ func (s Suite) recheckFinding(ctx context.Context, rig, rigDir, rev, command str
 		return FindingAnswer{}, fmt.Errorf("`%s` could not be run in %s: %s", command, dir, checked.Tail(3))
 	}
 	answer.Ran, answer.Passed, answer.Tail = true, checked.Passed, checked.Tail(SpecRecheckTail)
+	if !checked.Passed {
+		// Read from the whole output: the tail may not hold why no test ran.
+		answer.Void = ranNoTest(checked.Output)
+	}
 	return answer, nil
 }
 

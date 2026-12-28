@@ -1072,6 +1072,9 @@ type FindingAnswer struct {
 	Passed bool
 	Tail   string
 	Lines  map[string]int
+	// Void is why a run that did not pass says nothing of the finding (ranNoTest),
+	// or "" when the command failed.
+	Void string
 }
 
 // Skipped is how many tests the run's tail says it skipped (zero when it does not
@@ -1340,7 +1343,11 @@ func (n Next) findingOnMain(ctx context.Context, c *closeOut, report *NextReport
 	}
 	fixed, how = foundFixedOnMain(ask.command, ask.files, ask.answer)
 	if ask.command != "" && ask.answer.Ran && !ask.answer.Passed {
-		failedAt = ask.answer.Sha
+		if ask.answer.Void != "" {
+			report.Notes = append(report.Notes, fmt.Sprintf("the command `%s` of the finding of %s could not say at main %s, so its bug is filed: %s", ask.command, c.id, short(ask.answer.Sha), ask.answer.Void))
+		} else {
+			failedAt = ask.answer.Sha
+		}
 	}
 	if !fixed {
 		return fixed, how, failedAt
@@ -1411,8 +1418,8 @@ func (n Next) linesAtFinder(ctx context.Context, c *closeOut, report *NextReport
 
 // reproducedAtFinder says whether command shows the fault at the finder's own
 // commit: it failed there, or it named a test that commit did not have. When it
-// does not (it passed there), or the commit could not be read, a note says why
-// and the bug is filed (mw-gq6.1733).
+// does not (it passed there, or ran no test), or the commit could not be read, a
+// note says why and the bug is filed (mw-gq6.1733, mw-gq6.2368).
 func (n Next) reproducedAtFinder(ctx context.Context, c *closeOut, report *NextReport, command string) bool {
 	at, ok := n.FindingChecks.(FindingRecheckerAt)
 	rev := finderRev(report.How)
@@ -1435,6 +1442,10 @@ func (n Next) reproducedAtFinder(ctx context.Context, c *closeOut, report *NextR
 	}
 	if !answer.Ran {
 		report.Notes = append(report.Notes, fmt.Sprintf("the command `%s` of the finding of %s did not run at the finder's commit %s, so its bug is filed", command, c.id, short(rev)))
+		return false
+	}
+	if answer.Void != "" {
+		report.Notes = append(report.Notes, fmt.Sprintf("the command `%s` of the finding of %s could not say at the finder's commit %s, so its bug is filed: %s", command, c.id, short(answer.Sha), answer.Void))
 		return false
 	}
 	ran := !foundNoTestsToRun.MatchString(answer.Tail) || !strings.HasPrefix(command, "go test")
