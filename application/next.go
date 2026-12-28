@@ -267,7 +267,8 @@ type Next struct {
 	GateRecords CheckRecords
 
 	// FirstRuns is where a gate with no Vault, mw check's, keeps what a first run
-	// that was run again printed (keepFirstRun); nil keeps none.
+	// that was run again printed (keepFirstRun, noteFailedInWorktree); nil keeps
+	// none.
 	FirstRuns CheckRecords
 
 	// RelatedChecks runs a rig's related-tests line at the landing gate, in
@@ -2396,13 +2397,7 @@ func (n Next) failureGoesOnToTheMerge(ctx context.Context, c *closeOut, report *
 		return false
 	}
 	c.worktreeFailed = true
-	note := fmt.Sprintf("the rig's tests failed in the worktree (`%s`", checked.Command)
-	if failing := FailingTestsShort(checked.Output); failing != "" {
-		note += ": " + failing
-	}
-	note += fmt.Sprintf("), but %s has %d commits this branch was cut before, so they are run on the merged result instead", c.target, behind)
-	report.Notes = append(report.Notes, note)
-	n.print("  note    " + note + "\n")
+	n.noteFailedInWorktree(ctx, c, report, checked, behind, "they are run on the merged result instead")
 	return true
 }
 

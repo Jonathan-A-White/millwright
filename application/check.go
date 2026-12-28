@@ -177,8 +177,9 @@ type Check struct {
 	// keeps none.
 	Logs CheckLogs
 	// KeepFirstRuns keeps what a whole check's gate printed on a first run that
-	// was run again, as a file of the story's run in Records (mw-gq6.2335). The
-	// command line sets it; a Check without it writes no such file.
+	// was run again, as a file of the story's run in Records (mw-gq6.2335,
+	// mw-gq6.2352). The command line sets it; a Check without it writes no such
+	// file.
 	KeepFirstRuns bool
 
 	// Vault is the directory of the vault the story's beads are in: the -C of the
@@ -294,8 +295,8 @@ func CheckFailedLogFileName(attempt, which int) string {
 	return fmt.Sprintf("check-%d.failed-%d.log", attempt, which)
 }
 
-// wholeFailuresKept is the most failed logs of one attempt's whole checks that are
-// kept apart; a log past it is kept over the last.
+// wholeFailuresKept is the most failed logs of one attempt's whole checks and
+// runs that are kept apart; a log past it is kept over the last.
 const wholeFailuresKept = 50
 
 // keepFailedLog keeps the log of a whole check that failed in the next free
@@ -304,16 +305,25 @@ const wholeFailuresKept = 50
 // it failed. A write that fails is noted, not a reason to say less.
 func (k Check) keepFailedLog(ctx context.Context, storyID string, attempt int, text string, shown io.Writer) {
 	ctx = context.WithoutCancel(ctx)
+	name := nextFailedLogName(ctx, k.Logs, storyID, attempt)
+	if _, err := k.Logs.PutRunFile(ctx, storyID, name, text); err != nil && shown != nil {
+		fmt.Fprintf(shown, "  note    the failed log of this check could not be kept in the run of %s: %v\n", storyID, err)
+	}
+}
+
+// nextFailedLogName is the next CheckFailedLogFileName of a story's attempt that
+// its run does not hold yet.
+func nextFailedLogName(ctx context.Context, run interface {
+	ReadRunFile(ctx context.Context, storyID, name string) (string, error)
+}, storyID string, attempt int) string {
 	which := 1
 	for which < wholeFailuresKept {
-		if _, err := k.Logs.ReadRunFile(ctx, storyID, CheckFailedLogFileName(attempt, which)); err != nil {
+		if _, err := run.ReadRunFile(ctx, storyID, CheckFailedLogFileName(attempt, which)); err != nil {
 			break
 		}
 		which++
 	}
-	if _, err := k.Logs.PutRunFile(ctx, storyID, CheckFailedLogFileName(attempt, which), text); err != nil && shown != nil {
-		fmt.Fprintf(shown, "  note    the failed log of this check could not be kept in the run of %s: %v\n", storyID, err)
-	}
+	return CheckFailedLogFileName(attempt, which)
 }
 
 // CheckStarter starts mw check on a story as a process of its own that outlives
