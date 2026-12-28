@@ -886,9 +886,9 @@ func RebaseKickoffPrompt(seat, storyID, vaultDir, onto string) string {
 		"%s"+
 		"Say on the story, in one comment, what the conflicts were and how you resolved them. "+
 		"Once the rebase is committed, run `mw check %s` and fix whatever it refuses. "+
-		"When you end, mw next lands the branch; if it still conflicts it stops, and nobody is sent back again. "+
+		"When you end, mw next lands the branch; if it still conflicts, it is sent back to rebase again only if %s has moved since this send-back, at most %d times in all, and otherwise it stops. "+
 		"This session is headless and ends when your turn ends. %s"+
-		"Commit before you stop.", seat, storyID, onto, onto, bdVault(vaultDir), storyID, longCommandAdvice)
+		"Commit before you stop.", seat, storyID, onto, onto, bdVault(vaultDir), storyID, onto, MaxRebaseSends, longCommandAdvice)
 }
 
 // MergeFixKickoffPrompt is the first thing a session sent back to fix the

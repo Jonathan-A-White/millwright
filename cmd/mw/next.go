@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,12 +48,13 @@ func newNextCmd() *cobra.Command {
 			"that combination. The push is never forced; a push the remote refuses because the branch moved is\n" +
 			"fetched and tried again a few times, and a push that fails on a fault at the remote itself — never a\n" +
 			"stated refusal — is tried again in place a few times too, waiting between tries (push_tries and\n" +
-			"push_wait_seconds). A branch that does not merge without conflicts is sent back, once, to a fresh Builder\n" +
+			"push_wait_seconds). A branch that does not merge without conflicts is sent back to a fresh Builder\n" +
 			"session in the same worktree, told to rebase onto the target branch, resolve, run the suite and\n" +
 			"commit; the story is recorded rebase=sent-back and the mw next that session ends with lands it. A\n" +
-			"second conflict stops as any refusal does, and nobody is sent back again. Then the worktree goes,\n" +
-			"one line is appended to the seat's ledger, the story is closed, the hosts are brought level, and\n" +
-			"whatever is ready here is dispatched.\n\n" +
+			"branch that conflicts again is sent back to rebase again only when the target branch has moved since\n" +
+			"the last send-back, at most " + strconv.Itoa(application.MaxRebaseSends) + " times in all; otherwise the conflict stops as any\n" +
+			"refusal does. Then the worktree goes, one line is appended to the seat's ledger, the story is closed,\n" +
+			"the hosts are brought level, and whatever is ready here is dispatched.\n\n" +
 			"On a rig whose file says landing = \"batch\" (plans/0117), a branch that passes the checks is not\n" +
 			"merged: it is pushed to the remote as itself, mw/<story>, never forced; the story is recorded\n" +
 			"run=queued, left open and claimed with its worktree kept, one ledger line says it is queued for\n" +
