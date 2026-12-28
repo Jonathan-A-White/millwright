@@ -59,7 +59,7 @@ func boundedInstalls(ctx context.Context, bound time.Duration, say io.Writer, tr
 		if at == "" {
 			at = "nothing printed"
 		}
-		line := fmt.Sprintf("mw: `%s` was still running at %s, %s after it began, so its process group was ended (it was at: %s); %s\n",
+		line := fmt.Sprintf("mw: `%s` was still running at %s, having run for %s, so its process group was ended (it was at: %s); %s\n",
 			hung, time.Now().UTC().Format("15:04:05Z"), bound, at, next)
 		if kept.Len() > 0 && !strings.HasSuffix(kept.String(), "\n") {
 			kept.WriteString("\n")
@@ -78,19 +78,20 @@ func boundedInstalls(ctx context.Context, bound time.Duration, say io.Writer, tr
 
 // runInstalling is runLine for a command line whose `npm ci` and `npm install`
 // steps are each given at most bound: one over it has the line's process group
-// ended, and the line is run once more, so that the step is.
-func runInstalling(ctx context.Context, bound time.Duration, shell, command, dir string, nice int, env []string) (string, error) {
+// ended, and the line is run once more, so that the step is. What the host gave
+// way, as gaveWay says it (nil for none), is no part of a step's time.
+func runInstalling(ctx context.Context, bound time.Duration, gaveWay application.GiveWaySpans, shell, command, dir string, nice int, env []string) (string, error) {
 	if !strings.Contains(command, "npm") {
 		return runLine(ctx, shell, command, dir, nice, env)
 	}
 	return boundedInstalls(ctx, bound, os.Stderr, func(ctx context.Context) (string, string, error) {
-		return runWatched(ctx, bound, shell, command, dir, nice, env)
+		return runWatched(ctx, bound, gaveWay, shell, command, dir, nice, env)
 	})
 }
 
 // runWatched is one run of command by runLine, ended when an install step of it
 // has run for bound.
-func runWatched(ctx context.Context, bound time.Duration, shell, command, dir string, nice int, env []string) (output, hung string, err error) {
+func runWatched(ctx context.Context, bound time.Duration, gaveWay application.GiveWaySpans, shell, command, dir string, nice int, env []string) (output, hung string, err error) {
 	read, write, err := os.Pipe()
 	if err != nil {
 		return "", "", err
@@ -104,23 +105,44 @@ func runWatched(ctx context.Context, bound time.Duration, shell, command, dir st
 	heard := make(chan struct{})
 	go func() {
 		defer close(heard)
+		// step counts what has been heard, so that a look at a step that has
+		// ended ends nothing. It and timer are under mu.
+		var step int
 		var timer *time.Timer
 		stop := func() {
+			mu.Lock()
+			defer mu.Unlock()
+			step++
 			if timer != nil {
 				timer.Stop()
 			}
 		}
 		defer stop()
+		watch := func(args string) {
+			mu.Lock()
+			defer mu.Unlock()
+			this, began := step, time.Now()
+			var look func()
+			look = func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if step != this {
+					return
+				}
+				if ran := ownTime(ctx, gaveWay, began); ran < bound {
+					timer = time.AfterFunc(lookAfter(bound, ran), look)
+					return
+				}
+				expired = "npm " + args
+				cancel()
+			}
+			timer = time.AfterFunc(bound, look)
+		}
 		said := bufio.NewScanner(read)
 		for said.Scan() {
 			stop()
 			if args, ok := strings.CutPrefix(said.Text(), "start "); ok {
-				timer = time.AfterFunc(bound, func() {
-					mu.Lock()
-					expired = "npm " + args
-					mu.Unlock()
-					cancel()
-				})
+				watch(args)
 			}
 		}
 	}()
