@@ -245,7 +245,7 @@ func (l EpicLevel) level(ctx context.Context, rig, main, branch string, epic Sto
 	// target the epic branch, whose own slots it therefore takes. It stands in the
 	// queue for the gate lock by its epic's priority.
 	c := &closeOut{
-		id: "the level of " + branch, detail: StoryDetail{Priority: epic.Priority},
+		id: "the level of " + branch, keepsIn: epic.Story.ID, detail: StoryDetail{Priority: epic.Priority},
 		path: domain.Path{Rig: rig, Branch: branch}, rigDir: n.Rigs[rig],
 		branch: StartPoint(n.remote(), main), target: branch, began: n.now(), own: []ownCheck{},
 	}

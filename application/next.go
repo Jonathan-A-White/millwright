@@ -266,6 +266,10 @@ type Next struct {
 	GateParts   GateParts
 	GateRecords CheckRecords
 
+	// FirstRuns is where a gate with no Vault, mw check's, keeps what a first run
+	// that was run again printed (keepFirstRun); nil keeps none.
+	FirstRuns CheckRecords
+
 	// RelatedChecks runs a rig's related-tests line at the landing gate, in
 	// place of the rig's whole tests, on the files the branch changed
 	// (mw-gq6.601). Nil runs the whole tests: mw check never sets it.
@@ -843,6 +847,14 @@ type closeOut struct {
 	// nil for a story, whose files go in runs/<id>/. A batch's id is its label,
 	// 'batch 3 of lampas', which is no name for a directory (mw-gq6.969).
 	place *batchPlace
+	// keepsIn is the story whose run keeps what a gate's first run printed, for
+	// a close-out whose id is no story's (an epic's level); empty is the id.
+	keepsIn string
+	// firstRuns counts the first runs a batch kept in its folder, and
+	// firstRunRecords takes their paths for its commit (keepFirstRun); nil for a
+	// story's close-out.
+	firstRuns       *int
+	firstRunRecords *[]string
 	// waitsWhenBusy is set on a batch's gate: a wait for the host to calm that
 	// ends with it over its cores runs no tests, however far over, and the batch
 	// waits for the next landing (HostStillBusyError, mw-gq6.1007).

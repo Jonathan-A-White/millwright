@@ -176,6 +176,10 @@ type Check struct {
 	// for its story that no other story's check can overwrite (mw-gq6.380). Nil
 	// keeps none.
 	Logs CheckLogs
+	// KeepFirstRuns keeps what a whole check's gate printed on a first run that
+	// was run again, as a file of the story's run in Records (mw-gq6.2335). The
+	// command line sets it; a Check without it writes no such file.
+	KeepFirstRuns bool
 
 	// Vault is the directory of the vault the story's beads are in: the -C of the
 	// bd command a check's wait-limit line gives for the gate's formula step
@@ -248,6 +252,14 @@ type Check struct {
 
 	// Out is where the report is printed. A nil Out prints nothing.
 	Out io.Writer
+}
+
+// firstRuns is where the check's gate keeps its first runs, nil for nowhere.
+func (k Check) firstRuns() CheckRecords {
+	if !k.KeepFirstRuns {
+		return nil
+	}
+	return k.Records
 }
 
 // CheckLogs is the part of the vault that keeps a check's log: one file of a
@@ -740,6 +752,7 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		NamedChecks:   k.NamedChecks,
 		GateParts:     k.Parts,
 		GateRecords:   k.Records,
+		FirstRuns:     k.firstRuns(),
 		Changes:       k.Changes,
 		AddedLines:    k.AddedLines,
 		Rules:         k.Rules,

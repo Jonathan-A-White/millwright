@@ -562,10 +562,11 @@ func (n Next) mergedResultGate(ctx context.Context, c *closeOut, report *NextRep
 		again, err := n.timedChecks(ctx, c, report, dir, span)
 		c.gate.settleRerun(again, err, m.busy)
 		m.calmed, m.failed = false, false
+		kept := n.keepFirstRun(ctx, c, report, m.first, err)
 		if over := n.failedFarOver(ctx, onMerged, m.first, again, err); over != nil {
 			return gated{Err: over}, ""
 		}
-		said := ranTwice(onMerged, n.Host, m.busy, m.first, again, err)
+		said := firstRunKeptAt(ranTwice(onMerged, n.Host, m.busy, m.first, again, err), kept)
 		report.Notes = append(report.Notes, said)
 		return secondStopped(gated{Checked: again, Err: err, Said: said}, onMerged, m.first), ""
 	}
@@ -762,10 +763,11 @@ func (n Next) gateRunAgain(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	again, err := n.timedChecks(ctx, c, report, dir, span)
 	c.gate.settleRerun(again, err, busy)
+	kept := n.keepFirstRun(ctx, c, report, first, err)
 	if over := n.failedFarOver(ctx, what, first, again, err); over != nil {
 		return gated{Err: over}, before
 	}
-	said := ranTwice(what, n.Host, busy, first, again, err)
+	said := firstRunKeptAt(ranTwice(what, n.Host, busy, first, again, err), kept)
 	report.Notes = append(report.Notes, said)
 	return secondStopped(gated{Checked: again, Err: err, Said: said}, what, first), before
 }
@@ -834,7 +836,8 @@ func (n Next) waitToRunAgain(ctx context.Context, c *closeOut, report *NextRepor
 
 // ranTwice says how a gate that was run twice went. A first run whose tests
 // passed on the second is a flake, and the sentence names the tests the first
-// run failed, as the output of that run is not kept (mw-gq6.699).
+// run failed (mw-gq6.699); a gate says beside it where that run's output is kept
+// (firstRunKeptAt).
 func ranTwice(what, host string, busy LoadReading, first, again Checked, err error) string {
 	said := fmt.Sprintf("%s ran twice: the first run failed while %s was %s, the second run %s",
 		what, host, atLoad(busy), secondRun(again, err))
