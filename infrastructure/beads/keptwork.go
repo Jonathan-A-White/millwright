@@ -254,6 +254,71 @@ func (l *liveListing) childCounts() map[string]int {
 	return counts
 }
 
+// unfinishedChildren is the beads `bd list --parent id --status <unfinished>`
+// lists: those of an unfinished status hung from id, or, with no parent-child
+// link at all, named under it by their own id, and no gate, which bd hides.
+func (l *liveListing) unfinishedChildren(id string) []bead {
+	var children []bead
+	for _, b := range l.beads {
+		under := b.Parent == id || b.Parent == "" && strings.HasPrefix(b.ID, id+".")
+		if under && listedUnfinished(b) {
+			children = append(children, b)
+		}
+	}
+	return children
+}
+
+// unfinishedChildCounts is how many beads hang from each parent as
+// Gateway.withChildren counts them from bd's list: childCounts less the gates
+// and the statuses that list does not ask for.
+func (l *liveListing) unfinishedChildCounts() map[string]int {
+	counts := map[string]int{}
+	for _, b := range l.beads {
+		if b.Parent != "" && listedUnfinished(b) {
+			counts[b.Parent]++
+		}
+	}
+	return counts
+}
+
+// listedUnfinished says whether a bd list of the unfinished statuses holds b.
+func listedUnfinished(b bead) bool {
+	return b.Type != typeGate && slices.Contains(unfinishedStatuses, b.Status)
+}
+
+// liveEpics is the epics open or in progress.
+func (l *liveListing) liveEpics() []bead {
+	var epics []bead
+	for _, b := range l.beads {
+		if b.Type == TypeEpic && (b.Status == StatusOpen || b.Status == StatusInProgress) {
+			epics = append(epics, b)
+		}
+	}
+	return epics
+}
+
+// iced is the beads `bd list --status deferred --label icebox --exclude-type
+// epic` lists, in its order: the most urgent first, the newest first among
+// those, and by id among those filed at once. bd hides gates.
+func (l *liveListing) iced() []bead {
+	var iced []bead
+	for _, b := range l.withStatus(StatusDeferred) {
+		if b.Type != typeGate && slices.Contains(b.Labels, application.LabelIcebox) {
+			iced = append(iced, b)
+		}
+	}
+	sort.Slice(iced, func(i, j int) bool {
+		if iced[i].priority() != iced[j].priority() {
+			return iced[i].priority() < iced[j].priority()
+		}
+		if !iced[i].created().Equal(iced[j].created()) {
+			return iced[i].created().After(iced[j].created())
+		}
+		return iced[i].ID < iced[j].ID
+	})
+	return iced
+}
+
 // withStatus is the beads with status that are no epic, in the order filed.
 func (l *liveListing) withStatus(status string) []bead {
 	var found []bead

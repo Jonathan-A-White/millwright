@@ -53,6 +53,9 @@ const (
 	TypeMolecule = "molecule"
 )
 
+// typeGate is the type of a gate bead, which bd list hides.
+const typeGate = "gate"
+
 // Gateway reads and writes stories in one vault's beads database.
 type Gateway struct {
 	vault   string
@@ -420,9 +423,10 @@ func (g *Gateway) ShowEpic(ctx context.Context, id string) (application.EpicDeta
 }
 
 // ShowEpicUnfinished implements application.WorkTracker: ShowEpic with only the
-// stories that are not closed, read by one bd list of the epic's unfinished
-// children bounded to one more than application.BdBigParentChildren, never a
-// list of its closed ones (mw-gq6.1934).
+// stories that are not closed, never read by a list of its closed ones
+// (mw-gq6.1934). A Gateway with a kept connection reads them from the live beads
+// (mw-gq6.2356); otherwise it is one bd list of the epic's unfinished children,
+// bounded to one more than application.BdBigParentChildren.
 func (g *Gateway) ShowEpicUnfinished(ctx context.Context, id string) (application.EpicDetail, error) {
 	if strings.TrimSpace(id) == "" {
 		return application.EpicDetail{}, fmt.Errorf("reading an epic: which epic?")
@@ -436,7 +440,14 @@ func (g *Gateway) ShowEpicUnfinished(ctx context.Context, id string) (applicatio
 	}
 	defaults := domain.PathFromMetadata(epic.pathMetadata())
 
-	children, kept := g.childrenInRun(ctx, id, false)
+	live, overConnection := g.liveOverConnection(ctx)
+	var children []bead
+	var kept bool
+	if overConnection {
+		children, kept = live.unfinishedChildren(id), true
+	} else {
+		children, kept = g.childrenInRun(ctx, id, false)
+	}
 	if !kept {
 		out, err := g.call(ctx, "list", "--parent", id, "--status", strings.Join(unfinishedStatuses, ","),
 			"--limit", strconv.Itoa(application.BdBigParentChildren+1), "--json")
@@ -455,7 +466,12 @@ func (g *Gateway) ShowEpicUnfinished(ctx context.Context, id string) (applicatio
 	for _, story := range inSiblingOrder(children) {
 		stories = append(stories, story.detail(defaults))
 	}
-	if stories, err = g.countingChildren(ctx, stories); err != nil {
+	if overConnection {
+		counts := live.unfinishedChildCounts()
+		for i := range stories {
+			stories[i].Children = counts[stories[i].Story.ID]
+		}
+	} else if stories, err = g.countingChildren(ctx, stories); err != nil {
 		return application.EpicDetail{}, err
 	}
 	return application.EpicDetail{
@@ -1011,10 +1027,15 @@ func (g *Gateway) showEach(ctx context.Context, ids []string, extra ...string) (
 // a bead is lost only when bd show says it is not there. Against a database in
 // the vault there is no round trip to save, and readBeads reads them whole.
 func (g *Gateway) readOwn(ctx context.Context, ids []string) (map[string]bead, error) {
+	// Before the run cache is asked, which would index every bead to answer
+	// nothing (mw-gq6.2356).
+	if len(ids) == 0 {
+		return map[string]bead{}, nil
+	}
 	if held, ok := g.beadsInRun(ctx, ids); ok {
 		return held, nil
 	}
-	if len(ids) == 0 || !g.sideBySide([]string{"list"}) {
+	if !g.sideBySide([]string{"list"}) {
 		return g.readBeads(ctx, ids)
 	}
 	out, err := g.call(ctx, "list", "--id", strings.Join(ids, ","), "--all", "--limit", "0", "--json")
@@ -1076,15 +1097,20 @@ func (g *Gateway) readBeads(ctx context.Context, ids []string) (map[string]bead,
 }
 
 // LiveEpics implements application.WorkTracker: every epic bd has open or in
-// progress, oldest filed first, whatever it is nested under.
+// progress, oldest filed first, whatever it is nested under. A Gateway with a
+// kept connection reads them from the live beads (mw-gq6.2356).
 func (g *Gateway) LiveEpics(ctx context.Context) ([]string, error) {
-	out, err := g.call(ctx, "list", "--type", TypeEpic, "--status", StatusOpen+","+StatusInProgress, "--limit", "0", "--json")
-	if err != nil {
-		return nil, err
-	}
-	beads, err := decodeBeads(out)
-	if err != nil {
-		return nil, fmt.Errorf("reading the live epics: %w", err)
+	var beads []bead
+	if live, ok := g.liveOverConnection(ctx); ok {
+		beads = live.liveEpics()
+	} else {
+		out, err := g.call(ctx, "list", "--type", TypeEpic, "--status", StatusOpen+","+StatusInProgress, "--limit", "0", "--json")
+		if err != nil {
+			return nil, err
+		}
+		if beads, err = decodeBeads(out); err != nil {
+			return nil, fmt.Errorf("reading the live epics: %w", err)
+		}
 	}
 	beads = inFiledOrder(beads)
 	ids := make([]string, 0, len(beads))

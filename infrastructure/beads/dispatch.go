@@ -229,9 +229,13 @@ func (g *Gateway) readClosedStoriesOfRig(ctx context.Context, rig string, since 
 	return closed, nil
 }
 
-// IcedBeads implements application.IcedBeads: `bd list` of the held beads
-// carrying the icebox label, epics left out.
+// IcedBeads implements application.IcedBeads: the held beads carrying the
+// icebox label, epics left out, read from the live beads over a kept connection
+// (mw-gq6.2356) and by `bd list` otherwise.
 func (g *Gateway) IcedBeads(ctx context.Context) ([]application.StoryDetail, error) {
+	if live, ok := g.liveOverConnection(ctx); ok {
+		return g.overlaidFrom(ctx, live, live.iced())
+	}
 	beads, err := g.storiesWithStatus(ctx, StatusDeferred, application.LabelIcebox)
 	if err != nil {
 		return nil, fmt.Errorf("reading the iced beads: %w", err)
