@@ -383,7 +383,7 @@ func TestTwoMwBdCallsAtOnceRunOneAfterTheOther(t *testing.T) {
 				Turn:    turn,
 				Poll:    time.Millisecond,
 				Out:     io.Discard, Err: io.Discard,
-			}.Run(context.Background(), []string{"update", "mw-1", "--status", "open"})
+			}.Run(context.Background(), []string{"update", "mw-1", "--notes", "open"})
 		}()
 	}
 	wg.Wait()

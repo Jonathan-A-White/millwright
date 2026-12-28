@@ -114,11 +114,15 @@ func newBdCmd() *cobra.Command {
 			"for every seat on the host for 25 minutes, and another for over 15 (mw-gq6.1504, mw-gq6.994, mw-gq6.1916).\n" +
 			"List a page (--all --limit 50) or read a map with mw brief <map>. A parent of " + strconv.Itoa(application.BdBigParentChildren) + " children or\n" +
 			"fewer, and a parent that cannot be counted, are listed as before.\n\n" +
-			"A hold (bd update <id> --status deferred or blocked) of a story a Builder has claimed (in progress, or\n" +
-			"holding a live claim lease) is refused, naming the claimer, and nothing is written: it would leave that run\n" +
-			"held mid-work. " + application.BdOverClaimFlag + " \"<why>\" lets it land and writes the why on the bead as an " + application.OverClaimPrefix + "\n" +
-			"comment and, when a session works the story, types a line saying so into it, as mw note --to-builder does (a line\n" +
-			"that cannot be typed is said on stderr and the hold stands); bd never sees the flag. A bead that cannot be read is held as before.\n\n" +
+			"Three writes to a story a Builder has claimed (in progress, or holding a live claim lease) are refused,\n" +
+			"naming the claimer, and nothing is written: a hold (bd update <id> --status deferred or blocked), which would\n" +
+			"leave that run held mid-work; setting it open (--status open), which would let it be dispatched a second\n" +
+			"time; and rewriting its acceptance (--acceptance), which was recorded at the claim, so mw next would refuse\n" +
+			"the finished work (mw note <id> --to-builder tells the Builder what changed). " + application.BdOverClaimFlag + " \"<why>\" lets the\n" +
+			"write land and writes the why on the bead as an " + application.OverClaimPrefix + " comment and, when a session works the story,\n" +
+			"types a line saying so into it, as mw note --to-builder does (a line that cannot be typed is said on stderr\n" +
+			"and the write stands); bd never sees the flag. A bead nobody has claimed, a closed one, and one that cannot\n" +
+			"be read are written as before.\n\n" +
 			"A bd create (or new) with --parent is run with --no-inherit-labels added, because bd hands a parent's\n" +
 			"labels (his-priority, hitl) down to the child, and a child filed by a Clerk or the Mayor would then say the\n" +
 			"Governor set what he never saw (mw-gq6.2091). " + application.BdInheritLabelsFlag + " keeps the parent's labels; bd never sees it.\n\n" +

@@ -115,7 +115,7 @@ func TestAHoldOfAnUnclaimedStoryAndEveryOtherCallBehaveAsBefore(t *testing.T) {
 	// A claimed story may be moved to other statuses, and updated for other things.
 	bd = claimedBd("mw-x.1")
 	for _, args := range [][]string{
-		{"update", "mw-x.1", "--status", "open"},
+		{"update", "mw-x.1", "--status", "closed"},
 		{"update", "mw-x.1", "--title", "deferred"},
 		{"show", "mw-x.1", "--json"},
 		{"comments", "add", "mw-x.1", "hello"},
@@ -124,7 +124,7 @@ func TestAHoldOfAnUnclaimedStoryAndEveryOtherCallBehaveAsBefore(t *testing.T) {
 			t.Errorf("%v exited %d: %q", args, run.exit, run.errs.String())
 		}
 	}
-	if got := bd.Status("mw-x.1"); got != "open" {
+	if got := bd.Status("mw-x.1"); got != "closed" {
 		t.Errorf("the status update did not run, status %s", got)
 	}
 }
@@ -309,4 +309,108 @@ func TestPathSetOverClaimWithNoLiveSessionTypesNothingAndFailureIsSaid(t *testin
 	if !strings.Contains(errs.String(), "no route") {
 		t.Errorf("want the failure said on stderr, got %q", errs.String())
 	}
+}
+
+// mw-gq6.2340: the other two writes of 'hold, amend, un-hold' are refused on a
+// claimed story too: setting it open, and rewriting its acceptance.
+
+func TestBdRefusesToReopenOrAmendAClaimedStory(t *testing.T) {
+	spellings := map[string][]string{
+		"--status open":            {"--status", "open"},
+		"--status=open":            {"--status=open"},
+		"-s open":                  {"-s", "open"},
+		"-sopen":                   {"-sopen"},
+		"-s=open":                  {"-s=open"},
+		"-qsopen":                  {"-qsopen"},
+		"-qs open":                 {"-qs", "open"},
+		"--acceptance":             {"--acceptance", "new text"},
+		"--acceptance=":            {"--acceptance=new text"},
+		"--acceptance-criteria":    {"--acceptance-criteria", "new text"},
+		"--acceptance-criteria=":   {"--acceptance-criteria=new text"},
+		"--acceptance of nothing":  {"--acceptance="},
+		"--acceptance with a dash": {"--acceptance", "-- none --"},
+	}
+	amends := func(name string) bool { return strings.HasPrefix(name, "--acceptance") }
+	ran := func(bd *apptest.FakeBd) (updates [][]string) {
+		for _, call := range bd.Calls() {
+			for _, arg := range call {
+				if arg == "update" {
+					updates = append(updates, call)
+					break
+				}
+			}
+		}
+		return updates
+	}
+
+	for name, flags := range spellings {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"-C", "/vault", "update", "mw-x.1"}, flags...)
+
+			bd := claimedBd("mw-x.1")
+			run := runBdRetry(t, bd, args...)
+			if held := runBdRetry(t, claimedBd("mw-x.1"), "update", "mw-x.1", "--status", "deferred"); run.exit != held.exit {
+				t.Errorf("exit %d, a refused hold exits %d", run.exit, held.exit)
+			}
+			said := []string{"mw-x.1", "mw@cloud2", "nothing was written", `--over-claim "<why>"`}
+			if amends(name) {
+				said = append(said, "mw note mw-x.1 --to-builder")
+			}
+			for _, want := range said {
+				if !strings.Contains(run.errs.String(), want) {
+					t.Errorf("the refusal should say %q, it said %q", want, run.errs.String())
+				}
+			}
+			if got := ran(bd); len(got) != 0 {
+				t.Errorf("bd update was run: %v", got)
+			}
+
+			bd = claimedBd("mw-x.1")
+			over := append(append([]string(nil), args...), "--over-claim", "the criteria were wrong")
+			if run := runBdRetry(t, bd, over...); run.exit != 0 {
+				t.Fatalf("with --over-claim: exit %d: %q", run.exit, run.errs.String())
+			}
+			if got := ran(bd); len(got) != 1 || strings.Join(got[0], "\x00") != strings.Join(args, "\x00") {
+				t.Errorf("want bd run once with %q, got %q", args, got)
+			}
+			comments := bd.Comments("mw-x.1")
+			if len(comments) != 1 || !strings.HasPrefix(comments[0], application.OverClaimPrefix) ||
+				!strings.Contains(comments[0], "the criteria were wrong") || !strings.Contains(comments[0], "mw@cloud2") {
+				t.Errorf("want one comment with the why and the claimer, got %q", comments)
+			}
+
+			bd = claimedBd("mw-x.1")
+			blank := append(append([]string(nil), args...), "--over-claim", " ")
+			if run := runBdRetry(t, bd, blank...); run.exit == 0 || len(ran(bd)) != 0 {
+				t.Errorf("--over-claim with no reason should be refused: exit %d, ran %v", run.exit, ran(bd))
+			}
+
+			closed := apptest.NewFakeBd("mw-x.1")
+			if run := runBdRetry(t, closed, "close", "mw-x.1"); run.exit != 0 {
+				t.Fatalf("closing: exit %d", run.exit)
+			}
+			for state, bd := range map[string]*apptest.FakeBd{"unclaimed": apptest.NewFakeBd("mw-x.1"), "closed": closed} {
+				if run := runBdRetry(t, bd, args...); run.exit != 0 || len(ran(bd)) != 1 || run.errs.String() != "" {
+					t.Errorf("%s: exit %d, ran %v, said %q", state, run.exit, ran(bd), run.errs.String())
+				}
+			}
+		})
+	}
+
+	t.Run("other writes are not guarded", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"update", "mw-x.1", "--title", "open"},
+			{"update", "mw-x.1", "--notes", "--acceptance"},
+			{"update", "mw-x.1", "--set-metadata", "attempts=0"},
+			{"update", "mw-x.1", "--add-label", "x"},
+			{"update", "mw-x.1", "-d", "-s", "--priority", "1"},
+			{"update", "mw-x.1", "-ds", "open"},
+			{"update", "mw-x.1", "--status", "in_progress"},
+		} {
+			bd := claimedBd("mw-x.1")
+			if run := runBdRetry(t, bd, args...); run.exit != 0 || len(ran(bd)) != 1 {
+				t.Errorf("%v: exit %d, ran %v, said %q", args, run.exit, ran(bd), run.errs.String())
+			}
+		}
+	})
 }

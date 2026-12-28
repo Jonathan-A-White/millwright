@@ -22,7 +22,7 @@ const bdConflictSaid = "commit write tx: Error 1213 (40001): serialization failu
 // fault, or only after reading the bead back.
 func TestAWriteAnotherClientBeatToTheCommitIsRunAgainAndMadeOnce(t *testing.T) {
 	for _, args := range [][]string{
-		{"-C", "/vault", "update", "story-1", "--status", "open"},
+		{"-C", "/vault", "update", "story-1", "--title", "open"},
 		{"-C", "/vault", "create", "A bead"},
 		{"comment", "story-1", "All done"},
 		{"comment", "story-1", "-f", "notes.txt"},
