@@ -13,7 +13,10 @@ import (
 	"github.com/Jonathan-A-White/millwright/domain"
 )
 
-var _ application.DoctorCheck = (*RigTests)(nil)
+var (
+	_ application.DoctorCheck           = (*RigTests)(nil)
+	_ application.DoctorCureEndsEpisode = (*RigTests)(nil)
+)
 
 // RigTestsName is what the check is called: in the log, and on the command line
 // as `mw doctor rig-tests`.
@@ -21,7 +24,8 @@ const RigTestsName = "rig-tests"
 
 // The rig-tests check's damper: a cure that failed (a rig the vault has no line
 // for, a config that will not write) does not get likelier by a retry, so one
-// failed cure attempt is all an episode ever spends.
+// failed cure attempt is all an episode ever spends. A cure that worked ends the
+// episode (CureEndedEpisode).
 const (
 	RigTestsDamperWait = 0 * time.Second
 	RigTestsDamperCap  = 1
@@ -165,6 +169,11 @@ func (r *RigTests) Cure(ctx context.Context) error {
 	}
 	return nil
 }
+
+// CureEndedEpisode implements application.DoctorCureEndsEpisode: Cure returns
+// no error only when it set every lacking rig's line, so a rig lacking one right
+// after is a new fault (mw-gq6.2362).
+func (r *RigTests) CureEndedEpisode() bool { return true }
 
 // Damper implements application.DoctorCheck.
 func (r *RigTests) Damper() (time.Duration, int) { return RigTestsDamperWait, RigTestsDamperCap }

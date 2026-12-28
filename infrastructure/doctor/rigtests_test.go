@@ -167,3 +167,35 @@ func TestRigTestsCureWithOriginUnreadableSetsNothingAndSaysWhy(t *testing.T) {
 		t.Fatalf("expected the config left alone, got:\n%s", data)
 	}
 }
+
+// mw-gq6.2362: a second rig lacking a line right after a good cure is a new
+// fault, not the one the episode's one attempt was spent on.
+func TestRigTestsCuresARigAddedRightAfterACure(t *testing.T) {
+	check, _ := rigTestsCurable(t,
+		"[tests]\nargus = \"npm test\"\n",
+		"[tests]\nargus = \"npm test\"\nlampas = \"npm run check\"\nspell-forge = \"npm test\"\n")
+	tick := ticksOf(t, check)
+
+	if got := tick(); got.Verdict != "cured" {
+		t.Fatalf("first rig: expected cured, got %s (%s)", got.Verdict, got.Reason)
+	}
+	check.Rigs["spell-forge"] = "/h/spell-forge"
+	if got := tick(); got.Verdict != "cured" {
+		t.Fatalf("second rig: expected cured, got %s (%s)", got.Verdict, got.Reason)
+	}
+}
+
+// A cure that leaves a rig with no line spends the episode's one attempt.
+func TestRigTestsCureThatFailsIsTriedOnceThenDamped(t *testing.T) {
+	check, _ := rigTestsCurable(t,
+		"[tests]\nargus = \"npm test\"\n",
+		"[tests]\nargus = \"npm test\"\n")
+	tick := ticksOf(t, check)
+
+	if got := tick(); got.Verdict != "cure-failed" {
+		t.Fatalf("expected cure-failed, got %s (%s)", got.Verdict, got.Reason)
+	}
+	if got := tick(); got.Verdict != "damped" {
+		t.Fatalf("expected damped, got %s (%s)", got.Verdict, got.Reason)
+	}
+}
