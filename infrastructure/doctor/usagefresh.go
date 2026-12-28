@@ -277,7 +277,7 @@ func (u *UsageFresh) ended(ctx context.Context, last application.UsageReading) e
 func SystemctlUsageTimer(ctx context.Context) (UsageTimerState, error) {
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", usageTimerUnit, "-p", "LoadState", "-p", "ActiveState").Output()
 	if err != nil {
-		return UsageTimerState{}, err
+		return UsageTimerState{}, withStderr(err)
 	}
 	var state UsageTimerState
 	for _, line := range strings.Split(string(out), "\n") {

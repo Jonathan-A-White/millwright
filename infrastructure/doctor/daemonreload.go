@@ -181,7 +181,7 @@ func (d *DaemonReload) Cure(ctx context.Context) error {
 		return userErr
 	}
 	if _, err := exec.CommandContext(ctx, d.program(), "daemon-reload").Output(); err != nil {
-		return err
+		return withStderr(err)
 	}
 	if userErr != nil && !noUserManager(userErr) {
 		return userErr
@@ -206,7 +206,7 @@ func (d *DaemonReload) program() string {
 
 func (d *DaemonReload) run(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, d.program(), append([]string{"--user"}, args...)...).Output()
-	return string(out), err
+	return string(out), withStderr(err)
 }
 
 // needDaemonReloadValue reads systemctl show's one line of output down to the

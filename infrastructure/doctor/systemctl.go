@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 )
@@ -40,4 +41,22 @@ func noUserManager(err error) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(string(exitErr.Stderr)), "failed to connect to bus")
+}
+
+// withStderr is err, a systemctl call's, ending in the first line of what
+// systemctl said on stderr, so a reason says why and not only "exit status 1":
+// a dropped call to the user bus is known by those words, and probed again
+// (mw-gq6.2353). It still unwraps to the *exec.ExitError, so unitNotFound and
+// noUserManager read it as before. Any other error, nil and a silent systemctl
+// are left as they are.
+func withStderr(err error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return err
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(string(exitErr.Stderr)), "\n")
+	if first = strings.TrimSpace(first); first == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, first)
 }
