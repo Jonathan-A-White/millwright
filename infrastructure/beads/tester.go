@@ -48,34 +48,39 @@ func (g *Gateway) UnfinishedStories(ctx context.Context) ([]application.StoryDet
 }
 
 // unfinishedOf is UnfinishedStories read from the live beads: those bd's own
-// list would hold, gates hidden as bd hides them. What a story waits on is not
-// narrowed to the open beads, as liveListing.shown narrows it. A parent the live
-// beads lack, one that is closed and no epic, is read for its defaults.
+// list would hold, gates hidden as bd hides them.
 func (g *Gateway) unfinishedOf(ctx context.Context, live *liveListing) ([]application.StoryDetail, error) {
 	var stories []bead
-	var absent []string
 	for _, b := range live.beads {
 		if !slices.Contains(unfinishedStatuses, b.Status) || application.IsPouredID(b.ID) {
 			continue
 		}
 		switch b.Type {
-		case TypeEpic, TypeMail, TypeEvent, TypeMolecule, "gate":
+		case TypeEpic, TypeMail, TypeEvent, TypeMolecule, typeGate:
 			continue
 		}
 		stories = append(stories, b)
+	}
+	return g.overlaidFrom(ctx, live, inFiledOrder(stories))
+}
+
+// overlaidFrom is beads of the live listing read as stories, each with its
+// parent's default Path overlaid, in the order given. What a story waits on is
+// not narrowed to the open beads, as liveListing.shown narrows it. A parent the
+// live beads lack, one that is closed and no epic, is read for its defaults.
+func (g *Gateway) overlaidFrom(ctx context.Context, live *liveListing, stories []bead) ([]application.StoryDetail, error) {
+	var absent []string
+	for _, b := range stories {
 		if _, held := live.byID[b.Parent]; !held && b.Parent != "" && !slices.Contains(absent, b.Parent) {
 			absent = append(absent, b.Parent)
 		}
 	}
-	var closed map[string]bead
-	if len(absent) > 0 {
-		var err error
-		if closed, err = g.readOwn(ctx, absent); err != nil {
-			return nil, fmt.Errorf("reading the epics %s: %w", strings.Join(absent, ", "), err)
-		}
+	closed, err := g.readOwn(ctx, absent)
+	if err != nil {
+		return nil, fmt.Errorf("reading the epics %s: %w", strings.Join(absent, ", "), err)
 	}
 	var details []application.StoryDetail
-	for _, b := range inFiledOrder(stories) {
+	for _, b := range stories {
 		parent, held := live.byID[b.Parent]
 		if !held && b.Parent != "" {
 			if parent, held = closed[b.Parent]; !held {
