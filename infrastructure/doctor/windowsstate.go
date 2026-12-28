@@ -125,7 +125,8 @@ func (w *WindowsState) Probe(ctx context.Context) (application.Verdict, string) 
 		w.last = fmt.Sprintf("%s is %s old", WindowsStateFile, minutes(age))
 		why := "the Windows task has stopped, or the PC is asleep or off"
 		if figure, short := shortMemory(st); short {
-			why = shortMemorySaid("that reading", figure) + ", so the task may be slow or stopped for want of it: look at Windows' memory first"
+			why = shortMemorySaid(application.WindowsStateThatReading, figure) + ", so the task may be slow or stopped for want of it: look at Windows' memory first"
+			w.last += ": " + shortMemorySaid(windowsStateLastReading, figure) + ", so look at Windows' memory first"
 		}
 		return application.DoctorFaulty, fmt.Sprintf("%s is %s old (it is written every 2 minutes, last at %s): %s; "+
 			"`mw host wsl-flag --install-line` prints the line that installs the task again", WindowsStateFile, minutes(age), st.one("time"), why)
@@ -300,7 +301,27 @@ func shortMemory(st windowsStateLines) (figure string, short bool) {
 
 // shortMemorySaid says that Windows was short of memory at a reading.
 func shortMemorySaid(reading, figure string) string {
-	return fmt.Sprintf("Windows was short of memory at %s (%s free)", reading, figure)
+	return fmt.Sprintf(application.WindowsStateShortMemorySaid+"%s (%s free)", reading, figure)
+}
+
+// ShortMemoryBesideDriveReport says that Windows was short of memory at the last
+// reading of the windows-state file beside the drive report at path (empty reads
+// WSLDriveFreeDir/WSLDriveFreeFile under the home directory), for the words of a
+// host whose report is not current (mw-gq6.2349). "" when memory was enough, and
+// when there is no file or it cannot be read.
+func ShortMemoryBesideDriveReport(path string) string {
+	if path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		path = filepath.Join(home, WSLDriveFreeDir, WSLDriveFreeFile)
+	}
+	figure, short := shortMemoryBeside(path)
+	if !short {
+		return ""
+	}
+	return shortMemorySaid(windowsStateLastReading, figure)
 }
 
 // giveWayTickTask is the give way task that renews the marker every 5 minutes, as
