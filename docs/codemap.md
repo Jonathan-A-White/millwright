@@ -38,6 +38,7 @@
 | Scorer, SecretStore, Google*, ContactBook, GhostBlog | application/scorer.go, secrets.go, application/google.go, application/contacts.go | {scorer,sops,google} |
 
 Fakes: application/apptest/fake*.go.
+Outside commands whose output is collected are bounded by `infrastructure/boundcmd` (group kill, WaitDelay).
 
 ## Use cases
 
