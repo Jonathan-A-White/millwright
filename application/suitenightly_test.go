@@ -239,3 +239,31 @@ func TestTheHomeDoesNotStepInForASuiteHostWhileMainIsUnmoved(t *testing.T) {
 		t.Error("the home ran the suite of a rig whose suite host is only quiet because main has not moved")
 	}
 }
+
+// The follower makes a pass every second and each read of a head is a fetch: a
+// suite host whose main has not moved asks again after a minute, not on the next
+// pass, and a commit that lands is still run within that minute (mw-svhwiaj.62).
+func TestTheSuiteHostReadsAnUnmovedMainAtMostOnceAMinute(t *testing.T) {
+	for name, head := range map[string]string{"an unmoved main": "abc", "a head that cannot be read": ""} {
+		t.Run(name, func(t *testing.T) {
+			n := newHomesNight(t)
+			n.rules.Require("lampas", domain.EpicRequirements{NightlySuite: true, SuiteEvery: 4 * time.Hour, SuiteHost: "laptop"})
+			n.kept(`{"sha":"abc","started":"2026-10-20T08:00:00Z","passed":true}`)
+			if head != "" {
+				n.heads.SetHead("/rigs/lampas", head)
+			}
+			for range 180 {
+				n.pass()
+				n.clock = n.clock.Add(time.Second)
+			}
+			if n.heads.reads != 3 || n.ran != 0 {
+				t.Fatalf("in three minutes of passes main's head was read %d times and the suite ran %d times, want 3 reads and no run", n.heads.reads, n.ran)
+			}
+			n.heads.SetHead("/rigs/lampas", "def")
+			n.pass()
+			if n.ran != 1 {
+				t.Fatalf("a commit that landed was not run a minute after the last read: %d runs", n.ran)
+			}
+		})
+	}
+}

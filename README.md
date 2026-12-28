@@ -2631,7 +2631,8 @@ suite_host    = "desktop"   # the host (its mw config's `host`) that runs the su
 With both, the follower on `suite_host`, not the home's, runs `mw suite <rig> --file` at any hour of
 the day when the newest kept result began more than `suite_every` ago **and** main's head is not that
 result's sha; a rig with no result yet is run at once, and a run that kept no result is not begun
-again before `suite_every` has passed. The newest result of a day replaces the earlier ones
+again before `suite_every` has passed. The suite host reads main's head, which is a fetch, at most
+once a minute (mw-svhwiaj.62). The newest result of a day replaces the earlier ones
 (`<date>.json`), and every reader (the home's nightly, `mw status`'s `SUITE` line, the timing run)
 takes the newest whoever kept it. The home's nightly, at its hour, runs only when the newest kept
 result is **more than 26 hours old** and main has moved since it: a suite host that is down costs one

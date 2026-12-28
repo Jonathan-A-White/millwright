@@ -34,6 +34,11 @@ const SuiteEveryMin = time.Hour
 // is down costs one day, not the suite (mw-t5shinh.15).
 const SuiteFallbackAfter = 26 * time.Hour
 
+// SuiteHeadEvery is the least time between a suite host's reads of the head of a
+// rig's main: each is a fetch, and the follower makes a pass every second
+// (mw-svhwiaj.62). A commit that lands is seen at most this much later.
+const SuiteHeadEvery = time.Minute
+
 // SuiteRecord is the newest result a rig's suite has kept: the UTC day of the
 // file it is in (YYYY-MM-DD) and what it holds.
 type SuiteRecord struct {
@@ -108,6 +113,7 @@ func ParseSuiteRecord(day, contents string) (SuiteRecord, error) {
 // together; the pass is the job's, and the follower keeps a job in flight at
 // most once. A rig is tried once a day by this follower, whether or not its run
 // kept a result, so a suite that cannot be run does not become a run every pass.
+// The suite host reads a main's head at most once every SuiteHeadEvery.
 type NightlySuite struct {
 	// Hour is the UTC hour of the day from which the suite is due.
 	Hour int
@@ -144,6 +150,15 @@ type NightlySuite struct {
 	// that run every suite_every: a run that keeps no result is not begun again
 	// before suite_every has passed.
 	triedAt map[string]time.Time
+	// read is, by rig, the suite host's last read of main's head.
+	read map[string]headRead
+}
+
+// headRead is what a read of a rig's main said, and when it was made.
+type headRead struct {
+	at     time.Time
+	commit string
+	err    error
 }
 
 func (n *NightlySuite) now() time.Time {
@@ -286,7 +301,7 @@ func (n *NightlySuite) markTried(rig, day string) {
 
 // movedSince says whether the suite host is to run the suite of rig now: no
 // result is kept, or the newest began more than suite_every ago and main's head
-// is not its sha.
+// is not its sha. n.mu is held.
 func (n *NightlySuite) movedSince(ctx context.Context, rig, dir string, rules domain.EpicRequirements, now time.Time) (bool, error) {
 	latest, kept, err := n.History.LatestSuite(ctx, rig)
 	if err != nil {
@@ -301,11 +316,29 @@ func (n *NightlySuite) movedSince(ctx context.Context, rig, dir string, rules do
 	if n.Heads == nil {
 		return true, nil
 	}
-	head, err := n.Heads.Resolve(ctx, dir, "")
-	if err != nil {
-		return false, fmt.Errorf("reading the head of %s's main: %w", rig, err)
+	head := n.mainHead(ctx, rig, dir, now)
+	if head.err != nil {
+		return false, fmt.Errorf("reading the head of %s's main: %w", rig, head.err)
 	}
-	return head.Commit != latest.Result.Sha, nil
+	return head.commit != latest.Result.Sha, nil
+}
+
+// mainHead is the head of rig's main as last read, reading it again when that
+// read is SuiteHeadEvery old, or the clock has stepped back behind it. A read
+// that failed is kept as long: a remote that does not answer is not asked every
+// pass either. n.mu is held.
+func (n *NightlySuite) mainHead(ctx context.Context, rig, dir string, now time.Time) headRead {
+	if last, ok := n.read[rig]; ok {
+		if age := now.Sub(last.at); age >= 0 && age < SuiteHeadEvery {
+			return last
+		}
+	}
+	head, err := n.Heads.Resolve(ctx, dir, "")
+	if n.read == nil {
+		n.read = map[string]headRead{}
+	}
+	n.read[rig] = headRead{at: now, commit: head.Commit, err: err}
+	return n.read[rig]
 }
 
 // run runs each due rig's suite, one at a time, marking every one of them
