@@ -41,6 +41,10 @@ rm -rf "$home/app.new"
 mkdir -p "$home/app.new"
 cp -R "$here/mw_scorer" "$home/app.new/"
 rm -rf "$home/app.new/mw_scorer/__pycache__" "$home/app"
+# The copy differs from the checkout until the scorer has answered, so that the
+# after-landing line, which runs this again only when they differ, does so after
+# any step below fails. It is removed last.
+: >"$home/app.new/mw_scorer/install-unfinished"
 mv "$home/app.new" "$home/app"
 
 say "the model facebook/wav2vec2-lv-60-espeak-cv-ft into ~/.cache/huggingface (~1.3 GB, once)"
@@ -63,4 +67,5 @@ until curl -sf "$health" >/dev/null 2>&1; do
 done
 curl -s "$health"
 echo
+rm -f "$home/app/mw_scorer/install-unfinished"
 say "mw-scorer is up. The way back: systemctl --user disable --now mw-scorer; rm $units/mw-scorer.service; rm -rf $home"

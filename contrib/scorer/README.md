@@ -34,7 +34,9 @@ It is one Python process (standard library HTTP, torch on CPU) listening on
      `requirements.txt` (CPU-only torch; ~0.9 GB). It uses `uv` when it is on
      PATH, else `python3 -m venv` (which needs `python3-venv`).
    - `~/.local/share/mw-scorer/app`, a copy of `mw_scorer/`, so the unit never
-     runs from a worktree.
+     runs from a worktree. The copy holds an `install-unfinished` file until
+     `/health` has answered, so an install that failed differs from the
+     checkout and the next after-landing runs it again.
    - the model `facebook/wav2vec2-lv-60-espeak-cv-ft` at a pinned revision in
      `~/.cache/huggingface` (**~1.3 GB**, downloaded once; the unit then runs
      with `HF_HUB_OFFLINE=1` and never reaches the network).
