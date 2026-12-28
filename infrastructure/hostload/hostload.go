@@ -88,6 +88,9 @@ func (p Proc) Load(_ context.Context) (application.LoadReading, error) {
 	reading.SwapInKBPerS, reading.SwapOutKBPerS, reading.SwapKnown = p.swapRate()
 	reading.PartWorkers = p.partWorkers()
 	reading.WSL = p.wsl()
+	if reading.WSL && !reading.DriveKnown {
+		reading.DriveShortMemory = doctor.ShortMemoryBesideDriveReport(p.DriveFile)
+	}
 	reading.RootFreeBytes, reading.RootKnown = p.rootFree()
 	return reading, nil
 }
