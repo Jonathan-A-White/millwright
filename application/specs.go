@@ -23,7 +23,9 @@ import (
 // A run that fails with the host far over its cores is the host's more than the
 // story's (mw-gq6.1076): it waits for the host to calm, as a gate does
 // (Next.waitToRunAgain), and runs the specs once more; the second run's result
-// stands. A host that does not calm by the bound is a stop as tests-not-run.
+// stands. A host that does not calm by the bound is a stop as tests-not-run. A
+// second run that fails and ends with the host far over its cores again is the
+// host's too, as a gate's is (failedFarOver): handed back host-busy (mw-gq6.2360).
 //
 // A run that fails with the host not far over may still be the host's load: the
 // failing specs are run alone on the tree that failed, and passing there the
@@ -60,12 +62,8 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 		}
 		if waitErr != nil {
 			stopped := secondStopped(gated{Err: waitErr}, changedSpecsWhole, first.Checked).Err
-			// A run again that was made and ended far over is the host's, and is
-			// handed back as a gate's is (mw-gq6.2317).
-			var far HostBusyError
-			if errors.As(waitErr, &far) && far.After {
-				return Refusal{ReasonHostBusy, fmt.Sprintf("the rig's changed specs were not counted %s: %s", where, firstLine(waitErr.Error())),
-					n.runsSaid(ctx, c, report, stopped, dir)}, true
+			if endedFarOver(waitErr) {
+				return n.specsNotCounted(ctx, c, report, stopped, dir, where), true
 			}
 			failing := ""
 			if names := FailingTestsShort(first.Output); names != "" {
@@ -77,6 +75,9 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 	}
 	named := strings.Join(run.Specs, ", ")
 	switch {
+	// A process of its own says its run again ended far over (mw-gq6.2360).
+	case endedFarOver(err):
+		return n.specsNotCounted(ctx, c, report, err, dir, where), true
 	case err != nil:
 		// A process of its own may say its run again did not start (mw-gq6.2285).
 		said, gave := n.runsSaid(ctx, c, report, err, dir), "could not be run"
@@ -109,6 +110,21 @@ func (n Next) specsRefusal(ctx context.Context, c *closeOut, report *NextReport,
 		})
 	}
 	return Refusal{fail, why, detail}, true
+}
+
+// endedFarOver says err is of a run again that was made, failed, and ended with
+// the host far over its cores (failedFarOver).
+func endedFarOver(err error) bool {
+	var far HostBusyError
+	return errors.As(err, &far) && far.After
+}
+
+// specsNotCounted is the refusal for changed specs whose run again ended far over
+// (err): the host's, handed back as a gate's is, with both runs said
+// (mw-gq6.2317).
+func (n Next) specsNotCounted(ctx context.Context, c *closeOut, report *NextReport, err error, dir, where string) Refusal {
+	return Refusal{ReasonHostBusy, fmt.Sprintf("the rig's changed specs were not counted %s: %s", where, firstLine(err.Error())),
+		n.runsSaid(ctx, c, report, err, dir)}
 }
 
 // changedSpecsWhole names a whole run of the changed specs in the notes and the
@@ -214,7 +230,9 @@ func (n Next) changedSpecsPassAlone(ctx context.Context, c *closeOut, report *Ne
 // that run is the one returned; any other failure is returned as it was. before is
 // the load read before the first run. The run's own error is err, and waitErr is the
 // wait's, a host that did not calm by the bound, with first returned and the specs
-// not run again. busy is the load first failed at, and farOver says it was read far
+// not run again, or a run again that failed and ended with the host far over its
+// cores, which is no verdict either (failedFarOver, mw-gq6.2360), with first
+// returned too. busy is the load first failed at, and farOver says it was read far
 // over the cores. It is the one rule of the foreground close-out (specsRefusal) and of
 // the detached part of mw check (Check.checkSpecsWorker, mw-gq6.1080).
 func (n Next) specsRunAgain(ctx context.Context, c *closeOut, report *NextReport, dir, base string, before LoadReading, first SpecsChecked) (run SpecsChecked, busy LoadReading, farOver bool, err, waitErr error) {
@@ -225,6 +243,9 @@ func (n Next) specsRunAgain(ctx context.Context, c *closeOut, report *NextReport
 	run, err = n.SpecChecks.RunSpecs(ctx, c.path.Rig, dir, base)
 	if len(run.LeftOut) > 0 {
 		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
+	}
+	if over := n.failedFarOver(ctx, changedSpecsWhole, first.Checked, run.Checked, err); over != nil {
+		return first, busy, true, nil, over
 	}
 	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
 	run.RanAgain = true

@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -58,6 +59,24 @@ func TestABatchsChangedSpecsThatFailFarOverAndAgainOnTheCalmRunFailOnTheSecondRu
 	}
 	if !strings.Contains(checked.Output, "TestC") || strings.Contains(checked.Output, "TestA") {
 		t.Errorf("expected the second run's failure, TestC, and not the first's, got:\n%s", checked.Output)
+	}
+}
+
+// mw-gq6.2360: a second run that fails and ends far over is the host's.
+func TestABatchsChangedSpecsThatFailFarOverAndAgainFarOverAreTheHostsFailure(t *testing.T) {
+	host := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), failedSpecs("TestC")}, loads: farOverAfterTheFirstRun(2, true)}
+	_, err, _ := aBatchSpecsGate(t, host)
+	var busy application.HostBusyError
+	if !errors.As(err, &busy) || !busy.After {
+		t.Fatalf("expected the host's failure, got %v", err)
+	}
+	if host.runs != 2 {
+		t.Errorf("expected the changed specs run twice, got %d runs", host.runs)
+	}
+	for _, want := range []string{"TestA", "TestC"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("expected both runs' failed tests named, missing %s in %v", want, err)
+		}
 	}
 }
 
