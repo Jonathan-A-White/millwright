@@ -2778,3 +2778,120 @@ func TestAddWithMakeRoomDemotesAllItNeedsAndPushesOnceMoreAfterAFailedPush(t *te
 		t.Errorf("want the push's error, got %v", err)
 	}
 }
+
+// A push that does not go in make-room's demotion does not stop the promote: the
+// fact is promoted, said, and the command ends with the push's error
+// (mw-gq6.2345).
+func TestPromoteWithMakeRoomPromotesWhenTheDemotesPushFails(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	withADemotedFact(files)
+	vault := &faultyVault{pushErrs: []error{errNoGitHub}}
+	m.Vault = vault
+	err := m.Promote(context.Background(), "kiln", "zulu", true)
+	if demoted(files, "zulu") || !demoted(files, "alpha") {
+		t.Fatalf("zulu is not promoted, or alpha not demoted: %v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "promoted zulu into the boot render") {
+		t.Errorf("said:\n%s", out)
+	}
+	if err == nil || !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+		t.Errorf("want the push's error, got %v", err)
+	}
+	if vault.pushes != 2 || len(vault.messages) != 2 {
+		t.Errorf("want two commits and two pushes, got %d pushes of %v", vault.pushes, vault.messages)
+	}
+}
+
+func TestPromoteWithMakeRoomPromotesNothingWhenTheDemotesCommitFails(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	withADemotedFact(files)
+	vault := &faultyVault{commitFails: "demote"}
+	m.Vault = vault
+	err := m.Promote(context.Background(), "kiln", "zulu", true)
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the commit's error, got %v", err)
+	}
+	if !demoted(files, "zulu") || strings.Contains(out.String(), "promoted zulu") || vault.pushes != 0 {
+		t.Errorf("zulu was promoted, or something pushed (%d):\n%s", vault.pushes, out)
+	}
+}
+
+// A push that does not go does not stop make-room: every demotion it planned is
+// made, committed and said, and the command ends with the push's error
+// (mw-gq6.2345).
+func TestMakeRoomMakesEveryDemotionWhenAPushFails(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	vault := &faultyVault{pushErrs: []error{errNoGitHub, errNoGitHub}}
+	m.Vault = vault
+	// One byte more than alpha's line frees: bravo is planned too.
+	want := roomLine("alpha", "The alpha service restarts only after its socket file is removed by hand.") + 5
+	err := m.MakeRoom(context.Background(), application.MemoryMakeRoom{Rig: "kiln", Bytes: want})
+	if !demoted(files, "alpha") || !demoted(files, "bravo") {
+		t.Fatalf("want alpha and bravo demoted: %v\n%s", err, out)
+	}
+	for _, said := range []string{"make-room took alpha", "make-room took bravo", "render after: "} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("does not say %q:\n%s", said, out)
+		}
+	}
+	if err == nil || !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+		t.Errorf("want the push's error, got %v", err)
+	}
+	if len(vault.messages) != 2 || vault.pushes != 1 {
+		t.Errorf("want two commits and one push, got %d pushes of %v", vault.pushes, vault.messages)
+	}
+}
+
+func TestMakeRoomStopsAtADemotionWhoseCommitFails(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	vault := &faultyVault{commitFails: "demote"}
+	m.Vault = vault
+	want := roomLine("alpha", "The alpha service restarts only after its socket file is removed by hand.") + 5
+	err := m.MakeRoom(context.Background(), application.MemoryMakeRoom{Rig: "kiln", Bytes: want})
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the commit's error, got %v", err)
+	}
+	if demoted(files, "bravo") || strings.Contains(out.String(), "make-room took") || vault.pushes != 0 {
+		t.Errorf("make-room went on after a commit that failed (%d pushes):\n%s", vault.pushes, out)
+	}
+}
+
+// migrateWithStrayLine migrates a rig whose memory file holds a line that does
+// not become a fact, over the vault given.
+func migrateWithStrayLine(vault *faultyVault) (*bytes.Buffer, error) {
+	m, out, files := aMigratingRig(100000)
+	files.memory += "A stray line that is no fact.\n"
+	m.Vault = vault
+	err := m.Migrate(context.Background(), application.MemoryMigrate{Rig: "kiln"})
+	return out, err
+}
+
+// Migrate has removed the old files by the time it pushes, so a push that does
+// not go must not take the 'not placed:' lines with it: the whole report is said
+// and the command then ends with the push's error (mw-gq6.2345).
+func TestMigrateNamesTheLinesNotPlacedWhenThePushFails(t *testing.T) {
+	out, err := migrateWithStrayLine(&faultyVault{pushErrs: []error{errNoGitHub}})
+	for _, said := range []string{
+		"not placed: kiln.md line 9: A stray line that is no fact.",
+		"migrated the rig kiln: about.md and 2 facts (2 current, 0 retired); 1 line not placed",
+		"/100000 bytes",
+	} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("does not say %q: %v\n%s", said, err, out)
+		}
+	}
+	if err == nil || !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+		t.Errorf("want the push's error, got %v", err)
+	}
+}
+
+func TestMigrateStopsWhenItsCommitFails(t *testing.T) {
+	vault := &faultyVault{commitFails: "migrate"}
+	out, err := migrateWithStrayLine(vault)
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the commit's error, got %v", err)
+	}
+	if strings.Contains(out.String(), "migrated the rig") || strings.Contains(out.String(), "not placed:") || vault.pushes != 0 {
+		t.Errorf("migrate reported after a commit that failed (%d pushes):\n%s", vault.pushes, out)
+	}
+}

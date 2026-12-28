@@ -399,7 +399,7 @@ func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 			return m.notAdded(err)
 		}
 		if cost > free {
-			err := m.makeRoom(ctx, req.Rig, cost, &fact, false, true)
+			err := m.makeRoom(ctx, req.Rig, cost, &fact, false)
 			var noRoom errNoRoom
 			switch {
 			case errors.As(err, &noRoom):
@@ -790,7 +790,7 @@ func (m Memory) Supersede(ctx context.Context, req MemorySupersede) error {
 	if req.MakeRoom && m.Budget > 0 && !successor.Unbooted {
 		cost, free := m.supersedeCost(about, files, old, successor)
 		if cost > free {
-			err := m.makeRoom(ctx, req.Rig, cost, &successor, false, true)
+			err := m.makeRoom(ctx, req.Rig, cost, &successor, false)
 			var noRoom errNoRoom
 			switch {
 			case errors.As(err, &noRoom):
@@ -1296,7 +1296,9 @@ func appendEvalQuestion(text, question, slug string) string {
 // the fact's line: when that takes it over the budget, a plain promote says so
 // as add does (warnOverBudget); with makeRoom it first makes room as add
 // --make-room does, and when nothing can be taken it refuses and changes
-// nothing, the fact staying demoted (mw-gq6.1859).
+// nothing, the fact staying demoted (mw-gq6.1859). A push that does not go in
+// make-room does not stop it: the fact is promoted, "promoted" is said and the
+// command then ends with the push's error (mw-gq6.2345).
 func (m Memory) Promote(ctx context.Context, rig, slug string, makeRoom bool) error {
 	_, files, facts, err := m.load(ctx, rig)
 	if err != nil {
@@ -1310,26 +1312,39 @@ func (m Memory) Promote(ctx context.Context, rig, slug string, makeRoom bool) er
 		return fmt.Errorf("the fact %q of the rig %s is not demoted", slug, rig)
 	}
 	fact.Unbooted = false
+	var unpushed error
 	if makeRoom && m.Budget > 0 {
 		cost, free, err := m.renderCost(ctx, rig, fact)
 		if err != nil {
 			return err
 		}
 		if cost > free {
-			if err := m.makeRoom(ctx, rig, cost, &fact, false, false); err != nil {
-				var noRoom errNoRoom
-				if errors.As(err, &noRoom) {
-					fmt.Fprintf(m.Out, "not promoted: %v\n", err)
-				}
+			err := m.makeRoom(ctx, rig, cost, &fact, false)
+			var noRoom errNoRoom
+			switch {
+			case errors.As(err, &noRoom):
+				fmt.Fprintf(m.Out, "not promoted: %v\n", err)
+				return err
+			case errors.Is(err, ErrVaultNotPushed):
+				unpushed = err
+			case err != nil:
 				return err
 			}
 		}
 	}
-	if err := m.putAndRecord(ctx, rig, fact, "promote "+rig+" "+slug); err != nil {
+	path, err := m.put(ctx, rig, fact)
+	if err != nil {
+		return err
+	}
+	ending, err := m.recordAfterRoom(ctx, unpushed, "promote "+rig+" "+slug, path)
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(m.Out, "promoted %s into the boot render\n", slug)
-	return m.warnOverBudget(ctx, rig, fact, "promote")
+	if err := m.warnOverBudget(ctx, rig, fact, "promote"); err != nil {
+		return err
+	}
+	return ending
 }
 
 // NearFullPercent is how full, of its budget, a rig's boot render is called
@@ -1775,21 +1790,22 @@ type roomMove struct {
 // subject's words plus those first words); a file's decision or a landed
 // story's fact is asked by its slug's words first. A fact no question finds is
 // skipped for the next. When the facts that qualify cannot free enough, nothing
-// is changed and it is an error.
+// is changed and it is an error. A demotion whose push does not go does not stop
+// the rest (makeRoom).
 func (m Memory) MakeRoom(ctx context.Context, req MemoryMakeRoom) error {
 	if req.Bytes < 0 {
 		return fmt.Errorf("--bytes must be 0 or more")
 	}
-	return m.makeRoom(ctx, req.Rig, req.Bytes, nil, req.DryRun, false)
+	return m.makeRoom(ctx, req.Rig, req.Bytes, nil, req.DryRun)
 }
 
 // makeRoom is MakeRoom; extra is a fact about to be added, which the questions
-// must still find their facts beside once it is there. With pastPush, for a
-// caller that writes and pushes after it, a demotion whose push does not go does
-// not stop the rest: they are committed without a push of their own, the
-// caller's push carrying them all, and that first push's error (ErrVaultNotPushed)
-// is returned once they are made.
-func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigFact, dryRun, pastPush bool) error {
+// must still find their facts beside once it is there. A demotion whose push
+// does not go does not stop the rest: they are committed without a push of their
+// own, left to a later push (a caller's own, or mw sync), and that first push's
+// error (ErrVaultNotPushed) is returned once they are made. A demotion whose
+// commit fails stops there.
+func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigFact, dryRun bool) error {
 	if m.Budget <= 0 {
 		return fmt.Errorf("there is no boot render budget to make room under")
 	}
@@ -1841,7 +1857,7 @@ func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigF
 			continue
 		}
 		if err := m.Demote(ctx, rig, move.slug, move.question); err != nil {
-			if !pastPush || !errors.Is(err, ErrVaultNotPushed) {
+			if !errors.Is(err, ErrVaultNotPushed) {
 				return err
 			}
 			// m is a copy: the caller's vault still pushes.

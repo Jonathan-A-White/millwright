@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	pathpkg "path"
 	"regexp"
@@ -375,6 +376,9 @@ func (m Memory) migration(ctx context.Context, rig string, files RigMemoryFiles)
 // into an about text and one fact file each, the archive's lines retired with
 // the date and name of the heading they sat under. With DryRun it prints what
 // it would write and writes nothing. With a Vault it commits what it wrote and removed, and pushes.
+// A push that does not go does not cut its report short: the old files are gone
+// by then, so the lines not placed are said and the command then ends with the
+// push's error (mw-gq6.2345).
 func (m Memory) Migrate(ctx context.Context, req MemoryMigrate) error {
 	if m.Legacy == nil {
 		return fmt.Errorf("mw memory migrate has no way to read the seat's memory files")
@@ -445,8 +449,9 @@ func (m Memory) Migrate(ctx context.Context, req MemoryMigrate) error {
 	written = append(written,
 		pathpkg.Join(SeatsDir, m.Seat, RigsDir, req.Rig+MemoryExt),
 		pathpkg.Join(SeatsDir, m.Seat, RigsDir, req.Rig+ArchiveSuffix+MemoryExt))
-	if err := m.record(ctx, "migrate "+req.Rig, written...); err != nil {
-		return err
+	unpushed := m.record(ctx, "migrate "+req.Rig, written...)
+	if unpushed != nil && !errors.Is(unpushed, ErrVaultNotPushed) {
+		return unpushed
 	}
 	for _, line := range mg.notPlaced {
 		fmt.Fprintf(m.Out, "not placed: %s\n", line)
@@ -454,7 +459,10 @@ func (m Memory) Migrate(ctx context.Context, req MemoryMigrate) error {
 	fmt.Fprintf(m.Out, "migrated the rig %s: %s\n", req.Rig, counts)
 	// The current facts migrate wrote are the boot render now: say its size and
 	// WARN when it is over the budget, as add and promote do (mw-gq6.1863).
-	return m.sayRender(ctx, req.Rig, RigFact{})
+	if err := m.sayRender(ctx, req.Rig, RigFact{}); err != nil {
+		return err
+	}
+	return unpushed
 }
 
 func lines(n int) string {
