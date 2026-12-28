@@ -747,6 +747,14 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		}
 	}
 
+	// In a call, a run of failing tests alone takes its test-runner slot and its
+	// bound out of what is left of it, as a part's does (mw-gq6.2363).
+	named, inCall := k.NamedChecks, (*aloneCall)(nil)
+	if named != nil && k.keptToCall() {
+		inCall = &aloneCall{left: func() time.Duration { return k.leftOfCall(ctx, fit) }}
+		named = partNamed{k: k, c: c, label: "the run of the failing tests alone", left: inCall.left, held: &inCall.notMade}
+	}
+
 	// The checks are mw next's own, run by the part of it that reads and never
 	// writes, so that what a session is told here and what it is told at
 	// close-out cannot come apart.
@@ -759,7 +767,8 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 		GateLock:      gateLock,
 		AfterCalm:     afterCalm,
 		SpecChecks:    specs,
-		NamedChecks:   k.NamedChecks,
+		NamedChecks:   named,
+		inCall:        inCall,
 		GateParts:     k.Parts,
 		GateRecords:   k.Records,
 		FirstRuns:     k.firstRuns(),
@@ -795,6 +804,19 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 			case !strings.Contains(refusal.Why, line):
 				kept = append(kept, refusal)
 			}
+		}
+		report.Refusals = kept
+	}
+	if inCall != nil && inCall.notMade != "" {
+		// Whose the failure is was not told: it is said, and not counted.
+		kept := report.Refusals[:0]
+		for _, refusal := range report.Refusals {
+			if refusal.Reason != ReasonTestsFail && refusal.Reason != ReasonMergedTestsFail {
+				kept = append(kept, refusal)
+				continue
+			}
+			report.Notes = append(report.Notes, refusal.Why+"\n            "+strings.ReplaceAll(refusal.Said, "\n", "\n            "))
+			report.FailedOnce, report.Waiting = true, aloneNotMade(c, inCall.notMade)
 		}
 		report.Refusals = kept
 	}

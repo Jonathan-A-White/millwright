@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -895,6 +896,276 @@ func TestAWholeCheckKeptToNoCallWaitsForATestRunnerSlot(t *testing.T) {
 			}
 			if s.clock.passed() < 20*time.Minute || s.ranCount() != 1 {
 				t.Errorf("expected the tests run once after 20m of waiting, ran %d time(s) after %s", s.ranCount(), s.clock.passed())
+			}
+		})
+	}
+}
+
+// mw-gq6.2363: a whole mw check whose gate ran in the call and failed ran the
+// failing tests by name on main and on the story's tree with the close-out's
+// bounds (a 30 minute wait for a test-runner slot, then a 10 minute run), so the
+// call was cut off with no last line and the Builder never learnt what failed.
+
+// failingGate is a rig's gate line that fails one go test.
+const failingGate = "echo '--- FAIL: TestRed (0.01s)'; exit 1"
+
+// jump moves the clock on by d.
+func (c *listingClock) jump(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(d)
+}
+
+// namedRuns is the rig's named-tests line of a test: every run is kept and
+// answered by answer.
+type namedRuns struct {
+	mu     sync.Mutex
+	asked  [][]string
+	bounds []time.Duration
+	answer func(ctx context.Context, run int, tests []string) (application.NamedRun, error)
+}
+
+func (n *namedRuns) RunNamed(ctx context.Context, _, _ string, tests []string) (application.NamedRun, error) {
+	n.mu.Lock()
+	run := len(n.asked)
+	n.asked, n.bounds = append(n.asked, tests), append(n.bounds, application.RunBoundOf(ctx))
+	n.mu.Unlock()
+	return n.answer(ctx, run, tests)
+}
+
+func (n *namedRuns) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.asked)
+}
+
+func namedPass() (application.NamedRun, error) {
+	return application.NamedRun{Ran: true, Checked: application.Checked{Command: "go test -run", Passed: true, Output: "ok"}}, nil
+}
+
+func namedFail(test string) (application.NamedRun, error) {
+	return application.NamedRun{Ran: true, Checked: application.Checked{Command: "go test -run", Output: "--- FAIL: " + test + " (0.01s)\n"}}, nil
+}
+
+// openingLanding is a landing that says when a worktree of the target is opened,
+// which mw does for the run of the failing tests on main alone, after the gate.
+type openingLanding struct {
+	*headedLanding
+	dir    string
+	onOpen func()
+}
+
+func (l openingLanding) OpenLanding(ctx context.Context, rigDir, base string) (string, error) {
+	if l.onOpen != nil {
+		l.onOpen()
+	}
+	return l.dir, nil
+}
+
+// aRedWhole is aSlottedWhole with a gate that fails TestRed and named as the
+// rig's named-tests line.
+func aRedWhole(t *testing.T, named *namedRuns) *slottedWholeRig {
+	t.Helper()
+	s := aSlottedWhole(t)
+	checks := rig.NewChecks(rig.WithTestRuns(s.runs), rig.WithCommands(map[string]string{"millwright": "echo ran >> ran; " + failingGate}))
+	s.check.Checks, s.check.Parts = checks, checks
+	s.check.NamedChecks = named
+	return s
+}
+
+// expectRunNotMade is what a whole check that could not run its failing tests
+// alone inside its call says and leaves.
+func (s *slottedWholeRig) expectRunNotMade(t *testing.T, report application.CheckReport, err error, why string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("expected a hand-back, which counts nothing, got %v\n%s", err, s.out.String())
+	}
+	if len(report.Refusals) != 0 || report.Passed() || application.CheckedTip(s.out.String()) != "" {
+		t.Errorf("expected nothing counted and no pass to trust, got passed %t, refusals %+v\n%s", report.Passed(), report.Refusals, s.out.String())
+	}
+	if passed := s.clock.passed(); passed > application.CheckPartSlotWait+time.Minute {
+		t.Errorf("expected the check to end inside its call of %s, it ended %s after it began", application.CheckPartSlotWait, passed)
+	}
+	for _, want := range []string{"the rig's tests fail", "TestRed", "was not", why} {
+		if !strings.Contains(s.out.String(), want) {
+			t.Errorf("expected the report to say %q, got:\n%s", want, s.out.String())
+		}
+	}
+	for _, want := range []string{"  wait    ", "alone was not made", why, "not counted", "`mw check mw-x.1`", "`mw check mw-x.1 --background`"} {
+		if !strings.Contains(s.lastLine(), want) {
+			t.Errorf("expected the last line to say %q, got %q", want, s.lastLine())
+		}
+	}
+	s.expectLocksFree(t)
+}
+
+func TestCheckWholeNamedRunsEndInsideItsCall(t *testing.T) {
+	// The first failure is said, and the run alone cannot have a test-runner slot:
+	// another run takes it as the gate ends and gives it back long after the call.
+	t.Run("every slot taken", func(t *testing.T) {
+		s := aRedWhole(t, nil)
+		s.check.NamedChecks = rig.NewChecks(rig.WithTestRuns(s.runs), rig.WithNamedCommands(map[string]string{"millwright": "echo " + rig.TestsPlaceholder + " >> named"}))
+		var once sync.Once
+		var free func()
+		s.check.Landing = openingLanding{
+			headedLanding: s.check.Landing.(*headedLanding),
+			dir:           t.TempDir(),
+			onOpen:        func() { once.Do(func() { free = s.takeTheSlot(t) }) },
+		}
+		s.clock.polls = func(passed time.Duration) {
+			switch {
+			case passed >= 20*time.Minute && free != nil:
+				free()
+			case passed >= application.CheckPartSlotWait:
+				// The check's bound reads this clock by polling: it is given real
+				// time to see the deadline pass before the clock runs on.
+				<-quietFor(50 * time.Millisecond)
+			}
+		}
+
+		report, err := s.runWhole()
+
+		s.expectRunNotMade(t, report, err, otherRun)
+		if asked, _ := os.ReadFile(filepath.Join(application.WorktreeDir(s.rigDir, "mw-x.1"), "named")); len(asked) != 0 || s.ranCount() != 1 {
+			t.Errorf("expected the gate run once and nothing by name, ran %d time(s) and by name %q", s.ranCount(), asked)
+		}
+	})
+
+	// The slot comes in time and the run by name outlasts what is left.
+	t.Run("the run outlasts the call", func(t *testing.T) {
+		named := &namedRuns{}
+		s := aRedWhole(t, named)
+		named.answer = func(ctx context.Context, _ int, _ []string) (application.NamedRun, error) {
+			s.clock.jump(2 * application.CheckPartSlotWait)
+			select {
+			case <-ctx.Done():
+				return application.NamedRun{}, ctx.Err()
+			case <-time.After(hangGuard):
+				return application.NamedRun{}, errors.New("the run was never cut")
+			}
+		}
+		// The clock jumps inside the run, so the call ends late by it: what is
+		// read is that the run was cut, not when.
+		began := s.clock.now()
+
+		report, err := s.runWhole()
+
+		s.clock.start = began.Add(2 * application.CheckPartSlotWait)
+		s.expectRunNotMade(t, report, err, "did not end in the")
+		if named.count() != 1 {
+			t.Errorf("expected one run by name, cut at what was left of the call, got %v", named.asked)
+		}
+		if len(named.bounds) == 1 && (named.bounds[0] <= 0 || named.bounds[0] > application.CheckPartSlotWait) {
+			t.Errorf("expected the run's own bound cut to what was left of the call, got %s", named.bounds[0])
+		}
+	})
+
+	// The host stays busy from the gate on: the wait for room before the run on
+	// main ends with the call, not nine minutes after the gate did.
+	t.Run("the host stays busy", func(t *testing.T) {
+		named := &namedRuns{answer: func(context.Context, int, []string) (application.NamedRun, error) { return namedPass() }}
+		s := aRedWhole(t, named)
+		var once sync.Once
+		s.check.Load = loadFunc(func() application.LoadReading {
+			if s.ranCount() == 0 {
+				return calm()
+			}
+			// The gate took six minutes of the call.
+			once.Do(func() { s.clock.jump(6 * time.Minute) })
+			return application.LoadReading{Load: 31, Cores: 20}
+		})
+		s.check.LoadPoll = 30 * time.Second
+		s.check.LoadWait = func(_ context.Context, d time.Duration) error { s.clock.jump(d); return nil }
+
+		report, err := s.runWhole()
+
+		s.expectRunNotMade(t, report, err, "laptop has no room")
+		if named.count() != 0 {
+			t.Errorf("expected nothing run by name, got %v", named.asked)
+		}
+	})
+
+	// A run that fits gives the verdicts it gave before.
+	for _, verdict := range []struct {
+		name   string
+		answer func(run int) (application.NamedRun, error)
+		passes bool
+		want   []string
+		runs   int
+	}{
+		{
+			name:   "red on main",
+			answer: func(int) (application.NamedRun, error) { return namedFail("TestRed") },
+			want:   []string{"main is red", "fails on main too"},
+			runs:   1,
+		},
+		{
+			name: "red on the branch only",
+			answer: func(run int) (application.NamedRun, error) {
+				if run == 0 {
+					return namedPass()
+				}
+				return namedFail("TestRed")
+			},
+			want: []string{"the rig's tests fail in the worktree", "branch only", "TestRed fails alone on the story's tree too"},
+			runs: 2,
+		},
+		{
+			name:   "passes alone",
+			answer: func(int) (application.NamedRun, error) { return namedPass() },
+			want:   []string{"passed alone on the story's tree"},
+			runs:   2,
+		},
+	} {
+		t.Run(verdict.name, func(t *testing.T) {
+			named := &namedRuns{answer: func(_ context.Context, run int, _ []string) (application.NamedRun, error) { return verdict.answer(run) }}
+			s := aRedWhole(t, named)
+
+			report, err := s.runWhole()
+
+			if err == nil || len(report.Refusals) != 1 {
+				t.Fatalf("expected the failure to stand, got %v, refusals %+v\n%s", err, report.Refusals, s.out.String())
+			}
+			for _, want := range verdict.want {
+				if !strings.Contains(s.out.String(), want) {
+					t.Errorf("expected the report to say %q, got:\n%s", want, s.out.String())
+				}
+			}
+			if strings.Contains(s.out.String(), "alone was not made") {
+				t.Errorf("expected the run alone made, got:\n%s", s.out.String())
+			}
+			if named.count() != verdict.runs {
+				t.Errorf("expected %d run(s) by name, got %v", verdict.runs, named.asked)
+			}
+			s.expectLocksFree(t)
+		})
+	}
+}
+
+// A check started with --background, and the process a check starts for a long
+// gate, are kept to no call: the run alone waits for its slot as long as it did,
+// and is given the close-out's own bound (mw-gq6.2363).
+func TestCheckKeptToNoCallRunsItsNamedTestsWithTheCloseOutsBounds(t *testing.T) {
+	for _, name := range []string{"--background", "gate worker"} {
+		t.Run(name, func(t *testing.T) {
+			named := &namedRuns{answer: func(context.Context, int, []string) (application.NamedRun, error) { return namedFail("TestRed") }}
+			s := aRedWhole(t, named)
+			s.check.CallBudget, s.check.KeepPlace = 0, 0
+			s.check.GateWorker = name == "gate worker"
+			// The clock is past what a call would have left when the run starts.
+			s.check.Landing = openingLanding{
+				headedLanding: s.check.Landing.(*headedLanding),
+				dir:           s.rigDir,
+				onOpen:        func() { s.clock.jump(application.CheckPartSlotWait) },
+			}
+
+			report, err := s.runWhole()
+
+			if err == nil || len(report.Refusals) != 1 {
+				t.Fatalf("expected the failure to stand, got %v, refusals %+v\n%s", err, report.Refusals, s.out.String())
+			}
+			if len(named.bounds) != 1 || named.bounds[0] != application.DefaultMainAloneBound {
+				t.Errorf("expected one run by name bound %s, got %v", application.DefaultMainAloneBound, named.bounds)
 			}
 		})
 	}

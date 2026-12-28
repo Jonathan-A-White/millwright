@@ -561,8 +561,9 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 		if cut == "" && err == nil && got.Ran && !got.NotRun && !got.Passed {
 			// As on main: a failure read with the host far over its cores is run
 			// once more when it has calmed.
-			busy, again, waitErr := n.waitToRunAgain(ctx, c, report, tree.aloneRun(), "them", before, false)
+			busy, again, waitErr := n.aloneWaits().waitToRunAgain(ctx, c, report, tree.aloneRun(), "them", before, false)
 			if waitErr != nil {
+				n.inCall.spent(firstLine(waitErr.Error()))
 				notRun(firstLine(waitErr.Error()))
 				return
 			}
