@@ -168,7 +168,7 @@ func (t *Tunnel) runSystemctl(ctx context.Context, args ...string) (string, erro
 		program = "systemctl"
 	}
 	out, err := exec.CommandContext(ctx, program, append([]string{"--user"}, args...)...).Output()
-	return string(out), err
+	return string(out), withStderr(err)
 }
 
 // tunnelListening reads ss's output for a line naming a listening socket —

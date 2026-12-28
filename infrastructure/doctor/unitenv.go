@@ -2,7 +2,6 @@ package doctor
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"path"
@@ -74,7 +73,7 @@ func (u *UnitEnv) run(ctx context.Context, args ...string) (string, error) {
 		program = "systemctl"
 	}
 	out, err := exec.CommandContext(ctx, program, append([]string{"--user"}, args...)...).Output()
-	return string(out), err
+	return string(out), withStderr(err)
 }
 
 // units are the mw-*.service units this host has loaded or installed, sorted.
@@ -129,7 +128,7 @@ func (u *UnitEnv) missing(ctx context.Context) (missing []string, cannotTell err
 			if u.goneSince(ctx, name) {
 				continue
 			}
-			cannotTell = fmt.Errorf("%s: %w%s", name, err, stderrOf(err))
+			cannotTell = fmt.Errorf("%s: %w", name, err)
 			continue
 		}
 		if runsMw(out) && !carriesBeadsEnv(out) {
@@ -147,19 +146,6 @@ func (u *UnitEnv) missing(ctx context.Context) (missing []string, cannotTell err
 func (u *UnitEnv) goneSince(ctx context.Context, name string) bool {
 	names, err := u.units(ctx)
 	return err == nil && !containsString(names, name)
-}
-
-// stderrOf is what systemctl said on stderr, as ": <text>", for an error that
-// carries it, so a cannot-tell says why and not only "exit status 1".
-func stderrOf(err error) string {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return ""
-	}
-	if text := strings.TrimSpace(string(exitErr.Stderr)); text != "" {
-		return ": " + text
-	}
-	return ""
 }
 
 func containsString(list []string, s string) bool {

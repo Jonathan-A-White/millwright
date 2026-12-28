@@ -305,7 +305,7 @@ func (w *WSLTrim) systemctl(ctx context.Context, args ...string) (string, error)
 	// times in $TZ; in UTC, lastTrigger reads them whatever the host's zone.
 	cmd.Env = append(os.Environ(), "TZ=UTC")
 	out, err := cmd.Output()
-	return string(out), err
+	return string(out), withStderr(err)
 }
 
 // showProperties is the Key=Value lines of `systemctl show` as a map.

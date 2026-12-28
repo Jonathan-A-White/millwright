@@ -42,7 +42,7 @@ func (s UserUnits) RunByTimer(ctx context.Context, unit string) (bool, error) {
 	out, err := exec.CommandContext(ctx, orDefault(s.Systemctl, "systemctl"),
 		"--user", "show", base+".timer", "-p", "LoadState", "--value").Output()
 	if err != nil {
-		return false, fmt.Errorf("asking systemctl about %s.timer: %w", base, err)
+		return false, fmt.Errorf("asking systemctl about %s.timer: %w", base, withStderr(err))
 	}
 	return strings.TrimSpace(string(out)) == "loaded", nil
 }
@@ -67,7 +67,7 @@ func (s UserUnits) FailedRun(ctx context.Context, unit string) (application.Unit
 	out, err := exec.CommandContext(ctx, orDefault(s.Systemctl, "systemctl"),
 		"--user", "show", unit, "-p", "InvocationID", "--value").Output()
 	if err != nil {
-		return application.UnitRun{}, fmt.Errorf("asking systemctl for the invocation of %s: %w", unit, err)
+		return application.UnitRun{}, fmt.Errorf("asking systemctl for the invocation of %s: %w", unit, withStderr(err))
 	}
 	id := strings.TrimSpace(string(out))
 	if id == "" {

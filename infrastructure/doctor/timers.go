@@ -168,7 +168,7 @@ func (t *Timers) run(ctx context.Context, args ...string) (string, error) {
 		program = "systemctl"
 	}
 	out, err := exec.CommandContext(ctx, program, append([]string{"--user"}, args...)...).Output()
-	return string(out), err
+	return string(out), withStderr(err)
 }
 
 // timerName is the timer that matches a service unit: "mw-dispatch.service"

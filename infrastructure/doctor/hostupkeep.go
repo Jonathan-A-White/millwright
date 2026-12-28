@@ -270,7 +270,7 @@ func (h *HostUpkeep) timerEnabled(ctx context.Context, timer string) (bool, erro
 	if noUserManager(err) {
 		return false, ErrNoUserManager
 	}
-	return false, fmt.Errorf("systemctl is-enabled %s: %w", timer, err)
+	return false, fmt.Errorf("systemctl is-enabled %s: %w", timer, withStderr(err))
 }
 
 // hostUpkeepCure is what Cure runs, quick ones first so a sweep the doctor's
