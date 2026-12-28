@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	millwright "github.com/Jonathan-A-White/millwright"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // TrimMergeDriver is the merge driver mw carries for every file it once merged
@@ -66,11 +67,11 @@ func (d *MergeDriver) Config() []string {
 // Merge runs the driver on three files as git would: ours is overwritten with
 // the merge. An error is the driver's refusal, with what it said.
 func (d *MergeDriver) Merge(ctx context.Context, dir, base, ours, theirs string) error {
-	cmd := exec.CommandContext(ctx, "sh", d.path, base, ours, theirs)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, "sh", d.path, base, ours, theirs))
 	cmd.Dir = dir
 	var said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &said, &said
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		if text := strings.TrimSpace(said.String()); text != "" {
 			return fmt.Errorf("%w: %s", err, text)
 		}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // StepTimeout is how long one step of freeing may run.
@@ -44,10 +45,10 @@ func (f Freer) FreeUp(ctx context.Context) []string {
 	var lines []string
 	for _, step := range steps {
 		stepCtx, cancel := context.WithTimeout(ctx, StepTimeout)
-		cmd := exec.CommandContext(stepCtx, f.Mw, step.args...)
+		cmd := boundcmd.Group(exec.CommandContext(stepCtx, f.Mw, step.args...))
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
-		err := cmd.Run()
+		err := boundcmd.Ended(cmd.Run())
 		cancel()
 		said := lastLine(out.String())
 		switch {

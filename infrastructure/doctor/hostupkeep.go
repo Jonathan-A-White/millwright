@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 var (
@@ -93,8 +94,10 @@ type HostUpkeep struct {
 	Stories application.HostSweepStories
 	// TimerEnabled says whether a user timer is enabled; nil asks systemctl.
 	TimerEnabled func(ctx context.Context, timer string) (bool, error)
-	// Run runs `mw <args>` and returns what it printed; nil runs this binary.
+	// Run runs `mw <args>` and returns what it printed; nil runs Mw.
 	Run func(ctx context.Context, args ...string) (string, error)
+	// Mw is the mw program run when Run is nil; empty is this binary.
+	Mw string
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
@@ -355,12 +358,15 @@ func (h *HostUpkeep) run(ctx context.Context, args ...string) (string, error) {
 	if h.Run != nil {
 		return h.Run(ctx, args...)
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
+	self := h.Mw
+	if self == "" {
+		var err error
+		if self, err = os.Executable(); err != nil {
+			return "", err
+		}
 	}
-	out, err := exec.CommandContext(ctx, self, args...).CombinedOutput()
-	return string(out), err
+	out, err := boundcmd.Group(exec.CommandContext(ctx, self, args...)).CombinedOutput()
+	return string(out), boundcmd.Ended(err)
 }
 
 // Damper implements application.DoctorCheck.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 var _ application.DoctorCheck = (*MayorGone)(nil)
@@ -145,7 +146,8 @@ func (m *MayorGone) Cure(ctx context.Context) error {
 	cctx, cancel := cureContext(ctx, m.timeout())
 	defer cancel()
 
-	cmd := exec.CommandContext(cctx, m.mayorUpPath())
+	// No group kill: the window mayor-up starts must outlive it.
+	cmd := boundcmd.Wait(exec.CommandContext(cctx, m.mayorUpPath()))
 	env := m.Env
 	if env == nil {
 		env = os.Environ()
@@ -154,7 +156,7 @@ func (m *MayorGone) Cure(ctx context.Context) error {
 	out, err := cmd.CombinedOutput()
 	lines := nonEmptyLines(string(out))
 
-	if err != nil {
+	if err = boundcmd.Ended(err); err != nil {
 		if cut := cutError(cctx, "bin/mayor-up ran",
 			"a window that was closed stays closed and the Mayor-gone check starts the Mayor again"); cut != nil {
 			return fmt.Errorf("%w (%s)", cut, strings.Join(lines, "; "))

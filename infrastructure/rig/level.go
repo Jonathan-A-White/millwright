@@ -6,6 +6,7 @@ import (
 	"os/exec"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // LevelRsync is the adapter behind application.LevelRunner: it runs the argv it
@@ -20,8 +21,8 @@ func (LevelRsync) Run(ctx context.Context, argv []string) (string, error) {
 	if len(argv) == 0 {
 		return "", fmt.Errorf("no command to run")
 	}
-	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // argv is built by mw from the rig's level_data
-	if err != nil {
+	out, err := boundcmd.Group(exec.CommandContext(ctx, argv[0], argv[1:]...)).CombinedOutput() //nolint:gosec // argv is built by mw from the rig's level_data
+	if err = boundcmd.Ended(err); err != nil {
 		return string(out), fmt.Errorf("%s: %w", argv[0], err)
 	}
 	return string(out), nil

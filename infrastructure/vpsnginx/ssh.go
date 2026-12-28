@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 var _ application.VPSProbe = (*SSH)(nil)
@@ -100,9 +101,9 @@ func (s *SSH) run(ctx context.Context, argv []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, argv[0], argv[1:]...))
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		if text := strings.TrimSpace(stderr.String()); text != "" {
 			return nil, fmt.Errorf("%w: %s", err, text)
 		}

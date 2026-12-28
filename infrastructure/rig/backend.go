@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // BackendWorktreePrefix names the throwaway worktree a backend is built in,
@@ -200,9 +201,10 @@ func (s BackendShip) Ship(ctx context.Context, host, src, dest string) error {
 		shellWord(filepath.Dir(dest)), shellWord(partial), shellWord(partial), shellWord(partial), shellWord(dest))
 	ctx, cancel := context.WithTimeout(ctx, ShipLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, prefix[0], append(prefix[1:], remote)...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, prefix[0], append(prefix[1:], remote)...))
 	cmd.Stdin = file
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err = boundcmd.Ended(err); err != nil {
 		return fmt.Errorf("%w: %s", err, application.RecentLines(string(out), 5))
 	}
 	return nil

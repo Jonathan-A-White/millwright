@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // BuiltBinary is where a rig's after-landing build leaves its mw, under the rig's
@@ -54,13 +55,13 @@ func (b BuiltSmoker) Run(ctx context.Context, app, kind string) (application.Gri
 	if kind != "" {
 		args = append(args, "--kind", kind)
 	}
-	cmd := exec.CommandContext(ctx, b.binary, args...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, b.binary, args...))
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if b.progress != nil {
 		cmd.Stderr = io.MultiWriter(&errs, b.progress)
 	}
-	runErr := cmd.Run()
+	runErr := boundcmd.Ended(cmd.Run())
 	var report application.GristSmokeReport
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.App == "" {
 		said := strings.TrimSpace(errs.String())

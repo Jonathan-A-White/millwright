@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // Remote runs `mw named-here` to run tests by name there, `mw peek --here` on the host a story is worked on, and
@@ -200,10 +201,10 @@ func (r Remote) RunOn(ctx context.Context, box string, argv []string) (string, i
 	if err != nil {
 		return "", 0, err
 	}
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, args[0], args[1:]...))
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return out.String(), exit.ExitCode(), nil
@@ -243,10 +244,10 @@ func (r Remote) runOut(ctx context.Context, host, command string) (string, error
 		return "", err
 	}
 	prefix := strings.Fields(r.Reach[host])
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, argv[0], argv[1:]...))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		return stdout.String(), fmt.Errorf("%s: %w: %s", strings.Join(prefix, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil

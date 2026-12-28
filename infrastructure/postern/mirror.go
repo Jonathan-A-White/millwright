@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // Mirrorer is the real application.PosternMirrorer: rsync for the copy and, for
@@ -63,11 +64,11 @@ func lastRecordTime(ctx context.Context, ssh []string, path, field string) (time
 		}
 	} else {
 		args := append(append([]string{}, ssh[1:]...), "test -f '"+path+"' && tail -n 1 '"+path+"'")
-		cmd := exec.CommandContext(ctx, ssh[0], args...)
+		cmd := boundcmd.Group(exec.CommandContext(ctx, ssh[0], args...))
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
-		if err != nil {
+		if err = boundcmd.Ended(err); err != nil {
 			// test -f failing is the answer "no file", and it says nothing.
 			if _, exited := err.(*exec.ExitError); exited && strings.TrimSpace(stderr.String()) == "" && len(out) == 0 {
 				return time.Time{}, false, nil
@@ -124,9 +125,10 @@ func (Mirrorer) Copy(ctx context.Context, dir string, names []string, rsh []stri
 		rsh = unattendedSSH
 	}
 	args := append([]string{"-rpR", "--ignore-missing-args", "-e", strings.Join(rsh, " ")}, names...)
-	cmd := exec.CommandContext(ctx, "rsync", append(args, dest)...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, "rsync", append(args, dest)...))
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err = boundcmd.Ended(err); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == rsyncVanished {
 			return &application.CopyVanished{Files: max(1, strings.Count(string(out), "file has vanished:"))}

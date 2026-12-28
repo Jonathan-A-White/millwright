@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // Command is mw home move as the Governor's move-home message runs it (postern's
@@ -64,8 +65,8 @@ func (c Command) MoveHome(ctx context.Context, args []string) (application.HomeM
 		}
 		program = self
 	}
-	out, err := exec.CommandContext(ctx, program, append([]string{"home", "move"}, args...)...).CombinedOutput()
-	if err == nil {
+	out, err := boundcmd.Group(exec.CommandContext(ctx, program, append([]string{"home", "move"}, args...)...)).CombinedOutput()
+	if err = boundcmd.Ended(err); err == nil {
 		return application.HomeMoveOutcome{Output: string(out)}, nil
 	}
 	var exited *exec.ExitError
