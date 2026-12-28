@@ -150,7 +150,7 @@ func newSuiteCmd() *cobra.Command {
 				filer = &application.SuiteFiler{Tracker: gateway, Rules: vault.New(dir), Mailbox: gateway, Host: host}
 			}
 			worktrees := rig.New()
-			checks := rig.NewChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(vault.New(dir).TimingTests(cmd.Context())))
+			checks := hostChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(vault.New(dir).TimingTests(cmd.Context())))
 			suite := application.Suite{
 				Trees:        worktrees,
 				Heads:        worktrees,

@@ -107,6 +107,14 @@ func hostSlots(opts ...rig.SlotOption) *rig.Slots {
 	return rig.NewSlots(append([]rig.SlotOption{rig.WithSlotGaveWay(hostGiveWaySpans())}, opts...)...)
 }
 
+// hostChecks is a rig's Checks of this host, whose bounds on a command line (its
+// silence, an npm ci or npm install of it) do not count what this host gave way:
+// the give-way stopped the command, which could write nothing then (mw-gq6.2338).
+// Every Checks mw makes is made here.
+func hostChecks(opts ...rig.CheckOption) *rig.Checks {
+	return rig.NewChecks(append([]rig.CheckOption{rig.WithGaveWay(hostGiveWaySpans())}, opts...)...)
+}
+
 // hostGiveWayGate is this host's give-way marker as the gate every place mw starts a
 // Builder session, or a part of a gate, reads right before it starts
 // (application.GivesWayNow, mw-2891blf.19): mw next's sends and a batch landing's

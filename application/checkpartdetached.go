@@ -504,7 +504,9 @@ func (k Check) partUsual(ctx context.Context, c *closeOut) time.Duration {
 // partSilence is how long the part's process has written nothing, and the longest
 // it may: ten times the part's usual run on this host when mw has one, else the
 // fixed ceiling. It writes when it has written to its out file, its streamed
-// progress or, if it never has, when it began.
+// progress or, if it never has, when it began. What the host gave way since then
+// is no part of the silence: the part's process was stopped and could not write,
+// whether or not this call is kept to a Builder's budget (mw-gq6.2338).
 func (k Check) partSilence(ctx context.Context, report CheckReport, c *closeOut, run partRun) (idle, ceiling time.Duration) {
 	ceiling = PartHungCeilingFor(k.partUsual(ctx, c), k.PartHungAfter)
 	last := run.started
@@ -513,7 +515,11 @@ func (k Check) partSilence(ctx context.Context, report CheckReport, c *closeOut,
 			last = info.ModTime()
 		}
 	}
-	return k.callNow().Sub(last), ceiling
+	idle = k.callNow().Sub(last)
+	if idle > ceiling && k.GaveWay != nil {
+		idle -= min(k.GaveWay.GaveWayBetween(ctx, last, last.Add(idle)), idle)
+	}
+	return idle, ceiling
 }
 
 // killHungPart stops the process of a part that has written nothing past its

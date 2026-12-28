@@ -81,7 +81,7 @@ func newNightlyTiming(host string, suiteHour int, out io.Writer) (*application.N
 		},
 		Rules: files, Suites: files, History: files, Records: files, Files: mwVault(dir, host),
 		Source: worktrees, Trees: worktrees, Heads: worktrees,
-		Runner: rig.NewChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns)),
+		Runner: hostChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns)),
 		Clock:  &doctor.RealClock{},
 		Uptime: hostload.Uptime{},
 		Filer:  application.TimingFiler{Tracker: gateway, Rules: files},

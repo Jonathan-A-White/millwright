@@ -151,7 +151,7 @@ func hostRecheckSuite(ctx context.Context, worktrees *rig.Worktrees, files *vaul
 	// A limit that cannot be read is no limit here, as jobs read in the same way.
 	testRuns, _ := hostTestRuns()
 	return application.Suite{
-		Trees: worktrees, Heads: worktrees, Runner: rig.NewChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(files.TimingTests(ctx))),
+		Trees: worktrees, Heads: worktrees, Runner: hostChecks(rig.WithNice(nice), rig.WithJobs(jobs), rig.WithTestRuns(testRuns), rig.WithTimingTests(files.TimingTests(ctx))),
 		Rigs: rigs, Tests: tests, ChangedSpecs: changedSpecs,
 		Load: hostload.Proc{}, LoadBound: application.SuiteCalmBound, Host: host,
 	}

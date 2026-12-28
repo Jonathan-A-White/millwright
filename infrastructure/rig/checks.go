@@ -67,8 +67,11 @@ type Checks struct {
 	// silenceCeiling is the longest a command line may write nothing
 	// (WithSilenceCeiling), SilenceCeiling unless it says otherwise.
 	silenceCeiling time.Duration
-	read           func() (GateLines, error)
-	now            func() time.Time
+	// gaveWay is how long this host gave way between two times (WithGaveWay),
+	// which no bound of a command line counts; nil counts every span.
+	gaveWay application.GiveWaySpans
+	read    func() (GateLines, error)
+	now     func() time.Time
 	// boundRun puts a run's own bound on its context: context.WithTimeout, but
 	// for a test that keeps the bound by a clock of its own (mw-gq6.2272).
 	boundRun func(context.Context, time.Duration) (context.Context, context.CancelFunc)
@@ -171,6 +174,15 @@ func WithSilenceCeiling(d time.Duration) CheckOption {
 			c.silenceCeiling = d
 		}
 	}
+}
+
+// WithGaveWay gives the Checks the host's give-way record. A host that gives way
+// stops every process of a Builder session and of the factory's apart scopes, so
+// no command can write while the clocks go on: what the host gave way is not
+// counted in a command's silence, nor in the run of an npm ci or npm install
+// (mw-gq6.2338). Without it every span counts.
+func WithGaveWay(spans application.GiveWaySpans) CheckOption {
+	return func(c *Checks) { c.gaveWay = spans }
 }
 
 // WithTimingTests gives each rig's commands MW_TIMING=skip and MW_TIMING_TESTS
