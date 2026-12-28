@@ -44,6 +44,11 @@ type LoadReading struct {
 	// its vhdx lives on a Windows drive the host must see to keep from filling
 	// it: a WSL host with no current drive report has no room (mw-gq6.1527).
 	WSL bool
+	// DriveShortMemory is what says Windows was short of memory at the last
+	// windows-state beside a drive report that is not current, filled by whoever
+	// reads the host and said with the blind drive's words (mw-gq6.2349). "" when
+	// memory was enough or unknown, and no decision turns on it.
+	DriveShortMemory string
 	// RootFreeBytes is the free space of the host's own root filesystem, when
 	// RootKnown. A reading that could not learn it leaves RootKnown false, and
 	// no floor applies (mw-6ww.185.6).
@@ -241,7 +246,7 @@ func (r LoadReading) disksShort(limits RoomLimits) []string {
 		why = append(why, fmt.Sprintf("%s has %.1f GB free, under %d GB: the WSL disk cannot grow", r.DriveName, float64(r.DriveFreeBytes)/(1<<30), floor))
 	}
 	if r.blindToItsDrive(limits) {
-		why = append(why, blindDriveSaid)
+		why = append(why, r.blindDriveSaid())
 	}
 	if r.rootUnderFloor(limits) {
 		why = append(why, r.rootSaid(limits))
@@ -270,7 +275,7 @@ func (r LoadReading) DriveFloorAlarm(host string, limits RoomLimits) (DamperAlar
 	if r.blindToItsDrive(limits) {
 		return DamperAlarm{
 			Principle: DamperDriveFloor,
-			Text:      fmt.Sprintf("%s: %s: dispatch starts no new Builder on %s until the report is written (`mw doctor wsl-drive-free`)", host, blindDriveSaid, host),
+			Text:      fmt.Sprintf("%s: %s: dispatch starts no new Builder on %s until the report is written (`mw doctor wsl-drive-free`)", host, r.blindDriveSaid(), host),
 			Identity:  "drive-floor:" + host,
 		}, true
 	}
@@ -286,9 +291,17 @@ func (r LoadReading) DriveFloorAlarm(host string, limits RoomLimits) (DamperAlar
 	}, true
 }
 
-// blindDriveSaid is why a WSL host that cannot see its Windows drive has no room.
-const blindDriveSaid = "this WSL host cannot see its Windows drive (no current windows-drive-free report), so nothing would stop its vhdx filling it; " +
-	"`mw host wsl-flag --install-line` prints the line that installs the Windows task that writes it"
+// blindDriveSaid is why a WSL host that cannot see its Windows drive has no
+// room. Windows short of memory is said before the install line: no paste mends
+// a task that only waits for memory (mw-gq6.2349).
+func (r LoadReading) blindDriveSaid() string {
+	const blind = "this WSL host cannot see its Windows drive (no current windows-drive-free report), so nothing would stop its vhdx filling it; "
+	const line = "`mw host wsl-flag --install-line` prints the line that installs the Windows task that writes it"
+	if r.DriveShortMemory == "" {
+		return blind + line
+	}
+	return blind + r.DriveShortMemory + ", so look at Windows' memory first; if there is still no current report after that, " + line
+}
 
 // blindToItsDrive is whether the host is known to be WSL and no current report
 // shows its Windows drive, with the guard on. The desktop's WSL is sealed from

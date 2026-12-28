@@ -461,7 +461,7 @@ func TestWindowsStateFailedTaskWordsGiveTheCureOfTheTask(t *testing.T) {
 }
 
 func TestWindowsStateOldFileSaysWindowsWasShortOfMemoryAtThatReading(t *testing.T) {
-	old := func(free string) string {
+	old := func(free, cure string) string {
 		m := goodWindowsState()
 		m["time"] = windowsStateNow.Add(-17 * time.Minute).Format("2006-01-02T15:04:05Z")
 		m["memory_free"] = free
@@ -469,21 +469,50 @@ func TestWindowsStateOldFileSaysWindowsWasShortOfMemoryAtThatReading(t *testing.
 		if verdict != application.DoctorFaulty || !strings.Contains(reason, "17 minutes old") {
 			t.Fatalf("memory_free %q: expected faulty saying 17 minutes old, got %v %q", free, verdict, reason)
 		}
-		if got := application.WindowsStateCure(reason); got != application.HostFitCureWindows {
-			t.Errorf("memory_free %q: an old file keeps the watcher's paste, got %q", free, got)
+		if got := application.WindowsStateCure(reason); got != cure {
+			t.Errorf("memory_free %q: expected the cure %q, got %q", free, cure, got)
 		}
 		return reason
 	}
-	short := old("550000000")
+	short := old("550000000", application.HostFitCureMemory)
 	memory := strings.Index(short, "Windows was short of memory at that reading (0.55 GB free)")
 	line := strings.Index(short, "mw host wsl-flag --install-line")
 	if memory < 0 || line < 0 || memory > line {
 		t.Errorf("expected the memory and its figure said before the install line, got %q", short)
 	}
 	for _, free := range []string{"8000000000", "1000000000", "unknown"} {
-		reason := old(free)
+		reason := old(free, application.HostFitCureWindows)
 		if strings.Contains(reason, "memory") || !strings.Contains(reason, "the Windows task has stopped, or the PC is asleep or off") {
 			t.Errorf("memory_free %q: expected the line as before, got %q", free, reason)
+		}
+	}
+}
+
+// The note to the Mayor says what the finding says of Windows' memory
+// (mw-gq6.2349).
+func TestWindowsStateOldFileNoteSaysShortMemory(t *testing.T) {
+	note := func(free string) string {
+		m := goodWindowsState()
+		m["time"] = windowsStateNow.Add(-17 * time.Minute).Format("2006-01-02T15:04:05Z")
+		m["memory_free"] = free
+		check := windowsStateCheck(t, "wsl", m)
+		var said string
+		check.Note = func(_ context.Context, text string) error { said = text; return nil }
+		check.Probe(context.Background())
+		if err := check.Cure(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return said
+	}
+	short := note("417738752")
+	if want := "windows-state is 17 minutes old: Windows was short of memory at windows-state's last reading (0.42 GB free), so look at Windows' memory first."; !strings.Contains(short, want) {
+		t.Errorf("expected the note to name the memory and its figure, got %q", short)
+	}
+	const today = "windows-state: the Windows side of this WSL host is not as it must be: windows-state is 17 minutes old" +
+		". Nothing in WSL can change Windows; `mw host wsl-flag inventory` has the Windows task write the long report (windows-inventory.txt) and prints it."
+	for _, free := range []string{"8000000000", "1000000000", "unknown"} {
+		if got := note(free); got != today {
+			t.Errorf("memory_free %q: expected the note as before, got %q", free, got)
 		}
 	}
 }

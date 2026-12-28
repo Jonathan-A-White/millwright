@@ -53,3 +53,49 @@ func TestProcKnowsAWSLHostFromItsKernelAndHoldsItWithoutADriveReport(t *testing.
 		t.Errorf("no version file: WSL = %v, %v; want false and no error", got.WSL, err)
 	}
 }
+
+// mw-gq6.2349: a drive report that is not current is read with the windows-state
+// beside it, so that the blind drive's words can name Windows' memory.
+func TestProcSaysWindowsWasShortOfMemoryBesideADriveReportThatIsNotCurrent(t *testing.T) {
+	dir := t.TempDir()
+	load := filepath.Join(dir, "loadavg")
+	version := filepath.Join(dir, "version")
+	drive := filepath.Join(dir, "windows-drive-free")
+	state := filepath.Join(dir, "windows-state")
+	for file, text := range map[string]string{load: "0.10 0.10 0.10 1/1 1\n", version: "Linux version 6.6.87.2-microsoft-standard-WSL2\n"} {
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Unix(1763245200, 0)
+	proc := hostload.Proc{File: load, Cores: 4, DriveFile: drive, VersionFile: version, Now: func() time.Time { return now }}
+	said := func() string {
+		got, err := proc.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.DriveShortMemory
+	}
+	if got := said(); got != "" {
+		t.Errorf("no windows-state: said %q", got)
+	}
+	if err := os.WriteFile(state, []byte("memory_free 417738752\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const short = "Windows was short of memory at windows-state's last reading (0.42 GB free)"
+	if got := said(); got != short {
+		t.Errorf("no drive report: said %q, want %q", got, short)
+	}
+	if err := os.WriteFile(drive, []byte("D: 107374182400 1763000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := said(); got != short {
+		t.Errorf("an old drive report: said %q, want %q", got, short)
+	}
+	if err := os.WriteFile(drive, []byte("D: 107374182400 1763245150\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := said(); got != "" {
+		t.Errorf("a current drive report: said %q", got)
+	}
+}

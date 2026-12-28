@@ -58,6 +58,10 @@ const (
 	WindowsStateDiskSaid    = "the disk "
 	WindowsStateDriveSaid   = "the system drive C:"
 	WindowsStateFilledSaid  = "the drive filled"
+	// WindowsStateShortMemorySaid is followed by the reading it was short at;
+	// WindowsStateThatReading names it in the finding of an old file.
+	WindowsStateShortMemorySaid = "Windows was short of memory at "
+	WindowsStateThatReading     = "that reading"
 )
 
 // windowsStateGiveWayTasks begins the name of each task that
@@ -66,8 +70,9 @@ const windowsStateGiveWayTasks = "millwright give way"
 
 // WindowsStateCure is the cure of what the windows-state check says (mw-gq6.2210):
 // the paste follows the task that failed, a task stopped before it ended has
-// none, and nor has a fault of the PC itself. Anything else (no file, an old or
-// unreadable one) is the watcher's paste.
+// none, and nor has a fault of the PC itself. An old file whose last reading was
+// short of Windows memory has none either (mw-gq6.2349). Anything else (no file,
+// an old or unreadable one) is the watcher's paste.
 func WindowsStateCure(text string) string {
 	var giveWay, watcher, stopped bool
 	for rest := text; ; {
@@ -104,6 +109,9 @@ func WindowsStateCure(text string) string {
 	}
 	if len(cures) > 0 {
 		return strings.Join(cures, "; and ")
+	}
+	if strings.Contains(text, WindowsStateShortMemorySaid+WindowsStateThatReading) {
+		return HostFitCureMemory
 	}
 	for _, said := range []string{WindowsStateStandbySaid, WindowsStateDiskSaid, WindowsStateDriveSaid, WindowsStateFilledSaid} {
 		if strings.Contains(text, said) {
