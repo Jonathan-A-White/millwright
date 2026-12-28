@@ -1373,13 +1373,10 @@ func stepsBack(n int) *scriptedClock {
 }
 
 // afterTheSteps answers run once clock's script has been read, so that its steps
-// all fell while the run was watched; a clock nothing watches is given up on.
+// all fell while the run was watched.
 func afterTheSteps(clock *scriptedClock, run func() (application.NamedRun, error)) func() (application.NamedRun, error) {
 	return func() (application.NamedRun, error) {
-		select {
-		case <-clock.drained:
-		case <-time.After(5 * time.Second):
-		}
+		<-clock.drained
 		return run()
 	}
 }
