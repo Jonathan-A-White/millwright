@@ -212,8 +212,10 @@ A story that conflicts with main alone cannot be cleared by waiting
 target without its batch mates, in a landing worktree of its own (not needed
 while nothing has merged: the batch is then the target). When that conflicts too,
 the story is handed back at once: its run state is cleared, its claim given back,
-a comment and the mail say it "conflicts with main, not the batch", and the next
-dispatch tick takes it as a new attempt to rebase it. The one exception is a
+a comment says it "conflicts with main, not the batch", and the next
+dispatch tick takes it as a new attempt to rebase it. A batch that landed and
+handed back all it set aside asks the Mayor for nothing and mails nothing
+(mw-gq6.2371). The one exception is a
 batch of which nothing merged: it is given its one fixer (see
 [The fixer](#the-fixer)), and when that merges nothing, fails or cannot start,
 the batch is held and its stories stay queued for the next, to be handed back on
@@ -371,8 +373,9 @@ is not the gate. Green lands the batch with "resolved by the fixer" in each
 affected ledger line, and the fixer's word on the cause recorded as
 unbisected. Red holds the batch: every story stays queued, the Mayor is mailed,
 and no second fixer is started. A fixer the harness stops for a limit holds the
-batch until the reset, and a held batch is not tried again until `batch_every`
-has passed.
+batch until the reset, mailing nothing, and a held batch is not tried again until
+`batch_every` has passed. An expired login is mailed: only a person logging in
+again ends it.
 
 A fixer that ends on anything but success (it ran out of turns, ended in an
 error, or its session was killed) is a failed fixer, and the batch is held. What

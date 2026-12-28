@@ -48,20 +48,6 @@ func notSaidToStayQueued(t *testing.T, a aSetAsideBatch, id string) {
 	}
 }
 
-// theBatchMail sends the batch's one mail and returns its body.
-func theBatchMail(t *testing.T, a aSetAsideBatch, mailbox *apptest.FakeMailbox) string {
-	t.Helper()
-	a.land.MailTheBatch(context.Background(), a.report)
-	inbox, err := mailbox.Inbox(context.Background(), application.MayorMailbox)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(inbox) != 1 {
-		t.Fatalf("expected one mail to the Mayor, got %d", len(inbox))
-	}
-	return inbox[0].Body
-}
-
 func TestAStoryThatConflictsWithMainAloneIsHandedBackAtOnce(t *testing.T) {
 	a := aQueuedClaim(t, aBatchOf(t, 3, "mw-e.2"))
 	mailbox := apptest.NewFakeMailbox()
@@ -79,8 +65,13 @@ func TestAStoryThatConflictsWithMainAloneIsHandedBackAtOnce(t *testing.T) {
 	if got := a.tracker.Metadata("mw-e.2")[application.BatchConflictsField]; got != "1" {
 		t.Errorf("expected the set-aside still counted on the story, got %q", got)
 	}
-	if mail := theBatchMail(t, a, mailbox); !strings.Contains(mail, withMain) {
-		t.Errorf("expected the mail to say %q, got:\n%s", withMain, mail)
+	if why := a.report.SetAside[0].Why; !strings.Contains(why, withMain) {
+		t.Errorf("expected the report to say %q, got %q", withMain, why)
+	}
+	// Handed back, the story is in mw's hands: nothing to ask of the Mayor (mw-gq6.2371).
+	a.land.MailTheBatch(context.Background(), a.report)
+	if mail := inboxOf(t, mailbox); len(mail) != 0 {
+		t.Errorf("expected no mail to the Mayor, got %q", mail)
 	}
 }
 

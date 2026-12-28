@@ -1740,3 +1740,84 @@ func TestTwoLandingsOfOneRigNeverRunAtTheSameTime(t *testing.T) {
 	p.finish()
 	p.neverTwoAtOnce()
 }
+
+// aBatchThatHandedBack is a batch of two that landed one story and handed the
+// other, which conflicts with main, back to a Builder.
+func aBatchThatHandedBack(t *testing.T) (aSetAsideBatch, *apptest.FakeMailbox) {
+	t.Helper()
+	a := aBatchOf(t, 2, "mw-e.2")
+	aQueuedInTheTracker(t, a)
+	a.run(t)
+	if r := a.report; !r.Landed || len(r.SetAside) != 1 || !r.SetAside[0].HandedBack {
+		t.Fatalf("expected mw-e.1 landed and mw-e.2 handed back, got landed %v, set aside %+v", r.Landed, r.SetAside)
+	}
+	mailbox := apptest.NewFakeMailbox()
+	a.land.Next.Mailbox = mailbox
+	return a, mailbox
+}
+
+// aBatchWhoseFixerEndedSaying holds a batch of a set-aside story whose fixer
+// ended with the harness's words.
+func aBatchWhoseFixerEndedSaying(t *testing.T, said string) (aFailedFixer, *apptest.FakeMailbox) {
+	t.Helper()
+	got := aFixerThatEnded(t, application.SessionStatus{State: application.StateExited},
+		fmt.Sprintf(`{"subtype":"success","is_error":true,"result":%q}`, said))
+	if got.report.Fixer.Stopped == nil || got.report.Held == "" {
+		t.Fatalf("expected the fixer stopped by the harness and the batch held, got %+v, held %q", got.report.Fixer, got.report.Held)
+	}
+	mailbox := apptest.NewFakeMailbox()
+	got.land.Next.Mailbox = mailbox
+	return got, mailbox
+}
+
+// mw-gq6.2371: a mail goes to the Mayor only when it asks something of them.
+func TestABatchThatAsksNothingMailsNothing(t *testing.T) {
+	t.Run("landed, the only set-aside story handed back to rebase", func(t *testing.T) {
+		a, mailbox := aBatchThatHandedBack(t)
+		a.land.MailTheBatch(context.Background(), a.report)
+		if mail := inboxOf(t, mailbox); len(mail) != 0 || len(a.report.Mailed) != 0 {
+			t.Errorf("expected no mail, got %q", mail)
+		}
+	})
+	t.Run("held, its fixer stopped until a set time", func(t *testing.T) {
+		got, mailbox := aBatchWhoseFixerEndedSaying(t, "You've hit your weekly limit · resets Sep 18, 3pm (UTC)")
+		got.land.MailTheBatch(context.Background(), got.report)
+		if mail := inboxOf(t, mailbox); len(mail) != 0 || len(got.report.Mailed) != 0 {
+			t.Errorf("expected no mail, got %q", mail)
+		}
+	})
+}
+
+// A batch with something for the Mayor in it is mailed as before.
+func TestABatchWithSomethingToAskIsStillMailed(t *testing.T) {
+	mailedAs := func(t *testing.T, land application.BatchLand, report *application.BatchReport, mailbox *apptest.FakeMailbox, verdict string) {
+		t.Helper()
+		land.MailTheBatch(context.Background(), report)
+		if mail := inboxOf(t, mailbox); len(mail) != 1 || !strings.HasPrefix(mail[0], verdict+":") {
+			t.Errorf("expected one %q mail, got %q", verdict, mail)
+		}
+	}
+	t.Run("one set-aside story was not handed back, beside one that was", func(t *testing.T) {
+		a, mailbox := aBatchThatHandedBack(t)
+		a.report.SetAside = append(a.report.SetAside, application.BatchStory{ID: "mw-e.3", Why: "its branch is not at the origin"})
+		mailedAs(t, a.land, a.report, mailbox, application.MailSetAside)
+	})
+	t.Run("handed back, and the records not committed", func(t *testing.T) {
+		a, mailbox := aBatchThatHandedBack(t)
+		a.report.Notes = append(a.report.Notes, application.NotCommittedLine([]string{"runs/batch/millwright/595"}, errors.New("index.lock exists")))
+		mailedAs(t, a.land, a.report, mailbox, application.MailSetAside)
+	})
+	t.Run("the fixer stopped by an expired login, which waits on a person", func(t *testing.T) {
+		got, mailbox := aBatchWhoseFixerEndedSaying(t, "Failed to authenticate. API Error: 401 OAuth token has expired. Please run /login")
+		if got.report.Fixer.Stopped.Reason != application.ReasonLoginExpired {
+			t.Fatalf("expected a stop for an expired login, got %+v", got.report.Fixer.Stopped)
+		}
+		mailedAs(t, got.land, got.report, mailbox, application.MailHeld)
+	})
+	t.Run("the fixer failed", func(t *testing.T) {
+		got := aFixerThatEnded(t, application.SessionStatus{State: application.StateExited}, `{"subtype":"error_max_turns","is_error":true}`)
+		mailbox := apptest.NewFakeMailbox()
+		got.land.Next.Mailbox = mailbox
+		mailedAs(t, got.land, got.report, mailbox, application.MailHeld)
+	})
+}
