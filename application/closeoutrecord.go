@@ -240,10 +240,17 @@ func (n Next) keepMailRecord(ctx context.Context, c *closeOut, report *NextRepor
 	record := owedMail{Attempt: c.attempt(), Tested: c.tested, Report: *report, Sent: sent}
 	if of, ok := n.CloseOuts.(batchMarks); ok {
 		record.Batch, record.After = of.mark, of.after
-		// A record written again keeps the steps it says are done.
+		// A record written again keeps the steps it says are done, and adds
+		// of.after's, those of a write that did not go through among them. One
+		// that cannot be read is written with of.after's alone (mw-gq6.2359).
 		if owed, err := of.Owed(ctx); err == nil {
 			var had owedMail
 			if json.Unmarshal([]byte(owed[c.id]), &had) == nil && had.After != nil {
+				if of.after != nil {
+					for _, step := range of.after.Done {
+						had.After.take(step)
+					}
+				}
 				record.After = had.After
 			}
 		}

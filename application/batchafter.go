@@ -33,6 +33,13 @@ type batchAfter struct {
 
 func (a *batchAfter) done(step string) bool { return slices.Contains(a.Done, step) }
 
+// take puts step on Done, once.
+func (a *batchAfter) take(step string) {
+	if !a.done(step) {
+		a.Done = append(a.Done, step)
+	}
+}
+
 // keptSteps are the steps after the close a batch's records say are done.
 var keptSteps = []string{stepSpringTester, stepAfterLanding, stepStageBackend, stepCheckLive, stepGristSmoke, stepPacedLists}
 
@@ -47,7 +54,9 @@ func (t *tail) batchAfterOf(s *tailStory) *batchAfter {
 
 // keepStepDone writes on the batch's records that step has been taken: on the
 // record of s for a step taken for each story, on all of them for a step taken
-// once.
+// once. It is kept on the story first (tailStory.after), so that a step whose
+// record cannot be read or written now is on the next write of it that goes
+// through (mw-gq6.2359).
 func (t *tail) keepStepDone(step tailStep, s *tailStory) {
 	if !slices.Contains(keptSteps, step.name) {
 		return
@@ -60,29 +69,45 @@ func (t *tail) keepStepDone(step tailStep, s *tailStory) {
 	if step.scope == perStory && s != nil {
 		stories = []*tailStory{s}
 	}
+	for _, story := range stories {
+		if story != nil && story.after != nil {
+			story.after.take(step.name)
+		}
+	}
 	owed, err := keeper.CloseOuts.Owed(t.ctx)
 	if err != nil {
 		t.batch.nr.Notes = append(t.batch.nr.Notes, fmt.Sprintf("that %s did %q could not be kept: %v", t.batch.report.Label(), step.name, err))
 		return
 	}
 	for _, story := range stories {
-		if story == nil {
+		if story == nil || story.after == nil {
 			continue
 		}
 		var record owedMail
 		if json.Unmarshal([]byte(owed[story.c.id]), &record) != nil || record.After == nil {
 			continue
 		}
-		record.After.Done = append(record.After.Done, step.name)
-		// What the step left for the mail, should a late one be sent.
-		switch step.name {
-		case stepSpringTester:
-			record.Report.TesterFiled = story.testerFiled
-		case stepAfterLanding:
-			carryAfterLanding(&record.Report, t.once)
+		for _, done := range story.after.Done {
+			if record.After.done(done) {
+				continue
+			}
+			record.After.take(done)
+			// What the step left for the mail, should a late one be sent.
+			switch done {
+			case stepSpringTester:
+				record.Report.TesterFiled = story.testerFiled
+			case stepAfterLanding:
+				carryAfterLanding(&record.Report, t.once)
+			}
+			record.Report.stepFailed(story.failed[done]...)
 		}
-		record.Report.stepFailed(story.failed[step.name]...)
-		keeper.keepOwed(t.ctx, story.c.id, record, t.batch.nr)
+		// A record whose mail has gone owes no note to one.
+		if !record.Sent {
+			record.Report.Notes = append(record.Report.Notes, story.unkept...)
+		}
+		if keeper.keepOwed(t.ctx, story.c.id, record, t.batch.nr) == nil {
+			story.unkept = nil
+		}
 	}
 }
 
@@ -104,6 +129,7 @@ func (t *tail) keepStoryNotes(step tailStep, s *tailStory, nr, report int) {
 	if !s.owed {
 		return
 	}
+	s.unkept = append(s.unkept, added...)
 	keeper := t.keeper()
 	owed, err := keeper.CloseOuts.Owed(t.ctx)
 	if err != nil {
@@ -114,8 +140,10 @@ func (t *tail) keepStoryNotes(step tailStep, s *tailStory, nr, report int) {
 	if json.Unmarshal([]byte(owed[s.c.id]), &record) != nil || record.After == nil {
 		return
 	}
-	record.Report.Notes = append(record.Report.Notes, added...)
-	keeper.keepOwed(t.ctx, s.c.id, record, t.batch.nr)
+	record.Report.Notes = append(record.Report.Notes, s.unkept...)
+	if keeper.keepOwed(t.ctx, s.c.id, record, t.batch.nr) == nil {
+		s.unkept = nil
+	}
 }
 
 // unrunSteps are the steps after the close a late finish does not run.

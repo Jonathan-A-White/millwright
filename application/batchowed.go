@@ -38,7 +38,7 @@ func (b BatchLand) owedMarks() CloseOutMarks {
 type batchMarks struct {
 	CloseOutMarks
 	mark  string
-	after *batchAfter // what a record first written says of the steps (batchafter.go)
+	after *batchAfter // what this process keeps of one story's steps (batchafter.go)
 }
 
 // keeper is the tail's Next with the batch's marks, which keeps and settles the
@@ -49,6 +49,17 @@ func (t *tail) keeper() Next {
 	n.CloseOuts = nil
 	if marks := t.batch.land.owedMarks(); marks != nil {
 		n.CloseOuts = batchMarks{CloseOutMarks: marks, mark: batchMarkName(t.batch.report.Rig, t.batch.report.Number)}
+	}
+	return n
+}
+
+// keeperOf is keeper for the record of s: written with the steps this process
+// has kept of s, which a rewrite that cannot read the old record still holds.
+func (t *tail) keeperOf(s *tailStory) Next {
+	n := t.keeper()
+	if marks, ok := n.CloseOuts.(batchMarks); ok {
+		marks.after = s.after
+		n.CloseOuts = marks
 	}
 	return n
 }
@@ -109,10 +120,8 @@ func (t *tail) oweBatchMail(s *tailStory) {
 	}
 	mailed := t.batchMail(s)
 	noted := len(mailed.Notes)
-	marks := keeper.CloseOuts.(batchMarks)
-	marks.after = t.batchAfterOf(s)
-	keeper.CloseOuts = marks
-	keeper.oweMail(t.ctx, s.c, &mailed)
+	s.after = t.batchAfterOf(s)
+	t.keeperOf(s).oweMail(t.ctx, s.c, &mailed)
 	s.owed = true
 	s.report.Notes = append(s.report.Notes, mailed.Notes[noted:]...)
 }

@@ -373,7 +373,7 @@ var landedTail = []tailStep{
 			unsent := t.n.mailTheMayor(t.ctx, s.c, &mailed, verdict, said)
 			// As a single landing: a story closed, or mailed, is owed no second mail.
 			noted := len(mailed.Notes)
-			t.keeper().mailTried(t.ctx, s.c, &mailed, unsent, s.closeErr != nil)
+			t.keeperOf(s).mailTried(t.ctx, s.c, &mailed, unsent, s.closeErr != nil)
 			s.report.Notes = append(s.report.Notes, mailed.Notes[noted:]...)
 			report.Mailed = append(report.Mailed, MailLanded+": "+s.c.id)
 			b.land.say("mailed %s: %s", MailLanded, s.c.id)
@@ -513,6 +513,11 @@ type tailStory struct {
 	// that mail is kept, so that a later note is written on it too.
 	notes []string
 	owed  bool
+	// after is this process's own copy of the steps the record of a batch's
+	// story says are done, each put on it whether or not the record could be
+	// written, and unkept the notes not yet written on it (mw-gq6.2359).
+	after  *batchAfter
+	unkept []string
 	// formulaWhat is what the formula's close reason says the story did, when it
 	// is neither "landed" nor "was tested".
 	formulaWhat string
