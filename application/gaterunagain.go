@@ -184,13 +184,40 @@ func (n Next) batchRunOnTheMerge(ctx context.Context, c *closeOut, report *NextR
 		report.Notes = append(report.Notes, fmt.Sprintf("%s could not be merged into %s to test the merged code: %v%s", c.branch, c.target, err, conflictedSuffix(err)))
 		return gated{}, "", false
 	}
+	n.noteFailedInWorktree(ctx, c, report, failed, behind, "they are run once more with "+target+" merged in")
+	c.alone.tree = n.trialMergedAgain(c, cmp.Or(landed.Before, base))
+	return n.gateOnACalmHost(ctx, c, report, dir, what, RelatedSpan{Base: base}), dir, true
+}
+
+// noteFailedInWorktree notes that the rig's tests failed in the worktree, that
+// the target has behind commits the branch was cut before, and, as then says,
+// where they are run again. It keeps what the failed run printed in the next
+// free CheckFailedLogFileName of the story's run, mw check's in Next.FirstRuns,
+// and names the file: a run again that passes would otherwise leave nothing of
+// why this one failed (mw-gq6.2352).
+func (n Next) noteFailedInWorktree(ctx context.Context, c *closeOut, report *NextReport, failed Checked, behind int, then string) {
 	note := fmt.Sprintf("the rig's tests failed in the worktree (`%s`", failed.Command)
 	if failing := FailingTestsShort(failed.Output); failing != "" {
 		note += ": " + failing
 	}
-	note += fmt.Sprintf("), but %s has %d commits this branch was cut before, so they are run once more with %s merged in", c.target, behind, target)
+	note += fmt.Sprintf("), but %s has %d commits this branch was cut before, so %s", c.target, behind, then)
+	records := n.FirstRuns
+	if n.Vault != nil {
+		records = n.Vault
+	}
+	var unkept error
+	if records != nil && strings.TrimSpace(failed.Output) != "" {
+		keeping := context.WithoutCancel(ctx)
+		name := nextFailedLogName(keeping, records, c.id, c.attempt())
+		if _, unkept = records.PutRunFile(keeping, c.id, name, capRunLog(name, failed.Output)); unkept == nil {
+			note += "; what that run printed is kept at " + runFilePath(c.id, name)
+		}
+	}
 	report.Notes = append(report.Notes, note)
 	n.print("  note    " + note + "\n")
-	c.alone.tree = n.trialMergedAgain(c, cmp.Or(landed.Before, base))
-	return n.gateOnACalmHost(ctx, c, report, dir, what, RelatedSpan{Base: base}), dir, true
+	if unkept != nil {
+		lost := fmt.Sprintf("what the run that failed in the worktree printed could not be kept in the run of %s: %v", c.id, unkept)
+		report.Notes = append(report.Notes, lost)
+		n.print("  note    " + lost + "\n")
+	}
 }
