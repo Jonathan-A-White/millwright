@@ -43,7 +43,11 @@ func transientPourFault(err error) bool {
 			return true
 		}
 	}
-	return false
+	// The Gateway has had its own short tries of a commit conflict by now; the
+	// database is busy, which the next try here may find otherwise. The fault's
+	// short name is read and not the whole error, which holds the story's title.
+	fault, faulted := Faulted(err)
+	return faulted && CommitConflict(fault.Why)
 }
 
 // pourWaitingForTheDatabase pours the formula, and pours it again after PourWait

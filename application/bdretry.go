@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -47,7 +48,9 @@ type BdProgram interface {
 // told apart from a lost one by bd's words — "write commit result
 // indeterminate" may follow a write that landed — so the bead is read first, and
 // a close that took, or a comment already on the bead, is not written again. A
-// command that cannot be undone or done twice (a create) is never run again.
+// command that cannot be undone or done twice (a create) is never run again,
+// but for a CommitConflict, which wrote nothing: that one is run again a few
+// times after short waits, whatever the command.
 type BdRetry struct {
 	Program BdProgram
 	// Wait pauses between tries; nil waits for real.
@@ -103,6 +106,39 @@ var bdPassingFaults = []string{
 	"broken pipe",
 	"no such host",
 	"temporary failure in name resolution",
+	"serialization failure",
+	"error 1213",
+}
+
+// commitConflictWaits are the waits before the tries again of a bd whose write
+// Dolt rolled back because another client committed first (mw-gq6.2336). The
+// cause is that other commit and not the server's health, so they are short.
+var commitConflictWaits = []time.Duration{time.Second, 2 * time.Second, 3 * time.Second}
+
+// commitConflictSpread is the most added at random to each of them, so that two
+// hosts that met each other are not likely to meet again.
+const commitConflictSpread = time.Second
+
+// CommitConflict reports whether what bd said is Dolt's error 1213: the whole
+// transaction was rolled back, so nothing was written and any command, a create
+// too, is safe to run again. Words that also say the write may have landed
+// (indeterminate, a timeout) are not one.
+func CommitConflict(said string) bool {
+	said = strings.ToLower(said)
+	if strings.Contains(said, "indeterminate") || strings.Contains(said, "i/o timeout") {
+		return false
+	}
+	return strings.Contains(said, "serialization failure") || strings.Contains(said, "error 1213")
+}
+
+// CommitConflictWait is the wait before try again number again, the first being
+// 0, of a bd that met a CommitConflict, and false when it is not to be tried
+// again.
+func CommitConflictWait(again int) (time.Duration, bool) {
+	if again >= len(commitConflictWaits) {
+		return 0, false
+	}
+	return commitConflictWaits[again] + rand.N(commitConflictSpread), true
 }
 
 // bdFault is the passing fault a failed run met, or "".
@@ -243,6 +279,7 @@ func (r BdRetry) attempt(ctx context.Context, args []string) (int, error) {
 	var waited time.Duration
 	var met string
 	pause := bdRetryFirstPause
+	conflicts := 0
 
 	for tries := 1; ; tries++ {
 		run, err := r.Program.Run(ctx, args)
@@ -254,6 +291,22 @@ func (r BdRetry) attempt(ctx context.Context, args []string) (int, error) {
 			return 0, nil
 		}
 		fault := bdFault(run)
+		// A commit conflict wrote nothing: there is nothing to read back, and a
+		// command of any kind is run again.
+		if CommitConflict(run.Stdout + "\n" + run.Stderr) {
+			wait, again := CommitConflictWait(conflicts)
+			if !again || !r.canWait(waited, wait) {
+				r.finish(run, tries, waited, fault, met)
+				return run.Exit, nil
+			}
+			met = fault
+			conflicts++
+			if err := r.pause(ctx, wait); err != nil {
+				return 1, err
+			}
+			waited += wait
+			continue
+		}
 		if fault == "" || kind == bdNever {
 			r.finish(run, tries, waited, "", met)
 			return run.Exit, nil
