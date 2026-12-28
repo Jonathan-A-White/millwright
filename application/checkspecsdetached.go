@@ -97,6 +97,28 @@ type specsRecord struct {
 	// RanAgain and PassedAlone are SpecsChecked's (mw-gq6.2244).
 	RanAgain    bool     `json:"ran_again,omitempty"`
 	PassedAlone []string `json:"passed_alone,omitempty"`
+	// RunAgain is the run made again that failed and ended with the host far over
+	// its cores (mw-gq6.2360): Output is then the first run's, and Result is
+	// notrun, as neither is a verdict.
+	RunAgain *specsFarOverRun `json:"run_again,omitempty"`
+}
+
+// specsFarOverRun is what a run again that ended far over printed, and the load
+// read then.
+type specsFarOverRun struct {
+	Output string  `json:"output,omitempty"`
+	Load   float64 `json:"load"`
+	Cores  int     `json:"cores"`
+}
+
+// farOver is the error of the run again r keeps, on host, with both runs, as
+// specsRunAgain returned it to the process that made them.
+func (r specsRecord) farOver(host string) error {
+	first := r.checked().Checked
+	first.NotRun = false
+	again := Checked{Command: r.Command, Output: r.RunAgain.Output}
+	busy := HostBusyError{Host: host, Reading: LoadReading{Load: r.RunAgain.Load, Cores: r.RunAgain.Cores}, What: changedSpecsWhole, After: true}
+	return &runAgainStopped{what: changedSpecsWhole, first: first, again: &again, why: busy}
 }
 
 func (r specsRecord) checked() SpecsChecked {
@@ -219,9 +241,14 @@ func (k Check) checkSpecsWorker(ctx context.Context, report CheckReport, c *clos
 	}
 	rec.Command, rec.Specs, rec.LeftOut = run.Command, run.Specs, run.LeftOut
 	rec.Output = RecentLines(run.Output, specsKeptLines)
+	var stopped *runAgainStopped
+	var busy HostBusyError
 	switch {
 	case err != nil:
 		rec.Result, rec.Error = specsError, err.Error()
+	case errors.As(notRun, &stopped) && stopped.again != nil && errors.As(notRun, &busy):
+		rec.Result, rec.Error = specsNotRun, firstLine(notRun.Error())
+		rec.RunAgain = &specsFarOverRun{Output: RecentLines(stopped.again.Output, specsKeptLines), Load: busy.Reading.Load, Cores: busy.Reading.Cores}
 	case notRun != nil:
 		rec.Result, rec.Error = specsNotRun, "the changed specs failed and were not run again: "+firstLine(notRun.Error())
 	case run.NotRun:
@@ -298,6 +325,10 @@ func (d detachedSpecs) RunSpecs(ctx context.Context, _, _, _ string) (SpecsCheck
 		}
 		if rec.Result == specsError {
 			return SpecsChecked{}, errors.New(rec.Error)
+		}
+		if rec.Result == specsNotRun && rec.RunAgain != nil {
+			// Failed twice, the second time far over: the host's (mw-gq6.2360).
+			return SpecsChecked{}, rec.farOver(k.Host)
 		}
 		if rec.Result == specsNotRun && rec.Error != "" {
 			// Failed on a host that never calmed: not run again, so not a verdict.

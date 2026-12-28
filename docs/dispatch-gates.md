@@ -899,10 +899,14 @@ be on main as it is here.
 
 A run that failed with the host at twice its cores or more is run again once the host calms, as
 before, and nothing more: the changed specs are never run whole more than twice. A run
-again that fails with the host far over its cores, or a host that does not calm before it, is
+again that fails and ends with the host at twice its cores or more is the host's, as the gate's
+own second run is: the story is handed back `host-busy`, both runs' output kept, and no attempt
+is counted (mw-gq6.2360). A second run that fails on a host not that far over is the story's, and
+one that passes counts whatever the load. A host that does not calm before the run again is
 tests-not-run. `mw check`'s process for the changed specs keeps with its result that it was the
-run again, so a call that ended while it ran starts no third one. A batch's changed specs are part
-of its gate, judged as the next paragraph says.
+run again, so a call that ended while it ran starts no third one; a run again that ended far over
+it keeps as not run (`run_again`), and the call that reads it says the same `host-busy`. A
+batch's changed specs are part of its gate, judged as the next paragraph says.
 
 A batch's red gate is judged this way before a story is left out or a fixer is started, and
 before the batch is held after its fixer (`BatchLand.judgedGateOnTheBatch`, mw-gq6.2232,

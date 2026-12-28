@@ -74,6 +74,7 @@ type closeOutOnMain struct {
 	landing *aMainLanding
 	mail    string
 	vault   *fakeVault
+	tracker *apptest.FakeTracker
 }
 
 // aTestsFailStopWithBounds is aTestsFailStop with the run's bound and the longest

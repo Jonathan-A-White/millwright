@@ -88,7 +88,7 @@ func aSpecsRun(t *testing.T, host *aSpecsHost) closeOutOnMain {
 	vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`
 	landing := &aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}
 	mailbox := apptest.NewFakeMailbox()
-	got := closeOutOnMain{landing: landing, vault: vault}
+	got := closeOutOnMain{landing: landing, vault: vault, tracker: tracker}
 	got.report, got.err = application.Next{
 		Tracker: tracker, Vault: vault, Worktrees: landing, Landing: landing,
 		Checks: gatePasses{}, SpecChecks: host, Slot: aSlot{}, Mailbox: mailbox,
@@ -151,6 +151,34 @@ func TestChangedSpecsThatFailFarOverAndAgainOnTheCalmRunAreRefusedOnTheSecondRun
 	}
 	if !strings.Contains(got.mail, "TestC") || strings.Contains(got.mail, "--- FAIL: TestA") {
 		t.Errorf("expected the second run's failure, TestC, in the refusal and not the first run's, got:\n%s", got.mail)
+	}
+}
+
+// mw-gq6.2360: a second run that fails and ends far over the cores is the host's,
+// as the gate's own second run is (failedFarOver): no attempt is counted.
+func TestChangedSpecsThatFailFarOverAndAgainFarOverAreHandedBackForTheHost(t *testing.T) {
+	host := &aSpecsHost{results: []application.SpecsChecked{failedSpecs("TestA"), failedSpecs("TestC")}, loads: farOverAfterTheFirstRun(2, true)}
+	got := aSpecsRun(t, host)
+	if !got.report.HandedBack || got.report.Refused || got.report.Landed || got.report.Reason != application.ReasonHostBusy {
+		t.Fatalf("expected a hand-back for %s, got err %v and %+v", application.ReasonHostBusy, got.err, got.report)
+	}
+	if host.runs != 2 {
+		t.Errorf("expected the changed specs run twice, got %d runs", host.runs)
+	}
+	if d, err := got.tracker.ShowStory(context.Background(), "mw-x.1"); err != nil || d.Attempts > 1 {
+		t.Errorf("expected no attempt counted, got %d (%v)", d.Attempts, err)
+	}
+	if got.err == nil || !strings.Contains(got.err.Error(), "TestA") || !strings.Contains(got.err.Error(), "TestC") {
+		t.Errorf("expected both runs' failed tests named, got %v", got.err)
+	}
+	kept := ""
+	for _, text := range got.vault.written {
+		kept += text
+	}
+	for _, want := range []string{"--- FAIL: TestA", "--- FAIL: TestC"} {
+		if !strings.Contains(kept, want) {
+			t.Errorf("expected both runs' output kept, missing %q in %q", want, kept)
+		}
 	}
 }
 
