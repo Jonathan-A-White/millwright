@@ -733,7 +733,13 @@ changelog check, mw-gq6.2329): one that writes nothing for `rig.SilenceCeiling` 
 silence, never total time) has its process group ended, its output ends with an `mw:` line
 naming the command, the silence, the ceiling and the last it printed, and the run is a red
 run like any other, never the host's fault, as an endless loop in the story's code looks the
-same. A landing's generator is bounded by `rig.RegenerateLimit` (10 minutes) in all.
+same. What the host gave way is no part of the silence (`rig.WithGaveWay`, the host's
+give-way record read once the ceiling has passed by the clock, mw-gq6.2338): a give-way
+stops the command, which can write nothing then, and the line says the silence without the
+span. The same is taken off the run of an `npm ci` or `npm install` in such a line
+(`rig.InstallBound`) and off the hung ceiling of a detached part (`Check.GaveWay`). With no
+record, or one that cannot be read, every span counts. A landing's generator is bounded by
+`rig.RegenerateLimit` (10 minutes) in all.
 
 A foreground whole check of an unsplit rig whose gate usually takes at least the whole
 call on this host (`Check.GateExpected` at or past `CheckCallBudget`) is not started in

@@ -153,5 +153,5 @@ func landingChecks(vaultDir string, which gateCommands) (*rig.Checks, error) {
 	if which.reread {
 		options = append(options, rig.WithGateLinesFrom(func() (rig.GateLines, error) { return gateLinesNow(vaultDir, which) }, time.Now))
 	}
-	return rig.NewChecks(options...), nil
+	return hostChecks(options...), nil
 }
