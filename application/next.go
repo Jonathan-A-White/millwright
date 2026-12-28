@@ -501,6 +501,11 @@ type Next struct {
 	// (mw-gq6.918).
 	LoadBoundLeft func() time.Duration
 
+	// inCall, when it is set, is the Builder's call a whole mw check kept to one
+	// runs its failing tests alone inside: the waits for them end with it
+	// (aloneWaits, mw-gq6.2363). Nil, a close-out's, keeps their own bounds.
+	inCall *aloneCall
+
 	// AfterCalm, when it is set, is asked by a gate that holds the host's gate lock
 	// once its wait for a calm host is over, before the tests are run, with that
 	// holding: an error ends the gate, and the lock is given back. A mw check

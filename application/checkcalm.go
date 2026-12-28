@@ -229,10 +229,11 @@ type partAlone struct {
 	From  time.Time
 }
 
-// partNamed is the rig's named-tests line as a part runs it: with one of the
-// host's test-runner slots taken for the run (Check.takeRunSlot), and, where the
-// call has a time left (left), cut when that is spent. held says who held the
-// slots when none came inside the call.
+// partNamed is the rig's named-tests line as mw check runs it, a part and a whole
+// check kept to a call alike: with one of the host's test-runner slots taken for
+// the run (Check.takeRunSlot), and, where the call has a time left (left), cut
+// when that is spent. held says why a run was not made or not ended inside the
+// call: who held the slots when none came, or that the time ran out.
 type partNamed struct {
 	k     Check
 	c     *closeOut
@@ -251,17 +252,79 @@ func (p partNamed) RunNamed(ctx context.Context, rig, dir string, tests []string
 		return NamedRun{}, errors.New(*p.held)
 	}
 	defer slot.release()
-	run := slot.ctx
-	if p.left != nil {
-		left := max(p.left(), time.Nanosecond)
-		if bound := RunBoundOf(run); bound == 0 || left < bound {
-			run = WithRunBound(run, left)
-		}
-		var cancel context.CancelFunc
-		run, cancel = context.WithTimeout(run, left)
-		defer cancel()
+	if p.left == nil {
+		return p.k.NamedChecks.RunNamed(slot.ctx, rig, dir, tests)
 	}
-	return p.k.NamedChecks.RunNamed(run, rig, dir, tests)
+	left := p.left()
+	if left <= 0 {
+		*p.held = "no time is left in this call"
+		return NamedRun{}, errors.New(*p.held)
+	}
+	run, shortened := slot.ctx, false
+	if bound := RunBoundOf(run); bound == 0 || left < bound {
+		run, shortened = WithRunBound(run, left), true
+	}
+	run, cancel := p.k.boundByClock(run, left)
+	defer cancel()
+	got, err := p.k.NamedChecks.RunNamed(run, rig, dir, tests)
+	// A run the call's end cut is no run cut at its own bound (RunCutError), which
+	// says something of the tests: this one says only that the call was too short.
+	var atBound *RunCutError
+	if err != nil && ctx.Err() == nil && (run.Err() != nil || (shortened && errors.As(err, &atBound))) {
+		*p.held = fmt.Sprintf("the run did not end in the %s that were left of this call", gateWaited(left))
+		return NamedRun{}, errors.New(*p.held)
+	}
+	return got, err
+}
+
+// leftOfCall is what is left of the Builder's call for what is run after the
+// gate: of the check's one deadline, and of the call's budget where the gate has
+// a figure (fit).
+func (k Check) leftOfCall(ctx context.Context, fit *callFit) time.Duration {
+	remains := k.partSlotWait() - k.spentSince(ctx, k.began)
+	if fit != nil {
+		remains = min(remains, fit.left())
+	}
+	return max(remains, 0)
+}
+
+// aloneCall is the Builder's call a whole mw check runs its failing tests alone
+// inside (Next.inCall): every wait and run of them ends with what is left of it
+// (mw-gq6.2363).
+type aloneCall struct {
+	left func() time.Duration
+	// notMade says why a run alone was not made, or not ended, inside the call;
+	// empty when every one asked for was.
+	notMade string
+}
+
+// spent says whether no time is left of the call, and keeps why as the reason a
+// run alone was not made when none is. A nil call is never spent.
+func (a *aloneCall) spent(why string) bool {
+	if a == nil || a.left() > 0 {
+		return false
+	}
+	a.notMade = why
+	return true
+}
+
+// aloneWaits is n for a wait for the host before a run of failing tests alone: in
+// a Builder's call (inCall) it ends with what is left of it, not at loadBound.
+func (n Next) aloneWaits() Next {
+	if n.inCall != nil {
+		n.LoadBound = max(n.inCall.left(), time.Nanosecond)
+		n.LoadPoll = min(n.loadPoll(), n.LoadBound)
+	}
+	return n
+}
+
+// aloneNotMade is the hand-back of a whole check whose tests failed and whose run
+// of them alone could not be made inside its call: the failure is said above, is
+// not counted, and the same check is to be run again (mw-gq6.2363).
+func aloneNotMade(c *closeOut, why string) string {
+	id := c.id + c.wholeFlag()
+	return fmt.Sprintf("the run of the failing tests alone was not made inside this call: %s; the failure above is not counted, and that is not a failure of the check: run the same check again with `mw check %s`; %s",
+		why, id, backgroundWay(id))
 }
 
 // runPartAlone is how a part that failed is dealt with when the load alone is no
@@ -299,13 +362,7 @@ func (k Check) runPartAlone(ctx context.Context, c *closeOut, attempt, n int, la
 
 	var left func() time.Duration
 	if !k.PartWorker {
-		left = func() time.Duration {
-			remains := k.partSlotWait() - k.spentSince(ctx, k.began)
-			if fit != nil {
-				remains = min(remains, fit.left())
-			}
-			return max(remains, 0)
-		}
+		left = func() time.Duration { return k.leftOfCall(ctx, fit) }
 	}
 	if busy.Cores == 0 && k.Load != nil {
 		busy, _ = Next{Load: k.Load}.readLoad(ctx)

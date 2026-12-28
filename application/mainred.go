@@ -556,13 +556,18 @@ func (n Next) waitForRoomFor(ctx context.Context, c *closeOut, report *NextRepor
 	}
 	if reading.Busy() {
 		var err error
-		if reading, _, err = n.calmedThen(ctx, report, c, what, "was not made", false, false); err != nil {
+		if reading, _, err = n.aloneWaits().calmedThen(ctx, report, c, what, "was not made", false, false); err != nil {
 			// Far over its cores at the end of the bound: the host's own error
 			// is the note of why, and the reading is the one it ended on.
 			report.Notes = append(report.Notes, err.Error())
 		}
 	}
-	return reading.NoRoomBesidesPartWorkers(n.Room)
+	why := reading.NoRoomBesidesPartWorkers(n.Room)
+	if why != "" {
+		// Waited for until the call had no time left: that is why it was not made.
+		n.inCall.spent(n.Host + " has no room: " + why)
+	}
+	return why
 }
 
 // lacksRoom says whether waitForRoomFor would find the host with no room now.
@@ -782,8 +787,11 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		// A failure read with the host far over its cores is the host's more than
 		// main's (mw-gq6.1064): it waits for the host to calm, as a gate does, and
 		// the run is made once more; the second run's result stands.
-		busy, again, waitErr := n.waitToRunAgain(ctx, c, report, mainAloneRun, "them", before, false)
+		busy, again, waitErr := n.aloneWaits().waitToRunAgain(ctx, c, report, mainAloneRun, "them", before, false)
 		if waitErr != nil {
+			if n.inCall.spent(firstLine(waitErr.Error())) {
+				return notRun(firstLine(waitErr.Error()))
+			}
 			return cutRun(firstLine(waitErr.Error()))
 		}
 		if again {
