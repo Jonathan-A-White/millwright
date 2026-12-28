@@ -327,6 +327,11 @@ func (g GristExampleRecheck) evalOnce(ctx context.Context, app, kind string, exa
 	case err == nil:
 		found.Passed = true
 	case errors.Is(err, ErrGristEvalFailed):
+		// Examples the mill could not be asked of ran nothing (mw-gq6.2368).
+		var unasked gristEvalNotRun
+		if errors.As(err, &unasked) {
+			found.Void = "it ran no example: " + unasked.why
+		}
 	default:
 		return SpecRecheck{}, err
 	}

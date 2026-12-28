@@ -127,3 +127,29 @@ func TestADispatchKeepsAnExampleOnAHostThatNeverCalmedInTheRecheckLog(t *testing
 		t.Errorf("recheck log = %q, want the busy host named with the story", lines)
 	}
 }
+
+// An example the mill could not be asked of ran nothing: the recheck says it
+// could not say (SpecRecheck.Void), not that the example fails (mw-gq6.2368).
+func TestAnExampleThatWasNotRunCouldNotSay(t *testing.T) {
+	smoke, _ := evalRig(t, unreachableMill{})
+	got, err := application.GristExampleRecheck{Smoke: smoke}.RecheckExamples(context.Background(), "lampas", "tutor", []string{"greets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Passed || !strings.Contains(got.Void, "it ran no example: ") || !strings.Contains(got.Void, application.ErrPosternUnreachable.Error()) {
+		t.Errorf("expected a run that could not say, and why, got %+v", got)
+	}
+
+	smoke, _ = evalRig(t, &answersInTurn{answers: []string{"main"}})
+	got, err = application.GristExampleRecheck{Smoke: smoke}.RecheckExamples(context.Background(), "lampas", "tutor", []string{"greets"})
+	if err != nil || got.Passed || got.Void != "" {
+		t.Errorf("an example that missed its expect ran, got %+v, %v", got, err)
+	}
+}
+
+// unreachableMill is a grist sender that cannot reach the backend.
+type unreachableMill struct{}
+
+func (unreachableMill) Run(context.Context, application.GristSendRequest) (application.GristSendReport, error) {
+	return application.GristSendReport{}, application.ErrPosternUnreachable
+}

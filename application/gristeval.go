@@ -2,6 +2,7 @@ package application
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -632,6 +633,14 @@ func (e GristEval) now() time.Time {
 // with when an example did not pass; the report says which.
 var ErrGristEvalFailed = errors.New("a grist eval example did not pass")
 
+// gristEvalNotRun is ErrGristEvalFailed for a run in which every example that
+// did not pass was not run at all; why is the first one's reason.
+type gristEvalNotRun struct{ why string }
+
+func (e gristEvalNotRun) Error() string { return ErrGristEvalFailed.Error() }
+
+func (e gristEvalNotRun) Unwrap() error { return ErrGristEvalFailed }
+
 // GristEvalExamples is `mw grist eval <app> <kind> --example <name>...`: the
 // examples of an app's grind (grinds/examples/<kind>/<name>.json at its rig's
 // main) sent through the backend as the smoke's test key, one send each, and
@@ -732,7 +741,7 @@ func (e GristEvalExamples) Run(ctx context.Context, app, kind string, names []st
 		}
 	}
 	s.tidy(ctx, app)
-	failed := 0
+	failed, unasked, firstWhy := 0, 0, ""
 	for _, name := range names {
 		label := app + "/" + kind + "/" + name
 		s.say("sending %s ...", label)
@@ -751,6 +760,8 @@ func (e GristEvalExamples) Run(ctx context.Context, app, kind string, names []st
 		case got.notRun != "":
 			s.say("  NOT RUN: %s", got.notRun)
 			failed++
+			unasked++
+			firstWhy = cmp.Or(firstWhy, got.notRun)
 		case got.why != "":
 			s.say("  FAILED: %s", got.why)
 			failed++
@@ -767,6 +778,9 @@ func (e GristEvalExamples) Run(ctx context.Context, app, kind string, names []st
 	}
 	if failed > 0 {
 		s.say("grist eval: %s/%s: %d of %d examples did not pass", app, kind, failed, len(names))
+		if unasked == failed {
+			return gristEvalNotRun{why: firstWhy}
+		}
 		return ErrGristEvalFailed
 	}
 	s.say("grist eval: %s/%s: %d examples passed", app, kind, len(names))
