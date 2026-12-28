@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +79,9 @@ type UnitRestarter interface {
 	ReloadStaleSystem(ctx context.Context) (units []string, err error)
 }
 
+// reloadNotRunWords are what a note of a daemon-reload that failed holds.
+const reloadNotRunWords = "daemon-reload could not be run"
+
 // RestartFactoryUnits restarts the long-running mw units of this host once a
 // build of rig has succeeded, so that they run the binary just built, and says
 // what it did, as notes: one for each unit restarted, and one for each that could
@@ -108,7 +112,7 @@ func restartFactoryUnits(ctx context.Context, units UnitRestarter, skip string, 
 	stale, err := units.ReloadStale(ctx)
 	switch {
 	case err != nil:
-		notes = append(notes, fmt.Sprintf("systemctl --user daemon-reload could not be run, so %s still run the old unit files: %s; run it by hand",
+		notes = append(notes, fmt.Sprintf("systemctl --user "+reloadNotRunWords+", so %s still run the old unit files: %s; run it by hand",
 			strings.Join(stale, ", "), firstLine(err.Error())))
 	case len(stale) > 0:
 		notes = append(notes, fmt.Sprintf("ran systemctl --user daemon-reload: %s had changed on disk and are loaded now", strings.Join(stale, ", ")))
@@ -116,7 +120,7 @@ func restartFactoryUnits(ctx context.Context, units UnitRestarter, skip string, 
 	sysStale, err := units.ReloadStaleSystem(ctx)
 	switch {
 	case err != nil && len(sysStale) > 0:
-		notes = append(notes, fmt.Sprintf("systemctl daemon-reload could not be run, so %s still run the old unit files: %s; run it by hand",
+		notes = append(notes, fmt.Sprintf("systemctl "+reloadNotRunWords+", so %s still run the old unit files: %s; run it by hand",
 			strings.Join(sysStale, ", "), firstLine(err.Error())))
 	case err == nil && len(sysStale) > 0:
 		notes = append(notes, fmt.Sprintf("ran systemctl daemon-reload: %s had changed on disk and are loaded now", strings.Join(sysStale, ", ")))
@@ -608,7 +612,12 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 		report.Notes = append(report.Notes, report.AfterLandingSkipped)
 		return
 	}
-	report.Notes = append(report.Notes, ran.ReadLines()...)
+	read := ran.ReadLines()
+	if ran.ReadFailed != "" {
+		report.stepFailed(read[0])
+		read = read[1:]
+	}
+	report.Notes = append(report.Notes, read...)
 	line := ran.Line()
 	if err != nil {
 		line = afterLandingLine(command, "could not be run: "+firstLine(err.Error()))
@@ -618,7 +627,7 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 		// rig is deployed, whatever the later step says (mw-gq6.866).
 		if step := deployStepOf(n.AfterLanding, c.path.Rig); ran.PassedStep(step) && report.How.Commit != "" {
 			if note := markDeployedAt(ctx, n.Deployed, c.path.Rig, report.How.Commit); note != "" {
-				report.Notes = append(report.Notes, note)
+				report.stepFailed(note)
 			} else if n.Deployed != nil {
 				ran.DeployStep, ran.DeployedAt = step, report.How.Commit
 				line = ran.Line()
@@ -634,7 +643,7 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 		report.Notes = append(report.Notes, line)
 		report.AfterLandingPassed = true
 		if note := markDeployedAt(ctx, n.Deployed, c.path.Rig, report.How.Commit); note != "" {
-			report.Notes = append(report.Notes, note)
+			report.stepFailed(note)
 		}
 		n.restartUnits(ctx, c, report)
 		return
@@ -664,7 +673,7 @@ func (n Next) afterLanding(ctx context.Context, c *closeOut, report *NextReport)
 	comment := fmt.Sprintf("mw next on %s landed this story, and the command this host runs in the rig's checkout %s after a landing did not go well, "+
 		"%s. The landing is not undone.\n\n%s", n.Host, c.rigDir, what, line)
 	if err := n.Tracker.CommentOnStory(ctx, c.id, comment); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the after-landing command's failure could not be written on the story: %v", err))
+		report.stepFailed(fmt.Sprintf("the after-landing command's failure could not be written on the story: %v", err))
 	}
 }
 
@@ -713,7 +722,7 @@ func (n Next) keepAfterLandingLog(ctx context.Context, c *closeOut, report *Next
 		return ""
 	}
 	if _, err := n.Vault.PutRunFile(ctx, c.id, name, capRunLog(name, log.String())); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the whole output of the after-landing command could not be kept in the run of %s: %v", c.id, err))
+		report.stepFailed(fmt.Sprintf("the whole output of the after-landing command could not be kept in the run of %s: %v", c.id, err))
 		return ""
 	}
 	c.afterLog = name
@@ -801,8 +810,14 @@ func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran 
 	// Another host's deploy of the rig is waited for here, and the checkout looked at
 	// after, as near the command's start as can be (mw-gq6.2015).
 	claim := n.DeployClaim.WaitFor(ctx, c.path.Rig, Holders(n.Seat, n.Host, c.id))
-	report.Notes = append(report.Notes, claim.Said...)
-	defer func() { report.Notes = append(report.Notes, claim.release(ctx)...) }()
+	// Said of a claim not held is that this run went without it; of one held, only
+	// how it was come by.
+	if claim.Holding == nil {
+		report.stepFailed(claim.Said...)
+	} else {
+		report.Notes = append(report.Notes, claim.Said...)
+	}
+	defer func() { report.stepFailed(claim.release(ctx)...) }()
 	left := report.Rig.Busy != ""
 	n.lookAgainAtCheckout(ctx, c, report)
 	if report.Rig.Current() && left {
@@ -814,12 +829,12 @@ func (n Next) deploy(ctx context.Context, c *closeOut, report *NextReport) (ran 
 		ran, retried, err = runAfterLanding(ctx, n.AfterLanding, c.path.Rig, c.rigDir, n.AfterRetryWait, n.wait)
 		if err == nil && (ran.Succeeded() || ran.PassedStep(deployStepOf(n.AfterLanding, c.path.Rig))) {
 			if note := n.DeployClaim.Record(ctx, c.path.Rig, report.How.Commit); note != "" {
-				report.Notes = append(report.Notes, note)
+				report.stepFailed(note)
 			}
 		}
 	}
 	if relErr := release(ctx); relErr != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the after-landing lock of %s could not be given back: %v", c.path.Rig, relErr))
+		report.stepFailed(fmt.Sprintf("the after-landing lock of %s could not be given back: %v", c.path.Rig, relErr))
 	}
 	return ran, retried, already, err
 }
@@ -861,7 +876,15 @@ func (n Next) lookAgainAtCheckout(ctx context.Context, c *closeOut, report *Next
 // story and, first, in the mail to the Mayor: the landing is not undone by it.
 func (n Next) restartUnits(ctx context.Context, c *closeOut, report *NextReport) {
 	notes, failed := RestartFactoryUnits(ctx, n.Units, c.path.Rig)
-	report.Notes = append(report.Notes, notes...)
+	for _, note := range notes {
+		// A restart that failed is kept as UnitRestartFailed; a reload that
+		// failed is a step's failure and no more.
+		if strings.Contains(note, reloadNotRunWords) && !slices.Contains(failed, note) {
+			report.stepFailed(note)
+		} else {
+			report.Notes = append(report.Notes, note)
+		}
+	}
 	if len(failed) == 0 {
 		return
 	}
@@ -869,7 +892,7 @@ func (n Next) restartUnits(ctx context.Context, c *closeOut, report *NextReport)
 	comment := fmt.Sprintf("mw next on %s landed this story and built it, but %s The landing is not undone.\n\n%s",
 		n.Host, UnitRestartFailedLine+".", strings.Join(failed, "\n"))
 	if err := n.Tracker.CommentOnStory(ctx, c.id, comment); err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the unit restart's failure could not be written on the story: %v", err))
+		report.stepFailed(fmt.Sprintf("the unit restart's failure could not be written on the story: %v", err))
 	}
 }
 

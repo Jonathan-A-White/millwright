@@ -641,3 +641,161 @@ func TestABatchMailSaysItsLedgerLineNotCommitted(t *testing.T) {
 		})
 	}
 }
+
+// shutCheckout is a landing whose rig checkout cannot be brought up.
+type shutCheckout struct{ application.Landing }
+
+func (shutCheckout) Advance(context.Context, string, string, string) (application.Advanced, error) {
+	return application.Advanced{}, errors.New("git is shut")
+}
+
+// expectEachMailSaysOnce lands the batch of s, or ends it before its mails and
+// dispatches when late, and wants line said once in each story's Landed mail and
+// none of never in any.
+func expectEachMailSaysOnce(t *testing.T, s *aBatchThatLands, late bool, line string, never ...string) {
+	t.Helper()
+	if late {
+		s.endingBeforeTheMails(t)
+		s.processGoneNow(t)
+		s.dispatch(t)
+	} else {
+		s.land(t)
+	}
+	for _, mail := range s.expectEachFiledAndMailedOnce(t) {
+		if got := strings.Count(mail.Body, line); got != 1 {
+			t.Errorf("expected %q said once in %q, got %d in:\n%s", line, mail.Subject, got, mail.Body)
+		}
+		for _, unwanted := range never {
+			if strings.Contains(mail.Body, unwanted) {
+				t.Errorf("expected %q not said in %q, got:\n%s", unwanted, mail.Subject, mail.Body)
+			}
+		}
+	}
+}
+
+// mw-gq6.2351: a batch's Landed mail took only the command's and the unit
+// restart's failures from the steps taken once, so a checkout not brought up
+// reached the batch's report alone.
+func TestABatchMailSaysTheCheckoutWasNotBroughtUp(t *testing.T) {
+	for name, late := range map[string]bool{"mailed by mw land": false, "mailed late": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newABatchThatLands(t)
+			n := &s.batch.land.Next
+			n.Landing = shutCheckout{n.Landing}
+
+			expectEachMailSaysOnce(t, s, late, "the rig checkout /rigs/millwright could not be brought up to main: git is shut")
+		})
+	}
+}
+
+// shutSlot is an after-landing lock that cannot be given back.
+type shutSlot struct{}
+
+func (shutSlot) Take(context.Context, string, string) (application.Holding, error) {
+	return shutSlot{}, nil
+}
+func (shutSlot) Release(context.Context) error { return errors.New("the lock is stuck") }
+func (shutSlot) HeldBy() string                { return "" }
+
+// shutDeployed is marks that hold nothing and take nothing.
+type shutDeployed struct{ application.BuiltMarks }
+
+func (shutDeployed) Built(context.Context, string) (string, error) { return "", nil }
+func (shutDeployed) MarkBuilt(context.Context, string, string) error {
+	return errors.New("the mark is shut")
+}
+
+// shutNotes is a beads server no deploy claim or record can be written to.
+type shutNotes struct{ application.SlotNotes }
+
+func (shutNotes) Note(context.Context, string) (string, error) {
+	return "", errors.New("the server is away")
+}
+func (shutNotes) SetNote(context.Context, string, string) error {
+	return errors.New("the server is away")
+}
+
+// noAfterLandingLog is a vault that keeps no after-landing log.
+type noAfterLandingLog struct{ *fakeVault }
+
+func (v noAfterLandingLog) PutRunFile(ctx context.Context, id, name, contents string) (string, error) {
+	if strings.HasPrefix(name, "after-landing") {
+		return "", errors.New("the run is shut")
+	}
+	return v.fakeVault.PutRunFile(ctx, id, name, contents)
+}
+
+// noCommentSaying is a tracker that takes no comment holding words.
+type noCommentSaying struct {
+	*apptest.FakeTracker
+	words string
+}
+
+func (n noCommentSaying) CommentOnStory(ctx context.Context, id, text string) error {
+	if strings.Contains(text, n.words) {
+		return errors.New("the comments are shut")
+	}
+	return n.FakeTracker.CommentOnStory(ctx, id, text)
+}
+
+// mw-gq6.2351, the sweep: the other failures the checkout's and the
+// after-landing command's steps note.
+func TestABatchMailSaysItsAfterLandingStepsFailures(t *testing.T) {
+	const stale = "mw-view-follow.service"
+	went := application.Ran{Command: "make deploy"}
+	failed := application.Ran{Command: "make deploy", Status: 2}
+	// Said of a command that went well, which no mail is to hold.
+	successes := []string{"make deploy: ok", "note    restarted ", "ran systemctl", "read at "}
+	for _, c := range []struct {
+		name  string
+		ran   application.Ran
+		fails func(*testing.T, *aBatchThatLands)
+		line  string
+	}{
+		{"the lock not given back", went, func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.DeploySlot = shutSlot{}
+		}, "the after-landing lock of millwright could not be given back: the lock is stuck"},
+		{"the deployed mark not set", went, func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.Deployed = shutDeployed{}
+		}, "the deployed mark of millwright could not be set: the mark is shut"},
+		{"the deploy claim skipped", went, func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.DeployClaim = application.DeployClaim{Notes: shutNotes{}, Host: "laptop"}
+		}, "the deploy claim of millwright was skipped"},
+		{"the deploy not recorded", went, func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.DeployClaim = application.DeployClaim{Notes: shutNotes{}, Host: "laptop"}
+		}, "could not be recorded as deployed for the other hosts: the server is away"},
+		{"the log not kept", went, func(_ *testing.T, s *aBatchThatLands) {
+			n := &s.batch.land.Next
+			n.Vault = noAfterLandingLog{n.Vault.(*fakeVault)}
+		}, "the whole output of the after-landing command could not be kept in the run of mw-e.2: the run is shut"},
+		{"the config not read again", application.Ran{Command: "make deploy", ReadFailed: "no such file", ReadAt: time.Unix(0, 0)}, func(*testing.T, *aBatchThatLands) {},
+			"could not be read again from the config, so the line the batch began with ran: no such file"},
+		{"the failure not commented", failed, func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.Tracker = noCommentSaying{s.batch.tracker, "the command this host runs"}
+		}, "the after-landing command's failure could not be written on the story: the comments are shut"},
+		{"a unit file not reloaded", went, func(_ *testing.T, s *aBatchThatLands) {
+			s.batch.land.Next.Units = &apptest.FakeUnitRestarter{Stale: []string{stale}, ReloadErr: errors.New("the bus is gone")}
+		}, "systemctl --user daemon-reload could not be run, so " + stale},
+		{"the unit's failure not commented", went, func(_ *testing.T, s *aBatchThatLands) {
+			n := &s.batch.land.Next
+			n.Units = &apptest.FakeUnitRestarter{Fails: map[string]error{stale: errors.New("Job failed")}}
+			n.Tracker = noCommentSaying{s.batch.tracker, application.UnitRestartFailedLine}
+		}, "the unit restart's failure could not be written on the story: the comments are shut"},
+	} {
+		for _, late := range []bool{false, true} {
+			name := c.name
+			if late {
+				name += ", mailed late"
+			}
+			t.Run(name, func(t *testing.T) {
+				s := newABatchThatLands(t)
+				n := &s.batch.land.Next
+				n.Landing = currentCheckout{n.Landing}
+				n.AfterLanding = deployEnding{c.ran}
+				c.fails(t, s)
+
+				expectEachMailSaysOnce(t, s, late, c.line, successes...)
+			})
+		}
+	}
+}

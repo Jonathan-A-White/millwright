@@ -802,9 +802,10 @@ type NextReport struct {
 	// UnitRestartFailed holds a line for each long-running unit that could not be
 	// restarted on the new build, which the mail to the Mayor says first.
 	UnitRestartFailed []string
-	// StepFailures holds the notes of the backend stage and the Tester story
-	// that did not go well, which are among Notes too (stepFailed). A batch's
-	// mail, and a late finish's, are told them from here.
+	// StepFailures holds the notes of the backend stage, the Tester story, the
+	// checkout and the after-landing command that did not go well, which are
+	// among Notes too (stepFailed). A batch's mail, and a late finish's, are
+	// told them from here.
 	StepFailures []string
 
 	// Tested is the landed story a Tester story tested, when this close-out
@@ -2093,7 +2094,7 @@ func (n Next) sendBackForFailingTests(ctx context.Context, c *closeOut, report *
 func (n Next) advanceRig(ctx context.Context, c *closeOut, report *NextReport) {
 	advanced, err := n.advanceUnlessDeploying(ctx, c, report)
 	if err != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("the rig checkout %s could not be brought up to %s: %v", c.rigDir, c.target, err))
+		report.stepFailed(fmt.Sprintf("the rig checkout %s could not be brought up to %s: %v", c.rigDir, c.target, err))
 		report.Rig, report.RigDir = Advanced{Held: "git said: " + firstLine(err.Error())}, c.rigDir
 		return
 	}
