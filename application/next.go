@@ -293,6 +293,10 @@ type Next struct {
 	MainAloneBound    time.Duration
 	MainAloneSlotWait time.Duration // the most that run waits for a test-runner slot, not in the bound; 0 is DefaultMainAloneSlotWait (mw-gq6.1421)
 
+	// Clock is watched through each run of failing tests alone (mw-gq6.2343): a
+	// red one while it steps is not counted. Nil watches nothing.
+	Clock HostClock
+
 	// CrossSlot is the rig's merge slot across hosts, on the beads server both
 	// hosts share, taken inside Slot so that the other host's close-outs wait
 	// their turn rather than race this one to the remote (mw-gq6.359). The zero

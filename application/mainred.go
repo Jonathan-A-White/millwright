@@ -608,6 +608,23 @@ func (n Next) runNamedBounded(ctx context.Context, rig string) func(dir string, 
 	}
 }
 
+// runWatched is run, a run of failing tests alone, with the host's wall clock
+// watched through it (Next.Clock; nil watches nothing). stepped says why its red
+// is no answer, when the clock was stepping meanwhile (mw-gq6.2343): the run is
+// then read as one that could not be made, so that no bug is filed and no story
+// held for the clock alone. It is "" of every other run, a green one too.
+func (n Next) runWatched(ctx context.Context, run func() (NamedRun, error, string)) (got NamedRun, err error, cut, stepped string) {
+	stop := WatchClockSteps(ctx, n.Clock)
+	began := n.now()
+	got, err, cut = run()
+	steps := len(stop())
+	if cut == "" && err == nil && got.Ran && !got.NotRun && !got.Passed && clockStepping(steps, n.now().Sub(began)) {
+		stepped = fmt.Sprintf("%s's wall clock stepped back %d %s while it ran, over %d an hour, so its red is not counted",
+			n.Host, steps, plural(steps, "time", "times"), SuiteClockStepsAnHour)
+	}
+	return got, err, cut, stepped
+}
+
 // mainAlone runs the tests failed (a failed run of the rig's tests) names, by
 // name, on the target branch alone, in a throwaway landing worktree at base, and
 // reports main's red when it fails every one of them too. Nil when it cannot be
@@ -742,7 +759,9 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		labelMain(report, labelNote(tests, at, func(test string) string { return shownLabel(test, NotOnMain) }))
 		return nil
 	}
-	runOnMain := func() (NamedRun, error, string) { return runIn(dir, asked) }
+	runOnMain := func() (NamedRun, error, string, string) {
+		return n.runWatched(ctx, func() (NamedRun, error, string) { return runIn(dir, asked) })
+	}
 	notRun := func(why string) *MainRed {
 		report.Notes = append(report.Notes, fmt.Sprintf("main alone was not checked for %s: %s", strings.Join(tests, ", "), why))
 		labelNotRun(report, tests, why)
@@ -755,7 +774,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		return n.heldOnCarriersOfACutRun(ctx, c, report, tests, why, began)
 	}
 	before, _ := n.readLoad(ctx)
-	run, err, cut := runOnMain()
+	run, err, cut, stepped := runOnMain()
 	if cut != "" {
 		return cutRun(cut)
 	}
@@ -769,7 +788,7 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}
 		if again {
 			first := run.Checked
-			run, err, cut = runOnMain()
+			run, err, cut, stepped = runOnMain()
 			if cut != "" {
 				return cutRun(cut)
 			}
@@ -788,6 +807,8 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 	case run.NotRun:
 		labelNotRun(report, tests, n.namedWhy(ctx, "the command to run them by name did not start", c, report, run.Output))
 		return nil
+	case stepped != "":
+		return notRun(stepped)
 	case run.Passed && len(SkippedTests(run.Output, asked)) > 0:
 		// A test that skipped itself has not passed: main alone cannot say whose the
 		// failure is, and the refusal opens with main's unchecked word (mw-gq6.1878).

@@ -303,6 +303,9 @@ func newNextCmd() *cobra.Command {
 				// branch alone, to tell main's red from the story's (mw-gq6.645).
 				NamedChecks:    checks,
 				NamedElsewhere: namedElsewhere(),
+				// Watched through each run by name: a red one on a stepping clock
+				// files nothing (mw-gq6.2343).
+				Clock: &doctor.RealClock{},
 
 				// A story stopped with steps open is told which parts of a split
 				// gate it left unrun (mw-6zgnz5y).

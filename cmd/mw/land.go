@@ -9,6 +9,7 @@ import (
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/apartproc"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
+	"github.com/Jonathan-A-White/millwright/infrastructure/doctor"
 	"github.com/Jonathan-A-White/millwright/infrastructure/hostload"
 	"github.com/Jonathan-A-White/millwright/infrastructure/rig"
 	"github.com/Jonathan-A-White/millwright/infrastructure/vault"
@@ -215,8 +216,11 @@ func newLandCmd() *cobra.Command {
 				SpecChecks:     checks,
 				NamedChecks:    checks,
 				NamedElsewhere: namedElsewhere(),
-				GateParts:      checks,
-				GateRecords:    files,
+				// Watched through each run by name: a red one on a stepping clock
+				// files nothing (mw-gq6.2343).
+				Clock:       &doctor.RealClock{},
+				GateParts:   checks,
+				GateRecords: files,
 
 				Load:     hostload.Proc{SwapSample: benchmarkSwapSample},
 				Bench:    benchmarkLimits(bench), // the par of a landed story, from the past benchmarks withVaultPorts reads (mw-gq6.966)

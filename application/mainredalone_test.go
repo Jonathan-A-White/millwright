@@ -1358,3 +1358,101 @@ func TestCheckSaysWhichTestPassedAloneBesideMainsRed(t *testing.T) {
 		}
 	}
 }
+
+// mw-gq6.2343: the run of the failing tests alone on main read no clock, so a
+// host whose wall clock was stepping could file a main-red bug, and hold the
+// story on it, for the clock alone.
+
+// stepsBack is a clock that steps back n times, 200 ms each.
+func stepsBack(n int) *scriptedClock {
+	steps := make([]time.Duration, n)
+	for i := range steps {
+		steps[i] = -200 * time.Millisecond
+	}
+	return newScriptedClock(steps...)
+}
+
+// afterTheSteps answers run once clock's script has been read, so that its steps
+// all fell while the run was watched.
+func afterTheSteps(clock *scriptedClock, run func() (application.NamedRun, error)) func() (application.NamedRun, error) {
+	return func() (application.NamedRun, error) {
+		<-clock.drained
+		return run()
+	}
+}
+
+func TestMainRedOnAHostWhoseClockStepsFilesNothing(t *testing.T) {
+	closedOut := func(t *testing.T, clock *scriptedClock, merged []bool, named ...func() (application.NamedRun, error)) (mergedAlone, []application.StoryDetail) {
+		t.Helper()
+		var before []string
+		got := aMergedResultClosedOut(t, &aHostLoadedByTheMergedGate{merged: merged}, named,
+			func(tracker *apptest.FakeTracker) { before = tracker.Stories() }, io.Discard,
+			func(n *application.Next) { n.Clock = clock })
+		return got, theTestersFiled(t, got.tracker, before)
+	}
+	// blamedAsToday is the story whose run alone could not be made: sent back for
+	// the gate's failure, with nothing filed and nothing to wait on.
+	blamedAsToday := func(t *testing.T, got mergedAlone, filed []application.StoryDetail) {
+		t.Helper()
+		if len(filed) != 0 {
+			t.Errorf("expected no bug filed, got %+v", filed)
+		}
+		detail, err := got.tracker.ShowStory(context.Background(), "mw-x.1")
+		if err != nil || len(detail.Needs) != 0 {
+			t.Errorf("expected no blocker on the story, got %q (%v)", detail.Needs, err)
+		}
+		if got.report.MainRed != nil || got.report.Reason != application.ReasonMergedTestsFail || got.report.SentBack == "" {
+			t.Errorf("expected the story sent back as today, got main red %+v, reason %q, sent back %q, notes %q",
+				got.report.MainRed, got.report.Reason, got.report.SentBack, got.report.Notes)
+		}
+	}
+
+	t.Run("a red run on a stepping clock files nothing", func(t *testing.T) {
+		clock := stepsBack(25)
+		got, filed := closedOut(t, clock, []bool{false}, afterTheSteps(clock, namedFails))
+
+		blamedAsToday(t, got, filed)
+		for _, want := range []string{"laptop's wall clock stepped back 25 times", "over 20 an hour"} {
+			if !strings.Contains(got.notes(), want) || !strings.Contains(got.report.MainNotChecked, want) {
+				t.Errorf("expected the report to say %q, got main not checked %q, notes:\n%s", want, got.report.MainNotChecked, got.notes())
+			}
+		}
+		if strings.Contains(got.notes(), "main is red") {
+			t.Errorf("expected main not called red, got:\n%s", got.notes())
+		}
+	})
+
+	t.Run("the same red run on a steady clock files the bug", func(t *testing.T) {
+		got, filed := closedOut(t, stepsBack(0), []bool{false}, namedFails)
+
+		if got.report.Reason != application.ReasonMainRed || len(filed) != 1 {
+			t.Fatalf("expected the story held on main's red and 1 bug, got reason %q (%v), %+v", got.report.Reason, got.err, filed)
+		}
+	})
+
+	t.Run("a green run on a stepping clock is read as today", func(t *testing.T) {
+		clock := stepsBack(25)
+		got, filed := closedOut(t, clock, []bool{false, true}, afterTheSteps(clock, namedPasses), namedPasses)
+
+		if got.err != nil || !got.report.Landed || len(filed) != 0 {
+			t.Fatalf("expected the story landed, got err %v, reason %q, filed %+v, notes %q", got.err, got.report.Reason, filed, got.report.Notes)
+		}
+		if strings.Contains(got.notes(), "wall clock") {
+			t.Errorf("expected nothing said of the clock, got:\n%s", got.notes())
+		}
+	})
+
+	t.Run("a red run on the merged tree on a stepping clock is not counted", func(t *testing.T) {
+		// Enough steps that what main's run reads of them leaves the tree's over.
+		clock := stepsBack(1000)
+		got, filed := closedOut(t, clock, []bool{false}, namedPasses, afterTheSteps(clock, namedFails))
+
+		blamedAsToday(t, got, filed)
+		if !strings.Contains(got.notes(), "TestSlow was not run alone on the merged tree: laptop's wall clock stepped back") {
+			t.Errorf("expected the run on the tree not counted, got:\n%s", got.notes())
+		}
+		if strings.Contains(got.notes(), "fails alone on the merged tree too") {
+			t.Errorf("expected no word that it fails on the tree too, got:\n%s", got.notes())
+		}
+	})
+}

@@ -504,8 +504,9 @@ func atLoad(reading LoadReading) string {
 // (runNamedBounded), in the gate turn of the caller. It says whether they passed
 // there, and how long that took, and keeps on c.alone.shown those that did,
 // where others of them failed too; its note then names each as it went. A run
-// that cannot be made (no room, cut at its bound) is false with the reason in a
-// note, and today's label and words stand; so is no tree, with no note.
+// that cannot be made (no room, cut at its bound), or whose red fell while the
+// host's clock was stepping (runWatched), is false with the reason in a note,
+// and today's label and words stand; so is no tree, with no note.
 func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *NextReport, tree *failedTree, tests []string,
 	run func(dir string, names []string) (NamedRun, error, string)) (bool, time.Duration) {
 	if tree == nil {
@@ -533,7 +534,10 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 	passed := false
 	if err := n.onFailedTree(ctx, c, report, tree, func(dir string) {
 		before, _ := n.readLoad(ctx)
-		got, err, cut := run(dir, tests)
+		watched := func() (NamedRun, error, string, string) {
+			return n.runWatched(ctx, func() (NamedRun, error, string) { return run(dir, tests) })
+		}
+		got, err, cut, stepped := watched()
 		if cut == "" && err == nil && got.Ran && !got.NotRun && !got.Passed {
 			// As on main: a failure read with the host far over its cores is run
 			// once more when it has calmed.
@@ -544,7 +548,7 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 			}
 			if again {
 				first := got.Checked
-				got, err, cut = run(dir, tests)
+				got, err, cut, stepped = watched()
 				if cut == "" {
 					report.Notes = append(report.Notes, ranTwice(tree.aloneRun(), n.Host, busy, first, got.Checked, err))
 				}
@@ -563,6 +567,8 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 			notRun("the rig names no command to run tests by name")
 		case got.NotRun:
 			notRun("the command to run them by name did not start: " + LastMeaningfulLines(got.Output, notRunLines, notRunLineLong))
+		case stepped != "":
+			notRun(stepped)
 		case len(skipped) > 0:
 			onlySkipped(skipped)
 		case !got.Passed:
