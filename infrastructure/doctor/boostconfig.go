@@ -12,7 +12,10 @@ import (
 	"github.com/Jonathan-A-White/millwright/domain"
 )
 
-var _ application.DoctorCheck = (*BoostConfig)(nil)
+var (
+	_ application.DoctorCheck           = (*BoostConfig)(nil)
+	_ application.DoctorCureEndsEpisode = (*BoostConfig)(nil)
+)
 
 // BoostConfigName is what the check is called: in the log, and on the command
 // line as `mw doctor boost-config`.
@@ -20,7 +23,9 @@ const BoostConfigName = "boost-config"
 
 // The boost-config check's damper: the cure is one command that a second try
 // does not make likelier to work (a vault that will not commit), so one failed
-// cure attempt is all an episode ever spends, as with rig-tests.
+// cure attempt is all an episode ever spends, as with rig-tests. A cure that
+// worked ends the episode (CureEndedEpisode), so the next change to the config
+// is cured in its turn.
 const (
 	BoostConfigDamperWait = 0 * time.Second
 	BoostConfigDamperCap  = 1
@@ -71,6 +76,9 @@ type BoostConfig struct {
 	// onHome is whether the last probe judged this host the home, which is
 	// where export-boost may run.
 	onHome bool
+	// cured is whether the last cure put the fault right: the export committed
+	// on the home, or every line was set on a Boost.
+	cured bool
 	// settable and parts are the lines the last probe on a Boost found held
 	// differently: those mw config set can write, and the [test_parts.<rig>] and
 	// [shadow_parts.<rig>] tables it cannot, which stay a person's.
@@ -260,6 +268,7 @@ func parseBoostTables(text, name string) (domain.BoostTables, error) {
 // the error. With no Vault on the home, or nothing to set, there is no cure, and
 // the error carries the probe's finding.
 func (b *BoostConfig) Cure(ctx context.Context) error {
+	b.cured = false
 	if !b.onHome && b.faulty != "" && len(b.settable) > 0 {
 		return b.cureBoost(ctx)
 	}
@@ -269,7 +278,7 @@ func (b *BoostConfig) Cure(ctx context.Context) error {
 			out = io.Discard
 		}
 		err := application.ConfigExportBoost{
-			Config: b.Config, Target: b.Target, Vault: b.Vault,
+			Config: b.Config, Target: b.Target, Vault: notingCommit{b.Vault, &b.cured},
 			Home: b.Home, Host: b.Host, Out: out,
 		}.Run(ctx, false)
 		if err != nil {
@@ -304,8 +313,30 @@ func (b *BoostConfig) cureBoost(ctx context.Context) error {
 		return fmt.Errorf("%s: %s are held differently, and a whole table is not set with mw config set, so a person replaces them in %s with the vault's lines",
 			boostConfigNoCureOnABoost, strings.Join(b.parts, ", "), b.Config.Path())
 	}
+	b.cured = true
 	return nil
 }
+
+// notingCommit is the vault the home's export commits in, noting in done that
+// a commit was taken. An export that finds the file already level asks for
+// none, so a probe still faulty after it spends the episode and is damped.
+type notingCommit struct {
+	vault application.BoostConfigVault
+	done  *bool
+}
+
+// Commit implements application.BoostConfigVault.
+func (n notingCommit) Commit(ctx context.Context, message string, paths []string) ([]string, error) {
+	committed, err := n.vault.Commit(ctx, message, paths)
+	if err == nil {
+		*n.done = true
+	}
+	return committed, err
+}
+
+// CureEndedEpisode implements application.DoctorCureEndsEpisode: a config
+// changed again right after a good cure is a new fault (mw-gq6.2362).
+func (b *BoostConfig) CureEndedEpisode() bool { return b.cured }
 
 // Damper implements application.DoctorCheck.
 func (b *BoostConfig) Damper() (time.Duration, int) {

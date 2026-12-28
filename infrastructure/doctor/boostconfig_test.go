@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/application/apptest"
@@ -448,5 +449,127 @@ func TestBoostConfigAsksOriginOnlyWhenTheCloneShowsADrift(t *testing.T) {
 	check.Probe(context.Background())
 	if origin.reads != 1 {
 		t.Fatalf("expected one fetch for a drift, got %d", origin.reads)
+	}
+}
+
+// ticksOf is a doctor running check alone, a tick every five minutes of its own
+// clock, and what one tick says of it.
+func ticksOf(t *testing.T, check application.DoctorCheck) func() application.DoctorResult {
+	t.Helper()
+	now := time.Date(2026, 12, 27, 21, 32, 31, 0, time.UTC)
+	doc := application.Doctor{
+		Checks: application.DoctorChecks{check},
+		State:  apptest.NewFakeDoctorState(),
+		Log:    &apptest.FakeDoctorLog{},
+		Notes:  apptest.NewFakeDoctorNotes(),
+		Host:   "laptop",
+		Now:    func() time.Time { return now },
+	}
+	return func() application.DoctorResult {
+		t.Helper()
+		report, err := doc.Run(context.Background(), "", false)
+		if _, faulty := application.DoctorFaults(err); err != nil && !faulty {
+			t.Fatal(err)
+		}
+		now = now.Add(5 * time.Minute)
+		return report.Results[0]
+	}
+}
+
+func rewrite(t *testing.T, file application.ConfigFile, text string) {
+	t.Helper()
+	if err := file.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mw-gq6.2362: named_tests was set a minute after the tick that cured the last
+// change, so the next tick found the check faulty with no ok tick between.
+func TestBoostConfigOnTheHomeCuresAChangeMadeRightAfterACure(t *testing.T) {
+	first := "[named_tests]\nbsv-kit = \"npm test {tests}\"\n"
+	check := boostConfigOnTheHome(t, first, "[tests]\n")
+	vault := &apptest.FakeVaultFiles{}
+	check.Vault = vault
+	tick := ticksOf(t, check)
+
+	if got := tick(); got.Verdict != "cured" {
+		t.Fatalf("first change: expected cured, got %s (%s)", got.Verdict, got.Reason)
+	}
+	rewrite(t, check.Config, first+"night-stack = \"npm test {tests}\"\n")
+	if got := tick(); got.Verdict != "cured" {
+		t.Fatalf("second change: expected cured, got %s (%s)", got.Verdict, got.Reason)
+	}
+	if commits := vault.Commits(); len(commits) != 2 {
+		t.Fatalf("expected a commit for each change, got %+v", commits)
+	}
+	if got := tick(); got.Verdict != "ok" {
+		t.Fatalf("expected ok once level, got %s (%s)", got.Verdict, got.Reason)
+	}
+}
+
+func TestBoostConfigOnABoostCuresAChangeMadeRightAfterACure(t *testing.T) {
+	check := boostConfigOnABoost(t, "[tests]\nargus = \"a\"\n", "[tests]\nargus = \"b\"\n")
+	tick := ticksOf(t, check)
+
+	if got := tick(); got.Verdict != "cured" {
+		t.Fatalf("first change: expected cured, got %s (%s)", got.Verdict, got.Reason)
+	}
+	rewrite(t, check.Target, "[tests]\nargus = \"c\"\n")
+	if got := tick(); got.Verdict != "cured" {
+		t.Fatalf("second change: expected cured, got %s (%s)", got.Verdict, got.Reason)
+	}
+}
+
+func TestBoostConfigCureThatCannotCommitIsTriedOnceThenDamped(t *testing.T) {
+	check := boostConfigOnTheHome(t, "[tests]\nargus = \"npm test\"\n", "[tests]\n")
+	check.Vault = &apptest.FakeVaultFiles{CommitErr: errors.New("hosts/boost-config.toml has local changes")}
+	tick := ticksOf(t, check)
+
+	if got := tick(); got.Verdict != "cure-failed" {
+		t.Fatalf("expected cure-failed, got %s (%s)", got.Verdict, got.Reason)
+	}
+	// The export wrote the file before the commit failed, so it is a further
+	// change that the next tick finds.
+	rewrite(t, check.Config, "[tests]\nargus = \"npm test\"\nlampas = \"npm test\"\n")
+	if got := tick(); got.Verdict != "damped" {
+		t.Fatalf("expected damped, got %s (%s)", got.Verdict, got.Reason)
+	}
+}
+
+func TestBoostConfigOnABoostCureThatFailsIsTriedOnceThenDamped(t *testing.T) {
+	check := boostConfigOnABoost(t,
+		"[test_parts.argus]\n\"unit\" = \"npm test\"\n\n[tests]\nargus = \"a\"\n",
+		"[test_parts.argus]\n\"unit\" = \"npm run unit\"\n\n[tests]\nargus = \"b\"\n")
+	tick := ticksOf(t, check)
+
+	if got := tick(); got.Verdict != "cure-failed" {
+		t.Fatalf("expected cure-failed, got %s (%s)", got.Verdict, got.Reason)
+	}
+	if got := tick(); got.Verdict != "damped" {
+		t.Fatalf("expected damped, got %s (%s)", got.Verdict, got.Reason)
+	}
+}
+
+// An export that finds the file already level commits nothing, so it does not
+// end the episode: a probe that stays faulty after it is damped, not cured
+// again on every tick.
+func TestBoostConfigCureThatCommittedNothingDoesNotEndTheEpisode(t *testing.T) {
+	config := "[tests]\nargus = \"npm test\"\n"
+	check := boostConfigOnTheHome(t, config, "[tests]\n")
+	check.Vault = &apptest.FakeVaultFiles{}
+	if verdict, _ := check.Probe(context.Background()); verdict != application.DoctorFaulty {
+		t.Fatal("expected faulty before the cure")
+	}
+	if err := check.Cure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !check.CureEndedEpisode() {
+		t.Fatal("expected a cure that committed to end the episode")
+	}
+	if err := check.Cure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if check.CureEndedEpisode() {
+		t.Fatal("expected a cure that committed nothing not to end the episode")
 	}
 }
