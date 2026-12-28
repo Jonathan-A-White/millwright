@@ -130,6 +130,11 @@ type aloneOnTheTree struct {
 	mainFails []string
 	// failedAgain says the gate run again whole failed too.
 	failedAgain bool
+	// noneMains are the tests of a gate, all it failed, that passed alone on the
+	// tree while main's run failed other tests only (mainFailsNoneOfThem). Only a
+	// batch's gate is run again for them (gateAgainOnTheBatch, mw-gq6.2344): a
+	// story's keeps its send-back and no second run, so they are not passed.
+	noneMains []string
 	// besideMain is why the send-back is kept after main's run failed: of a story
 	// that could not be held on main's red though only some of its failing tests
 	// are main's (mainRedBeside), and of one none of whose failing tests are
@@ -155,6 +160,7 @@ func (a aloneOnTheTree) redShown() redShown {
 // tests, all the gate failed, passed alone on the tree (mw-gq6.2295): none is
 // told to be the story's, and none is main's to hold it on.
 func (a *aloneOnTheTree) mainFailsNoneOfThem(tests []string) {
+	a.noneMains = tests
 	a.besideMain = fmt.Sprintf("%s passed alone on %s and main alone fails none of them, so the failure is not told to be this story's and its send-back is kept",
 		strings.Join(tests, ", "), a.tree.name())
 }
@@ -460,29 +466,43 @@ type gateRerun struct {
 }
 
 // gateAgainOnTheBatch is judgedBeforeTheLanding for a batch: where its failing
-// tests passed alone on main and on the batch (bc.alone), the gate that failed is
-// run again whole, once, after the wait for a calm host, and only that run counts.
-// Otherwise it returns failed as it was. A run that reaches no verdict is the
-// host's: that gate is not kept as red, so BatchReport.RedAt goes back to redAt,
-// what it was before the gate, and the first run's log is kept. took is how long
-// the failed run was.
+// tests passed alone on main and on the batch (bc.alone), or all passed alone on
+// the batch while main alone failed other tests only (mw-gq6.2344), the gate that
+// failed is run again whole, once, after the wait for a calm host, and only that
+// run counts. Otherwise it returns failed as it was. A run that reaches no
+// verdict is the host's: that gate is not kept as red, so BatchReport.RedAt goes
+// back to redAt, what it was before the gate, and the first run's log is kept.
+// took is how long the failed run was.
 func (b BatchLand) gateAgainOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, bc *closeOut, failed gated, took time.Duration, redAt time.Time) gated {
-	if len(bc.alone.passed) == 0 {
+	passed, tree, alone := bc.alone.passed, "the batch", ""
+	switch {
+	case len(passed) > 0:
+		alone = bc.alone.passedAlone()
+	case len(bc.alone.noneMains) > 0:
+		// Nothing is said of main passing them: its run failed others only.
+		passed, tree = bc.alone.noneMains, "the batch (main alone fails none of them)"
+		alone = "passed alone on " + tree
+	default:
 		return failed
 	}
 	first, firstLog, ran := report.Gate, report.GateLog, report.gate.seconds
 	rerun := &gateRerun{busy: report.gate.at, first: failed.Checked}
 	report.ranAgain = true
 	again := b.runGate(ctx, dir, rigDir, report, nr, rerun)
-	tests := strings.Join(bc.alone.passed, ", ")
+	tests := strings.Join(passed, ", ")
 	switch {
 	case again.Err != nil || again.Checked.NotRun:
 		report.RedAt, report.Gate, report.GateLog = redAt, first, firstLog
 	case again.Checked.Passed:
-		nr.Notes = append(nr.Notes, passedThenNoVerdict(report.Label(), tests, gateOnTheBatch, bc.alone.passedAlone(),
+		nr.Notes = append(nr.Notes, passedThenNoVerdict(report.Label(), tests, gateOnTheBatch, alone,
 			rerun.busy, rerun.before, took, time.Duration((report.gate.seconds-ran)*float64(time.Second))))
 	default:
-		said := failedThoughPassedAlone(tests, bc.alone.tree.name(), gateOnTheBatch)
+		said := failedThoughPassedAlone(tests, tree, gateOnTheBatch)
+		// A fixer that holds the batch says its own words, not again.Said, so
+		// what main alone fails none of is noted for the mail too.
+		if len(bc.alone.passed) == 0 {
+			nr.Notes = append(nr.Notes, said)
+		}
 		if again.Said != "" {
 			said += "; " + again.Said
 		}

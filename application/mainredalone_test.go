@@ -1456,3 +1456,76 @@ func TestMainRedOnAHostWhoseClockStepsFilesNothing(t *testing.T) {
 		}
 	})
 }
+
+// mw-gq6.2344: a batch whose failing tests all pass alone on the batch, main
+// alone failing other tests only, had no second gate and went to a fixer with
+// nothing to fix.
+
+// mainFailsNone are the words a batch's gate run again says of tests main alone
+// does not fail.
+const mainFailsNone = "passed alone on the batch (main alone fails none of them)"
+
+func TestABatchWhoseTestsPassAloneBesideMainsOtherFailureStartsNoFixer(t *testing.T) {
+	a := aBatchThatFailsUnderLoad(t, []bool{false, true}, true, namedFailsRed, namedPasses)
+	a.run(t)
+
+	r := a.report
+	if !r.Landed || r.Held != "" || r.HeldOnMainRed {
+		t.Fatalf("expected the batch landed, got landed %v, held %q, notes %s", r.Landed, r.Held, a.notes())
+	}
+	if got := strings.Join(landedIDs(r), ","); got != "mw-e.1,mw-e.2,mw-e.3" || len(r.SetAside) != 0 {
+		t.Errorf("expected every story landed and none left out, got %s, set aside %+v", got, r.SetAside)
+	}
+	if got := a.runner.Started(); len(got) != 0 {
+		t.Errorf("expected no fixer started, got %v", got)
+	}
+	if a.gate.runs != 2 || len(a.named.dirs) != 2 {
+		t.Errorf("expected the gate run twice and two runs by name, got %d and %v", a.gate.runs, a.named.dirs)
+	}
+	for _, want := range []string{slowTest, mainFailsNone, "at load 12.8 of 8 cores", "at load 2.0 of 8 cores", "the failure was the host's load"} {
+		if !strings.Contains(a.notes(), want) {
+			t.Errorf("expected a note saying %q, got:\n%s", want, a.notes())
+		}
+		if !strings.Contains(r.String(), want) {
+			t.Errorf("expected the mail to say %q, got:\n%s", want, r.String())
+		}
+	}
+	for _, never := range []string{"passed alone on main", "main alone passes"} {
+		if strings.Contains(r.String(), never) {
+			t.Errorf("expected main not said to pass them (%q), got:\n%s", never, r.String())
+		}
+	}
+}
+
+func TestABatchGateThatFailsAgainBesideMainsOtherFailureGoesOnAsARedBatch(t *testing.T) {
+	a := aBatchThatFailsUnderLoad(t, []bool{false}, false, namedFailsRed, namedPasses)
+	a.run(t)
+
+	if len(*a.atFixerIn) != 1 || (*a.atFixerIn)[0] != 2 {
+		t.Fatalf("expected one fixer started after two gate runs, got %v, held %q", *a.atFixerIn, a.report.Held)
+	}
+	if a.report.Landed || a.gate.runs != 2 || len(a.named.dirs) != 2 {
+		t.Errorf("expected the batch held with no third run, got landed %v, %d runs, %v", a.report.Landed, a.gate.runs, a.named.dirs)
+	}
+	if want := slowTest + " " + mainFailsNone; !strings.Contains(a.report.String(), want) {
+		t.Errorf("expected the words to say %q, got:\n%s", want, a.report.String())
+	}
+}
+
+func TestABatchTestNotShownToPassAloneBesideMainsOtherFailureIsNotRunAgain(t *testing.T) {
+	for name, alone := range map[string]func() (application.NamedRun, error){
+		"fails alone on the batch": namedFails,
+		"cut at its bound": func() (application.NamedRun, error) {
+			return application.NamedRun{}, &application.RunCutError{Bound: 10 * time.Minute}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := aBatchThatFailsUnderLoad(t, []bool{false, true}, false, namedFailsRed, alone)
+			a.run(t)
+
+			if len(*a.atFixerIn) != 1 || (*a.atFixerIn)[0] != 1 || a.gate.runs != 1 {
+				t.Fatalf("expected one fixer after one gate run, got %v, %d runs, held %q", *a.atFixerIn, a.gate.runs, a.report.Held)
+			}
+		})
+	}
+}
