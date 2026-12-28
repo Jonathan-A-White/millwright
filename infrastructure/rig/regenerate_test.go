@@ -682,18 +682,30 @@ func TestEveryFileOfTheLampasRigsRegeneratedFilesIsRegeneratedWhenOnlyTheBranchC
 // A generator whose child sleeps for ever and holds the output pipe is ended
 // with that child at its limit, not waited for.
 func TestAGeneratorThatLeavesAChildIsEndedAtItsLimit(t *testing.T) {
-	here := twoStoriesRegenerating(t, "docs/gen.txt")
-	pidfile := filepath.Join(t.TempDir(), "child.pid")
-	command := "echo generating; sleep 1000 & echo $! > " + pidfile + "; wait"
-	rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: command}}}
-
-	_, left, err := mergeRuled(t, here, "mw/two", rig.New(rig.WithRegenerateLimit(3*time.Second)), rules)
+	// A loaded host can start sh later than a short limit ends it. The pid file is
+	// written after the print: until a merge leaves it, merge a fresh rig again
+	// with a longer limit, and judge the last one whole (mw-gq6.2337).
+	var (
+		pidfile, left string
+		err           error
+		limit         time.Duration
+	)
+	for _, limit = range []time.Duration{3 * time.Second, 30 * time.Second} {
+		here := twoStoriesRegenerating(t, "docs/gen.txt")
+		pidfile = filepath.Join(t.TempDir(), "child.pid")
+		command := "echo generating; sleep 1000 & echo $! > " + pidfile + "; wait"
+		rules := domain.MergeRules{Regenerated: []domain.RegeneratedFiles{{Paths: []string{"docs/gen.txt"}, Run: command}}}
+		_, left, err = mergeRuled(t, here, "mw/two", rig.New(rig.WithRegenerateLimit(limit)), rules)
+		if said, readErr := os.ReadFile(pidfile); readErr == nil && strings.HasSuffix(string(said), "\n") {
+			break
+		}
+	}
 
 	var conflict *application.MergeConflict
 	if !errors.As(err, &conflict) {
 		t.Fatalf("expected a merge conflict, got %v", err)
 	}
-	for _, want := range []string{"limit of 3s", "its last lines: generating", "docs/gen.txt"} {
+	for _, want := range []string{"limit of " + limit.String(), "its last lines: generating", "docs/gen.txt"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("expected the error to say %q, got %v", want, err)
 		}
