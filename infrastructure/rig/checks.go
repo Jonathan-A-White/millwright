@@ -225,6 +225,10 @@ func (c *Checks) commandEnv(rig string) []string {
 // Command reports the command line a rig's tests are run by.
 func (c *Checks) Command(rig string) string { return c.testsOf(c.view(), rig) }
 
+// Checks satisfies the port a close-out asks that line through, to know whether a
+// pass mw check kept is of it.
+var _ application.TestCommands = (*Checks)(nil)
+
 // Parts implements application.GateParts: the parts a rig's gate is named as, in
 // the order they are run; none when its tests run whole.
 func (c *Checks) Parts(rig string) []application.GatePart { return c.view().parts[rig] }

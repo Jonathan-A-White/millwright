@@ -127,6 +127,13 @@ func (c *closeOut) trustedSaid() string {
 	switch {
 	case c.trusted == "":
 		return ""
+	case c.trustedKept:
+		// A rig flipped to batch since is queued, and its batch runs them.
+		specs := "ran on the merged result"
+		if c.batch {
+			specs = "run with its batch"
+		}
+		return fmt.Sprintf("the rig's tests passed in mw check at %s; its changed specs did not finish there and %s", shortCommit(c.trusted), specs)
 	case c.trustedData:
 		return fmt.Sprintf("tested by mw check, %s at %s: pass (%d changed file(s))", c.data.name(), shortCommit(c.trusted), c.data.files)
 	}

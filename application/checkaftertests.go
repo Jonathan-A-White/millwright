@@ -67,34 +67,50 @@ func (k Check) keepTests(ctx context.Context, c *closeOut, attempt int, tip stri
 	if now, err := k.Landing.RefHead(ctx, c.rigDir, c.branch); err != nil || now != tip {
 		return
 	}
-	record := fmt.Sprintf("%s %s\n%s\n", keptTestsTipWord, tip, strings.ReplaceAll(strings.TrimSpace(ran.Command), "\n", " "))
+	record := fmt.Sprintf("%s %s\n%s\n", keptTestsTipWord, tip, keptCommand(ran.Command))
 	if k.GateWorker {
 		record += keptTestsByProcess + "\n"
 	}
 	_, _ = k.Records.PutRunFile(ctx, c.id, CheckTestsKeptFileName(attempt), record)
 }
 
+// keptCommand is a command line as a kept record holds it: on one line.
+func keptCommand(command string) string {
+	return strings.ReplaceAll(strings.TrimSpace(command), "\n", " ")
+}
+
+// keptTestsAt reads the record of the attempt's passed tests at tip: the command
+// they were run by, empty when the record names none, and whether a check's
+// process passed them. ok is false when there is no record of tip to be read.
+func keptTestsAt(ctx context.Context, records runFileReader, storyID string, attempt int, tip string) (command string, byProcess, ok bool) {
+	if records == nil || tip == "" {
+		return "", false, false
+	}
+	text, err := records.ReadRunFile(ctx, storyID, CheckTestsKeptFileName(attempt))
+	if err != nil {
+		return "", false, false
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) < 2 {
+		return "", false, false
+	}
+	word, at, _ := strings.Cut(strings.TrimSpace(lines[0]), " ")
+	if word != keptTestsTipWord || at != tip {
+		return "", false, false
+	}
+	byProcess = len(lines) > 2 && strings.TrimSpace(lines[2]) == keptTestsByProcess
+	return strings.TrimSpace(lines[1]), byProcess, true
+}
+
 // keptTests is the command of the tests an earlier call of this attempt's check,
 // or the process of it, passed at tip, or "" when none was kept for it, and
 // whether it was the process.
 func (k Check) keptTests(ctx context.Context, storyID string, attempt int, tip string) (command string, byProcess bool) {
-	if k.Records == nil || tip == "" {
+	if k.Records == nil {
 		return "", false
 	}
-	text, err := k.Records.ReadRunFile(ctx, storyID, CheckTestsKeptFileName(attempt))
-	if err != nil {
-		return "", false
-	}
-	lines := strings.Split(text, "\n")
-	if len(lines) < 2 {
-		return "", false
-	}
-	word, at, _ := strings.Cut(strings.TrimSpace(lines[0]), " ")
-	if word != keptTestsTipWord || at != tip {
-		return "", false
-	}
-	byProcess = len(lines) > 2 && strings.TrimSpace(lines[2]) == keptTestsByProcess
-	if command = strings.TrimSpace(lines[1]); command == "" {
+	command, byProcess, ok := keptTestsAt(ctx, k.Records, storyID, attempt, tip)
+	if ok && command == "" {
 		command = "the rig's tests"
 	}
 	return command, byProcess

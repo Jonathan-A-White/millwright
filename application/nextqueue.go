@@ -62,7 +62,11 @@ func (n Next) readLanding(ctx context.Context, c *closeOut, report *NextReport) 
 		report.Notes = append(report.Notes, fmt.Sprintf("%s/%s.toml: %s", RigsDir, c.path.Rig, warning))
 	}
 	if domain.IsEpicBranch(c.target) {
-		n.trustTheCheck(ctx, c)
+		// No whole pass that the epic branch's rule trusts: a kept pass of the
+		// tests stands as it does for any landing that will be tested merged.
+		if n.trustTheCheck(ctx, c); c.trusted == "" {
+			n.trustOnAMovedTarget(ctx, c)
+		}
 		return
 	}
 	if !landsInBatches(rules, c.target) {
@@ -82,26 +86,54 @@ func (n Next) readLanding(ctx context.Context, c *closeOut, report *NextReport) 
 // already tested. Where the target has not moved no other run follows, and where
 // that cannot be told the tests are run. A pass of the story's one part, its data
 // scope or the tests its change reaches, is not a whole one: that is markData's.
+//
+// Where no whole pass stands, a kept record of the rig's tests passed at the tip
+// is trusted the same way (keptPassStands, mw-svhwiaj.61): the changed specs,
+// which did not pass in that check, run on the merged result.
 func (n Next) trustOnAMovedTarget(ctx context.Context, c *closeOut) bool {
 	tip, err := n.Landing.RefHead(ctx, c.rigDir, c.branch)
 	if err != nil || tip == "" {
 		return false
 	}
 	log, err := n.Vault.ReadRunFile(ctx, c.id, CheckLogFileName(c.attempt()))
-	if err != nil || CheckedTip(log) != tip {
-		return false
-	}
 	if _, ofData := CheckedDataScope(log); ofData {
 		return false
 	}
 	if _, ofReached := CheckedReached(log); ofReached {
 		return false
 	}
+	whole := err == nil && CheckedTip(log) == tip
+	if !whole && !n.keptPassStands(ctx, c, tip) {
+		return false
+	}
 	if n.commitsBehind(ctx, c, StartPoint(n.remote(), c.target)) == 0 {
 		return false
 	}
-	c.trusted = tip
+	c.trusted, c.trustedKept = tip, !whole
 	return true
+}
+
+// TestCommands is Checks that can name the command line a rig's tests are run by.
+type TestCommands interface {
+	Command(rig string) string
+}
+
+// keptPassStands says mw check kept that the rig's tests passed at tip, run by the
+// command this close-out would run them by now. A rig whose gate is named as parts,
+// and a story gated by one part of its own, would not be run that command.
+func (n Next) keptPassStands(ctx context.Context, c *closeOut, tip string) bool {
+	commands, named := n.Checks.(TestCommands)
+	if !named {
+		return false
+	}
+	command, _, ok := keptTestsAt(ctx, n.Vault, c.id, c.attempt(), tip)
+	if !ok || command == "" || command != keptCommand(commands.Command(c.path.Rig)) {
+		return false
+	}
+	if n.GateParts != nil && len(n.GateParts.Parts(c.path.Rig)) > 0 {
+		return false
+	}
+	return n.dataGate(ctx, c) == nil
 }
 
 // dataGate reads whether the story is gated by one part of its own, once: its data

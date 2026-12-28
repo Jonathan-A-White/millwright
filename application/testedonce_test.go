@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"slices"
@@ -90,6 +91,7 @@ func (aOnePartRig) ReachedLine(context.Context, string, string, string) (applica
 type aTestedOnce struct {
 	behind int
 	batch  bool
+	branch string // the story's target, main when empty
 	gate   application.GateParts
 	run    map[string]string
 
@@ -111,7 +113,7 @@ func newTestedOnce(behind int, checkLog string) *aTestedOnce {
 func (o *aTestedOnce) closeOut(t *testing.T) (application.NextReport, error) {
 	t.Helper()
 	tracker := apptest.NewFakeTracker()
-	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: cmp.Or(o.branch, "main"), Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
 	tracker.AddStory("mw-x", domain.Story{ID: "mw-x.1", Title: "A story"})
 	o.vault = newFakeVault()
 	o.vault.written["mw-x.1/"+application.ResultFileNameForAttempt(1)] = `{"subtype":"success"}`

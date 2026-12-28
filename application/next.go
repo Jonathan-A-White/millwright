@@ -1035,6 +1035,9 @@ type closeOut struct {
 	batch   bool
 	tip     string
 	trusted string
+	// trustedKept says trusted is of a kept pass of the rig's tests alone, not of
+	// a whole check: its changed specs have not passed (mw-svhwiaj.61).
+	trustedKept bool
 	// parts is what the part records said of tip when no whole check passed
 	// there; nil when they said nothing (nextparts.go).
 	parts *partsAtTip

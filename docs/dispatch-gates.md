@@ -606,11 +606,19 @@ tests, for a run in the worktree and one on the merged result; the 86 that met n
 |-|-|-|
 | whole, passed at the branch's tip | has commits the branch lacks | the merged result alone, whole, with its changed specs; red there is `merged-tests-fail` and nothing is pushed |
 | whole, passed at the branch's tip | has not moved | the worktree, since no other run follows |
-| passed at an earlier commit, failed, or none | either | the worktree, then the merged result if there is one |
+| not passed whole, but the rig's tests are kept as passed at the tip by the command `mw next` would run | has commits the branch lacks | the merged result alone, whole, with its changed specs (they did not pass in the check) |
+| passed at an earlier commit, failed, or none, with no such kept pass | either | the worktree, then the merged result if there is one |
 | the data scope or the reached part alone | either | as above: its record at the tip is trusted for the worktree, and a merged result is tested whole |
 
 The ledger line of the first says "tested by mw check at <commit>: pass; the merged result was
-tested by mw next". Parts of the rig's gate that passed with no last `mw check` after them are not
+tested by mw next". The kept pass is `runs/<story>/check-N-tests.rec`, which a whole check
+writes when its tests passed and it was then handed back on the changed specs, or ran them in a
+process of its own (mw-svhwiaj.61). Its line says "the rig's tests passed in mw check at
+<commit>; its changed specs did not finish there and ran on the merged result". It is not trusted
+for another commit or command, a rig whose gate is named as parts, a story gated by one part of
+its own, or where the last check was of that one part. A step of an epic branch reads it the same way, where its
+epic branch has moved. A rig that lands in batches does not read it: its worktree run stands.
+Parts of the rig's gate that passed with no last `mw check` after them are not
 trusted there. The way back is to revert the commit: no key turns it off.
 
 A step of an epic branch needs no key (mw-svhwiaj.10, docs/epic-branch.md). A story whose branch is
