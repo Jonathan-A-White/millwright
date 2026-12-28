@@ -1457,7 +1457,7 @@ claimed, so give it back too:
 
 ```sh
 bd update <story-id> --set-metadata attempts=0                       # unclaimed, exhausted
-bd update <story-id> --status open --assignee "" --set-metadata attempts=0   # a refused story, claimed
+mw bd update <story-id> --status open --assignee "" --set-metadata attempts=0 --over-claim "<why>"   # a refused story, claimed
 ```
 
 The next dispatch then starts it as a first attempt.
@@ -1929,6 +1929,17 @@ process it waited for, or the `mw bd` that held the turn. Seats and Clerks run
 `mw bd <arguments>` where they would have waited for `pgrep -c -x bd` to read 0,
 which the factory's own timers keep from ever passing. Feature:
 `features/bd_retry.feature`.
+
+`mw bd` refuses three writes to a story a Builder has claimed (in progress, or
+holding a live claim lease), naming the claimer and writing nothing: a hold
+(`--status deferred` or `blocked`), which would leave that run held mid-work
+(mw-gq6.1129); `--status open`, which would let it be dispatched a second time;
+and `--acceptance`, which was recorded at the claim, so `mw next` would refuse
+the finished work (mw-gq6.2340; `mw note <id> --to-builder` tells the Builder
+what changed). `--over-claim "<why>"` lets the write land, writes the why on the
+bead as an `OVER-CLAIM:` comment and types it into the Builder's session. A bead
+nobody has claimed, a closed one and one that cannot be read are written as
+asked, and so is every other write.
 
 ### Who mw writes as
 

@@ -8,28 +8,31 @@ import (
 	"time"
 )
 
-// BdOverClaimFlag is the flag of mw bd (and of mw path set) that lets a hold, or
-// a re-path, land on a story a Builder has claimed, and says why. bd does not
-// know it: mw bd takes it off the arguments before it runs bd (mw-gq6.1129).
+// BdOverClaimFlag is the flag of mw bd (and of mw path set) that lets a hold, a
+// set to open, a rewrite of the acceptance or a re-path land on a story a Builder
+// has claimed, and says why. bd does not know it: mw bd takes it off the
+// arguments before it runs bd (mw-gq6.1129).
 const BdOverClaimFlag = "--over-claim"
 
-// OverClaimPrefix opens the comment that says why a claimed story was held or
-// re-pathed over its claim.
+// OverClaimPrefix opens the comment that says why a claimed story was held, set
+// open, amended or re-pathed over its claim.
 const OverClaimPrefix = "OVER-CLAIM:"
 
 // bdUpdateValueFlags are the flags of bd update that take the next argument as
 // their value, so that it is not taken for a bead id.
 var bdUpdateValueFlags = map[string]bool{
-	"--acceptance": true, "--add-label": true, "--append-notes": true, "-a": true, "--assignee": true,
+	"--acceptance": true, "--acceptance-criteria": true, "--body": true, "--add-label": true, "--append-notes": true, "-a": true, "--assignee": true,
 	"--await-id": true, "--body-file": true, "--defer": true, "-d": true, "--description": true,
 	"--design": true, "--design-file": true, "--due": true, "-e": true, "--estimate": true,
 	"--external-ref": true, "--if-assignee": true, "--if-status": true, "--metadata": true,
 	"--notes": true, "--parent": true, "-p": true, "--priority": true, "--remove-label": true,
 	"--session": true, "--set-labels": true, "--set-metadata": true, "--spec-id": true,
+	"--status": true, "-s": true,
 	"--title": true, "-t": true, "--type": true, "--unset-metadata": true,
 }
 
-// bdHold is a bd update that moves beads to deferred or blocked, taken apart.
+// bdHold is a bd update that would disturb the run of a claimed bead, taken
+// apart: one that holds it, sets it open or rewrites its acceptance.
 type bdHold struct {
 	ids []string
 	// args is the command line without --over-claim and its reason.
@@ -37,10 +40,32 @@ type bdHold struct {
 	// overClaim is whether the flag was given, and why its reason.
 	overClaim bool
 	why       string
+	// status is the status the update sets (deferred, blocked or open), "" when
+	// it sets none of those, and acceptance whether it writes the acceptance.
+	status     string
+	acceptance bool
 }
 
-// hold reads the call as a hold: a bd update with --status deferred or blocked.
-// ok is false for any other call.
+// bdFlag reads an argument of bd update that opens with a dash: the flag it
+// names and the value written onto it, as --status=open, -sopen, -s=open and
+// -qsopen do. attached is false when a value of the flag is the next argument.
+func bdFlag(arg string) (flag, value string, attached bool) {
+	if strings.HasPrefix(arg, "--") {
+		return strings.Cut(arg, "=")
+	}
+	for i := 1; i < len(arg); i++ {
+		if strings.IndexByte("hqv", arg[i]) >= 0 { // the short flags that take no value
+			continue
+		}
+		rest := arg[i+1:]
+		return "-" + arg[i:i+1], strings.TrimPrefix(rest, "="), rest != ""
+	}
+	return arg, "", false
+}
+
+// hold reads the call as one the guard looks at: a bd update with --status
+// deferred, blocked or open, or with --acceptance (which bd also takes as
+// --acceptance-criteria). ok is false for any other call.
 func (c bdCall) hold(args []string) (hold bdHold, ok bool) {
 	if c.sub != "update" {
 		return bdHold{}, false
@@ -57,39 +82,68 @@ func (c bdCall) hold(args []string) (hold bdHold, ok bool) {
 				i++
 				hold.why = c.rest[i]
 			}
-			continue
 		case strings.HasPrefix(arg, BdOverClaimFlag+"="):
 			hold.overClaim = true
 			hold.why = strings.TrimPrefix(arg, BdOverClaimFlag+"=")
-			continue
-		case arg == "--status" || arg == "-s":
-			kept = append(kept, arg)
-			if i+1 < len(c.rest) {
-				i++
-				status = c.rest[i]
-				kept = append(kept, c.rest[i])
-			}
-			continue
-		case strings.HasPrefix(arg, "--status="):
-			status = strings.TrimPrefix(arg, "--status=")
 		case strings.HasPrefix(arg, "-"):
 			kept = append(kept, arg)
-			if (bdUpdateValueFlags[arg] || bdValueFlags[arg]) && i+1 < len(c.rest) {
+			flag, value, attached := bdFlag(arg)
+			if !attached && (bdUpdateValueFlags[flag] || bdValueFlags[flag]) && i+1 < len(c.rest) {
 				i++
-				kept = append(kept, c.rest[i])
+				value = c.rest[i]
+				kept = append(kept, value)
 			}
-			continue
+			switch flag {
+			case "--status", "-s":
+				status = value
+			case "--acceptance", "--acceptance-criteria":
+				hold.acceptance = true
+			}
 		default:
 			hold.ids = append(hold.ids, arg)
+			kept = append(kept, arg)
 		}
-		kept = append(kept, arg)
 	}
-	status = strings.ToLower(strings.TrimSpace(status))
-	if status != StatusHeld && status != "blocked" {
+	switch status = strings.ToLower(strings.TrimSpace(status)); status {
+	case StatusHeld, "blocked", StatusOpen:
+		hold.status = status
+	}
+	if hold.status == "" && !hold.acceptance {
 		return bdHold{}, false
 	}
 	hold.args = kept
 	return hold, true
+}
+
+// refusal is what mw bd says when it will not run the update on a claimed bead:
+// what it would do to the run, and the way to write it all the same.
+func (h bdHold) refusal(id, claimer string) string {
+	harm, anyway := "holding it would leave that run held mid-work", "To hold it anyway"
+	switch {
+	case h.status == StatusOpen:
+		harm, anyway = "setting it open would let it be dispatched a second time while that run works it", "To set it open anyway"
+	case h.status == "":
+		harm, anyway = "its acceptance was recorded at the claim, so mw next would refuse the finished work", "To rewrite it anyway"
+	}
+	road := ""
+	if h.acceptance {
+		road = fmt.Sprintf("To tell the Builder what changed, run mw note %s --to-builder \"<note>\". ", id)
+	}
+	return fmt.Sprintf("mw bd: %s is claimed by %s, and %s: nothing was written. %s%s, add %s \"<why>\" to the command.\n",
+		id, claimer, harm, road, anyway, BdOverClaimFlag)
+}
+
+// over is what the update does over a claim: the words of the comment on the
+// bead and of the line typed to the Builder.
+func (h bdHold) over(id string) (did, told, after string) {
+	switch {
+	case h.status == StatusOpen:
+		return "set open", "the story was set open", "The claim no longer keeps another dispatch off the story."
+	case h.status == "":
+		return "acceptance rewritten", "the story's acceptance was rewritten",
+			"The acceptance is not what it read at the claim: read it again, as mw next refuses work done to the old text."
+	}
+	return "held", "the story was held", WontLandSaid(id)
 }
 
 // claimOf reads a bead with bd show and says who has claimed it, or "" when
@@ -127,7 +181,7 @@ func (r BdRetry) claimOf(ctx context.Context, call bdCall, id string) (claimer, 
 	return fmt.Sprintf("%s (%s)", who, strings.ToLower(strings.TrimSpace(bead.Status))), bead.Assignee, true
 }
 
-// overClaimNote is what a hold over a claim writes on the bead it held, and says
+// overClaimNote is what a write over a claim writes on the bead, and says
 // to the session that holds the claim.
 type overClaimNote struct {
 	// comment is written on the bead; line is typed into the Builder's session on
@@ -135,11 +189,13 @@ type overClaimNote struct {
 	comment, line, host string
 }
 
-// guardHold is the check of a hold before bd runs it: a bd update --status
-// deferred|blocked of a bead a Builder has claimed is refused without
-// --over-claim "<why>", so that it never leaves a Builder's run held mid-work
-// (mw-gq6.1129). It returns the arguments to run bd with, the comments to write
-// once the hold has landed, and whether the hold was refused (said on Err).
+// guardHold is the check of an update before bd runs it: a bd update --status
+// deferred|blocked|open or --acceptance of a bead a Builder has claimed is
+// refused without --over-claim "<why>", so that it never leaves a Builder's run
+// held mid-work (mw-gq6.1129), open to a second dispatch, or working a text the
+// close-out will refuse (mw-gq6.2340). It returns the arguments to run bd with,
+// the comments to write once the update has landed, and whether it was refused
+// (said on Err).
 func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, comments map[string]overClaimNote, refused bool) {
 	call := parseBdCall(args)
 	hold, ok := call.hold(args)
@@ -157,22 +213,22 @@ func (r BdRetry) guardHold(ctx context.Context, args []string) (run []string, co
 			continue
 		}
 		if !hold.overClaim {
-			r.say("mw bd: %s is claimed by %s, and holding it would leave that run held mid-work: nothing was written. "+
-				"To hold it anyway, add %s \"<why>\" to the command.\n", id, claimer, BdOverClaimFlag)
+			r.say("%s", hold.refusal(id, claimer))
 			return nil, nil, true
 		}
 		why := strings.Join(strings.Fields(hold.why), " ")
+		did, told, after := hold.over(id)
 		comments[id] = overClaimNote{
-			comment: fmt.Sprintf("%s held over the claim of %s: %s\n\n%s", OverClaimPrefix, claimer, why, WontLandSaid(id)),
-			line:    OverClaimLine(id, fmt.Sprintf("the story was held over your claim: %s. %s", why, WontLandSaid(id))),
+			comment: fmt.Sprintf("%s %s over the claim of %s: %s\n\n%s", OverClaimPrefix, did, claimer, why, after),
+			line:    OverClaimLine(id, fmt.Sprintf("%s over your claim: %s. %s", told, why, after)),
 			host:    ClaimHost(assignee),
 		}
 	}
 	return hold.args, comments, false
 }
 
-// writeOverClaim writes the why of each hold that went over a claim on the bead
-// it held, then types it into the Builder's live session as mw note --to-builder
+// writeOverClaim writes the why of each update that went over a claim on its
+// bead, then types it into the Builder's live session as mw note --to-builder
 // does (BuilderTyper). It reports whether every comment was written; a line that
 // could not be typed is said on Err and changes nothing (mw-gq6.2106).
 func (r BdRetry) writeOverClaim(ctx context.Context, call bdCall, comments map[string]overClaimNote) bool {
@@ -180,12 +236,12 @@ func (r BdRetry) writeOverClaim(ctx context.Context, call bdCall, comments map[s
 	for id, note := range comments {
 		run, err := r.Program.Run(ctx, append(append([]string(nil), call.globals...), "comments", "add", id, note.comment))
 		if err != nil || run.Exit != 0 {
-			r.say("mw bd: the hold of %s landed, but the reason could not be written on it: %s\n", id, strings.TrimSpace(run.Stderr))
+			r.say("mw bd: the update of %s landed, but the reason could not be written on it: %s\n", id, strings.TrimSpace(run.Stderr))
 			ok = false
 		}
 		typed := r.Typer.Type(ctx, id, note.host, true, note.line)
 		if said := typed.NotTypedSaid(id); said != "" {
-			r.say("mw bd: the hold of %s landed and its reason is written, but %s\n", id, said)
+			r.say("mw bd: the update of %s landed and its reason is written, but %s\n", id, said)
 		}
 	}
 	return ok
