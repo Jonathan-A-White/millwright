@@ -1907,7 +1907,11 @@ when it fails on a passing fault of the beads server (`dolt server unreachable`,
 and runs it again, 2s doubling to 20s, for up to two minutes. A `close` or a
 `comment` that met a fault is read back first (`bd show`, `bd comments`), so one
 that had landed is not written again; a comment that cannot be compared (from a
-file) and a `create` are never run again. A server that stays down leaves with
+file) and a `create` are never run again. One fault is apart: Dolt's error 1213
+(`serialization failure`, another client committed first) rolls the whole write
+back, so any command, a `create` too, is run again, up to three more times after
+about 1, 2 and 3 s plus up to a second at random; `mw`'s own reads and writes of
+beads do the same (mw-gq6.2336). A server that stays down leaves with
 bd's own status after saying `giving up` and the fault it met. A host with no
 `bd` on its PATH keeps the PATH it had. `mw next` also tries the claim give-back
 of an open-steps stop again on the same faults.

@@ -105,7 +105,9 @@ func newBdCmd() *cobra.Command {
 			"beads server (dolt server unreachable, connection refused, i/o timeout, write commit result\n" +
 			"indeterminate) it waits and runs it again, for up to two minutes. A close or a comment that bd\n" +
 			"said was indeterminate is checked on the bead first, so that it is never written twice; a create is\n" +
-			"never run again. A command that still fails leaves with bd's status and says which fault it met.\n\n" +
+			"never run again. Dolt's error 1213 (serialization failure: another client committed first) wrote\n" +
+			"nothing, so any command, a create too, is run again, up to three more times after short waits.\n" +
+			"A command that still fails leaves with bd's status and says which fault it met.\n\n" +
 			"A bd list --parent <id> with --limit 0 (or -n 0, unbounded), with a limit above " + strconv.Itoa(application.BdBigParentChildren) + ", or with neither\n" +
 			"a limit nor --all, and any bd ready --parent <id>, of a parent with more than " + strconv.Itoa(application.BdBigParentChildren) + " children is refused,\n" +
 			"naming the faster command (mw brief <id>) and the bounded form, and nothing is run: one such list stalled bd\n" +

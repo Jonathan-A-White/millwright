@@ -144,8 +144,8 @@ func WithActor(actor string) Option {
 }
 
 // WithSleep gives the Gateway the wait it takes between the tries of a bd that
-// met a breaker that is open, in place of a real sleep: for a test, whose clock
-// is a fake one.
+// met a breaker that is open or a commit conflict, in place of a real sleep: for
+// a test, whose clock is a fake one.
 func WithSleep(sleep func(ctx context.Context, d time.Duration) error) Option {
 	return func(g *Gateway) { g.sleep = sleep }
 }
@@ -1409,6 +1409,8 @@ var passingFaults = []struct{ phrase, why string }{
 	{"connection reset by peer", "connection reset"},
 	{"no such host", "could not resolve host"},
 	{"temporary failure in name resolution", "could not resolve host"},
+	{"serialization failure", "dolt commit conflict (error 1213)"},
+	{"error 1213", "dolt commit conflict (error 1213)"},
 }
 
 // passingFault reports whether what bd said is a passing fault of the network,
@@ -1456,19 +1458,34 @@ func breakerOpen(said string) bool {
 
 // run is runOnce, tried again after the breaker's cooldown when bd failed fast
 // on an open breaker or a refused connection, at most len(breakerWaits) more
-// times. Every other failure comes back at once, and so does the last of these.
-// The Gateway's lock is let go of while it waits, so that the reads beside it
-// are not held back.
+// times, and after a short wait when Dolt rolled its write back because another
+// client committed first (application.CommitConflict). Every other failure comes
+// back at once, and so does the last of these. The Gateway's lock is let go of
+// while it waits, so that the reads beside it are not held back.
 func (g *Gateway) run(ctx context.Context, args ...string) ([]byte, []byte, error) {
 	if g.cache != nil && !readsOnly(args) {
 		g.cache.reset()
 	}
-	for try := 0; ; try++ {
+	breaks, conflicts := 0, 0
+	for {
 		out, errs, err := g.runOnce(ctx, args...)
-		if err == nil || try == len(breakerWaits) || ctx.Err() != nil || !breakerOpen(said(out, errs)) {
+		if err == nil || ctx.Err() != nil {
 			return out, errs, err
 		}
-		if waitErr := g.wait(ctx, breakerWaits[try]); waitErr != nil {
+		var pause time.Duration
+		switch told := said(out, errs); {
+		case application.CommitConflict(told):
+			wait, again := application.CommitConflictWait(conflicts)
+			if !again {
+				return out, errs, err
+			}
+			pause, conflicts = wait, conflicts+1
+		case breaks < len(breakerWaits) && breakerOpen(told):
+			pause, breaks = breakerWaits[breaks], breaks+1
+		default:
+			return out, errs, err
+		}
+		if waitErr := g.wait(ctx, pause); waitErr != nil {
 			return out, errs, err
 		}
 	}
