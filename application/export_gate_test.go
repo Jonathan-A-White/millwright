@@ -201,3 +201,18 @@ func (k Check) HeldLineSaid(holder string) string {
 
 // GateRanNothingForTest is BatchReport.gateRanNothing of a gate that ended in err.
 func GateRanNothingForTest(r BatchReport, err error) bool { return r.gateRanNothing(gated{Err: err}) }
+
+// HoldOnMainRed lets the tests of package application_test hold the story id on
+// red, main's red for its target branch (Next.holdOnMainRed).
+func (n Next) HoldOnMainRed(ctx context.Context, id, target string, red *MainRed) (NextReport, bool) {
+	detail, err := n.Tracker.ShowStory(ctx, id)
+	if err != nil {
+		return NextReport{}, false
+	}
+	path, err := detail.Path()
+	if err != nil {
+		return NextReport{}, false
+	}
+	c := &closeOut{id: id, detail: detail, path: path, target: target, branch: StoryBranch(id), worktree: "/worktrees/" + id}
+	return n.holdOnMainRed(ctx, c, &NextReport{StoryID: id, Host: n.Host}, red, "")
+}
