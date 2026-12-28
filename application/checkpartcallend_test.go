@@ -1017,8 +1017,9 @@ func TestCheckWholeNamedRunsEndInsideItsCall(t *testing.T) {
 			case passed >= 20*time.Minute && free != nil:
 				free()
 			case passed >= application.CheckPartSlotWait:
-				// a real-time wait: the check's bound reads this clock by polling, and must see it pass before the clock runs on
-				<-time.After(50 * time.Millisecond)
+				// The check's bound reads this clock by polling: it is given real
+				// time to see the deadline pass before the clock runs on.
+				<-quietFor(50 * time.Millisecond)
 			}
 		}
 
