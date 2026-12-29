@@ -1729,3 +1729,63 @@ func TestFindingRunThatRanNoTestIsNotAFailure(t *testing.T) {
 		})
 	}
 }
+
+// Each finding says its origin and its reach (mw-gq6.2420): a marker only when
+// one of its own words follows.
+func TestParseFoundItemReadsOriginAndReach(t *testing.T) {
+	cases := []struct {
+		name, line, what, ac, origin, reach string
+	}{
+		{"made and seen", "A (a.go:1). Origin: made. Reach: seen.", "A (a.go:1)", "", "made", "seen"},
+		{"missed and likely, any case", "A (a.go:1) ORIGIN: Missed; reach: LIKELY", "A (a.go:1)", "", "missed", "likely"},
+		{"old and edge", "A (a.go:1). Origin: old, Reach: edge", "A (a.go:1)", "", "old", "edge"},
+		{"none", "A (a.go:1). Reach: None.", "A (a.go:1)", "", "", "none"},
+		{"after the others", "A (a.go:1). AC: go test ./x passes. Size: S. By design? no. Origin: old. Reach: edge", "A (a.go:1)", "go test ./x passes", "old", "edge"},
+		{"before the AC", "A (a.go:1). Origin: made Reach: seen AC: go test ./x passes", "A (a.go:1)", "go test ./x passes", "made", "seen"},
+		{"origin: main in prose", "The push to origin: main is refused (a.go:1)", "The push to origin: main is refused (a.go:1)", "", "", ""},
+		{"origin: main before an AC", "The push to origin: main is refused (a.go:1). AC: go test ./x passes", "The push to origin: main is refused (a.go:1)", "go test ./x passes", "", ""},
+		{"a longer word is not one of the words", "The reach: edges of origin: older maps (a.go:1)", "The reach: edges of origin: older maps (a.go:1)", "", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := application.ParseFoundItem(c.line)
+			if got.What != c.what || got.AC != c.ac || got.Origin != c.origin || got.Reach != c.reach {
+				t.Errorf("got %+v", got)
+			}
+		})
+	}
+}
+
+// A line that says its origin and reach files a bug that carries both as labels;
+// one that says neither is filed with neither, and the bug that lists the lines
+// past the cap has neither (mw-gq6.2420).
+func TestAFiledFindingCarriesItsOriginAndReachLabels(t *testing.T) {
+	labelled := func(labels []string) (found []string) {
+		for _, label := range labels {
+			if strings.HasPrefix(label, application.LabelOriginPrefix) || strings.HasPrefix(label, application.LabelReachPrefix) {
+				found = append(found, label)
+			}
+		}
+		return found
+	}
+	filed, _ := aSingleLandingSaying(t, "Done.\nFound, not fixed:\n"+
+		"A is wrong (a.go:1). AC: go test ./x passes. Origin: missed Reach: edge\n"+
+		"B is wrong (b.go:2). AC: go test ./y passes\n"+
+		"C is wrong (c.go:3). Origin: old. Reach: seen\n"+
+		"For the rig memory: nothing")
+	if len(filed) != 3 {
+		t.Fatalf("expected 2 bugs and the one that lists the rest, got %d: %+v", len(filed), filed)
+	}
+	for _, bug := range filed {
+		var want []string
+		if strings.Contains(bug.Story.Title, "A is wrong") {
+			want = []string{"origin:missed", "reach:edge"}
+		}
+		if got := labelled(bug.Labels); !slices.Equal(got, want) {
+			t.Errorf("%q: expected the labels %v, got %v of %v", bug.Story.Title, want, got, bug.Labels)
+		}
+		if !slices.Contains(bug.Labels, application.LabelBug) || !slices.Contains(bug.Labels, application.LabelFoundAtClose) {
+			t.Errorf("%q: expected %s and %s, got %v", bug.Story.Title, application.LabelBug, application.LabelFoundAtClose, bug.Labels)
+		}
+	}
+}

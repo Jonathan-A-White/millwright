@@ -4612,9 +4612,14 @@ A HOW TO CHECK IT step that quotes a label written from a guess cannot be follow
 reads the newest HOW TO CHECK IT of the bead's comments, takes each label it quotes (between double quotes, straight or
 curly, or between backticks) and looks for it as a fixed string under the `src/` of the bead's rig on this host, or of
 `<dir>` (a Builder passes `--dir .`). It prints `lint-checkit <bead>: N quoted labels, M found in src/`, names the labels
-`not found in src/`, and exits non-zero when there are any; a bead with no HOW TO CHECK IT, or none that quotes a label, passes.
-A rig with no `src/` is an error. The tdd-feature formula's closing step asks the Builder to quote labels from the source
-and run it. The tests are in `application/lintcheckit_test.go`.
+`not found in src/`, and exits non-zero when there are any; a bead with no HOW TO CHECK IT, or none that quotes a label, has
+no label to check. A rig with no `src/` is an error.
+
+With or without a HOW TO CHECK IT, it also reads the closing comment's `Found, not fixed:` section, as `mw next` does, and
+exits non-zero naming each line that lacks `Origin:` or `Reach:`, with what their seven words mean. A line that says
+`By design? yes`, and a section that says nothing, pass. `mw next` refuses no landing for it. The tdd-feature and chore
+formulas' closing steps ask the Builder to quote labels from the source and to run it after every closing comment. The
+tests are in `application/lintcheckit_test.go`.
 
 ### Verifying the internal landings itself (`mw needs sweep`)
 
@@ -5727,6 +5732,14 @@ Mayor to word and release. A line may carry, after the finding and on the same
 line, `AC: <one line checkable by running something>`, `Sweep: <where else>`,
 `Size: <XS|S|M|L|XL>` and `By design? yes|no`: the AC and Sweep go into the bug's
 acceptance, the size into its path, and the by-design answer into its description.
+The same line says where the finding came from, `Origin: made|missed|old` (this
+change made it; a recent fix, this one or another, left out this sibling case; an
+older fault, only seen now), and how it is reached, `Reach: seen|likely|edge|none`
+(seen failing; on an ordinary path; only by a rare path; no effect): the bug is
+labelled `origin:<word>` and `reach:<word>`. Each is read as a marker only when
+one of its own words follows, so `origin: main` in prose stays in the finding. A
+line without them is filed all the same, without those labels, as are the bug that
+lists the lines past the cap and a finding joined to a bead that exists.
 A line with no AC is still filed, held, with a `HELD: no AC from the Builder`
 comment, so nothing is lost. The Landed mail says `Filed: <id>, held.` for each.
 At most five bugs are filed for a close-out; the lines after them go into one more

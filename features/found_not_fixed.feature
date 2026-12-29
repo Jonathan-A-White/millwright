@@ -180,3 +180,12 @@ Feature: A landing whose closing comment lists what the Builder found and did no
     Then exactly 3 bugs from findings were filed under "mw-gq6"
     And a bead is titled like "3 more findings not fixed, past the first 2"
     And the fold "mw-gq6.10" has 2 acceptance lines
+
+  Scenario: A finding that says its origin and reach is filed with both as labels
+    Given the story "mw-gq6.1" carries the closing comment "Done.\nFound, not fixed:\nThe parser drops a trailing line (application/parse.go:12). Origin: missed Reach: edge\nThe loader reads the file twice (application/load.go:40)\nFor the rig memory: nothing"
+    When mw closes out "mw-gq6.1"
+    Then the story "mw-gq6.1" is closed
+    And exactly 2 bugs were filed under "mw-gq6"
+    And the bugs filed under "mw-gq6" are held and labelled "bug" and "found-at-close"
+    And the bug filed under "mw-gq6" quoting "The parser drops" is labelled "origin:missed,reach:edge"
+    And the bug filed under "mw-gq6" quoting "The loader reads" says no origin or reach

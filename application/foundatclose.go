@@ -28,6 +28,43 @@ const FoundNotFixedMarker = "Found, not fixed:"
 // comment's 'Found, not fixed:' section.
 const LabelFoundAtClose = "found-at-close"
 
+// LabelOriginPrefix and LabelReachPrefix start the labels a bug filed from a
+// finding carries for what its line says of its origin and its reach
+// ('origin:missed', 'reach:edge'), for mw report to count (mw-gq6.2420).
+const (
+	LabelOriginPrefix = "origin:"
+	LabelReachPrefix  = "reach:"
+)
+
+// foundWord is a word an 'Origin:' or 'Reach:' marker takes, and what it means.
+type foundWord struct{ word, means string }
+
+var (
+	foundOrigins = []foundWord{
+		{"made", "this change made it"},
+		{"missed", "a recent fix (this one or another) left out this sibling case"},
+		{"old", "an older fault, only seen now"},
+	}
+	foundReaches = []foundWord{
+		{"seen", "seen failing"},
+		{"likely", "on an ordinary path"},
+		{"edge", "only by a rare path"},
+		{"none", "no effect"},
+	}
+)
+
+// foundWordAt is the one of words that starts text, in any case, with the marks
+// round it dropped; empty when text starts with none of them.
+func foundWordAt(text string, words []foundWord) string {
+	first := strings.Trim(strings.Fields(text + " -")[0], ".,;*_`")
+	for _, w := range words {
+		if strings.EqualFold(first, w.word) {
+			return w.word
+		}
+	}
+	return ""
+}
+
 const (
 	// foundAtCloseCap is how many bugs one close-out files; the lines after the
 	// cap go into one more bug that lists them.
@@ -239,9 +276,10 @@ func closingFoundNotFixed(comments []Comment) FoundNotFixed {
 const NoACReason = "no AC from the Builder"
 
 // FoundItem is one finding line read for what the formula asks of it: what is
-// wrong, then an AC checkable by running something, a Sweep line, a size guess
-// and whether the code says it is by design, each marked inside the line as
-// 'AC: ...', 'Sweep: ...', 'Size: S' and 'By design? yes'.
+// wrong, then an AC checkable by running something, a Sweep line, a size guess,
+// whether the code says it is by design, its origin and its reach, each marked
+// inside the line as 'AC: ...', 'Sweep: ...', 'Size: S', 'By design? yes',
+// 'Origin: old' and 'Reach: edge'.
 type FoundItem struct {
 	// What is the finding itself, the text before the first marker (the whole line
 	// when it has none).
@@ -254,9 +292,33 @@ type FoundItem struct {
 	Size domain.Size
 	// ByDesign is 'yes' or 'no' as the line says, else empty.
 	ByDesign string
+	// Origin is one of foundOrigins' words as the line says, else empty.
+	Origin string
+	// Reach is one of foundReaches' words as the line says, else empty.
+	Reach string
 }
 
-var foundMarkerPattern = regexp.MustCompile(`(?i)(?:^|[\s.;])(ac:|sweep:|size:|by design\?:?)`)
+var foundMarkerPattern = regexp.MustCompile(`(?i)(?:^|[\s.;])(ac:|sweep:|size:|by design\?:?|origin:|reach:)`)
+
+// foundMarks are the markers of a finding line, as foundMarkerPattern's indexes.
+// 'origin:' and 'reach:' are markers only when one of their own words follows,
+// so 'origin: main' in prose stays in the finding (mw-gq6.2420).
+func foundMarks(line string) (marks [][]int) {
+	for _, m := range foundMarkerPattern.FindAllStringSubmatchIndex(line, -1) {
+		switch strings.ToLower(line[m[2]:m[3]]) {
+		case "origin:":
+			if foundWordAt(line[m[3]:], foundOrigins) == "" {
+				continue
+			}
+		case "reach:":
+			if foundWordAt(line[m[3]:], foundReaches) == "" {
+				continue
+			}
+		}
+		marks = append(marks, m)
+	}
+	return marks
+}
 
 // foundTrimEnd drops spaces and one closing '.' or ';' from a part of a line; a
 // '...' (go vet ./...) is kept whole.
@@ -272,7 +334,7 @@ func foundTrimEnd(text string) string {
 // only What.
 func ParseFoundItem(line string) FoundItem {
 	line = strings.TrimSpace(line)
-	marks := foundMarkerPattern.FindAllStringSubmatchIndex(line, -1)
+	marks := foundMarks(line)
 	if len(marks) == 0 || marks[0][2] == 0 {
 		return FoundItem{What: line}
 	}
@@ -289,6 +351,10 @@ func ParseFoundItem(line string) FoundItem {
 			item.AC = value
 		case key == "sweep" && item.Sweep == "":
 			item.Sweep = value
+		case key == "origin" && item.Origin == "":
+			item.Origin = foundWordAt(value, foundOrigins)
+		case key == "reach" && item.Reach == "":
+			item.Reach = foundWordAt(value, foundReaches)
 		case key == "size":
 			if size := domain.Size(strings.ToUpper(strings.Fields(value + " -")[0])); domain.KnownSize(size) {
 				item.Size = size
@@ -338,6 +404,20 @@ func (b foundBug) said() []string {
 		return []string{b.item.What}
 	}
 	return b.lines
+}
+
+// labels are the labels the bug is filed with: a bug of one line carries the
+// origin and the reach its line says; the bug that lists the lines past the cap
+// carries neither (mw-gq6.2420).
+func (b foundBug) labels() []string {
+	labels := []string{LabelBug, LabelFoundAtClose}
+	if b.item != nil && b.item.Origin != "" {
+		labels = append(labels, LabelOriginPrefix+b.item.Origin)
+	}
+	if b.item != nil && b.item.Reach != "" {
+		labels = append(labels, LabelReachPrefix+b.item.Reach)
+	}
+	return labels
 }
 
 // acceptance is the acceptance the bug is filed with: the item's AC and Sweep,
@@ -1675,7 +1755,7 @@ func (n Next) filedFromFoundNotFixed(ctx context.Context, c *closeOut, report *N
 			Acceptance:  acceptance,
 			Priority:    foundBugPriority,
 			Overrides:   overrides,
-			Labels:      []string{LabelBug, LabelFoundAtClose},
+			Labels:      bug.labels(),
 		}
 		err := writeRetrying(ctx, n, report, "the bug for a finding not fixed", func() error {
 			var err error

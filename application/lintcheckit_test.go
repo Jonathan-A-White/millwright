@@ -259,3 +259,59 @@ func TestLintCheckItNamesSkippedLabelsAlongsideMissingOnes(t *testing.T) {
 		t.Fatalf("got:\n%s", out)
 	}
 }
+
+// mw next files each 'Found, not fixed:' line with the origin and reach it says,
+// so mw lint-checkit fails a line that says either of them not, whether or not
+// the comment has a HOW TO CHECK IT (mw-gq6.2420).
+func TestLintCheckItRefusesAFindingWithNoOriginOrReach(t *testing.T) {
+	comment := func(lines string) string {
+		return "Done.\nInternal: nothing for the Governor to look at\nFound, not fixed:\n" + lines + "\nFor the rig memory: nothing"
+	}
+	words := []string{
+		"made = this change made it", "missed = a recent fix (this one or another) left out this sibling case",
+		"old = an older fault, only seen now", "seen = seen failing", "likely = on an ordinary path",
+		"edge = only by a rare path", "none = no effect",
+	}
+	for name, line := range map[string]string{
+		"neither":   "A is wrong (a.go:1). AC: go test ./x passes. By design? no",
+		"no origin": "A is wrong (a.go:1). Reach: edge",
+		"no reach":  "A is wrong (a.go:1). Origin: old",
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, out, err := runLintCheckIt(t, comment("B is wrong (b.go:2). Origin: made. Reach: seen\n"+line), fakeSource{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.Failed() || len(result.Unmarked) != 1 || result.Unmarked[0] != line {
+				t.Fatalf("expected only %q refused, got %+v\n%s", line, result, out)
+			}
+			for _, want := range append(words, line) {
+				if !strings.Contains(out, want) {
+					t.Errorf("expected the output to say %q, got:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "B is wrong") {
+				t.Errorf("expected the marked line not named, got:\n%s", out)
+			}
+		})
+	}
+	for name, lines := range map[string]string{
+		"both":      "A is wrong (a.go:1). Origin: missed. Reach: likely",
+		"by design": "A is wrong (a.go:1). By design? yes",
+		"nothing":   "nothing",
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, out, err := runLintCheckIt(t, comment(lines), fakeSource{})
+			if err != nil || result.Failed() {
+				t.Fatalf("expected it to pass, got %+v %v\n%s", result, err, out)
+			}
+		})
+	}
+	t.Run("with a HOW TO CHECK IT", func(t *testing.T) {
+		result, out, err := runLintCheckIt(t, checkItSteps+"Found, not fixed:\nA is wrong (a.go:1)\n",
+			fakeSource{"/rigs/leaderboard/src": "Vote now Thanks for voting Undo"})
+		if err != nil || !result.Failed() || len(result.Unmarked) != 1 || len(result.Missing) != 0 || len(result.Quoted) != 3 {
+			t.Fatalf("expected the finding refused and the labels still read, got %+v %v\n%s", result, err, out)
+		}
+	})
+}

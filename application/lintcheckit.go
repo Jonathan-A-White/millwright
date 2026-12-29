@@ -32,7 +32,9 @@ type LintCheckItBeads = VerifyDeployBeads
 // quote the labels on the Governor's screen, and a label written from a guess
 // is a step he cannot follow. It reads the newest HOW TO CHECK IT (a line that begins with the words) of the bead's
 // comments, takes each label quoted in it ("..." or backticks) and looks for
-// the label as a fixed string under the rig's src/. It writes nothing.
+// the label as a fixed string under the rig's src/. It also reads the closing
+// comment's 'Found, not fixed:' lines for their origin and reach, which mw next
+// files as labels (mw-gq6.2420). It writes nothing.
 type LintCheckIt struct {
 	Beads LintCheckItBeads
 	Src   SourceText
@@ -45,15 +47,18 @@ type LintCheckIt struct {
 }
 
 // LintCheckItResult is the labels a HOW TO CHECK IT quotes and the ones the
-// source lacks.
+// source lacks, and the finding lines that do not say both origin and reach.
 type LintCheckItResult struct {
 	Quoted, Missing []string
 	// Skipped are the labels with no literal part to look for.
 	Skipped []string
+	// Unmarked are the finding lines that lack 'Origin:' or 'Reach:'.
+	Unmarked []string
 }
 
-// Failed is whether a quoted label is not in the source.
-func (r LintCheckItResult) Failed() bool { return len(r.Missing) > 0 }
+// Failed is whether a quoted label is not in the source or a finding line lacks
+// its origin or reach.
+func (r LintCheckItResult) Failed() bool { return len(r.Missing) > 0 || len(r.Unmarked) > 0 }
 
 // Run lints one bead. The error is for a run that could not be made: no such
 // bead, no rig checkout, no src/ to search; labels not found are in the result.
@@ -62,12 +67,14 @@ func (l LintCheckIt) Run(ctx context.Context, id string) (LintCheckItResult, err
 	if err != nil {
 		return LintCheckItResult{}, fmt.Errorf("mw lint-checkit: reading the comments of %s: %w", id, err)
 	}
+	result := LintCheckItResult{Unmarked: unmarkedFindings(comments[id])}
+	l.sayUnmarked(id, result.Unmarked)
 	section, read := howToCheckItFrom(comments[id])
 	if section == "" {
 		fmt.Fprintf(l.Out, "lint-checkit %s: no HOW TO CHECK IT on the bead, nothing to check\n", id)
-		return LintCheckItResult{}, nil
+		return result, nil
 	}
-	result := LintCheckItResult{Quoted: quotedLabels(section)}
+	result.Quoted = quotedLabels(section)
 	fmt.Fprintf(l.Out, "lint-checkit %s: read the HOW TO CHECK IT of the comment by %s at %s\n", id, commentAuthor(read), commentTime(read))
 	if len(result.Quoted) == 0 {
 		fmt.Fprintf(l.Out, "lint-checkit %s: HOW TO CHECK IT quotes no label, nothing to check\n", id)
@@ -99,6 +106,40 @@ func (l LintCheckIt) Run(ctx context.Context, id string) (LintCheckItResult, err
 	}
 	fmt.Fprintln(l.Out, line)
 	return result, nil
+}
+
+// unmarkedFindings are the lines of the closing comment's 'Found, not fixed:'
+// section, read as mw next reads it, that do not say both their origin and their
+// reach. A line the Builder says is by design files no bug, so it needs neither.
+func unmarkedFindings(comments []Comment) (lines []string) {
+	for _, line := range closingFoundNotFixed(comments).Lines {
+		item := ParseFoundItem(line)
+		if item.ByDesign != "yes" && (item.Origin == "" || item.Reach == "") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// sayUnmarked names the finding lines that lack a marker and explains the words
+// each marker takes.
+func (l LintCheckIt) sayUnmarked(id string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(l.Out, "lint-checkit %s: %d lines of 'Found, not fixed:' lack 'Origin:' or 'Reach:':\n", id, len(lines))
+	for _, line := range lines {
+		fmt.Fprintf(l.Out, "  %s\n", line)
+	}
+	explain := func(words []foundWord) string {
+		said := make([]string, len(words))
+		for i, w := range words {
+			said[i] = w.word + " = " + w.means
+		}
+		return strings.Join(said, "; ")
+	}
+	fmt.Fprintf(l.Out, "Give each line both, then comment again with the whole closing comment.\n  Origin: %s.\n  Reach: %s.\n",
+		explain(foundOrigins), explain(foundReaches))
 }
 
 // minLiteralPart is the fewest characters a label's literal piece may have to

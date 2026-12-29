@@ -16,19 +16,23 @@ import (
 )
 
 // newLintCheckItCmd builds `mw lint-checkit`: whether the labels a bead's HOW TO
-// CHECK IT quotes are in the rig's src/.
+// CHECK IT quotes are in the rig's src/, and whether each finding of its closing
+// comment says its origin and reach.
 func newLintCheckItCmd() *cobra.Command {
 	var dir string
 	cmd := &cobra.Command{
 		Use:   "lint-checkit <bead> [--dir <checkout>]",
-		Short: "Check that the labels a bead's HOW TO CHECK IT quotes are in the rig's src/",
+		Short: "Check a bead's HOW TO CHECK IT labels against the rig's src/, and its findings' Origin: and Reach:",
 		Long: "mw lint-checkit <bead> reads the newest HOW TO CHECK IT of the bead's comments, takes each label it quotes\n" +
 			"(between double quotes, straight or curly, or between backticks) and looks for it, as a fixed string and\n" +
 			"case as written, in the files under the src/ of the bead's rig on this host. It writes nothing.\n\n" +
 			"It prints 'lint-checkit <bead>: N quoted labels, M found in src/' and, for labels the source lacks,\n" +
 			"'not found in src/: <labels>', and exits non-zero when any label is not found. A bead with no HOW TO CHECK IT,\n" +
-			"or one that quotes no label, has nothing to check and passes. A rig with no src/ cannot say a label is on the\n" +
+			"or one that quotes no label, has no label to check. A rig with no src/ cannot say a label is on the\n" +
 			"screen: that is an error, and exits non-zero.\n\n" +
+			"With or without a HOW TO CHECK IT, it also reads the closing comment's 'Found, not fixed:' section, as mw next\n" +
+			"does, and exits non-zero naming each line that lacks 'Origin: made|missed|old' or 'Reach: seen|likely|edge|none'.\n" +
+			"A line that says 'By design? yes', and a section that says nothing, pass.\n\n" +
 			"--dir searches <dir>/src instead of the rig's checkout: a Builder passes its worktree (--dir .), which holds the\n" +
 			"labels its story adds.",
 		Args: cobra.ExactArgs(1),
@@ -47,7 +51,14 @@ func newLintCheckItCmd() *cobra.Command {
 			if result.Failed() {
 				cmd.SilenceErrors = true
 				cmd.SilenceUsage = true
-				return fmt.Errorf("lint-checkit %s: %d quoted labels not found in src/", args[0], len(result.Missing))
+				var why []string
+				if n := len(result.Missing); n > 0 {
+					why = append(why, fmt.Sprintf("%d quoted labels not found in src/", n))
+				}
+				if n := len(result.Unmarked); n > 0 {
+					why = append(why, fmt.Sprintf("%d finding lines without both Origin: and Reach:", n))
+				}
+				return fmt.Errorf("lint-checkit %s: %s", args[0], strings.Join(why, ", "))
 			}
 			return nil
 		},

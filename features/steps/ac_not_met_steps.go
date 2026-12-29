@@ -164,6 +164,8 @@ func registerFoundNotFixedSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Given(`^the finder "([^"]*)" expects to change the files "([^"]*)"$`, c.theFinderExpectsToChange)
 	ctx.Then(`^the mail "([^"]*)" says: (.+)$`, c.theMailSubjectSays)
 	ctx.Then(`^the bug filed under "([^"]*)" quoting "([^"]*)" has the files "([^"]*)"$`, c.theBugQuotingHasTheFiles)
+	ctx.Then(`^the bug filed under "([^"]*)" quoting "([^"]*)" is labelled "([^"]*)"$`, c.theBugQuotingIsLabelled)
+	ctx.Then(`^the bug filed under "([^"]*)" quoting "([^"]*)" says no origin or reach$`, c.theBugQuotingSaysNoOriginOrReach)
 }
 
 func (c *nextContext) theBugsAreHeldAndLabelled(epic, first, second string) error {
@@ -271,6 +273,40 @@ func (c *nextContext) theBugQuotingHasTheFiles(epic, quote, files string) error 
 		}
 	}
 	return fmt.Errorf("no bug filed under %s quotes %q", epic, quote)
+}
+
+// originAndReachOfTheBugQuoting is the origin: and reach: labels of the filed
+// bug that quotes quote, in the order it has them (mw-gq6.2420).
+func (c *nextContext) originAndReachOfTheBugQuoting(epic, quote string) (string, error) {
+	bugs, err := c.filedBugs(epic)
+	if err != nil {
+		return "", err
+	}
+	for _, bug := range bugs {
+		if !strings.Contains(bug.Description, quote) {
+			continue
+		}
+		var found []string
+		for _, label := range bug.Labels {
+			if strings.HasPrefix(label, application.LabelOriginPrefix) || strings.HasPrefix(label, application.LabelReachPrefix) {
+				found = append(found, label)
+			}
+		}
+		return strings.Join(found, ","), nil
+	}
+	return "", fmt.Errorf("no bug filed under %s quotes %q", epic, quote)
+}
+
+func (c *nextContext) theBugQuotingIsLabelled(epic, quote, labels string) error {
+	got, err := c.originAndReachOfTheBugQuoting(epic, quote)
+	if err == nil && got != labels {
+		err = fmt.Errorf("the bug quoting %q is labelled %q, expected %q", quote, got, labels)
+	}
+	return err
+}
+
+func (c *nextContext) theBugQuotingSaysNoOriginOrReach(epic, quote string) error {
+	return c.theBugQuotingIsLabelled(epic, quote, "")
 }
 
 func (c *nextContext) theFinderExpectsToChange(id, files string) error {

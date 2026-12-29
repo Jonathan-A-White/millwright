@@ -155,3 +155,46 @@ func TestEachFormulaListsAStepBeforeTheStepsItDependsOn(t *testing.T) {
 		}
 	}
 }
+
+// Each finding says its origin and its reach, and mw lint-checkit, run after
+// every closing comment, holds the Builder to it (mw-gq6.2420).
+func TestClosingStepsAskForOriginAndReach(t *testing.T) {
+	asks := []string{
+		"'Origin: made'", "'Origin: missed'", "'Origin: old'",
+		"'Reach: seen'", "'Reach: likely'", "'Reach: edge'", "'Reach: none'",
+		"Origin: old. Reach: edge'",
+		"after every closing comment, with or without a HOW TO CHECK IT, run `mw lint-checkit {{story}} --dir .`",
+	}
+	checked := 0
+	for file, ids := range closingSteps {
+		if file == "tester.formula.json" {
+			continue
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var formula struct {
+			Steps []struct{ ID, Description string }
+		}
+		if err := json.Unmarshal(raw, &formula); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for _, id := range ids {
+			for _, step := range formula.Steps {
+				if step.ID != id {
+					continue
+				}
+				checked++
+				for _, ask := range asks {
+					if !strings.Contains(step.Description, ask) {
+						t.Errorf("%s step %s: expected its text to hold %q", file, id, ask)
+					}
+				}
+			}
+		}
+	}
+	if checked != 3 {
+		t.Fatalf("expected the three Builder closing steps, checked %d", checked)
+	}
+}
