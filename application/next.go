@@ -995,6 +995,9 @@ type closeOut struct {
 	// a run on main alone that named no test (MainAloneLogFileName), empty when
 	// none was kept; the close-out commits it.
 	mainLog string
+	// mainLast is the output of the last run alone that main-alone.log was given
+	// as one of two (keepAloneRun), so that it is not given it again.
+	mainLast string
 	// mainKept is what that file holds so far, so that a later run is added to it
 	// and not written over it, one for all the close-outs of a batch; gateRun is
 	// the run of a batch's gate that run on main is for, to head what is added.

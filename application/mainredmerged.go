@@ -568,10 +568,12 @@ func (n Next) passesOnTheFailedTree(ctx context.Context, c *closeOut, report *Ne
 				return
 			}
 			if again {
-				first := got.Checked
+				first, where := got.Checked, tree.name()+" alone"
+				kept := n.keepAloneRun(ctx, c, report, where, true, first)
 				got, err, cut, stepped = watched()
+				n.keepAloneRun(ctx, c, report, where, false, got.Checked)
 				if cut == "" {
-					report.Notes = append(report.Notes, ranTwice(tree.aloneRun(), n.Host, busy, first, got.Checked, err))
+					report.Notes = append(report.Notes, firstRunKeptAt(ranTwice(tree.aloneRun(), n.Host, busy, first, got.Checked, err), kept))
 				}
 			}
 		}

@@ -179,10 +179,11 @@ func (n Next) specsAgain(ctx context.Context, c *closeOut, report *NextReport, d
 		return stopped(err)
 	}
 	run, err := n.SpecChecks.RunSpecs(ctx, c.path.Rig, dir, span.Base)
+	kept := n.keepFirstRun(ctx, c, report, first.Checked, err)
 	if over := n.failedFarOver(ctx, changedSpecsWhole, first.Checked, run.Checked, err); over != nil {
 		return first, over
 	}
-	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
+	report.Notes = append(report.Notes, firstRunKeptAt(ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err), kept))
 	if err != nil {
 		return stopped(err)
 	}

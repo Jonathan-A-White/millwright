@@ -913,6 +913,7 @@ type specsAlone struct {
 	mergedAlone
 	specs *aSpecsHost
 	named *namedRunsIn
+	vault *fakeVault
 }
 
 // busyAfterRun is a host that is calm but from the changed specs' run number
@@ -946,7 +947,7 @@ func aStoryWhoseChangedSpecsFail(t *testing.T, specs *aSpecsHost, fastForward bo
 	if fastForward {
 		landing = &aFastForwardLanding{aMainLanding{fakeRetryLanding: fakeRetryLanding{AheadCount: 1}}}
 	}
-	got := specsAlone{specs: specs, named: &namedRunsIn{answers: named}}
+	got := specsAlone{specs: specs, named: &namedRunsIn{answers: named}, vault: vault}
 	got.tracker = tracker
 	mailbox := apptest.NewFakeMailbox()
 	got.report, got.err = application.Next{

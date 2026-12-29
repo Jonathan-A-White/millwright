@@ -796,11 +796,13 @@ func (n Next) mainAloneNamed(ctx context.Context, c *closeOut, report *NextRepor
 		}
 		if again {
 			first := run.Checked
+			kept := n.keepAloneRun(ctx, c, report, "main alone", true, first)
 			run, err, cut, stepped = runOnMain()
+			n.keepAloneRun(ctx, c, report, "main alone", false, run.Checked)
 			if cut != "" {
 				return cutRun(cut)
 			}
-			report.Notes = append(report.Notes, ranTwice(mainAloneRun, n.Host, busy, first, run.Checked, err))
+			report.Notes = append(report.Notes, firstRunKeptAt(ranTwice(mainAloneRun, n.Host, busy, first, run.Checked, err), kept))
 		}
 	}
 	took := n.now().Sub(began)
@@ -1285,28 +1287,67 @@ func (n Next) namedWhy(ctx context.Context, what string, c *closeOut, report *Ne
 	} else {
 		why += " and printed nothing to say why"
 	}
-	if kept := n.keepMainAloneLog(ctx, c, report, output); kept != "" {
+	if kept := n.keepMainAloneLog(ctx, c, report, output, ""); kept != "" {
 		why += " (all of it in " + kept + ")"
 	}
 	return why
 }
 
+// aloneRunCap is the most main-alone.log holds of one of two runs of the failing
+// tests alone, so that two such pairs, main's and the tree's, are no more than
+// a gate log.
+const aloneRunCap = GateLogCap/4 - 1<<10
+
+// keepAloneRun keeps one of the two runs of the failing tests alone in where
+// (main, or the tree that failed), the second having been made on a calmed host,
+// under a line of main-alone.log that says which (mw-gq6.2373). A close-out with
+// no vault, mw check's, keeps the first as a gate's first run is kept
+// (keepFirstRun) and not the second, which stands. It returns the path of what it
+// kept, empty when nothing was.
+func (n Next) keepAloneRun(ctx context.Context, c *closeOut, report *NextReport, where string, first bool, run Checked) string {
+	if n.Vault == nil && c.place == nil {
+		if !first {
+			return ""
+		}
+		return n.keepFirstRun(ctx, c, report, run, nil)
+	}
+	which := where + ", second run"
+	if first {
+		which = where + ", first run"
+	}
+	return n.keepMainAloneLog(ctx, c, report, run.Output, which)
+}
+
 // keepMainAloneLog writes the whole output of a run on main alone beside the
 // story's gate logs, capped, after what an earlier run of the close-out or the
-// batch left there, under a line that says which gate it was for, and returns
+// batch left there, under a line that says which gate it was for (and, of a run
+// that was made twice, which of the two it is: which), and returns
 // its path from the vault's root, empty when there is nothing to keep, no vault
 // (mw check writes nothing anywhere) or the write failed, which is a note and not a reason to say less.
-func (n Next) keepMainAloneLog(ctx context.Context, c *closeOut, report *NextReport, output string) string {
+func (n Next) keepMainAloneLog(ctx context.Context, c *closeOut, report *NextReport, output, which string) string {
 	if n.Vault == nil || strings.TrimSpace(output) == "" {
 		return ""
+	}
+	// A run that was made twice is kept already when its label asks for it again.
+	if which == "" && output == c.mainLast {
+		return c.recordPath(c.mainLog)
 	}
 	name := attemptRunFileName(MainAloneLogFileName, c.attempt())
 	if c.mainKept == nil {
 		c.mainKept = new(string)
 	}
-	kept := capRunLog(name, output)
-	if *c.mainKept != "" {
-		kept = *c.mainKept + "\n=== mw: main alone again, for " + c.gateSaid() + " ===\n" + kept
+	var kept string
+	switch {
+	case which != "":
+		kept = "=== mw: " + which + ", for " + c.gateSaid() + " ===\n" + capRunLogTo(name, output, aloneRunCap, aloneRunCap/4)
+		if *c.mainKept != "" {
+			kept = *c.mainKept + "\n" + kept
+		}
+		kept = capRunLog(name, kept)
+	case *c.mainKept != "":
+		kept = *c.mainKept + "\n=== mw: main alone again, for " + c.gateSaid() + " ===\n" + capRunLog(name, output)
+	default:
+		kept = capRunLog(name, output)
 	}
 	record, err := n.putRunFile(ctx, c, name, kept)
 	if err != nil {
@@ -1317,6 +1358,9 @@ func (n Next) keepMainAloneLog(ctx context.Context, c *closeOut, report *NextRep
 		return ""
 	}
 	c.mainLog, *c.mainKept = name, kept
+	if which != "" {
+		c.mainLast = output
+	}
 	return record
 }
 

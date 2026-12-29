@@ -849,6 +849,7 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 		case err != nil:
 			return "", fmt.Errorf("waiting for %s to calm to run the timing tests again: %w", n.Host, err)
 		case again:
+			kept := n.keepFirstRun(ctx, rig, started, checked.Output)
 			started = n.now()
 			before = n.uptime(ctx)
 			n.say("  run     %s at %s on %s: %s (again)\n", rig, short(head.Commit), head.Branch, tests)
@@ -859,7 +860,7 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 			if second.NotRun {
 				return "", fmt.Errorf("`%s` could not be run in %s again, so there is no result to keep: %s", tests, dir, second.Tail(5))
 			}
-			ranTwice = ranTwiceSaid("the timing tests", n.Host, busy, checked, second)
+			ranTwice = firstRunKeptAt(ranTwiceSaid("the timing tests", n.Host, busy, checked, second), kept)
 			n.say("  timing  %s\n", ranTwice)
 			checked, stepped = second, steppedAgain
 			finished = n.now()
@@ -923,6 +924,32 @@ func (n *NightlyTiming) runRig(ctx context.Context, due TimingDue) (skipped stri
 		}
 	}
 	return "", nil
+}
+
+// keepFirstRun keeps what the run that began at started printed, which failed on
+// a busy host and is about to be made again, in a file of its own beside the
+// results, so that a flake that passes has a name and its text (mw-gq6.2373). It
+// is committed at once, as the run again may keep no result. It returns the file's
+// path from the vault's root, empty when nothing was kept: a write or a commit
+// that fails is said, and never stops the run.
+func (n *NightlyTiming) keepFirstRun(ctx context.Context, rig string, started time.Time, output string) string {
+	if strings.TrimSpace(output) == "" {
+		return ""
+	}
+	ctx = context.WithoutCancel(ctx)
+	day := started.UTC().Format("2006-01-02")
+	name := day + ".flaked-" + started.UTC().Format("150405") + ".log"
+	kept, err := n.Records.PutTimingFile(ctx, rig, name, capRunLog(name, output))
+	if err != nil {
+		n.say("  note    what the first run of the timing tests of %s printed could not be kept: %v\n", rig, err)
+		return ""
+	}
+	if n.Files != nil {
+		if _, err := commitWritten(ctx, n.Files, fmt.Sprintf("mw timing %s %s: the first run's output", rig, day), []string{kept}); err != nil {
+			n.say("  note    %s is written and could not be committed in the vault: %v\n", kept, err)
+		}
+	}
+	return path.Clean(kept)
 }
 
 // watchedRun runs the timing command once in dir with the host's wall clock

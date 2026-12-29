@@ -137,7 +137,7 @@ func (r specsRecord) checked() SpecsChecked {
 func (k Check) specsCalm() Next {
 	return Next{
 		Load: k.Load, LoadPoll: k.LoadPoll, LoadBound: k.partSlotWait(), LoadWait: k.LoadWait,
-		SpecChecks: k.SpecChecks, Host: k.Host, Out: k.Out,
+		SpecChecks: k.SpecChecks, Host: k.Host, Out: k.Out, FirstRuns: k.firstRuns(),
 	}
 }
 
