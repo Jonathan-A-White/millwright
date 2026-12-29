@@ -450,8 +450,8 @@ func (d Digest) unsentToday(ctx context.Context) (string, bool, error) {
 }
 
 // heldQuestions are what the QuestionReader finds in the open beads: the beads
-// whose newest QUESTION for Monday comment has no ANSWER and no card sent after
-// it, one for each, and the twice unanswered. The open beads are the graph's
+// whose newest QUESTION for Monday comment has no ANSWER, no card sent and no
+// WITHDRAWN QUESTION for Monday after it, one for each, and the twice unanswered. The open beads are the graph's
 // when it is set, with the stories in hand.
 func (d Digest) heldQuestions(ctx context.Context) (QuestionReading, error) {
 	return QuestionReader{

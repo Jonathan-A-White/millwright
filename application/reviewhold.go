@@ -16,6 +16,11 @@ const (
 	SentOverLimitPrefix     = "SENT OVER THE LIMIT:"
 )
 
+// QuestionWithdrawnPrefix opens the comment that withdraws a QUESTION for
+// Monday that events have settled; the reason follows it and is required
+// (mw-gq6.2425).
+const QuestionWithdrawnPrefix = "WITHDRAWN QUESTION for Monday:"
+
 // questionForMondayOptions heads the options in a QUESTION for Monday comment;
 // the digest cuts the question off at it.
 const questionForMondayOptions = "\n\nOptions:"
@@ -182,8 +187,8 @@ func HeldQuestionComment(req PosternSendRequest) string {
 // digest quotes.
 const DigestHeldQuestionClip = 200
 
-// HeldQuestion is a question held for Monday that no later answer or card has
-// met.
+// HeldQuestion is a question held for Monday with no later ANSWER, no card sent
+// and no WITHDRAWN QUESTION for Monday: <why>.
 type HeldQuestion struct {
 	Bead     string
 	Question string
@@ -196,7 +201,8 @@ type HeldQuestion struct {
 }
 
 // heldQuestionOf reads a bead's comments (oldest first): the question of its
-// newest QUESTION for Monday, when no ANSWER and no card sent comes after it.
+// newest QUESTION for Monday, when there is no later ANSWER, no card sent and no
+// WITHDRAWN QUESTION for Monday: <why>.
 func heldQuestionOf(comments []Comment) (string, bool) {
 	held := -1
 	for i, c := range comments {
@@ -208,10 +214,17 @@ func heldQuestionOf(comments []Comment) (string, bool) {
 		return "", false
 	}
 	for _, c := range comments[held+1:] {
-		if strings.HasPrefix(c.Text, "ANSWER ") || isCardAskedComment(c.Text) {
+		if strings.HasPrefix(c.Text, "ANSWER ") || isCardAskedComment(c.Text) || withdrawsQuestion(c.Text) {
 			return "", false
 		}
 	}
 	question, _, _ := strings.Cut(strings.TrimPrefix(comments[held].Text, QuestionForMondayPrefix), questionForMondayOptions)
 	return clipRunes(strings.Join(strings.Fields(question), " "), DigestHeldQuestionClip), true
+}
+
+// withdrawsQuestion says the comment withdraws the question held before it: it
+// opens with QuestionWithdrawnPrefix and says why.
+func withdrawsQuestion(text string) bool {
+	why, ok := strings.CutPrefix(text, QuestionWithdrawnPrefix)
+	return ok && strings.TrimSpace(why) != ""
 }

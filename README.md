@@ -580,8 +580,10 @@ the question, every `--option` and the `--recommend` on the bead as a comment op
 `--why-now "<reason>"` sends the card anyway and writes a comment opening `SENT OVER THE LIMIT:`
 that quotes the reason (an empty reason is refused). At or under the limit nothing changes.
 Monday's `mw digest send` (and its `--dry-run`) lists under "Questions held for Monday" every
-open bead whose newest `QUESTION for Monday:` comment has no later `ANSWER` and no card sent on
-that bead, one line each: the bead id and the question. Demos and hands steps keep their own
+open bead whose newest `QUESTION for Monday:` comment has no later `ANSWER`, no card sent and no
+`WITHDRAWN QUESTION for Monday: <why>`, one line each: the bead id and the question. A question
+that events have settled is withdrawn with
+`mw note <bead> "WITHDRAWN QUESTION for Monday: <why>"`; with no reason it withdraws nothing. Demos and hands steps keep their own
 rules (one demo card a rig a week; no new hands step while the queue is 20 or more). Only
 `mw postern send` holds: the digest's own card, `mw hands` and the grilling paths send through
 `PosternSend` directly and are not held.

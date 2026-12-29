@@ -52,7 +52,8 @@ func newDigestSendCmd() *cobra.Command {
 			"verdict the card still goes out, saying 'no factory demos this week'; with neither it prints\n" +
 			"'nothing to digest' and sends nothing. The card also lists, under 'Questions held for Monday', every open\n" +
 			"bead whose newest '" + application.QuestionForMondayPrefix + "' comment (what mw postern send writes instead of a card while his review\n" +
-			"queue is over its limit) has no later ANSWER and no card sent on that bead: the bead id and the question,\n" +
+			"queue is over its limit) has no later ANSWER, no card sent and no '" + application.QuestionWithdrawnPrefix + " <why>'\n" +
+			"comment (mw note writes it, and the why is required) on that bead: the bead id and the question,\n" +
 			"one line each, at most [digest] max_questions of them (default 5, the hot rigs first, ending '+N more: " + application.DigestMoreCommand + "';\n" +
 			"0 lists them all), then under '" + application.DigestTwiceHeading + "' each question a card was sent for on\n" +
 			"[digest] provisional_after digests (default 2; 0 prints no heading) with no ANSWER: a listing for the Mayor, who decides; mw changes no bead. A week with only\n" +
