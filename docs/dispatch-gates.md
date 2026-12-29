@@ -813,7 +813,9 @@ The nightly `mw timing` run does the same (`NightlyTiming.runRig`, mw-gq6.1063):
 failed with the host at twice its cores or more (read after the run), are run once more after
 the wait for a calm host that a part makes (`Next.waitToRunAgain`, the one function both
 call), and only the second run counts: a pass files nothing, a second failure files the
-second run's failing files, and the result (`ran_twice`) and the output say it ran twice. A
+second run's failing files, and the result (`ran_twice`) and the output say it ran twice. The
+first run's output is kept, and committed, in `runs/timing/<rig>/<date>.flaked-<time>.log`,
+whose path ends the note of a run that then passed (mw-gq6.2373). A
 host still far over its cores at the end of the wait skips the night with one line, files
 nothing and keeps nothing, and the next night tries again. A failure read between the cores
 and twice them is filed at once.
@@ -827,7 +829,13 @@ over its cores at the end of the wait does not call main red: the tests are labe
 unknown. A failure on a calm host, or a busy one under twice its cores, is main's at once.
 A run on main alone that names no test keeps its output in `main-alone.log`; a later one of the
 same close-out or batch is added to that file, under a line that says which gate it was for
-(mw-gq6.2273).
+(mw-gq6.2273). A run alone, on main or on the tree, that is made again on a calmed host has
+both runs in that file, each under a line that says which it is; `mw check`, which writes no
+such file, keeps the first as it keeps a gate's first run (mw-gq6.2373).
+
+Changed specs run again keep the first run's output as a gate's is kept
+(`check-<attempt>-gate.flaked.out`, `Next.keepFirstRun`, mw-gq6.2373), and the note of a second
+run that passed ends with the file's path.
 
 When main alone passes them and the failed run was a story's own gate or a batch's, the same
 tests are run by name once on the tree that failed too (`Next.passesOnTheFailedTree`, mw-gq6.2209,

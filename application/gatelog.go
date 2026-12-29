@@ -299,14 +299,20 @@ func CapGateLog(output string) string { return capRunLog(GateLogFileName, output
 // capRunLog is output cut as CapGateLog cuts it, for the run file name, which
 // the line between head and tail names.
 func capRunLog(name, output string) string {
+	return capRunLogTo(name, output, GateLogCap, GateLogHead)
+}
+
+// capRunLogTo is capRunLog for a part of a file that holds no more than limit
+// bytes of it, the first head of them from its start.
+func capRunLogTo(name, output string, limit, head int) string {
 	output = domain.StripANSI(output)
-	if len(output) <= GateLogCap {
+	if len(output) <= limit {
 		return output
 	}
-	tail := GateLogCap - GateLogHead
-	left := len(output) - GateLogHead - tail
-	return strings.ToValidUTF8(output[:GateLogHead], "") +
-		fmt.Sprintf("\n[... %d bytes left out by mw: %s keeps the first %d and the last %d ...]\n", left, name, GateLogHead, tail) +
+	tail := limit - head
+	left := len(output) - head - tail
+	return strings.ToValidUTF8(output[:head], "") +
+		fmt.Sprintf("\n[... %d bytes left out by mw: %s keeps the first %d and the last %d ...]\n", left, name, head, tail) +
 		strings.ToValidUTF8(output[len(output)-tail:], "")
 }
 

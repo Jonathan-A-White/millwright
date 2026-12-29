@@ -197,10 +197,11 @@ func (n Next) specsRunAgainIfAlonePasses(ctx context.Context, c *closeOut, repor
 	if len(run.LeftOut) > 0 {
 		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
 	}
+	kept := n.keepFirstRun(ctx, c, report, first.Checked, err)
 	if over := n.failedFarOver(ctx, changedSpecsWhole, first.Checked, run.Checked, err); over != nil {
 		return first, nil, over
 	}
-	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
+	report.Notes = append(report.Notes, firstRunKeptAt(ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err), kept))
 	if err == nil && !run.NotRun && run.Passed {
 		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, names, what, "passed alone on "+tree.name(), busy, before, took, again))
 	}
@@ -244,10 +245,11 @@ func (n Next) specsRunAgain(ctx context.Context, c *closeOut, report *NextReport
 	if len(run.LeftOut) > 0 {
 		report.Notes = appendNew(report.Notes, LeftOutTimingSpecs(run.LeftOut))
 	}
+	kept := n.keepFirstRun(ctx, c, report, first.Checked, err)
 	if over := n.failedFarOver(ctx, changedSpecsWhole, first.Checked, run.Checked, err); over != nil {
 		return first, busy, true, nil, over
 	}
-	report.Notes = append(report.Notes, ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err))
+	report.Notes = append(report.Notes, firstRunKeptAt(ranTwice("the changed specs", n.Host, busy, first.Checked, run.Checked, err), kept))
 	run.RanAgain = true
 	return run, busy, true, err, nil
 }
