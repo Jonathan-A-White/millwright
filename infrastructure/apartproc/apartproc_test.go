@@ -526,3 +526,26 @@ func TestASuiteThatRanRedIsStillToldAsFailedOnItsMain(t *testing.T) {
 		t.Fatalf("expected a failure on its main, got %v", err)
 	}
 }
+
+// A follower that comes back asks which rig's run is there to take up, and takes
+// it up before it begins another (mw-gq6.2416).
+func TestASuiteRunningOrOwedIsUnderWayUntilToldAndAStaleOneIsNot(t *testing.T) {
+	ctx := context.Background()
+	p := &apartproc.Processes{Dir: t.TempDir(), Program: standIn(t, "0.3", 0), Scope: noScope(t), Poll: 20 * time.Millisecond}
+	if p.UnderWay(ctx, "lampas") {
+		t.Fatal("a suite never begun is under way")
+	}
+	if err := p.Begin(ctx, "lampas"); err != nil {
+		t.Fatal(err)
+	}
+	later := application.WithRunNotBefore(ctx, time.Now().Add(time.Hour))
+	if !p.UnderWay(later, "lampas") {
+		t.Fatal("a running suite is not under way, however long ago it began")
+	}
+	if err := p.Wait(ctx, "lampas"); err != nil {
+		t.Fatal(err)
+	}
+	if p.UnderWay(ctx, "lampas") {
+		t.Error("a suite whose end was told is still under way")
+	}
+}

@@ -1,10 +1,12 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -56,14 +58,42 @@ type SuiteHistory interface {
 
 // Began is when the run of the result began, from the time the result keeps. A
 // result that keeps none, or none that reads, began at the start of its day.
-func (r SuiteRecord) Began() time.Time {
-	if t, err := time.Parse(time.RFC3339, r.Result.Started); err == nil {
+func (r SuiteRecord) Began() time.Time { return keptBegan(r.Result.Started, r.Day) }
+
+// keptBegan is when the run of a kept result began: started as the result keeps
+// it, else the start of the day of its file, else the zero time.
+func keptBegan(started, day string) time.Time {
+	if t, err := time.Parse(time.RFC3339, started); err == nil {
 		return t.UTC()
 	}
-	if t, err := time.Parse("2006-01-02", r.Day); err == nil {
+	if t, err := time.Parse("2006-01-02", day); err == nil {
 		return t
 	}
 	return time.Time{}
+}
+
+// longestWaiting orders two rigs of a nightly round, suite or timing, by when the
+// newest result kept of each began: the older first, a rig with none (a zero
+// time) before every rig that has one, and name order only between equals. A
+// follower keeps no pass over a restart, so a round in name order gave the last
+// rigs no turn (mw-gq6.2416).
+func longestWaiting(a string, aBegan time.Time, b string, bBegan time.Time) int {
+	return cmp.Or(aBegan.Compare(bBegan), strings.Compare(a, b))
+}
+
+// underWayFirst is rigs with those underWay names moved to the front, the order
+// kept within each part: a run a follower before this one left running is taken
+// up before another rig's is begun beside it (mw-gq6.2416).
+func underWayFirst[T any](rigs []T, underWay func(T) bool) []T {
+	var first, rest []T
+	for _, rig := range rigs {
+		if underWay(rig) {
+			first = append(first, rig)
+		} else {
+			rest = append(rest, rig)
+		}
+	}
+	return append(first, rest...)
 }
 
 // answersFor says whether r is the whole suite's answer for the commit head: it
@@ -109,10 +139,12 @@ func ParseSuiteRecord(day, contents string) (SuiteRecord, error) {
 // where nothing landed has no suite that night. That is asked once a night, so a
 // commit that lands later in the day waits for the next night. A result that
 // skipped files for load is no whole answer, and is run again all the same.
-// The passes run the due rigs one after the other, so two suites never run
-// together; the pass is the job's, and the follower keeps a job in flight at
-// most once. A rig is tried once a day by this follower, whether or not its run
-// kept a result, so a suite that cannot be run does not become a run every pass.
+// The passes run the due rigs one after the other, the one that has waited
+// longest first (longestWaiting) but a run already under way before any, so two
+// suites never run together; the pass is the job's, and the follower keeps a
+// job in flight at most once. A rig is tried once a day by this follower,
+// whether or not its run kept a result, so a suite that cannot be run does not
+// become a run every pass.
 // The suite host reads a main's head at most once every SuiteHeadEvery.
 type NightlySuite struct {
 	// Hour is the UTC hour of the day from which the suite is due.
@@ -137,6 +169,10 @@ type NightlySuite struct {
 	Heads RigHeads
 	// Run does mw suite <rig> --file.
 	Run func(ctx context.Context, rig string) error
+	// UnderWay says whether a run of rig is there for one begun under ctx to
+	// take up, rather than start a new one: still running, or ended with nobody
+	// told how. A pass takes such a run up first. Nil knows of none.
+	UnderWay func(ctx context.Context, rig string) bool
 	// Where is where the home's nightly is run: on the home, or, while the home is
 	// busy and another host has room, on that host (mw-gq6.1617). A suite a rig's
 	// suite host runs is never handed on.
@@ -187,9 +223,9 @@ func (n *NightlySuite) Job() SpringJob {
 	}
 }
 
-// due is the rigs whose suite is to be run now, in name order. A rig whose
-// rules cannot be read, or whose results cannot be, is left out and the error
-// comes back beside the rest.
+// due is the rigs whose suite is to be run now, the longest waiting first
+// (longestWaiting). A rig whose rules cannot be read, or whose results cannot
+// be, is left out and the error comes back beside the rest.
 func (n *NightlySuite) due(ctx context.Context) ([]string, error) {
 	due, _, _, err := n.dueAt(ctx)
 	return due, err
@@ -218,6 +254,7 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 	defer n.mu.Unlock()
 	var atHome []string
 	newest := map[string]SuiteRecord{} // of the rigs in atHome that have a result
+	began := map[string]time.Time{}    // of the due rigs' newest results; none is zero
 	var errs []error
 	since = map[string]time.Time{}
 	for _, name := range names {
@@ -235,13 +272,14 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 			if at, ok := n.triedAt[name]; ok && now.Sub(at) < rules.SuiteEvery {
 				continue
 			}
-			moved, err := n.movedSince(ctx, name, rigs[name], rules, now)
+			moved, last, err := n.movedSince(ctx, name, rigs[name], rules, now)
 			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
 			if moved {
 				due = append(due, name)
+				began[name] = last
 				since[name] = now.Add(-rules.SuiteEvery)
 			}
 			continue
@@ -264,6 +302,7 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 		atHome = append(atHome, name)
 		if kept {
 			newest[name] = latest
+			began[name] = latest.Began()
 		}
 		since[name] = time.Date(now.Year(), now.Month(), now.Day(), n.Hour, 0, 0, 0, time.UTC)
 	}
@@ -282,9 +321,9 @@ func (n *NightlySuite) dueAt(ctx context.Context) (due []string, home map[string
 				home[name] = true
 				due = append(due, name)
 			}
-			sort.Strings(due)
 		}
 	}
+	slices.SortFunc(due, func(a, b string) int { return longestWaiting(a, began[a], b, began[b]) })
 	if len(due) == 0 {
 		return nil, nil, nil, errors.Join(errs...)
 	}
@@ -301,26 +340,27 @@ func (n *NightlySuite) markTried(rig, day string) {
 
 // movedSince says whether the suite host is to run the suite of rig now: no
 // result is kept, or the newest began more than suite_every ago and main's head
-// is not its sha. n.mu is held.
-func (n *NightlySuite) movedSince(ctx context.Context, rig, dir string, rules domain.EpicRequirements, now time.Time) (bool, error) {
+// is not its sha. began is when the newest began, zero with none. n.mu is held.
+func (n *NightlySuite) movedSince(ctx context.Context, rig, dir string, rules domain.EpicRequirements, now time.Time) (moved bool, began time.Time, err error) {
 	latest, kept, err := n.History.LatestSuite(ctx, rig)
 	if err != nil {
-		return false, fmt.Errorf("reading the last suite of %s: %w", rig, err)
+		return false, time.Time{}, fmt.Errorf("reading the last suite of %s: %w", rig, err)
 	}
 	if !kept {
-		return true, nil
+		return true, time.Time{}, nil
 	}
-	if now.Sub(latest.Began()) <= rules.SuiteEvery {
-		return false, nil
+	began = latest.Began()
+	if now.Sub(began) <= rules.SuiteEvery {
+		return false, began, nil
 	}
 	if n.Heads == nil {
-		return true, nil
+		return true, began, nil
 	}
 	head := n.mainHead(ctx, rig, dir, now)
 	if head.err != nil {
-		return false, fmt.Errorf("reading the head of %s's main: %w", rig, head.err)
+		return false, began, fmt.Errorf("reading the head of %s's main: %w", rig, head.err)
 	}
-	return head.commit != latest.Result.Sha, nil
+	return head.commit != latest.Result.Sha, began, nil
 }
 
 // mainHead is the head of rig's main as last read, reading it again when that
@@ -364,6 +404,10 @@ func (n *NightlySuite) run(ctx context.Context) error {
 		n.triedAt[name] = at
 	}
 	n.mu.Unlock()
+
+	if n.UnderWay != nil {
+		due = underWayFirst(due, func(name string) bool { return n.UnderWay(WithRunNotBefore(ctx, since[name]), name) })
+	}
 
 	errs := []error{err}
 	for _, name := range due {

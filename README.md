@@ -2592,7 +2592,10 @@ This is so for `mw next`, this re-check and `mw close-fixed`; a comment with non
 
 **The nightly run** (mw-8w7xb7.3). The home's follower (`mw events follow`) springs the job `suite@<host>`:
 from **08:00 UTC** each day (about 3-4 am in the US) it runs `mw suite <rig> --file` for each rig of
-this host's `[rigs]` whose file says `nightly_suite = true`, one after the other, never two at once. It
+this host's `[rigs]` whose file says `nightly_suite = true`, one after the other, never two at once. The
+rig that has waited longest goes first (mw-gq6.2416): one with no kept result before any with one, then
+the oldest newest result, name order only between equals; so a follower restarted by a self-update goes
+on with the rigs not yet run. A run still under way at the restart is taken up before another is begun. It
 runs on the home only (`mw home`), never on the Boost, and a rig whose `runs/suite/<rig>/<today>.json`
 is already kept is not run again that day; a suite that could not be run is not tried again until the
 next day. **A rig whose main has not moved is not run** (mw-svhwiaj.50): when origin's main is still the

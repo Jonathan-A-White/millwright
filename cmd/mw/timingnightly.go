@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"os"
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
@@ -34,6 +36,17 @@ func nightlyTimingSpringJob(host string, suiteHour int, out io.Writer) (applicat
 		return application.SpringJob{}, err
 	}
 	timing.Where.Rules = timing.Rules
+	// A run handed to another host is apart from the follower: a pass after a
+	// restart takes it up first (mw-gq6.2416).
+	self, err := os.Executable()
+	if err != nil {
+		return application.SpringJob{}, fmt.Errorf("finding the mw binary of the timing run: %w", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return application.SpringJob{}, fmt.Errorf("finding the home directory the timing run's state is kept in: %w", err)
+	}
+	timing.UnderWay = nightlyApart(self, home, application.NightlyTimingKind).UnderWay
 	// The run it makes in the follower reads the ask to hand on too (mw-gq6.2170).
 	timing.HandOn = timing.Where.HomeHandOns[application.NightlyTimingKind]
 	return timing.Job(), nil

@@ -72,6 +72,11 @@ file itself always counts; a rig with no passing night yet is always due. When
 nothing changed, nothing runs: the log says so, and nothing is kept. A rig with
 `timing_tests` and no `suite_epic` is not run: the log says it has none.
 
+Due rigs are run one after the other, the longest waiting first (mw-gq6.2416): a
+rig with no kept timing result before any with one, then the oldest newest
+result, name order only between equals. A run handed to another host that is
+still under way when the follower restarts is taken up before the others.
+
 The run waits for the host to calm by the rule `mw suite` uses, for at most two
 hours. A host that never calms skips the night: the log and the job's event name
 the load, nothing is kept and no bug is filed. Otherwise it takes the host's gate

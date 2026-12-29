@@ -41,7 +41,8 @@ func nightlySuiteSpringJob(host string, suiteHour int, out io.Writer) (applicati
 	if err != nil {
 		return application.SpringJob{}, fmt.Errorf("finding the home directory to keep the suite's state in: %w", err)
 	}
-	detached := application.DetachedSuite{Processes: nightlyApart(self, home, application.NightlySuiteKind)}
+	processes := nightlyApart(self, home, application.NightlySuiteKind)
+	detached := application.DetachedSuite{Processes: processes}
 	where, err := nightlyPlace(host, dir, out)
 	if err != nil {
 		return application.SpringJob{}, err
@@ -54,7 +55,7 @@ func nightlySuiteSpringJob(host string, suiteHour int, out io.Writer) (applicati
 		Home: func(ctx context.Context) (bool, error) {
 			return application.IsHome(ctx, mwVault(dir, host), host)
 		},
-		Run: detached.Run, Where: where,
+		Run: detached.Run, UnderWay: processes.UnderWay, Where: where,
 	}
 	return suite.Job(), nil
 }

@@ -267,3 +267,121 @@ func TestTheSuiteHostReadsAnUnmovedMainAtMostOnceAMinute(t *testing.T) {
 		})
 	}
 }
+
+// aRound is the home's nightly round of 2026-12-28 at 09:00 UTC over several
+// rigs, each with nightly_suite and no suite host, and the suites it ran.
+type aRound struct {
+	t       *testing.T
+	records *apptest.FakeSuiteRecords
+	rules   *apptest.FakeEpicRules
+	rigs    map[string]string
+	ran     []string
+	// during, when set, is called as each suite runs, after its rig is noted.
+	during func(rig string)
+}
+
+func newRound(t *testing.T, rigs ...string) *aRound {
+	t.Helper()
+	r := &aRound{t: t, records: &apptest.FakeSuiteRecords{}, rules: apptest.NewFakeEpicRules(), rigs: map[string]string{}}
+	for _, name := range rigs {
+		r.rigs[name] = "/rigs/" + name
+		r.rules.Require(name, domain.EpicRequirements{NightlySuite: true})
+	}
+	return r
+}
+
+// ranOn keeps a passing result of rig that began at 08:00 UTC of day.
+func (r *aRound) ranOn(rig, day string) {
+	r.t.Helper()
+	result := `{"sha":"abc","started":"` + day + `T08:00:00Z","passed":true}`
+	if _, err := r.records.PutSuiteFile(context.Background(), rig, day+".json", result); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// follower is a NightlySuite as a follower just started holds it: nothing tried.
+// Each suite it runs keeps its result of the day.
+func (r *aRound) follower() *application.NightlySuite {
+	return &application.NightlySuite{
+		Hour: 8, Rigs: r.rigs, Host: "laptop", Rules: r.rules, History: r.records,
+		Home: func(context.Context) (bool, error) { return true, nil },
+		Run: func(_ context.Context, rig string) error {
+			r.ran = append(r.ran, rig)
+			r.ranOn(rig, "2026-12-28")
+			if r.during != nil {
+				r.during(rig)
+			}
+			return nil
+		},
+		Now: func() time.Time { return time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC) },
+	}
+}
+
+// The round ran in name order, so the rigs at the end of the alphabet never had
+// a turn: the rig that has waited longest goes first (mw-gq6.2416).
+func TestTheNightlyRoundRunsTheRigThatHasWaitedLongestFirst(t *testing.T) {
+	r := newRound(t, "a", "b", "c")
+	r.ranOn("a", "2026-12-27")
+	r.ranOn("b", "2026-12-25")
+	mustDo(t, r.follower().Job().Run(context.Background()))
+	if want := []string{"c", "b", "a"}; !reflect.DeepEqual(r.ran, want) {
+		t.Fatalf("the round ran %v, want %v", r.ran, want)
+	}
+}
+
+func TestTheNightlyRoundRunsRigsThatHaveNeverRunInNameOrder(t *testing.T) {
+	r := newRound(t, "a", "whisper-hid", "learn-kit")
+	r.ranOn("a", "2026-12-27")
+	mustDo(t, r.follower().Job().Run(context.Background()))
+	if want := []string{"learn-kit", "whisper-hid", "a"}; !reflect.DeepEqual(r.ran, want) {
+		t.Fatalf("the round ran %v, want %v", r.ran, want)
+	}
+}
+
+// A restart ends the pass; the next one goes on with whoever has waited longest
+// (mw-gq6.2416).
+func TestARestartedFollowerGoesOnWithTheRigsNotYetRun(t *testing.T) {
+	r := newRound(t, "bsv-kit", "cairn", "learn-kit", "voice-kit")
+	r.ranOn("bsv-kit", "2026-12-26")
+	r.ranOn("cairn", "2026-12-27")
+	r.ranOn("learn-kit", "2026-12-25")
+	ctx, restart := context.WithCancel(context.Background())
+	r.during = func(string) { restart() }
+	_ = r.follower().Job().Run(ctx) // the pass is ended after its first rig
+	if want := []string{"voice-kit"}; !reflect.DeepEqual(r.ran, want) {
+		t.Fatalf("the first pass ran %v, want %v", r.ran, want)
+	}
+	r.ran, r.during = nil, nil
+	mustDo(t, r.follower().Job().Run(context.Background()))
+	if want := []string{"learn-kit", "bsv-kit", "cairn"}; !reflect.DeepEqual(r.ran, want) {
+		t.Fatalf("the pass after the restart ran %v, want %v", r.ran, want)
+	}
+}
+
+// A run lives apart from the follower: the pass after a restart takes it up
+// before it begins another rig's, however long that one has waited, else two
+// suites run side by side (mw-gq6.2416).
+func TestARestartedFollowerTakesUpTheRunUnderWayBeforeItBeginsAnother(t *testing.T) {
+	r := newRound(t, "bsv-kit", "lampas")
+	r.ranOn("lampas", "2026-12-27")
+	processes := &apptest.FakeSuiteProcesses{}
+	mustDo(t, processes.Begin(context.Background(), "lampas")) // by the follower before
+	suite := r.follower()
+	suite.UnderWay = processes.UnderWay
+	suite.Run = func(ctx context.Context, rig string) error {
+		if rig != "lampas" && processes.UnderWay(ctx, "lampas") {
+			t.Errorf("the suite of %s was begun while lampas's was under way", rig)
+		}
+		r.ran = append(r.ran, rig)
+		mustDo(t, processes.Begin(ctx, rig)) // takes up the one running
+		mustDo(t, processes.End(rig, nil))
+		return processes.Wait(ctx, rig)
+	}
+	mustDo(t, suite.Job().Run(context.Background()))
+	if want := []string{"lampas", "bsv-kit"}; !reflect.DeepEqual(r.ran, want) {
+		t.Fatalf("the pass after the restart ran %v, want %v", r.ran, want)
+	}
+	if n := processes.Begun("lampas"); n != 1 {
+		t.Errorf("the suite of lampas was begun %d times, want once", n)
+	}
+}

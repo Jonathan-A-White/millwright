@@ -80,6 +80,15 @@ func (p *Processes) BeginOn(ctx context.Context, rig, host string, remote []stri
 	return p.apart().begin(ctx, rig, p.label(rig)+" on "+host, remote...)
 }
 
+// UnderWay says whether Begin, under ctx, would take up a run of rig rather than
+// start one: it is still running, or ended with no follower told how and is not
+// stale by ctx's application.RunNotBefore (mw-gq6.2416).
+func (p *Processes) UnderWay(ctx context.Context, rig string) bool {
+	a := p.apart()
+	dir := a.dir(rig)
+	return a.owed(dir) && !a.stale(ctx, dir)
+}
+
 // Wait implements application.SuiteProcesses. A run that exited
 // application.BatchHandedOnExit is application.ErrRunHandedOn: it gave up its
 // wait for the gate lock at the follower's ask, and the follower makes it

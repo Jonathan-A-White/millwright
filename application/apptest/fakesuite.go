@@ -295,6 +295,15 @@ func (f *FakeSuiteProcesses) Wait(ctx context.Context, rig string) error {
 	}
 }
 
+// UnderWay says whether the suite of rig is running or ended with nobody told
+// how, as application.NightlySuite.UnderWay asks.
+func (f *FakeSuiteProcesses) UnderWay(_ context.Context, rig string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.procs[rig]
+	return p != nil && p.owed()
+}
+
 // Pending names the rigs whose suite is running or ended with nobody told how.
 func (f *FakeSuiteProcesses) Pending(context.Context) ([]string, error) {
 	f.mu.Lock()

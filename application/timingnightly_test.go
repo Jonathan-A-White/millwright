@@ -793,3 +793,49 @@ func TestTheNightlyTimingRunRunsOnAHostTheDoctorNamesFaultyWhenNoOtherCanTakeIt(
 		}
 	}
 }
+
+// aTimingRound is timingNight over the rigs a, b and c, each due: a's newest
+// timing run is of yesterday, b's of three days before, and c has none.
+func aTimingRound(t *testing.T) *timingNight {
+	t.Helper()
+	f := newTimingNight(t)
+	heads := apptest.NewFakeRigHeads()
+	f.night.Heads = heads
+	f.night.Rigs, f.night.Tests = map[string]string{}, map[string]string{}
+	for _, rig := range []string{"a", "b", "c"} {
+		dir := "/rigs/" + rig
+		f.night.Rigs[rig], f.night.Tests[rig] = dir, "npm test"
+		heads.SetHead(dir, "bbb")
+		f.rig.Tests[dir] = []application.TaggedTest{{File: "tests/timing/sw.test.ts"}}
+		f.rules.Require(rig, domain.EpicRequirements{TimingTests: []string{"tests/timing/**"}, SuiteEpic: "mw-suite"})
+	}
+	for rig, day := range map[string]string{"a": "2026-10-20", "b": "2026-10-18"} {
+		kept, _ := json.Marshal(application.TimingResult{Rig: rig, Sha: "aaa", Started: day + "T09:00:00Z"})
+		if _, err := f.records.PutTimingFile(context.Background(), rig, day+".json", string(kept)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+// The timing round ran in name order too, and a restart ends its pass as it ends
+// the suite's: the rig that has waited longest goes first (mw-gq6.2416).
+func TestTheNightlyTimingRoundRunsTheRigThatHasWaitedLongestFirst(t *testing.T) {
+	f := aTimingRound(t)
+	if got, want := f.due(t), []string{"c", "b", "a"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("due = %v, want %v", got, want)
+	}
+}
+
+func TestARestartedFollowerTakesUpTheTimingRunUnderWayFirst(t *testing.T) {
+	f := aTimingRound(t)
+	f.night.UnderWay = func(_ context.Context, rig string) bool { return rig == "a" }
+	mustDo(t, f.night.Job().Run(context.Background()))
+	var ran []string
+	for _, one := range f.runner.Ran() {
+		ran = append(ran, one.Rig)
+	}
+	if want := []string{"a", "c", "b"}; !reflect.DeepEqual(ran, want) {
+		t.Errorf("the pass ran %v, want %v", ran, want)
+	}
+}

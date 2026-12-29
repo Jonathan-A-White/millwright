@@ -9,6 +9,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -166,6 +167,9 @@ func ParseTimingRecord(day, contents string) (TimingRecord, error) {
 	}
 	return TimingRecord{Day: day, Result: result}, nil
 }
+
+// Began is SuiteRecord.Began for a timing run's result.
+func (r TimingRecord) Began() time.Time { return keptBegan(r.Result.Started, r.Day) }
 
 // TimingHistory is the port the kept results of the timing run are read back
 // through: the vault's runs/timing/<rig>/<date>.json files.
@@ -394,6 +398,10 @@ type NightlyTiming struct {
 	// Where is where a due rig's run is made: on the home, or, while the home is
 	// busy and another host has room, on that host (mw-gq6.1617).
 	Where NightlyPlace
+	// UnderWay is NightlySuite's: whether a run of rig, begun apart from this
+	// follower's pass, is there to be taken up. A pass takes it up first. Nil
+	// knows of none.
+	UnderWay func(ctx context.Context, rig string) bool
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// Out is where the log lines are said.
@@ -468,11 +476,12 @@ type TimingDue struct {
 	Covered []string
 }
 
-// Due is the rigs whose timing run is to be made now, in name order. A rig
-// looked at and found to need no run, because nothing a tagged test covers has
-// changed, is told in the log and not looked at again that day. A rig whose
-// rules or results cannot be read is left out, and the error comes back beside
-// the rest.
+// Due is the rigs whose timing run is to be made now, the longest waiting first
+// (longestWaiting): a run made in the follower ends with a restart, which ends
+// the pass too, and name order would give the last rigs no turn. A rig looked at
+// and found to need no run, because nothing a tagged test covers has changed, is
+// told in the log and not looked at again that day. A rig whose rules or results
+// cannot be read is left out, and the error comes back beside the rest.
 func (n *NightlyTiming) Due(ctx context.Context) ([]TimingDue, error) {
 	now := n.now()
 	if now.Hour() < n.Hour {
@@ -497,6 +506,7 @@ func (n *NightlyTiming) Due(ctx context.Context) ([]TimingDue, error) {
 	}
 	var candidates []candidate
 	var errs []error
+	began := map[string]time.Time{} // of the rigs' newest results; none is zero
 	for _, name := range names {
 		if n.tried[name] == day {
 			continue
@@ -516,6 +526,9 @@ func (n *NightlyTiming) Due(ctx context.Context) ([]TimingDue, error) {
 		}
 		if kept && latest.Day >= day {
 			continue
+		}
+		if kept {
+			began[name] = latest.Began()
 		}
 		if strings.TrimSpace(rules.SuiteEpic) == "" {
 			n.markTried(name, day)
@@ -573,6 +586,7 @@ func (n *NightlyTiming) Due(ctx context.Context) ([]TimingDue, error) {
 		}
 		due = append(due, *found)
 	}
+	slices.SortFunc(due, func(a, b TimingDue) int { return longestWaiting(a.Rig, began[a.Rig], b.Rig, began[b.Rig]) })
 	return due, errors.Join(errs...)
 }
 
@@ -642,6 +656,10 @@ func (n *NightlyTiming) run(ctx context.Context) error {
 	}
 	n.mu.Unlock()
 
+	if n.UnderWay != nil {
+		due = underWayFirst(due, func(one TimingDue) bool { return n.UnderWay(n.notBefore(ctx), one.Rig) })
+	}
+
 	errs := []error{err}
 	var skips []string
 	ran := 0
@@ -678,15 +696,19 @@ func (n *NightlyTiming) runHere(ctx context.Context, due TimingDue) (skipped str
 	if host, elsewhere := n.Where.Choose(ctx, NightlyTimingKind, due.Rig); elsewhere {
 		place = host
 	}
-	// A result a run of an earlier day left owed is not today's (mw-gq6.1639).
-	day := n.now()
-	since := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-	err = n.Where.RunOnOrHere(WithRunNotBefore(ctx, since), place, NightlyTimingKind, due.Rig, func(ctx context.Context) error {
+	err = n.Where.RunOnOrHere(n.notBefore(ctx), place, NightlyTimingKind, due.Rig, func(ctx context.Context) error {
 		var err error
 		skipped, err = n.runRig(ctx, due)
 		return err
 	})
 	return skipped, err
+}
+
+// notBefore is ctx for a run of today: a result a run of an earlier day left
+// owed is not today's (mw-gq6.1639).
+func (n *NightlyTiming) notBefore(ctx context.Context) context.Context {
+	day := n.now()
+	return WithRunNotBefore(ctx, time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC))
 }
 
 // RunNow makes the timing run of rig now, on this host, whether or not it is due:
