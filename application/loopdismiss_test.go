@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +17,24 @@ import (
 type dismissVault struct {
 	ledgerVault
 	pushed int
+	// commitErr and pushErr, when set, are what a commit and a push fail with.
+	commitErr, pushErr error
 }
 
-func (v *dismissVault) Push(context.Context) (int, error) { v.pushed++; return 1, nil }
+func (v *dismissVault) Commit(ctx context.Context, message string, paths []string) ([]string, error) {
+	if v.commitErr != nil {
+		return nil, v.commitErr
+	}
+	return v.ledgerVault.Commit(ctx, message, paths)
+}
+
+func (v *dismissVault) Push(context.Context) (int, error) {
+	v.pushed++
+	if v.pushErr != nil {
+		return 0, v.pushErr
+	}
+	return 1, nil
+}
 
 func (v *dismissVault) written1() string { return v.written["improvements/ledger.jsonl"] }
 
@@ -223,5 +239,77 @@ func TestLoopDismissRefusesWhatItCannotPlaceAndWritesNothing(t *testing.T) {
 	v := &dismissVault{ledgerVault: ledgerVault{ledger: ledger}}
 	if _, err := dismiss(t, v, "mw-x", "", "gamma"); err != nil {
 		t.Errorf("a unique word did not place: %v", err)
+	}
+}
+
+// recordingRuns are mw invest add, mw invest outcome and mw loop dismiss, each
+// run over a vault whose commit or push fails, with the words that say what was
+// recorded.
+func recordingRuns(t *testing.T, commitFails bool) map[string]struct {
+	run  func() (string, error)
+	said string
+} {
+	ctx := context.Background()
+	invest := func(book *ledgerBook, out *bytes.Buffer) application.Invest {
+		vault := &faultyVault{pushErrs: []error{errNoGitHub}}
+		if commitFails {
+			vault.commitFails = "mw invest"
+		}
+		return application.Invest{Book: book, Vault: vault, Actor: "mw@laptop", Out: out,
+			Now: func() time.Time { return time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC) }}
+	}
+	return map[string]struct {
+		run  func() (string, error)
+		said string
+	}{
+		"invest add": {func() (string, error) {
+			var out bytes.Buffer
+			err := invest(&ledgerBook{}, &out).Add(ctx, "mw-a.1", "cut merge conflicts", "tokens -10%", "tokens per story", 14)
+			return out.String(), err
+		}, "recorded the investment mw-a.1; look again on 2026-12-14"},
+		"invest outcome": {func() (string, error) {
+			var out bytes.Buffer
+			book := &ledgerBook{records: []application.InvestmentRecord{{Kind: application.RecordInvestment, Bead: "mw-a.1"}}}
+			err := invest(book, &out).Outcome(ctx, "mw-a.1", "win", "tokens -12%", "keep going", "")
+			return out.String(), err
+		}, "recorded a win for mw-a.1"},
+		"loop dismiss": {func() (string, error) {
+			v := &dismissVault{ledgerVault: ledgerVault{ledger: ideaLine("a", "Alpha", "")}, pushErr: errNoGitHub}
+			if commitFails {
+				v.commitErr = errors.New("index.lock exists")
+			}
+			return dismiss(t, v, "mw-x", "", "alpha")
+		}, "dismissed 1. Alpha (filed under mw-x)"},
+	}
+}
+
+// A line written and committed but not pushed is said as recorded, and then the
+// push's error ends the command, so nobody appends it a second time
+// (mw-gq6.2391).
+func TestInvestAndDismissSayWhatTheyRecordedWhenThePushFails(t *testing.T) {
+	for name, c := range recordingRuns(t, false) {
+		t.Run(name, func(t *testing.T) {
+			out, err := c.run()
+			if !strings.Contains(out, c.said) {
+				t.Errorf("does not say %q:\n%s", c.said, out)
+			}
+			if !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+				t.Errorf("want the push's error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestInvestAndDismissSayNothingRecordedWhenTheCommitFails(t *testing.T) {
+	for name, c := range recordingRuns(t, true) {
+		t.Run(name, func(t *testing.T) {
+			out, err := c.run()
+			if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+				t.Errorf("want the commit's error, got %v", err)
+			}
+			if strings.Contains(out, c.said) {
+				t.Errorf("says %q after a commit that failed:\n%s", c.said, out)
+			}
+		})
 	}
 }

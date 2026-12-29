@@ -179,13 +179,14 @@ func (v Invest) Add(ctx context.Context, bead, aim, predict, measure string, rev
 	if err := v.Book.AppendInvestment(ctx, rec); err != nil {
 		return fmt.Errorf("investing: %w", err)
 	}
-	if err := v.record(ctx, "mw invest add "+bead); err != nil {
+	ending, err := pushEnding(v.record(ctx, "mw invest add "+bead))
+	if err != nil {
 		return err
 	}
 	if v.Out != nil {
 		fmt.Fprintf(v.Out, "recorded the investment %s; look again on %s\n", bead, Investment{Made: rec}.ReviewAt().Format(LedgerDate))
 	}
-	return nil
+	return ending
 }
 
 // Outcome appends what happened to an investment: win, loss or mixed, the
@@ -210,13 +211,14 @@ func (v Invest) Outcome(ctx context.Context, bead, result, actual, lesson, next 
 	if err := v.Book.AppendInvestment(ctx, rec); err != nil {
 		return fmt.Errorf("investing: %w", err)
 	}
-	if err := v.record(ctx, "mw invest outcome "+bead); err != nil {
+	ending, err := pushEnding(v.record(ctx, "mw invest outcome "+bead))
+	if err != nil {
 		return err
 	}
 	if v.Out != nil {
 		fmt.Fprintf(v.Out, "recorded a %s for %s\n", result, bead)
 	}
-	return nil
+	return ending
 }
 
 // DueInvestments are the investments whose review date is past with no outcome,

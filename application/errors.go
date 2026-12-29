@@ -540,6 +540,17 @@ func recordInVault(ctx context.Context, vault RecordVault, warn io.Writer, messa
 	return nil
 }
 
+// pushEnding splits the error of a record for a verb that has yet to say what it
+// wrote: a push that did not go (ErrVaultNotPushed) is the ending the verb
+// returns once it has said it all, the write being committed; any other error
+// stops the verb now (mw-gq6.2388).
+func pushEnding(recorded error) (ending, err error) {
+	if errors.Is(recorded, ErrVaultNotPushed) {
+		return recorded, nil
+	}
+	return nil, recorded
+}
+
 // Errors is mw errors: the Mayor and the seats keep the common-errors
 // register. Each verb writes files and spends no fuel, files no bead and sends
 // no mail; none deletes a class. With a Vault it commits the files it wrote,
@@ -698,7 +709,8 @@ func (e Errors) Checked(ctx context.Context, slug, rig, result string) error {
 	if len(added) > 0 {
 		fmt.Fprintf(e.Out, "added kinds to %s: %s (the class was found in %s)\n", slug, strings.Join(added, ", "), rig)
 	}
-	if err := e.record(ctx, fmt.Sprintf("checked %s %s %s", slug, rig, result), written); err != nil {
+	ending, err := pushEnding(e.record(ctx, fmt.Sprintf("checked %s %s %s", slug, rig, result), written))
+	if err != nil {
 		return err
 	}
 	if after := len(class.Occurrences()); after > before && after >= 2 {
@@ -709,7 +721,7 @@ func (e Errors) Checked(ctx context.Context, slug, rig, result string) error {
 			fmt.Fprintf(e.Out, "%s; shared component: %s\n", class.seenLine(), class.Shared)
 		}
 	}
-	return nil
+	return ending
 }
 
 // Shared records the Mayor's shared-component verdict on a class.

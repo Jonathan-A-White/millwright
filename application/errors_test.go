@@ -3,6 +3,7 @@ package application_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"reflect"
 	"strings"
@@ -586,5 +587,44 @@ func TestParseCommonErrorsReadsNothingWithItsReasonAsNothing(t *testing.T) {
 	got := application.ParseCommonErrors("For common errors:\nNothing stops the clock when it is slow")
 	if len(got.Lines) != 1 || got.Lines[0].Nothing || got.Lines[0].Malformed == "" {
 		t.Errorf("a sentence that starts with nothing is Malformed, got %+v", got.Lines)
+	}
+}
+
+// aClassSeenOnce is a register holding one class with one find, and the Errors
+// over it with the vault given.
+func aClassSeenOnce(t *testing.T, vault application.RecordVault) (application.Errors, *bytes.Buffer) {
+	t.Helper()
+	out := &bytes.Buffer{}
+	register := errorsOn(&apptest.FakeErrorFiles{}, out)
+	if err := register.Add(context.Background(), application.ErrorAdd{Slug: "distractors-miss-the-point", Symptom: "s",
+		Kinds: []string{"quiz"}, Found: "lampas:mw-i7xe0n.7"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	register.Vault = vault
+	return register, out
+}
+
+// The find that makes a class seen twice asks the shared-component question also
+// when the push of its commit does not go (mw-gq6.2390).
+func TestErrorsCheckedAsksTheSharedQuestionWhenThePushFails(t *testing.T) {
+	register, out := aClassSeenOnce(t, &faultyVault{pushErrs: []error{errNoGitHub}})
+	err := register.Checked(context.Background(), "distractors-miss-the-point", "spell-forge", "found:mw-abc.1")
+	if !strings.Contains(out.String(), "seen 2 times") || !strings.Contains(out.String(), application.SharedComponentQuestion) {
+		t.Errorf("does not ask the question:\n%s", out)
+	}
+	if !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+		t.Errorf("want the push's error, got %v", err)
+	}
+}
+
+func TestErrorsCheckedAsksNothingWhenItsCommitFails(t *testing.T) {
+	register, out := aClassSeenOnce(t, &faultyVault{commitFails: "checked"})
+	err := register.Checked(context.Background(), "distractors-miss-the-point", "spell-forge", "found:mw-abc.1")
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the commit's error, got %v", err)
+	}
+	if strings.Contains(out.String(), "seen 2 times") {
+		t.Errorf("asks after a commit that failed:\n%s", out)
 	}
 }

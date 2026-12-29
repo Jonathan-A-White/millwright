@@ -3,6 +3,7 @@ package application_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -520,5 +521,40 @@ func TestEvalFixRewordAddsOnlyWordsEveryExpectedFactHolds(t *testing.T) {
 	}
 	if want := "Q: a test that fakes roster\nexpect: zz-a, zz-b\n"; files.eval != want {
 		t.Errorf("got %q, want %q", files.eval, want)
+	}
+}
+
+// The fix that is committed and only not pushed still says its change lines and
+// what fails the eval, and the exit names the failing question and the push
+// (mw-gq6.2388).
+func TestEvalFixPrintsItsFailLinesWhenThePushFails(t *testing.T) {
+	var out bytes.Buffer
+	m, _, _ := staleMemory("Q: zebra\nexpect: old-a\n\nQ: gnu\nexpect: cur-g\n", &out)
+	m.Vault = &faultyVault{pushErrs: []error{errNoGitHub}}
+	err := m.EvalFix(context.Background(), "zoo")
+	for _, said := range []string{"replaced old-a with head-a", "FAIL cur-g not in top 3  gnu"} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("does not say %q:\n%s", said, &out)
+		}
+	}
+	if !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+		t.Fatalf("want the push's error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "eval failing: 1 of 2") {
+		t.Errorf("the exit does not name the failing question: %v", err)
+	}
+}
+
+// A commit that fails stops eval --fix before its report (mw-gq6.2388).
+func TestEvalFixSaysNoFailLinesWhenItsCommitFails(t *testing.T) {
+	var out bytes.Buffer
+	m, _, _ := staleMemory("Q: zebra\nexpect: old-a\n\nQ: gnu\nexpect: cur-g\n", &out)
+	m.Vault = &faultyVault{commitFails: "eval fix"}
+	err := m.EvalFix(context.Background(), "zoo")
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) || strings.Contains(err.Error(), "eval failing") {
+		t.Errorf("want the commit's error alone, got %v", err)
+	}
+	if strings.Contains(out.String(), "FAIL ") {
+		t.Errorf("reports after a commit that failed:\n%s", &out)
 	}
 }
