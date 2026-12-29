@@ -423,6 +423,20 @@ func TestRebaseKickoffPromptSaysWhatToRebaseOntoAndNothingMore(t *testing.T) {
 	}
 }
 
+// A conflicted story is sent back to rebase again while its target moves, up to
+// MaxRebaseSends times, so its session is not told that nobody is sent back again
+// (mw-gq6.2370).
+func TestRebaseKickoffPromptSaysWhenItIsSentBackAgain(t *testing.T) {
+	prompt := application.RebaseKickoffPrompt("builder", "mw-gq6.50", "/home/jwhite/vault", "origin/main")
+
+	want := fmt.Sprintf("When you end, mw next lands the branch; if it still conflicts, it is sent back to rebase again "+
+		"only if origin/main has moved since this send-back, at most %d times in all, and otherwise it stops. ",
+		application.MaxRebaseSends)
+	if !strings.Contains(prompt, want) {
+		t.Errorf("expected the rebase kickoff to hold %q, got %q", want, prompt)
+	}
+}
+
 // A bug's Builder is asked for the class of its fault, beside its rig memory
 // proposals (mw-gq6.420); a story that is not a bug is not.
 func TestBootAsksABugsBuilderForItsCommonError(t *testing.T) {
