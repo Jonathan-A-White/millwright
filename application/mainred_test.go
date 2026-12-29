@@ -2,8 +2,10 @@ package application_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +387,133 @@ func TestNamesOfReadsAVitestProjectLineAsItsFile(t *testing.T) {
 				t.Errorf("TestNamesOf = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// aHoldOnMainRed is a story held on main's red with the carrier beads the case
+// asks for, and what the hold wrote and mailed.
+type aHoldOnMainRed struct {
+	tracker *apptest.FakeTracker
+	vault   *fakeVault
+	mailbox *apptest.FakeMailbox
+	report  application.NextReport
+}
+
+const heldStory = "mw-x.1"
+
+// holdsOnMainRed holds mw-x.1 on red. carriers are the titles of bugs filed
+// before the hold, naming TestA, with the status of each; a red that names no
+// bead of its own has one found or filed by the hold.
+func holdsOnMainRed(t *testing.T, red application.MainRed, byFiles bool, carriers map[string]string) aHoldOnMainRed {
+	t.Helper()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-x", domain.Path{Rig: "millwright", Branch: "main", Harness: domain.HarnessClaude, Model: "sonnet", Effort: "high", Formula: "tdd-feature", Host: "laptop"})
+	tracker.AddStory("mw-x", domain.Story{ID: heldStory, Title: "A story"})
+	var ids []string
+	for title, status := range carriers {
+		id := fmt.Sprintf("mw-x.%d", len(ids)+2)
+		tracker.AddStory("mw-x", domain.Story{ID: id, Title: title})
+		if err := tracker.SetDescription(id, "TestA fails"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tracker.SetStatus(id, status); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if byFiles {
+		slices.Sort(ids)
+		red.Carriers, red.Bug = ids, strings.Join(ids, application.MainRedCarrierSep)
+	}
+	got := aHoldOnMainRed{tracker: tracker, vault: newFakeVault(), mailbox: apptest.NewFakeMailbox()}
+	n := application.Next{
+		Tracker: tracker, Vault: got.vault, Mailbox: got.mailbox,
+		Seat: "builder", Host: "vps", Out: io.Discard, Err: io.Discard,
+	}
+	var held bool
+	got.report, held = n.HoldOnMainRed(context.Background(), heldStory, "main", &red)
+	if !held {
+		t.Fatalf("expected %s held on main's red, got %+v", heldStory, got.report)
+	}
+	return got
+}
+
+// subjects are the mail's three subjects of a hold on main's red.
+func mainRedSubjects() map[string]struct {
+	red     application.MainRed
+	byFiles bool
+	carrier string
+} {
+	red := application.MainRed{Tests: []string{"TestA"}, Command: "go test -run TestA"}
+	gap := red
+	gap.Gap = &application.HostGap{Host: "vps", Home: "laptop", Line: "no ffmpeg"}
+	unchecked := red
+	unchecked.Unchecked = "cut at its bound"
+	return map[string]struct {
+		red     application.MainRed
+		byFiles bool
+		carrier string
+	}{
+		"main is red":      {red: red, carrier: "[bug] TestA fails"},
+		"host gap":         {red: gap, carrier: application.HostGapCarrierPrefix + "vps: no ffmpeg"},
+		"main not checked": {red: unchecked, byFiles: true, carrier: "[bug] TestA is slow"},
+	}
+}
+
+func inboxOf(t *testing.T, mailbox *apptest.FakeMailbox) []string {
+	t.Helper()
+	inbox, err := mailbox.Inbox(context.Background(), application.MayorMailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, m := range inbox {
+		subjects = append(subjects, m.Subject)
+	}
+	return subjects
+}
+
+// mw-gq6.2371: a hold whose carriers are all filed and released asks nothing of
+// the Mayor, so it mails nothing; everything else it writes is as before.
+func TestAHoldOnAReleasedCarrierMailsNothing(t *testing.T) {
+	for name, tc := range mainRedSubjects() {
+		for _, status := range []string{application.StatusOpen, application.StatusInProgress} {
+			t.Run(name+", carrier "+status, func(t *testing.T) {
+				got := holdsOnMainRed(t, tc.red, tc.byFiles, map[string]string{tc.carrier: status})
+				if mail := inboxOf(t, got.mailbox); len(mail) != 0 {
+					t.Errorf("expected no mail, got %q", mail)
+				}
+				if said := got.tracker.Comments(heldStory); len(said) != 1 || !strings.Contains(said[0], "mw-x.2") {
+					t.Errorf("expected the hold's comment naming the carrier, got %q", said)
+				}
+				for dimension, want := range map[string]string{application.MainRedState: "mw-x.2", application.RunState: application.RunCloseOutAgain} {
+					if state, err := got.tracker.StoryState(context.Background(), heldStory, dimension); err != nil || state != want {
+						t.Errorf("expected %s=%s, got %q (%v)", dimension, want, state, err)
+					}
+				}
+				if len(got.vault.ledger) != 1 || !strings.Contains(got.vault.ledger[0], "not landed (") {
+					t.Errorf("expected the ledger line of a hold, got %q", got.vault.ledger)
+				}
+			})
+		}
+	}
+}
+
+// The same hold is still mailed when the Mayor must release a carrier: one mw
+// filed now is held, as is one that has been deferred.
+func TestAHoldWhoseCarrierTheMayorMustReleaseIsStillMailed(t *testing.T) {
+	for name, tc := range mainRedSubjects() {
+		cases := map[string]map[string]string{"a carrier is deferred": {tc.carrier: application.StatusOpen, tc.carrier + " too": application.StatusHeld}}
+		if !tc.byFiles {
+			cases = map[string]map[string]string{"mw filed the carrier now": nil}
+		}
+		for what, carriers := range cases {
+			t.Run(name+", "+what, func(t *testing.T) {
+				got := holdsOnMainRed(t, tc.red, tc.byFiles, carriers)
+				if mail := inboxOf(t, got.mailbox); len(mail) != 1 {
+					t.Errorf("expected one mail, got %q", mail)
+				}
+			})
+		}
 	}
 }

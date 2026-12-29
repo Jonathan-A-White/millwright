@@ -1541,7 +1541,8 @@ func (n Next) tellPassedOver(ctx context.Context, c *closeOut, report *NextRepor
 // main's fix (it blocks the story), recorded as run=close-out-again with
 // mainred=<bead>, and nothing is merged, pushed, sent back or counted as an
 // attempt. The next dispatch tick that finds the bead closed runs the close-out
-// alone again, never a fresh Builder session. The mail says "Main is red".
+// alone again, never a fresh Builder session. The mail says "Main is red", and
+// goes only when a carrier awaits the Mayor's release (carrierAwaitsTheMayor).
 //
 // It holds only a story it can name the carrying bead for and make wait on it:
 // when the bead could not be found or filed (the Mayor is mailed), or the
@@ -1632,8 +1633,33 @@ func (n Next) holdOnMainRed(ctx context.Context, c *closeOut, report *NextReport
 		report.Notes = append(report.Notes, err.Error())
 	}
 	n.commit(ctx, c, report)
-	n.mailTheMayor(ctx, c, report, subject, note)
+	if n.carrierAwaitsTheMayor(ctx, report, red) {
+		n.mailTheMayor(ctx, c, report, subject, note)
+	}
 	return *report, true
+}
+
+// carrierAwaitsTheMayor says whether a hold on main's red asks the Mayor for
+// anything (mw-gq6.2371): a bead mw filed now is held until the Mayor releases
+// it, and so is one deferred since. With every carrier filed before and open or
+// in progress the fix is in hand, and the hold is told on the story alone.
+// Carriers that cannot be read are taken to await him, so nothing goes untold.
+func (n Next) carrierAwaitsTheMayor(ctx context.Context, report *NextReport, red *MainRed) bool {
+	if red.NewBug {
+		return true
+	}
+	ids := strings.Split(red.Bug, MainRedCarrierSep)
+	beads, err := readRetrying(ctx, n, report, "the beads that carry main's red", func() ([]StoryDetail, error) { return n.Tracker.ShowBeads(ctx, ids) })
+	if err != nil {
+		report.Notes = append(report.Notes, fmt.Sprintf("whether %s is released could not be read, so the hold is mailed: %v", red.Bug, err))
+		return true
+	}
+	released := map[string]bool{}
+	for _, d := range beads {
+		status := strings.ToLower(strings.TrimSpace(d.Status))
+		released[d.Story.ID] = status == StatusOpen || status == StatusInProgress
+	}
+	return slices.ContainsFunc(ids, func(id string) bool { return !released[id] })
 }
 
 // mainRedWaitOver says whether a story held on main's red (MainRedState) may have

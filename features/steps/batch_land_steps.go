@@ -90,7 +90,6 @@ func registerBatchLandSteps(ctx *godog.ScenarioContext, c *nextContext) {
 	ctx.Then(`^no batch directory was kept for batch (\d+)$`, c.noBatchDirectoryWasKept)
 	ctx.Then(`^the batch set "([^"]*)" aside, naming "([^"]*)" in its conflict$`, c.theBatchSetAside)
 	ctx.Then(`^the story "([^"]*)" is still queued for batch landing$`, c.theStoryIsStillQueued)
-	ctx.Then(`^the Mayor's mail names "([^"]*)" and its conflict in "([^"]*)"$`, c.theMayorsMailNamesTheConflict)
 	ctx.Then(`^"([^"]*)" at the rig's origin is where it was before the batch$`, c.theTargetIsWhereItWas)
 	ctx.Then(`^these stories are still queued for batch landing, none of them closed:$`, c.theseStoriesAreStillQueued)
 	ctx.Then(`^the batch is held, and the Mayor's mail names every story in it and says "([^"]*)"$`, c.theBatchIsHeldAndMailed)
@@ -540,19 +539,6 @@ func (c *nextContext) theStoryIsStillQueued(id string) error {
 		return fmt.Errorf("expected %s to be open still, it is closed", id)
 	}
 	return nil
-}
-
-func (c *nextContext) theMayorsMailNamesTheConflict(id, file string) error {
-	mail, err := c.batchMail()
-	if err != nil {
-		return err
-	}
-	for _, m := range mail {
-		if m.To == "mayor" && strings.Contains(m.Body, id) && strings.Contains(m.Body, file) {
-			return nil
-		}
-	}
-	return fmt.Errorf("expected a mail to the Mayor naming %s and %s, got %+v", id, file, mail)
 }
 
 func (c *nextContext) theTargetIsWhereItWas(branch string) error {

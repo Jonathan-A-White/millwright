@@ -17,6 +17,28 @@ func (r BatchReport) noFault() bool {
 	return r.Held != "" && !r.Landed && (r.handedOn || r.leftQueued || r.HeldOnMainRed)
 }
 
+// asksNothing says the batch's mail would ask the Mayor for nothing, all it
+// tells being in mw's hands (mw-gq6.2371):
+//   - held by no fault of its stories (noFault): it is told by the one that takes
+//     them or by the carrier bug of main's red, the far host's batch for one
+//     handed on (mw-gq6.1919), the next batch for one the host gave way under
+//     (mw-gq6.1923), the carrier bug for one held on main's red (mw-gq6.1925);
+//   - landed, with every story set aside handed back to a Builder to rebase;
+//   - held while its fixer waits out a stop of the harness's until a set time,
+//     after which it is tried again. An expired login is no such stop: only a
+//     person logging in again ends it, and this mail is what says so.
+func (r BatchReport) asksNothing() bool {
+	switch {
+	case r.noFault():
+		return true
+	case r.Landed:
+		queued, _ := r.setAsideSplit()
+		return len(queued) == 0
+	}
+	f := r.Fixer
+	return r.Held != "" && f != nil && f.Stopped != nil && f.Stopped.Reason != ReasonLoginExpired
+}
+
 // isHostFarOverBeforeTheRun says err is a HostBusyError of a wait that ran out
 // with the host far over its cores, so that no run of the rig's tests was made.
 // One of a run that was made and failed with the host far over when it ended

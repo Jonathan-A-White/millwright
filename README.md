@@ -2186,7 +2186,9 @@ on the ledger line. If the target fails the same tests, the failure is main's: a
 is not sent back, not refused and not counted as an attempt, but held, waiting on the
 open bug whose description names the failing tests (else on a new held `[bug]` that
 `mw next` files for the Mayor), as `run=close-out-again` with `mainred=<bug>`; the
-Mayor's mail is headed `Main is red:`. The next dispatch tick after that bug is closed
+Mayor's mail is headed `Main is red:`, and goes only when a bug awaits the Mayor's
+release (one filed now, or deferred). With every carrier open or in progress the hold
+is told on the story alone (mw-gq6.2371). The next dispatch tick after that bug is closed
 runs the story's close-out alone again, with no new Builder session. A batch that goes
 red on main's red starts no fixer and is held. If the target passes them, the story
 is blamed, but for a failed gate on a story's merged result (next paragraph). A rig the

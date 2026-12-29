@@ -10,7 +10,9 @@ Feature: mw land lands a batch rig's queue under one gate run
   taking the claim over, which a comment on the story records. A branch that conflicts is set aside, and
   the rest of the batch lands without it (the set-aside branch stays queued when it
   merges onto the main that batch landed, and is handed back at once when it does not); a red gate pushes nothing: the batch is then held, every story in it
-  stays queued, and one mail tells the Mayor each story and why. What the
+  stays queued, and one mail tells the Mayor each story and why. A batch that
+  asks the Mayor for nothing sends none: one that landed and handed back all it
+  set aside, or one whose fixer the harness stopped until a set time. What the
   batch did is kept under runs/batch/<rig>/<n>/.
 
   Background:
@@ -174,7 +176,7 @@ Feature: mw land lands a batch rig's queue under one gate run
     When mw lands the batch of the rig
     Then the batch set "mw-gq6.4" aside, naming "mw-gq6.1.md" in its conflict
     And the story "mw-gq6.4" is handed back to a Builder at once, off the batch queue, for its conflict with the main the batch landed
-    And the Mayor's mail names "mw-gq6.4" and its conflict in "mw-gq6.1.md"
+    And the Mayor was sent no mail saying the batch was held
     And these stories are on "main" at the rig's origin, closed and recorded as landed, each with a ledger line naming batch 1:
       | mw-gq6.1 |
       | mw-gq6.2 |
@@ -436,7 +438,8 @@ Feature: mw land lands a batch rig's queue under one gate run
       | mw-gq6.1 |
       | mw-gq6.2 |
     And the story "mw-gq6.3" is handed back to a Builder at once, off the batch queue, for its conflict with the main the batch landed
-    And the Mayor's mail names "mw-gq6.3" and its conflict in "mw-gq6.1.md"
+    And the batch set "mw-gq6.3" aside, naming "mw-gq6.1.md" in its conflict
+    And the Mayor was sent no mail saying the batch was held
 
   Scenario: A batch of which every branch was set aside for its conflicts is given the one fixer too, and lands once it has merged them (mw-gq6.503)
     Given these stories are queued for batch landing:
@@ -686,7 +689,7 @@ Feature: mw land lands a batch rig's queue under one gate run
       | mw-gq6.1 |
       | mw-gq6.2 |
     And the batch is held for the harness's stop of its fixer, not its work, until "2026-09-18T15:00:00Z"
-    And the batch is held, and the Mayor's mail names every story in it and says "the harness stopped it, not its work"
+    And the Mayor was sent no mail saying the batch was held
     And this host claims nothing new until "2026-09-18T15:00:00Z"
     When mw lands the batch of the rig
     Then the fixer was started only once

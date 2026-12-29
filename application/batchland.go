@@ -1406,19 +1406,13 @@ func (r BatchReport) merged(id string) (BatchStory, bool) {
 }
 
 // mailTheMayor sends the one mail about a batch that did not land whole: Held,
-// naming every story in it, or Set aside, naming those that were. A mail that
-// cannot be sent is a note.
+// naming every story in it, or Set aside, naming those that were. A batch that
+// asks the Mayor for nothing (asksNothing) sends none. A mail that cannot be
+// sent is a note.
 func (b BatchLand) mailTheMayor(ctx context.Context, report *BatchReport, nr *NextReport) {
 	n := b.Next
 	notCommitted := report.notCommitted()
-	// A batch that is no fault of its stories (noFault) is told by the one that
-	// takes them or by the carrier bug of main's red: the far host's batch for one
-	// handed on (mw-gq6.1919), the next batch for one the host gave way under
-	// (mw-gq6.1923), the carrier bug for one held on main's red (mw-gq6.1925).
-	if report.noFault() && len(notCommitted) == 0 {
-		return
-	}
-	if n.Mailbox == nil || (report.Landed && len(report.SetAside) == 0 && len(notCommitted) == 0) {
+	if n.Mailbox == nil || (report.asksNothing() && len(notCommitted) == 0) {
 		return
 	}
 	var body strings.Builder
