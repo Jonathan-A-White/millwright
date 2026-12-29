@@ -462,7 +462,7 @@ func (m Memory) demoteNew(ctx context.Context, rig string, fact *RigFact) ([]str
 	if err != nil {
 		return nil, err
 	}
-	question := roomQuestion(*fact, orderedFacts(withFact(facts, *fact)), roomGotcha)
+	question := roomQuestion(*fact, searchedFacts(orderedFacts(withFact(facts, *fact))), roomGotcha)
 	if question == "" {
 		return nil, fmt.Errorf("no question made from the first %d words of its sentence (nor its subject with them) puts it in the top %d", makeRoomQuestionWords, EvalTop)
 	}
@@ -517,7 +517,7 @@ func (m Memory) warnOverBudget(ctx context.Context, rig string, added RigFact, v
 		return nil
 	}
 	demote := fmt.Sprintf("mw memory demote %s %s --auto-question", rig, added.Slug)
-	if question := roomQuestion(added, orderedFacts(facts), roomGotcha); question != "" {
+	if question := roomQuestion(added, searchedFacts(orderedFacts(facts)), roomGotcha); question != "" {
 		demote = fmt.Sprintf("mw memory demote %s %s --question %s", rig, added.Slug, shellQuoted(question))
 	}
 	remedy := "Demote the new fact: `%s` (an add with --make-room writes it demoted itself)"
@@ -906,7 +906,7 @@ func (m Memory) carryEvalQuestions(ctx context.Context, rig string, old, success
 	}
 	// old is ranked as it is now, superseded: the map given holds it as it was.
 	after := withFact(withFact(facts, old), successor)
-	all := orderedFacts(after)
+	all := searchedFacts(orderedFacts(after))
 	carried := false
 	if found {
 		text, carried, err = m.carryExpects(text, old, successor, all)
@@ -940,7 +940,7 @@ func (m Memory) carryEvalQuestions(ctx context.Context, rig string, old, success
 // text with the expects carried and whether any was, and warns of each question
 // that expects old and cannot find successor. A question is read from the
 // status old has, "superseded" or "retired".
-func (m Memory) carryExpects(text string, old, successor RigFact, all []RigFact) (string, bool, error) {
+func (m Memory) carryExpects(text string, old, successor RigFact, all []searchedFact) (string, bool, error) {
 	questions, err := ParseEval(text)
 	if err != nil {
 		return "", false, err
@@ -990,7 +990,7 @@ func (m Memory) warnPushedOut(ctx context.Context, rig string, before, after map
 	if err != nil {
 		return err
 	}
-	was, now := orderedFacts(before), orderedFacts(after)
+	was, now := searchedFacts(orderedFacts(before)), searchedFacts(orderedFacts(after))
 	for _, q := range questions {
 		for _, slug := range q.Expect {
 			if q.finds(was, slug) && !q.finds(now, slug) {
@@ -1036,7 +1036,7 @@ func (m Memory) sayRender(ctx context.Context, rig string, added RigFact) error 
 			return nil
 		}
 		demote := fmt.Sprintf("mw memory demote %s %s --auto-question", rig, added.Slug)
-		if question := roomQuestion(added, orderedFacts(facts), roomGotcha); question != "" {
+		if question := roomQuestion(added, searchedFacts(orderedFacts(facts)), roomGotcha); question != "" {
 			demote = fmt.Sprintf("mw memory demote %s %s --question %s", rig, added.Slug, shellQuoted(question))
 		}
 		fmt.Fprintf(m.Out, "WARN: the render is over the budget by %d bytes, and make-room frees nothing: no gotcha or decision over %d days qualifies to demote, and a fact placed within %d days is never taken. Retire a fact by hand (seats/mayor/pruning.md), or demote the new fact: `%s` (a supersede with --make-room writes it demoted itself)\n",
@@ -1100,7 +1100,7 @@ func (m Memory) settleEvalQuestions(ctx context.Context, rig string, before map[
 	if err != nil || !found {
 		return "", err
 	}
-	text, carried, err := m.carryExpects(text, old, *successor, orderedFacts(withFact(before, old)))
+	text, carried, err := m.carryExpects(text, old, *successor, searchedFacts(orderedFacts(withFact(before, old))))
 	if err != nil || !carried {
 		return "", err
 	}
@@ -1240,7 +1240,7 @@ func (m Memory) DemoteAuto(ctx context.Context, rig, slug string) error {
 	if err != nil {
 		return err
 	}
-	question := roomQuestion(fact, orderedFacts(facts), roomLanded)
+	question := roomQuestion(fact, searchedFacts(orderedFacts(facts)), roomLanded)
 	if question == "" {
 		return fmt.Errorf("no question built from the words of %s, the first words of its sentence or its subject puts it in the top %d; nothing was changed (give --question)", slug, EvalTop)
 	}
@@ -1468,25 +1468,10 @@ func wordHas(text, term string) bool {
 }
 
 // matches reports whether every term starts a word of the fact's subject,
-// sentence, slug or source.
+// sentence, slug or source. It is for one question of one fact: a loop over many
+// of either prepares them first (searchedFacts).
 func (f RigFact) matches(terms []string) bool {
-	fields := []string{
-		strings.ToLower(f.Subject), strings.ToLower(f.Sentence),
-		strings.ToLower(f.Slug), strings.ToLower(f.Source),
-	}
-	for _, term := range terms {
-		found := false
-		for _, field := range fields {
-			if wordHas(field, term) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return searched(f).matches(terms)
 }
 
 // queryLine is a fact as mw memory query prints it: 'slug  status  [subject]
@@ -1926,7 +1911,7 @@ func (m Memory) planRoom(ctx context.Context, rig, about string, all []RigFact, 
 	if extra != nil {
 		known = withFact(facts, *extra)
 	}
-	queried := orderedFacts(known)
+	queried := searchedFacts(orderedFacts(known))
 
 	landed := m.landedStories(ctx, all)
 	var candidates []roomCandidate
@@ -2002,7 +1987,7 @@ const roomQuestionTerms = 4
 // preferred: when none of those has so many, the sentence's next words are
 // added to it until it has, and only when that finds nothing does a shorter
 // question that does stand.
-func roomQuestion(fact RigFact, queried []RigFact, tier int) string {
+func roomQuestion(fact RigFact, queried []searchedFact, tier int) string {
 	sentence := firstWords(fact.Sentence, makeRoomQuestionWords)
 	var tries []string
 	switch {

@@ -54,6 +54,49 @@ func queryTerm(word string) string {
 	return word
 }
 
+// searchedFact is a fact as a query reads it: its slug, and its subject,
+// sentence, slug and source lower-cased. A loop that asks many questions of many
+// facts prepares each fact once, and each question's terms once, never once for
+// each pair of them (mw-gq6.2415).
+type searchedFact struct {
+	slug   string
+	fields [4]string
+}
+
+// searched prepares one fact to be asked.
+func searched(f RigFact) searchedFact {
+	return searchedFact{slug: f.Slug, fields: [4]string{
+		strings.ToLower(f.Subject), strings.ToLower(f.Sentence),
+		strings.ToLower(f.Slug), strings.ToLower(f.Source),
+	}}
+}
+
+// searchedFacts prepares facts to be asked, keeping their order.
+func searchedFacts(all []RigFact) []searchedFact {
+	out := make([]searchedFact, len(all))
+	for i, fact := range all {
+		out[i] = searched(fact)
+	}
+	return out
+}
+
+// matches reports whether every term starts a word of one of the fact's fields.
+func (f searchedFact) matches(terms []string) bool {
+	for _, term := range terms {
+		found := false
+		for _, field := range f.fields {
+			if wordHas(field, term) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 // without is the question with each word that is one of the terms taken out.
 func (q EvalQuestion) without(terms []string) EvalQuestion {
 	var kept []string
@@ -68,7 +111,7 @@ func (q EvalQuestion) without(terms []string) EvalQuestion {
 
 // unfound are the slugs the question expects that are not among the first
 // EvalTop results of the question run as a query over all.
-func (q EvalQuestion) unfound(all []RigFact) []string {
+func (q EvalQuestion) unfound(all []searchedFact) []string {
 	var out []string
 	for _, slug := range q.Expect {
 		if !q.finds(all, slug) {
@@ -82,8 +125,9 @@ func (q EvalQuestion) unfound(all []RigFact) []string {
 // words that keep a query, which needs every term, from finding it.
 func (q EvalQuestion) missingFrom(fact RigFact) []string {
 	var out []string
+	asked := searched(fact)
 	for _, term := range q.Terms() {
-		if !fact.matches([]string{term}) {
+		if !asked.matches([]string{term}) {
 			out = append(out, term)
 		}
 	}
@@ -102,14 +146,15 @@ func (q EvalQuestion) expects(slug string) bool {
 
 // finds reports whether the fact is among the first EvalTop results of the
 // question run as a query over all, which are in the order query reads them.
-func (q EvalQuestion) finds(all []RigFact, slug string) bool {
+func (q EvalQuestion) finds(all []searchedFact, slug string) bool {
+	terms := q.Terms()
 	rank := 0
 	for _, fact := range all {
-		if !fact.matches(q.Terms()) {
+		if !fact.matches(terms) {
 			continue
 		}
 		rank++
-		if fact.Slug == slug {
+		if fact.slug == slug {
 			return rank <= EvalTop
 		}
 	}
@@ -315,12 +360,13 @@ func evalText(text string, bySlug map[string]RigFact) (report EvalReport, err er
 	if err != nil {
 		return EvalReport{}, err
 	}
-	all := orderedFacts(bySlug)
+	all := searchedFacts(orderedFacts(bySlug))
 	for _, q := range questions {
-		var hits []RigFact
+		terms := q.Terms()
+		var hits []string // the slugs, in the order query reads them
 		for _, fact := range all {
-			if fact.matches(q.Terms()) {
-				hits = append(hits, fact)
+			if fact.matches(terms) {
+				hits = append(hits, fact.slug)
 			}
 		}
 		failed := false
@@ -332,8 +378,8 @@ func evalText(text string, bySlug map[string]RigFact) (report EvalReport, err er
 				continue
 			}
 			rank := 0
-			for i, fact := range hits {
-				if fact.Slug == slug {
+			for i, hit := range hits {
+				if hit == slug {
 					rank = i + 1
 					break
 				}
@@ -435,7 +481,7 @@ func (m Memory) evalFix(ctx context.Context, rig string, reword bool) error {
 		question string
 	}
 	var edits []edit
-	all := orderedFacts(bySlug)
+	all := searchedFacts(orderedFacts(bySlug))
 	// rewords are the REWORD lines, by the FAIL line each stands in for.
 	rewords := map[string]string{}
 	for _, q := range questions {
@@ -541,7 +587,7 @@ func (m Memory) evalFix(ctx context.Context, rig string, reword bool) error {
 // still does not, reword adds words of the fact's sentence (strengthen), and a
 // fact that holds every word of the question yet ranks below the top EvalTop
 // gets a REWORD line too, when no such words lift it.
-func rewordNote(q EvalQuestion, expect []string, bySlug map[string]RigFact, all []RigFact, reword bool, rewords map[string]string) (question, note string) {
+func rewordNote(q EvalQuestion, expect []string, bySlug map[string]RigFact, all []searchedFact, reword bool, rewords map[string]string) (question, note string) {
 	fixed := q
 	fixed.Expect = expect
 	lines := map[string]string{}
@@ -602,7 +648,7 @@ const evalStrengthenTerms = 10
 // facts in the top EvalTop or has evalStrengthenTerms terms. It returns the
 // question as it ended and the words added; the question still fails when it
 // did not get there.
-func strengthen(q EvalQuestion, bySlug map[string]RigFact, all []RigFact) (EvalQuestion, []string) {
+func strengthen(q EvalQuestion, bySlug map[string]RigFact, all []searchedFact) (EvalQuestion, []string) {
 	unfound := q.unfound(all)
 	if len(unfound) == 0 {
 		return q, nil
@@ -610,6 +656,10 @@ func strengthen(q EvalQuestion, bySlug map[string]RigFact, all []RigFact) (EvalQ
 	have := map[string]bool{}
 	for _, term := range q.Terms() {
 		have[term] = true
+	}
+	expected := make([]searchedFact, len(q.Expect))
+	for i, slug := range q.Expect {
+		expected[i] = searched(bySlug[slug])
 	}
 	var added []string
 	for _, word := range strings.Fields(bySlug[unfound[0]].Sentence) {
@@ -621,8 +671,8 @@ func strengthen(q EvalQuestion, bySlug map[string]RigFact, all []RigFact) (EvalQ
 			continue
 		}
 		everyone := true
-		for _, slug := range q.Expect {
-			if !bySlug[slug].matches([]string{term}) {
+		for _, fact := range expected {
+			if !fact.matches([]string{term}) {
 				everyone = false
 				break
 			}
