@@ -61,6 +61,9 @@ const boostFitSSHTimeout = 40 * time.Second
 // reach the host: that is boost-reach's to say.
 const boostFitSSHFailed = 255
 
+// errBoostFitCut is an ask that was ended before the host answered it.
+var errBoostFitCut = errors.New("the ssh was cut off")
+
 // boostFitMwCommit is the item of a host's report that says mw is behind main.
 const boostFitMwCommit = "mw-commit"
 
@@ -75,6 +78,9 @@ type boostFitKept struct {
 	line string
 	// behind is the mw commit of an mw-commit gap, "" when there was none.
 	behind string
+	// unasked says that this run's ask of the host was cut off; it is not kept
+	// between runs.
+	unasked string
 }
 
 // BoostFit is the check, run by the home, that each Boost is fit: it asks every
@@ -180,7 +186,17 @@ func (b *BoostFit) Probe(ctx context.Context) (application.Verdict, string) {
 			return application.DoctorCannotTell, fmt.Sprintf("saving this check's own state: %v", err)
 		}
 	}
-	return b.verdict(lines)
+	verdict, reason := b.verdict(lines)
+	if verdict == application.DoctorOK {
+		var unasked []string
+		for _, host := range hosts {
+			if said := held[host].unasked; said != "" {
+				unasked = append(unasked, said)
+			}
+		}
+		reason = strings.Join(unasked, " | ")
+	}
+	return verdict, reason
 }
 
 // boostFitRead is what the kept entries say of each host.
@@ -267,11 +283,15 @@ func (b *BoostFit) askAll(ctx context.Context, hosts []string, before map[string
 // askOne is what to keep of a host. Its line is "" when it is fit, else
 // "<host> is not fit, N gaps: <gap> (cure: <cure>); <gap> (cure: ...)" or one
 // saying why it could not be asked. A host that does not answer keeps before:
-// ssh could not be run, could not connect, or the ask was cut (exit below 0).
+// ssh could not be run, could not connect, or the ask was cut off (an error, or
+// an exit below 0); of one cut off it also says that it could not be asked.
 func (b *BoostFit) askOne(ctx context.Context, host string, before boostFitKept) boostFitKept {
 	argv := append(append([]string{}, strings.Fields(b.Reach[host])...), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 	argv = append(append(argv, application.SSHKeepalive()...), "bash -lc "+fitQuote(boostFitCommand))
 	out, exit, err := b.ask(ctx, argv)
+	if errors.Is(err, errBoostFitCut) {
+		before.unasked = fmt.Sprintf("could not ask %s: %s", host, fitOneLine(err.Error()))
+	}
 	if err != nil || exit < 0 || exit == boostFitSSHFailed {
 		return before
 	}
@@ -324,7 +344,14 @@ func (b *BoostFit) ask(ctx context.Context, argv []string) ([]byte, int, error) 
 	err := boundcmd.Ended(cmd.Run())
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return out.Bytes(), exit.ExitCode(), nil
+		if ctx.Err() == nil && exit.ExitCode() >= 0 {
+			return out.Bytes(), exit.ExitCode(), nil
+		}
+		why := ctx.Err()
+		if why == nil {
+			why = err
+		}
+		return out.Bytes(), 0, fmt.Errorf("%w: %w", errBoostFitCut, why)
 	}
 	return out.Bytes(), 0, err
 }

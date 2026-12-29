@@ -55,7 +55,8 @@ var _ application.PosternHomeMover = Command{}
 
 // MoveHome implements application.PosternHomeMover: `mw home move <args>`, its
 // output and its exit status. A move that ran and failed is an outcome, not an
-// error; only one that could not be started at all is.
+// error; one that could not be started is, and so is one that was cut off, which
+// is returned with exit -1 and what it had printed.
 func (c Command) MoveHome(ctx context.Context, args []string) (application.HomeMoveOutcome, error) {
 	program := c.Mw
 	if program == "" {
@@ -71,7 +72,14 @@ func (c Command) MoveHome(ctx context.Context, args []string) (application.HomeM
 	}
 	var exited *exec.ExitError
 	if errors.As(err, &exited) {
-		return application.HomeMoveOutcome{Exit: exited.ExitCode(), Output: string(out)}, nil
+		if ctx.Err() == nil && exited.ExitCode() >= 0 {
+			return application.HomeMoveOutcome{Exit: exited.ExitCode(), Output: string(out)}, nil
+		}
+		cut := application.HomeMoveOutcome{Exit: -1, Output: string(out)}
+		if why := ctx.Err(); why != nil {
+			return cut, fmt.Errorf("%s home move was cut off: %w: %w", program, why, err)
+		}
+		return cut, fmt.Errorf("%s home move did not end by itself: %w", program, err)
 	}
 	return application.HomeMoveOutcome{}, fmt.Errorf("running %s home move: %w", program, err)
 }

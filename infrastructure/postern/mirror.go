@@ -54,7 +54,9 @@ func (Mirrorer) DirExists(_ context.Context, dir string) (bool, error) {
 }
 
 // lastRecordTime is the time in field of the last line of the JSON-lines file
-// at path, on the host reached by ssh (this one when ssh is empty).
+// at path, on the host reached by ssh (this one when ssh is empty). There is no
+// time and no error only when the host answered that there is none; an ask that
+// failed or was cut off is an error.
 func lastRecordTime(ctx context.Context, ssh []string, path, field string) (time.Time, bool, error) {
 	var last string
 	if len(ssh) == 0 {
@@ -69,8 +71,12 @@ func lastRecordTime(ctx context.Context, ssh []string, path, field string) (time
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		if err = boundcmd.Ended(err); err != nil {
-			// test -f failing is the answer "no file", and it says nothing.
-			if _, exited := err.(*exec.ExitError); exited && strings.TrimSpace(stderr.String()) == "" && len(out) == 0 {
+			if why := ctx.Err(); why != nil {
+				return time.Time{}, false, fmt.Errorf("%s: asking for the last line of %s was cut off: %w: %w: %s", strings.Join(ssh, " "), path, why, err, strings.TrimSpace(stderr.String()))
+			}
+			// test -f failing is the answer "no file": exit 1, saying nothing.
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(stderr.String()) == "" && len(out) == 0 {
 				return time.Time{}, false, nil
 			}
 			return time.Time{}, false, fmt.Errorf("%s: %w: %s", strings.Join(ssh, " "), err, strings.TrimSpace(stderr.String()))

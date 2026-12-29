@@ -190,7 +190,8 @@ func (r Remote) NightlyArgv(host, kind, rig string) ([]string, error) {
 // in the box's worktree directory (~/.mw-worktrees), and returns what it printed
 // (standard output and standard error together) and its exit status. A command
 // that exits non-zero is no error here; one that cannot be run at all (no way to
-// reach the box, ssh itself failing with its status 255 aside) is.
+// reach the box, ssh itself failing with its status 255 aside) is, and so is
+// one that was cut off, with what it had printed.
 func (r Remote) RunOn(ctx context.Context, box string, argv []string) (string, int, error) {
 	words := make([]string, len(argv))
 	for i, a := range argv {
@@ -206,10 +207,14 @@ func (r Remote) RunOn(ctx context.Context, box string, argv []string) (string, i
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() >= 0 {
 			return out.String(), exit.ExitCode(), nil
 		}
-		return out.String(), 0, fmt.Errorf("%s: %w", strings.Join(strings.Fields(r.Reach[box]), " "), err)
+		reach := strings.Join(strings.Fields(r.Reach[box]), " ")
+		if why := ctx.Err(); why != nil {
+			return out.String(), 0, fmt.Errorf("%s: the command was cut off: %w: %w", reach, why, err)
+		}
+		return out.String(), 0, fmt.Errorf("%s: %w", reach, err)
 	}
 	return out.String(), 0, nil
 }
