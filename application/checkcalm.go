@@ -223,10 +223,13 @@ func CheckPartAloneFileName(attempt, n int) string {
 // partAlone is what the run of a red part's failing tests alone came to
 // (runPartAlone). Again is the part's run again, nil when the first failure
 // stands; Said is the lines that say which; From is when the run again began.
+// Shown is what the run alone showed of a first failure that stands, for its
+// words (mw-gq6.2364).
 type partAlone struct {
 	Again *Checked
 	Said  []string
 	From  time.Time
+	Shown redShown
 }
 
 // partNamed is the rig's named-tests line as mw check runs it, a part and a whole
@@ -394,7 +397,7 @@ func (k Check) runPartAlone(ctx context.Context, c *closeOut, attempt, n int, la
 			}
 			return handBack(fmt.Sprintf("the run of %s alone could not be made inside this call: %s", names, why))
 		}
-		return stands(append(notes.Notes, "the failure stands")...)
+		return partAlone{Said: append(notes.Notes, "the failure stands"), Shown: c.alone.redShown()}, nil
 	}
 
 	alone := "passed alone on " + tree.name()

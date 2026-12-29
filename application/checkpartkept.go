@@ -68,13 +68,13 @@ func (k Check) keepLastProgress(ctx context.Context, c *closeOut, attempt int) {
 const partFailuresKept = 50
 
 // partRecordOf is the record of a part's run: head, its first line, the commit it ran
-// at and the word of its gate (dataState.recordHead), what it came to, for a failed run the tests its whole output says failed, and the
-// last CheckLines lines of its output.
-func partRecordOf(head, result string, checked Checked) string {
+// at and the word of its gate (dataState.recordHead), what it came to, for a failed run the tests its whole output says failed, less
+// those shown leaves out (redShown), and the last CheckLines lines of its output.
+func partRecordOf(head, result string, checked Checked, shown redShown) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n", head, result)
 	if !checked.Passed {
-		if block := FailingTestsBlock(checked.Output); block != "" {
+		if block := shown.block(checked.Output); block != "" {
 			b.WriteString(block + "\n")
 		}
 	}
@@ -96,15 +96,22 @@ func (k Check) tipAfterRun(ctx context.Context, c *closeOut, tip string) string 
 // CheckPartFailedFileName, as its record would say it: the commit, the failure, the
 // failing tests of the whole output, the tail, and then the whole output, capped as
 // a gate log is. A write that fails is not the part's failure: the run is still
-// told to the call, and the note says it was not kept. It returns the path, empty
-// when it could not be kept.
-func (k Check) keepFailedRun(ctx context.Context, c *closeOut, attempt int, tip string, checked Checked) string {
-	record := partRecordOf(c.recordHead(k.tipAfterRun(ctx, c, tip)), partFailed, checked)
-	return k.keepRun(ctx, c, attempt, record, checked.Output)
+// told to the call, and the note says it was not kept. It is kept at once, before
+// anything more is run; reword words the failing tests of the same file again by
+// what a run alone then showed (mw-gq6.2364), the whole output as it was.
+func (k Check) keepFailedRun(ctx context.Context, c *closeOut, attempt int, tip string, checked Checked) (reword func(redShown)) {
+	head := c.recordHead(k.tipAfterRun(ctx, c, tip))
+	name := k.keepRun(ctx, c, attempt, partRecordOf(head, partFailed, checked, redShown{}), checked.Output)
+	return func(shown redShown) {
+		if name != "" && len(shown.leftOut()) > 0 {
+			k.putRun(ctx, c, name, partRecordOf(head, partFailed, checked, shown), checked.Output)
+		}
+	}
 }
 
 // keepRun writes record, and the whole output when it is not empty, to the next
-// free failed-run file of the part.
+// free failed-run file of the part, and returns its name, empty when it could not
+// be kept.
 func (k Check) keepRun(ctx context.Context, c *closeOut, attempt int, record, output string) string {
 	if k.Records == nil {
 		return ""
@@ -117,21 +124,31 @@ func (k Check) keepRun(ctx context.Context, c *closeOut, attempt int, record, ou
 		}
 		which++
 	}
+	name := CheckPartFailedFileName(attempt, k.Part, which)
+	if !k.putRun(ctx, c, name, record, output) {
+		return ""
+	}
+	return name
+}
+
+// putRun writes record and output (keepRun) to the failed-run file name, and says
+// whether it could.
+func (k Check) putRun(ctx context.Context, c *closeOut, name, record, output string) bool {
+	ctx = context.WithoutCancel(ctx)
 	text := record
 	if strings.TrimSpace(output) != "" {
-		text += "\nthe whole output of the run (capped as a gate log is):\n" + capRunLog(CheckPartFailedFileName(attempt, k.Part, which), output)
+		text += "\nthe whole output of the run (capped as a gate log is):\n" + capRunLog(name, output)
 		if !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
 	}
-	path, err := k.Records.PutRunFile(ctx, c.id, CheckPartFailedFileName(attempt, k.Part, which), text)
-	if err != nil {
+	if _, err := k.Records.PutRunFile(ctx, c.id, name, text); err != nil {
 		if k.Out != nil {
 			fmt.Fprintf(k.Out, "  note    a failed run of part %d could not be kept in the run: %v\n", k.Part, err)
 		}
-		return ""
+		return false
 	}
-	return path
+	return true
 }
 
 // keptFailuresSaid is the line a call that ran the part ends its report with when

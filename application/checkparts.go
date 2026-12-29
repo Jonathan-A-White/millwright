@@ -499,8 +499,9 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	}
 	// A run that failed is kept before anything can write over it: the run again
 	// below, a later call that starts the part afresh (mw-gq6.1970).
+	var reword func(redShown)
 	if !checked.Passed && !checked.NotRun {
-		k.keepFailedRun(ctx, c, report.Attempt, tip, checked)
+		reword = k.keepFailedRun(ctx, c, report.Attempt, tip, checked)
 	}
 	// A part that failed while the host was far over its cores is run once more
 	// when it calms, as a whole check's tests are, and only that run counts
@@ -508,6 +509,7 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	// has its failing tests run alone, and where they pass the part is run again
 	// (mw-gq6.2303).
 	var runSaid []string
+	var shown redShown // what a run alone showed of the failure that stands
 	if !checked.Passed && !checked.NotRun {
 		again, err := k.runPartAgain(ctx, c, report.Attempt, k.Part, label, part, checked, before, fit)
 		if err != nil {
@@ -521,7 +523,8 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 			if err != nil {
 				return report, fmt.Errorf("checking %s: %w", c.id, err)
 			}
-			runSaid = alone.Said
+			runSaid, shown = alone.Said, alone.Shown
+			reword(shown)
 			if alone.Again != nil {
 				checked, ranFrom, rerun = *alone.Again, alone.From, true
 			}
@@ -538,7 +541,7 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 	if !checked.Passed {
 		result = partFailed
 	}
-	record := partRecordOf(c.recordHead(tip), result, checked)
+	record := partRecordOf(c.recordHead(tip), result, checked, shown)
 	if _, err := k.Records.PutRunFile(ctx, c.id, CheckPartFileName(report.Attempt, k.Part), record); err != nil {
 		return report, fmt.Errorf("checking %s: what %s said could not be kept in the run: %w", c.id, label, err)
 	}
@@ -577,7 +580,7 @@ func (k Check) runPartKeeping(ctx context.Context, report CheckReport, c *closeO
 		fmt.Fprintf(&said, "  %s failed: `%s`\n", label, checked.Command)
 	}
 	if !checked.Passed {
-		if block := FailingTestsBlock(checked.Output); block != "" {
+		if block := shown.block(checked.Output); block != "" {
 			said.WriteString(indented(block))
 		}
 		said.WriteString(indented(checked.Tail(CheckLines)))
