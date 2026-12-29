@@ -40,8 +40,10 @@ const SecondLookAfter = 10 * time.Second
 // live whole check's gate process, keeps its story out of the quiet alarm.
 // Nothing kills a hung one, as killHungPart does a part, so past this the alarm
 // names the story again. The gate needs no longer limit of its own: either
-// process queues for at most 40 minutes (mw check --wait) before it runs, which
-// leaves well over an hour for a gate that takes about a quarter of one.
+// process queues for at most 40 minutes (mw check --wait) before it runs, and the
+// gate's for as long again for the changed specs once its tests pass
+// (mw-gq6.2382), which leaves 40 minutes for tests that take about a quarter of
+// an hour.
 const SpecsRunHides = 2 * time.Hour
 
 // TranscriptWrites is the port the quiet alarm reads a running session's last
