@@ -35,9 +35,11 @@ const (
 
 // transientPourFault says whether a pour failed because the database was slow or
 // out of reach, which the next try may find otherwise, rather than for a reason
-// that will be the same again.
-func transientPourFault(err error) bool {
-	said := err.Error()
+// that will be the same again. The Gateway's error holds the whole command line,
+// so the story's title is taken out before the words of a fault are looked for
+// (mw-gq6.2381).
+func transientPourFault(err error, title string) bool {
+	said := strings.ReplaceAll(err.Error(), title, "")
 	for _, mark := range []string{"i/o timeout", "invalid connection", "Dolt server unreachable"} {
 		if strings.Contains(said, mark) {
 			return true
@@ -65,7 +67,7 @@ func (d Dispatch) pourWaitingForTheDatabase(ctx context.Context, formula, id, ti
 			return molecule, nil
 		}
 		left.add(err)
-		if !transientPourFault(err) {
+		if !transientPourFault(err, title) {
 			if left.something() {
 				err = fmt.Errorf("%w (%s)", err, left.said())
 			}
