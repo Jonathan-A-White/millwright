@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 var _ application.DoctorCheck = (*Tunnel)(nil)
@@ -157,8 +158,8 @@ func (t *Tunnel) runSSH(ctx context.Context, host, command string) (string, erro
 		program = "ssh"
 	}
 	argv := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, application.SSHKeepalive()...)
-	out, err := exec.CommandContext(ctx, program, append(argv, host, command)...).Output()
-	return string(out), err
+	out, err := boundcmd.Group(exec.CommandContext(ctx, program, append(argv, host, command)...)).Output()
+	return string(out), boundcmd.Ended(err)
 }
 
 // runSystemctl runs one systemctl --user call.

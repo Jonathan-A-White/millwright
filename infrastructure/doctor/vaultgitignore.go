@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
 )
 
 var _ application.DoctorCheck = (*VaultGitignore)(nil)
@@ -258,12 +259,11 @@ func (v *VaultGitignore) git(ctx context.Context, args ...string) (string, error
 		program = "git"
 	}
 	full := append([]string{"-C", v.Dir}, args...)
-	cmd := exec.CommandContext(ctx, program, full...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := gitcmd.Command(ctx, program, "", full...)
 	var out, errs bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errs
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		said := strings.TrimSpace(errs.String() + "\n" + out.String())
 		return "", fmt.Errorf("%s %s: %w: %s", program, strings.Join(full, " "), err, said)
 	}

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
 )
 
 // remoteCacheGlobs find every git-remote-cache bare clone Dolt keeps beside a
@@ -211,11 +213,8 @@ func repackOneRemoteCache(ctx context.Context, repo string) error {
 // runGit runs one git command in dir and returns its combined output, never
 // prompting: this may run on a timer with nobody at the keyboard.
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	out, err := gitcmd.Command(ctx, "git", dir, args...).CombinedOutput()
+	if err = boundcmd.Ended(err); err != nil {
 		return out, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(string(out)))
 	}
 	return out, nil

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 var (
@@ -318,9 +319,9 @@ func (b *BoostFit) ask(ctx context.Context, argv []string) ([]byte, int, error) 
 	ctx, cancel := context.WithTimeout(ctx, boostFitSSHTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := boundcmd.Group(exec.CommandContext(ctx, argv[0], argv[1:]...))
 	cmd.Stdout = &out
-	err := cmd.Run()
+	err := boundcmd.Ended(cmd.Run())
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return out.Bytes(), exit.ExitCode(), nil
