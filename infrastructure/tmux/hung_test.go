@@ -34,6 +34,19 @@ const (
 	slowHangDeadline = 2 * time.Second
 )
 
+// callDeadlines are the deadlines a test that needs what the fake tmux did
+// before it hung is run under in turn: a loaded host can start the script later
+// than the short one ends it. The fake makes the mark "ended" once it has got as
+// far as the test needs: until a run leaves it, the whole fixture is made again
+// under the longer deadline, and the last run is judged whole (mw-gq6.2380).
+var callDeadlines = []time.Duration{slowHangDeadline, 30 * time.Second}
+
+// reachedEnd says the fake tmux at program made its mark "ended".
+func reachedEnd(program string) bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(program), "ended"))
+	return err == nil
+}
+
 // fakeTmux writes a stand-in for tmux that answers list-windows with one idle
 // seat window and capture-pane with an empty input line, and runs hang for any
 // other command. hang is shell, with $dir the directory the script lives in.
@@ -144,14 +157,20 @@ func TestTheFollowerReadsTheBeadsAgainAfterANudgeWhoseTmuxHangs(t *testing.T) {
 // tmux answered again seconds later, to a batch already held (mw-gq6.2211).
 func TestWaitGoesOnPastALookThatDidNotAnswer(t *testing.T) {
 	// The first look hangs; after it the fixer's command has ended well.
-	program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo '1|0|'; else touch "$dir/hung-once"; exec sleep 600; fi`)
-	runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(slowHangDeadline))
-
 	var (
 		status application.SessionStatus
 		err    error
 	)
-	within(t, "Wait", func() { status, err = runner.Wait(context.Background(), "mw-batch") })
+	for _, deadline := range callDeadlines {
+		program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo '1|0|'; [ "$1" != list-panes ] || : > "$dir/ended"; else touch "$dir/hung-once"; exec sleep 600; fi`)
+		// The limit ends a run whose every look started too late to leave
+		// hung-once, long before UnansweredLimit would.
+		runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(deadline), tmux.WithUnansweredLimit(3*deadline))
+		within(t, "Wait", func() { status, err = runner.Wait(context.Background(), "mw-batch") })
+		if reachedEnd(program) {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("one look that was not answered ended the wait: %v", err)
 	}
@@ -186,21 +205,25 @@ func TestWaitGivesUpWhenTmuxHasNotAnsweredForItsLimit(t *testing.T) {
 // apart.
 func TestWaitStartsItsUnansweredLimitAgainAtEachAnsweredLook(t *testing.T) {
 	// The looks in turn: hung, running, hung, ended. has-session says yes.
-	program := fakeTmux(t, `if [ "$1" != list-panes ]; then exit 0; fi
-echo . >> "$dir/looks"
-case $(wc -l < "$dir/looks") in
-1|3) exec sleep 600;;
-2) echo '0||';;
-*) echo '1|0|';;
-esac`)
-	runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(slowHangDeadline),
-		tmux.WithUnansweredLimit(slowHangDeadline*7/4))
-
 	var (
 		status application.SessionStatus
 		err    error
 	)
-	within(t, "Wait", func() { status, err = runner.Wait(context.Background(), "mw-batch") })
+	for _, deadline := range callDeadlines {
+		program := fakeTmux(t, `if [ "$1" != list-panes ]; then exit 0; fi
+echo . >> "$dir/looks"
+case $(wc -l < "$dir/looks") in
+1|3) exec sleep 600;;
+2) echo '0||';;
+*) echo '1|0|'; : > "$dir/ended";;
+esac`)
+		runner := tmux.New(tmux.WithProgram(program), tmux.WithCallDeadline(deadline),
+			tmux.WithUnansweredLimit(deadline*7/4))
+		within(t, "Wait", func() { status, err = runner.Wait(context.Background(), "mw-batch") })
+		if reachedEnd(program) {
+			break
+		}
+	}
 	if err != nil || status.State != application.StateExited {
 		t.Fatalf("Wait said %+v, %v, want the command exited", status, err)
 	}
@@ -209,34 +232,52 @@ esac`)
 // A nudge that times out is said on the log and is told again at the next
 // nudge: the mail is not marked told and no event is lost.
 func TestANudgeThatTimedOutIsSaidAndRetriedAtTheNextNudge(t *testing.T) {
-	// The first send-keys hangs, the ones after it work.
-	program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo "$@" >> "$dir/typed"; else touch "$dir/hung-once"; exec sleep 600; fi`)
-	w := newNudgeWorld(program, slowHangDeadline)
+	// The first send-keys hangs, the ones after it work. The Enter that ends
+	// the retried line is as far as the fake is needed.
 	ctx := context.Background()
-	appendEvents(t, w.log, events.Event{Kind: events.KindMail, Bead: "mw-m1", Detail: "deputy"})
-	if err := w.nudge.Nudge(ctx); err != nil {
-		t.Fatal(err)
-	}
-	appendEvents(t, w.log, events.Event{Kind: events.KindMail, Bead: "mw-m2", Detail: "deputy"})
-
-	within(t, "the nudge", func() {
+	var (
+		w     *nudgeWorldT
+		said  string
+		left  uint64
+		typed []byte
+		errs  []error
+	)
+	for _, deadline := range callDeadlines {
+		program := fakeTmux(t, `if [ -e "$dir/hung-once" ]; then echo "$@" >> "$dir/typed"; case "$*" in *Enter) : > "$dir/ended";; esac; else touch "$dir/hung-once"; exec sleep 600; fi`)
+		w = newNudgeWorld(program, deadline)
+		appendEvents(t, w.log, events.Event{Kind: events.KindMail, Bead: "mw-m1", Detail: "deputy"})
 		if err := w.nudge.Nudge(ctx); err != nil {
-			t.Error(err)
+			t.Fatal(err)
 		}
-	})
-	if said := w.err.String(); !strings.Contains(said, "typing the nudge into deputy-2026-11-02-01") || !strings.Contains(said, "did not finish") {
+		appendEvents(t, w.log, events.Event{Kind: events.KindMail, Bead: "mw-m2", Detail: "deputy"})
+
+		errs = nil
+		nudge := func() {
+			if err := w.nudge.Nudge(ctx); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		within(t, "the nudge", nudge)
+		said = w.err.String()
+		cur, _ := w.cursors.Load(ctx)
+		left = cur["deputy"]
+
+		within(t, "the next nudge", nudge)
+		typed, _ = os.ReadFile(filepath.Join(filepath.Dir(program), "typed"))
+		if reachedEnd(program) {
+			break
+		}
+	}
+
+	for _, err := range errs {
+		t.Error(err)
+	}
+	if !strings.Contains(said, "typing the nudge into deputy-2026-11-02-01") || !strings.Contains(said, "did not finish") {
 		t.Fatalf("the timed-out nudge was not said on the log: %q", said)
 	}
-	if cur, _ := w.cursors.Load(ctx); cur["deputy"] != 1 {
-		t.Fatalf("the seat's cursor moved to %d after a nudge that did not get typed, want it left at 1", cur["deputy"])
+	if left != 1 {
+		t.Fatalf("the seat's cursor moved to %d after a nudge that did not get typed, want it left at 1", left)
 	}
-
-	within(t, "the next nudge", func() {
-		if err := w.nudge.Nudge(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	typed, _ := os.ReadFile(filepath.Join(filepath.Dir(program), "typed"))
 	if !strings.Contains(string(typed), "New mail for deputy: 1 message(s): mw-m2.") {
 		t.Fatalf("the next nudge did not tell the mail again: typed %q", typed)
 	}
