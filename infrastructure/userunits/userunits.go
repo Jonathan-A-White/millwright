@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // Systemctl runs the user manager's systemctl: Bin, or systemctl on the PATH.
@@ -92,7 +94,7 @@ func (s Systemctl) TryRestart(ctx context.Context, unit string) (bool, error) {
 func (s Systemctl) StaleUnits(ctx context.Context) ([]string, error) {
 	listed, err := s.run(ctx, "list-units", "--all", "--plain", "--no-legend", "--full", "mw-*")
 	if err != nil {
-		return nil, fmt.Errorf("listing the mw user units: %w", err)
+		return nil, fmt.Errorf("listing the mw user units: %w", boundcmd.WithSaid(err, listed))
 	}
 	var names []string
 	for _, line := range strings.Split(string(listed), "\n") {
@@ -105,7 +107,7 @@ func (s Systemctl) StaleUnits(ctx context.Context) ([]string, error) {
 	}
 	shown, err := s.run(ctx, append([]string{"show", "-p", "Id", "-p", "NeedDaemonReload"}, names...)...)
 	if err != nil {
-		return nil, fmt.Errorf("asking whether the mw user units need a reload: %w", err)
+		return nil, fmt.Errorf("asking whether the mw user units need a reload: %w", boundcmd.WithSaid(err, shown))
 	}
 	var stale []string
 	for _, block := range strings.Split(string(shown), "\n\n") {

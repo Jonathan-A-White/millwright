@@ -38,7 +38,7 @@
 | Scorer, SecretStore, Google*, ContactBook, GhostBlog | application/scorer.go, secrets.go, application/google.go, application/contacts.go | {scorer,sops,google} |
 
 Fakes: application/apptest/fake*.go.
-Outside commands whose output is collected are bounded by infrastructure/boundcmd (group kill, WaitDelay).
+Outside commands whose output is collected are bounded by infrastructure/boundcmd (group kill, WaitDelay); its WithStderr and WithSaid end a failed one's error in the first line of what it said.
 
 ## Use cases
 

@@ -159,7 +159,7 @@ func (t *Tunnel) runSSH(ctx context.Context, host, command string) (string, erro
 	}
 	argv := append([]string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}, application.SSHKeepalive()...)
 	out, err := boundcmd.Group(exec.CommandContext(ctx, program, append(argv, host, command)...)).Output()
-	return string(out), boundcmd.Ended(err)
+	return string(out), withStderr(boundcmd.Ended(err))
 }
 
 // runSystemctl runs one systemctl --user call.
