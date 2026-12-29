@@ -295,7 +295,8 @@ type Next struct {
 	MainAloneSlotWait time.Duration // the most that run waits for a test-runner slot, not in the bound; 0 is DefaultMainAloneSlotWait (mw-gq6.1421)
 
 	// Clock is watched through each run of failing tests alone (mw-gq6.2343): a
-	// red one while it steps is not counted. Nil watches nothing.
+	// red one while it steps is not counted. Through each run of the rig's tests
+	// too: a red one is run again once (gateclock.go). Nil watches nothing.
 	Clock HostClock
 
 	// CrossSlot is the rig's merge slot across hosts, on the beads server both

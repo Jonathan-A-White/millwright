@@ -264,7 +264,10 @@ func (n Next) landJudged(ctx context.Context, c *closeOut, report *NextReport) (
 	}
 	took := time.Duration((c.gate.seconds - before) * float64(time.Second))
 	red := n.mainAlone(ctx, c, report, c.mergedFailed, StartPoint(n.remote(), c.target))
-	if red != nil || len(c.alone.passed) == 0 {
+	// A red with the clock stepping, that no run alone speaks for, is made
+	// again too (gateclock.go).
+	steps, byClock := c.gate.stepped, len(c.alone.passed) == 0 && c.gate.redByClock(c.alone)
+	if red != nil || (len(c.alone.passed) == 0 && !byClock) {
 		return landed, red, c.alone.redShown().reword(err, c.mergedFailed.Output)
 	}
 	// The next run is the second of this gate: only its failure counts.
@@ -276,11 +279,18 @@ func (n Next) landJudged(ctx context.Context, c *closeOut, report *NextReport) (
 	again := time.Duration((c.gate.seconds - before) * float64(time.Second))
 	tests := strings.Join(c.alone.passed, ", ")
 	switch {
+	case err == nil && byClock:
+		report.Notes = append(report.Notes, n.passedAfterSteps(c.id, onMerged, steps, again))
 	case err == nil:
 		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, onMerged, c.alone.passedAlone(), busy, c.merged.before, took, again))
 	case reasonOf(err) == ReasonMergedTestsFail && c.mergedFailed.Command != "":
-		c.alone.failedAgain = true
-		err = failedFor(ReasonMergedTestsFail, fmt.Errorf("%s: %w", failedThoughPassedAlone(tests, c.alone.tree.name(), onMerged), err))
+		if !byClock {
+			c.alone.failedAgain = true
+			err = failedFor(ReasonMergedTestsFail, fmt.Errorf("%s: %w", failedThoughPassedAlone(tests, c.alone.tree.name(), onMerged), err))
+		}
+		if steps > 0 {
+			err = failedFor(ReasonMergedTestsFail, fmt.Errorf("%s: %w", n.failedAfterSteps(onMerged, steps), err))
+		}
 	}
 	return landed, nil, err
 }
@@ -353,7 +363,8 @@ func (n Next) rigsGate(ctx context.Context, c *closeOut, report *NextReport, all
 // judgedBeforeTheLanding is landJudged for the gate made before the landing: the
 // failing tests are run alone on main (mainAlone), whose red is kept, and where
 // main passes them and the tree that failed passes them alone too, the gate is
-// run again whole, once, after the wait for a calm host, and only that run counts.
+// run again whole, once, after the wait for a calm host, and only that run counts;
+// so it is where the clock was stepping and no run alone speaks (gateclock.go).
 // took is how long the failed run was.
 func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *NextReport, said *rigsSaid, base string, took time.Duration) {
 	if c.alone.tree == nil && !said.mergedRun {
@@ -362,11 +373,11 @@ func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *N
 	first := said.gate.Checked
 	busy := c.gate.at
 	said.red = n.mainAlone(ctx, c, report, first, base)
-	if said.red != nil || len(c.alone.passed) == 0 {
+	steps, byClock := c.gate.stepped, len(c.alone.passed) == 0 && c.gate.redByClock(c.alone)
+	if said.red != nil || (len(c.alone.passed) == 0 && !byClock) {
 		return
 	}
 	tree, tests := c.alone.tree, strings.Join(c.alone.passed, ", ")
-	alone := c.alone.passedAlone()
 	what := "the rig's tests"
 	if said.mergedRun {
 		what = onMergedIn
@@ -376,12 +387,20 @@ func (n Next) judgedBeforeTheLanding(ctx context.Context, c *closeOut, report *N
 	// A lock handed back before the run, or a tree not made again, is told the same.
 	again = secondStopped(again, what, first)
 	said.gate, said.where = again, dir
+	whole := time.Duration((c.gate.seconds - ran) * float64(time.Second))
 	switch {
 	case again.Err != nil || again.Checked.NotRun:
+	case again.Checked.Passed && byClock:
+		report.Notes = append(report.Notes, n.passedAfterSteps(c.id, what, steps, whole))
 	case again.Checked.Passed:
-		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, what, alone, busy, before, took, time.Duration((c.gate.seconds-ran)*float64(time.Second))))
+		report.Notes = append(report.Notes, passedThenNoVerdict(c.id, tests, what, c.alone.passedAlone(), busy, before, took, whole))
 	default:
-		said.gate.Said = failedThoughPassedAlone(tests, tree.name(), what) + "; " + again.Said
+		if !byClock {
+			said.gate.Said = failedThoughPassedAlone(tests, tree.name(), what) + "; " + again.Said
+		}
+		if steps > 0 {
+			said.gate.Said = n.failedAfterSteps(what, steps) + "; " + said.gate.Said
+		}
 	}
 }
 
@@ -467,14 +486,16 @@ type gateRerun struct {
 
 // gateAgainOnTheBatch is judgedBeforeTheLanding for a batch: where its failing
 // tests passed alone on main and on the batch (bc.alone), or all passed alone on
-// the batch while main alone failed other tests only (mw-gq6.2344), the gate that
-// failed is run again whole, once, after the wait for a calm host, and only that
-// run counts. Otherwise it returns failed as it was. A run that reaches no
+// the batch while main alone failed other tests only (mw-gq6.2344), or the clock
+// was stepping and no run alone speaks (gateclock.go), the gate that failed is
+// run again whole, once, after the wait for a calm host, and only that run
+// counts. Otherwise it returns failed as it was. A run that reaches no
 // verdict is the host's: that gate is not kept as red, so BatchReport.RedAt goes
 // back to redAt, what it was before the gate, and the first run's log is kept.
 // took is how long the failed run was.
 func (b BatchLand) gateAgainOnTheBatch(ctx context.Context, dir, rigDir string, report *BatchReport, nr *NextReport, bc *closeOut, failed gated, took time.Duration, redAt time.Time) gated {
 	passed, tree, alone := bc.alone.passed, "the batch", ""
+	steps, byClock := report.gate.stepped, false
 	switch {
 	case len(passed) > 0:
 		alone = bc.alone.passedAlone()
@@ -483,24 +504,35 @@ func (b BatchLand) gateAgainOnTheBatch(ctx context.Context, dir, rigDir string, 
 		passed, tree = bc.alone.noneMains, "the batch (main alone fails none of them)"
 		alone = "passed alone on " + tree
 	default:
-		return failed
+		if byClock = report.gate.redByClock(bc.alone); !byClock {
+			return failed
+		}
 	}
 	first, firstLog, ran := report.Gate, report.GateLog, report.gate.seconds
 	rerun := &gateRerun{busy: report.gate.at, first: failed.Checked}
 	report.ranAgain = true
 	again := b.runGate(ctx, dir, rigDir, report, nr, rerun)
 	tests := strings.Join(passed, ", ")
+	whole := time.Duration((report.gate.seconds - ran) * float64(time.Second))
 	switch {
 	case again.Err != nil || again.Checked.NotRun:
 		report.RedAt, report.Gate, report.GateLog = redAt, first, firstLog
+	case again.Checked.Passed && byClock:
+		nr.Notes = append(nr.Notes, b.Next.passedAfterSteps(report.Label(), gateOnTheBatch, steps, whole))
 	case again.Checked.Passed:
 		nr.Notes = append(nr.Notes, passedThenNoVerdict(report.Label(), tests, gateOnTheBatch, alone,
-			rerun.busy, rerun.before, took, time.Duration((report.gate.seconds-ran)*float64(time.Second))))
+			rerun.busy, rerun.before, took, whole))
 	default:
-		said := failedThoughPassedAlone(tests, tree, gateOnTheBatch)
+		var said string
+		if !byClock {
+			said = failedThoughPassedAlone(tests, tree, gateOnTheBatch)
+		}
+		if steps > 0 {
+			said = strings.TrimSuffix(b.Next.failedAfterSteps(gateOnTheBatch, steps)+"; "+said, "; ")
+		}
 		// A fixer that holds the batch says its own words, not again.Said, so
-		// what main alone fails none of is noted for the mail too.
-		if len(bc.alone.passed) == 0 {
+		// what main alone fails none of, and the clock, are noted for the mail too.
+		if len(bc.alone.passed) == 0 || steps > 0 {
 			nr.Notes = append(nr.Notes, said)
 		}
 		if again.Said != "" {

@@ -31,6 +31,10 @@ type gateRecord struct {
 	// and rerunPassed that the second run passed (mw-gq6.1969): a failure that
 	// passes again at the same commit is the test's, not the code's.
 	reran, rerunPassed bool
+	// stepped is how many times the host's wall clock stepped back while the
+	// last run of the rig's tests was made, when that run failed and the clock
+	// was stepping (Next.Clock, clockStepping); 0 otherwise (gateclock.go).
+	stepped int
 	// lockWaited and calmWaited are how long the close-out's gates waited for the
 	// host's gate lock and for the host to calm, in all (mw-gq6.1420).
 	lockWaited, calmWaited time.Duration
@@ -85,13 +89,16 @@ func (n Next) beginGate(ctx context.Context, c *closeOut, reading LoadReading) {
 // batch's, which goes ahead of others and takes no turns, runs the line
 // (mw-svhwiaj.2, gateturns.go). An epic's landing story, and a batch that holds
 // one, run no line at all (epiclanding.go).
-func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, dir string, span RelatedSpan) (Checked, error) {
+func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, dir string, span RelatedSpan) (checked Checked, err error) {
+	stop := WatchClockSteps(ctx, n.Clock)
 	started, waitedBefore, slotBefore := n.now(), c.turnsWaited(), c.gate.slotWaited
 	// The turns' waits for other gates are no time of this gate's (mw-gq6.1275),
 	// nor is a whole check's wait for a test-runner slot (mw-gq6.2305).
 	defer func() {
 		waited := c.turnsWaited() - waitedBefore + c.gate.slotWaited - slotBefore
-		c.gate.seconds += (n.now().Sub(started) - waited).Seconds()
+		took := n.now().Sub(started)
+		c.gate.seconds += (took - waited).Seconds()
+		c.gate.sawSteps(len(stop()), took, checked, err)
 	}()
 	parts := n.turnParts(c)
 	if parts != nil && !HasQueuePrecedence(ctx) {
@@ -120,7 +127,7 @@ func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, 
 	if parts != nil {
 		return n.partsTakingTurns(ctx, c, report, dir, parts)
 	}
-	checked, err := n.Checks.Run(ctx, c.path.Rig, dir)
+	checked, err = n.Checks.Run(ctx, c.path.Rig, dir)
 	n.sayGateRead(checked)
 	return checked, err
 }
