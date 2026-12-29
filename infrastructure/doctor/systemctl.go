@@ -2,9 +2,10 @@ package doctor
 
 import (
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 // notInstalledReason is what a check answers ok with when none of the units
@@ -22,10 +23,11 @@ const noUserManagerReason = "n/a: no user manager on this host"
 // that the unit it was asked about has no unit file on this host — not
 // installed, rather than systemctl being unable to answer at all (no
 // systemctl on PATH, which fails before any process runs and so is never an
-// *exec.ExitError).
+// *exec.ExitError). A missing user bus is never a missing unit, though systemctl
+// may say "No such file or directory" of it too (mw-gq6.2394).
 func unitNotFound(err error) bool {
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
+	if !errors.As(err, &exitErr) || noUserManager(err) {
 		return false
 	}
 	return strings.Contains(strings.ToLower(string(exitErr.Stderr)), "no such file or directory")
@@ -43,20 +45,8 @@ func noUserManager(err error) bool {
 	return strings.Contains(strings.ToLower(string(exitErr.Stderr)), "failed to connect to bus")
 }
 
-// withStderr is err, a systemctl call's, ending in the first line of what
-// systemctl said on stderr, so a reason says why and not only "exit status 1":
-// a dropped call to the user bus is known by those words, and probed again
-// (mw-gq6.2353). It still unwraps to the *exec.ExitError, so unitNotFound and
-// noUserManager read it as before. Any other error, nil and a silent systemctl
-// are left as they are.
-func withStderr(err error) error {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return err
-	}
-	first, _, _ := strings.Cut(strings.TrimSpace(string(exitErr.Stderr)), "\n")
-	if first = strings.TrimSpace(first); first == "" {
-		return err
-	}
-	return fmt.Errorf("%w: %s", err, first)
-}
+// withStderr is err, a systemctl or ssh call's, ending in the first line of what
+// it said on stderr: a dropped call to the user bus is known by those words, and
+// probed again (mw-gq6.2353). It still unwraps to the *exec.ExitError, so
+// unitNotFound and noUserManager read it as before.
+func withStderr(err error) error { return boundcmd.WithStderr(err) }

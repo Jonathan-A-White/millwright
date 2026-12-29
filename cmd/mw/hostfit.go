@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 	"github.com/Jonathan-A-White/millwright/infrastructure/config"
 	"github.com/Jonathan-A-White/millwright/infrastructure/doctor"
 	"github.com/Jonathan-A-White/millwright/infrastructure/giveway"
@@ -119,7 +120,7 @@ func (p hostFitProbes) Unit(ctx context.Context, unit string) (application.HostF
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "is-enabled", timer).Output()
 	state := strings.TrimSpace(string(out))
 	if err != nil && state == "" {
-		return application.HostFitUnitState{}, fmt.Errorf("systemctl --user is-enabled %s: %w", timer, err)
+		return application.HostFitUnitState{}, fmt.Errorf("systemctl --user is-enabled %s: %w", timer, boundcmd.WithStderr(err))
 	}
 	// systemd 255 ignores --timestamp=unix in `show` and prints $TZ's local
 	// time; UTC makes it one form on every host (mw-6ww.185.22).
@@ -223,7 +224,7 @@ func (p hostFitProbes) FstrimLastRun(ctx context.Context) (time.Time, error) {
 	cmd.Env = append(os.Environ(), "TZ=UTC")
 	out, err := cmd.Output()
 	if err != nil {
-		return time.Time{}, fmt.Errorf("systemctl show fstrim.timer: %w", err)
+		return time.Time{}, fmt.Errorf("systemctl show fstrim.timer: %w", boundcmd.WithStderr(err))
 	}
 	return fstrimLastRunFrom(string(out))
 }
