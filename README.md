@@ -1865,7 +1865,7 @@ line (exit 0, nothing run) naming the holder, *your place N of M in the queue is
 minutes* and *run the same command again to go on waiting*: the check's ticket outlives the call
 and the same command run again takes the same place, not the back of the queue (mw-gq6.939).
 `--wait 40m` (and `--background`) is the long wait, ending in a wait-limit line to hand back
-on. `--no-slot` skips both waits;
+on; when the tests pass, the changed specs get as long again. `--no-slot` skips both waits;
 `--part N` takes the merge slot as below and not the gate lock (see
 `docs/dispatch-gates.md`).
 
