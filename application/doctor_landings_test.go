@@ -77,6 +77,8 @@ type fakeLandingTrees struct {
 	spare   map[string]bool
 	why     string
 	removed []string
+	// merges is what Remove says each landing's HEAD held that is not on main.
+	merges string
 }
 
 func (f *fakeLandingTrees) Spare(_ context.Context, dir string) (bool, string) {
@@ -86,9 +88,9 @@ func (f *fakeLandingTrees) Spare(_ context.Context, dir string) (bool, string) {
 	return false, f.why
 }
 
-func (f *fakeLandingTrees) Remove(_ context.Context, dir string) error {
+func (f *fakeLandingTrees) Remove(_ context.Context, dir string) (string, error) {
 	f.removed = append(f.removed, dir)
-	return os.RemoveAll(dir)
+	return f.merges, os.RemoveAll(dir)
 }
 
 func TestMwDoctorRemovesAnOldLandingDirectoryThatLosesNothingAndThenSaysOk(t *testing.T) {
@@ -169,5 +171,19 @@ func TestMwDoctorNamesWhyAnOldLandingDirectoryWasLeftInPlace(t *testing.T) {
 		if !strings.Contains(reason, want) {
 			t.Errorf("expected the reason to say %q, got %q", want, reason)
 		}
+	}
+}
+
+func TestStaleLandingsWayBackNamesTheMergeItRemoved(t *testing.T) {
+	now := doctorNow
+	home := t.TempDir()
+	dir := aLandingDir(t, home, "123", now, 30*time.Hour)
+	trees := &fakeLandingTrees{spare: map[string]bool{dir: true}, merges: "merge m of a and b"}
+	check := &application.StaleLandingsCheck{Dirs: []string{home}, Trees: trees, Now: func() time.Time { return now }}
+	if err := check.Cure(context.Background()); err != nil {
+		t.Fatalf("cure: %v", err)
+	}
+	if want := dir + " (its HEAD was merge m of a and b)"; !strings.Contains(check.WayBack(), want) {
+		t.Errorf("expected %q in the way back, got %q", want, check.WayBack())
 	}
 }

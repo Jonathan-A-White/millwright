@@ -6780,12 +6780,17 @@ is left out. There is no cure: a person moves the pin. The tests are `TestKitLag
 
 **stale-landings** looks in the home directory and beside each rig for every
 `.mw-landing-<id>` directory older than 24 hours: a landing is made and taken away
-inside one close-out, so one that old was left behind. One that is clean, whose HEAD
-is already an ancestor of the rig's main, and with no process running in it (by
-working directory) holds nothing the rig does not, so the check is faulty and its
-cure runs `git worktree remove` (no force) and `git worktree prune`, naming each
-removed path in the report and the log (mw-gq6.882). Any other — uncommitted changes,
-a commit not on main, a process in it, or git unable to read it — is left in place:
+inside one close-out, so one that old was left behind. One that is clean, whose
+every commit not on the rig's main is a merge that adds nothing of its own (`git
+show --remerge-diff` prints nothing: the throwaway merge a close-out tests), and
+with no process running in it (by working directory) holds nothing the rig does
+not, so the check is faulty and its cure runs `git worktree remove` (no force)
+and `git worktree prune`, naming each removed path in the report and the log, and
+a removed merge's parents (mw-gq6.882, mw-gq6.2150). An untracked link into the
+same path of the rig's own checkout, as a generator's run is lent, is not a
+change: the cure takes the link itself away first. Any other — uncommitted
+changes, a commit not on main, a merge holding changes of its own, a process in
+it, or git unable to read it — is left in place:
 the check is cannot-tell, said once for the same set, naming each with its id, path
 and why it was left, and a person removes one with `git worktree remove --force
 <path>` in its rig, then `git worktree prune`. (A landing now removes its own

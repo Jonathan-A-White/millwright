@@ -1455,20 +1455,24 @@ const StaleLandingsAge = 24 * time.Hour
 // someone's work.
 type LandingTrees interface {
 	// Spare says whether dir is a landing worktree whose removal loses nothing:
-	// clean, its HEAD already on the rig's main, and no process running in it.
-	// When it is not, why says which.
+	// clean but for links into the rig's own checkout, every commit on its HEAD
+	// that is not on the rig's main a merge that adds nothing of its own, and no
+	// process running in it. When it is not, why says which.
 	Spare(ctx context.Context, dir string) (spare bool, why string)
-	// Remove takes the worktree dir away and tidies git's record of it.
-	Remove(ctx context.Context, dir string) error
+	// Remove takes the worktree dir away and tidies git's record of it. merges
+	// says the merges its HEAD held that are not on main, each with its parents,
+	// so that they can be made again; empty when its HEAD was on main.
+	Remove(ctx context.Context, dir string) (merges string, err error)
 }
 
 // StaleLandingsCheck is the mw doctor check for the throwaway landing
 // directories (LandingPrefix) older than StaleLandingsAge. A landing closes its
 // own directory; one still here is one a close-out could not take away.
 //
-// A directory that Trees finds spare (clean, HEAD on main, no process in it)
-// makes the probe faulty and the cure removes it, saying each path in the way
-// back (mw-gq6.882). Any other is left alone and the probe is cannot-tell,
+// A directory that Trees finds spare (clean but for links into the rig's own
+// checkout, nothing on HEAD that is not on main but merges that add nothing,
+// and no process in it) makes the probe faulty and the cure removes it, saying
+// each path in the way back (mw-gq6.882, mw-gq6.2150). Any other is left alone and the probe is cannot-tell,
 // naming each with its id and path and why it was left: git may still hold a
 // record of it, so a person runs `git worktree remove --force <dir>` in the
 // rig. With no Trees nothing is judged spare and nothing is removed.
@@ -1548,7 +1552,7 @@ func (c *StaleLandingsCheck) Probe(ctx context.Context) (Verdict, string) {
 		kept = append(kept, left)
 	}
 	if len(spare) > 0 {
-		reason := fmt.Sprintf("%d landing directories older than a day, clean, on main and with no process in them, left by a close-out that could not take them away (id, path): %s",
+		reason := fmt.Sprintf("%d landing directories older than a day, clean, holding nothing that is not on main and with no process in them, left by a close-out that could not take them away (id, path): %s",
 			len(spare), strings.Join(spare, ", "))
 		if len(kept) > 0 {
 			reason += fmt.Sprintf("; %d more are left for a person: %s", len(kept), strings.Join(kept, ", "))
@@ -1572,11 +1576,16 @@ func (c *StaleLandingsCheck) Cure(ctx context.Context) error {
 		if !landing.spare {
 			continue
 		}
-		if err := c.Trees.Remove(ctx, landing.path); err != nil {
+		merges, err := c.Trees.Remove(ctx, landing.path)
+		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", landing.path, err))
 			continue
 		}
-		c.removed = append(c.removed, landing.path)
+		removed := landing.path
+		if merges != "" {
+			removed += " (its HEAD was " + merges + ")"
+		}
+		c.removed = append(c.removed, removed)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("could not remove %s", strings.Join(failed, "; "))
@@ -1595,13 +1604,14 @@ func (c *StaleLandingsCheck) QuietWhileCooling() bool { return true }
 func (c *StaleLandingsCheck) CureEndedEpisode() bool { return true }
 
 // WayBack implements DoctorCheck: what the last cure removed, by path. A
-// landing is a detached copy of main's own commits, so nothing is lost; a
-// person can make another with `git worktree add --detach <path> <commit>`.
+// landing is a detached copy of main's own commits, or of merges of them that
+// add nothing, so nothing is lost; a person can make another with `git worktree
+// add --detach <path> <commit>`, and a merge by merging its second parent there.
 func (c *StaleLandingsCheck) WayBack() string {
 	if len(c.removed) == 0 {
 		return "nothing was changed"
 	}
-	return fmt.Sprintf("removed %s (clean, on main: nothing in them was not already in the rig)", strings.Join(c.removed, ", "))
+	return fmt.Sprintf("removed %s (clean, with nothing not on main but merges that add nothing: nothing in them was not already in the rig)", strings.Join(c.removed, ", "))
 }
 
 // NoSessionClaimsCheck is the mw doctor check that names the in-progress

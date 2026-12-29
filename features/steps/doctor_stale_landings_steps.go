@@ -17,6 +17,9 @@ import (
 func (c *doctorContext) registerStaleLandingsSteps(ctx *godog.ScenarioContext) {
 	ctx.Given(`^a rig with a landing worktree left (\d+) hours ago, clean and level with main$`, c.aRigWithALandingLeftHoursAgo)
 	ctx.Given(`^the landing worktree holds an uncommitted file$`, c.theLandingHoldsAnUncommittedFile)
+	ctx.Given(`^a rig with a landing worktree left (\d+) hours ago, at a clean merge of a story's branch with main, both since landed on main$`, c.aRigWithALandingAtACleanMerge)
+	ctx.Given(`^the landing worktree holds untracked links shots and test-results into the rig's own checkout$`, c.theLandingHoldsLinksIntoTheCheckout)
+	ctx.Then(`^the rig's own checkout still holds shots and test-results, with a file in each$`, c.theCheckoutStillHoldsTheLinkedDirs)
 	ctx.Then(`^the landing worktree is gone and git no longer lists it$`, c.theLandingIsGone)
 	ctx.Then(`^the landing worktree is still there$`, c.theLandingIsStillThere)
 	ctx.Then(`^the doctor log and the report both name the landing worktree's path$`, c.theLogAndReportNameTheLanding)
@@ -72,6 +75,103 @@ func (c *doctorContext) theLandingHoldsAnUncommittedFile() error {
 	// Writing the file moved the directory's modification time on; it is put
 	// back, as the file was left hours ago.
 	return c.ageTheLanding()
+}
+
+// aRigWithALandingAtACleanMerge is a landing where a close-out merged main into
+// a story's branch to test it, and the story landed afterwards: the landing's
+// HEAD is that throwaway merge, on no branch, with both parents on main.
+func (c *doctorContext) aRigWithALandingAtACleanMerge(hours int) error {
+	if err := c.aRigWithALandingLeftHoursAgo(hours); err != nil {
+		return err
+	}
+	rig := filepath.Join(c.landingsDir, "rig")
+	commit := func(file string) error {
+		if err := os.WriteFile(filepath.Join(rig, file), []byte(file+"\n"), 0o644); err != nil {
+			return err
+		}
+		if _, err := runGit(rig, "add", "-A"); err != nil {
+			return err
+		}
+		_, err := runGit(rig, "commit", "-qm", file)
+		return err
+	}
+	run := func(dir string, args ...string) error {
+		_, err := runGit(dir, args...)
+		return err
+	}
+	if err := run(rig, "checkout", "-q", "-b", "story"); err != nil {
+		return err
+	}
+	if err := commit("story.txt"); err != nil {
+		return err
+	}
+	if err := run(rig, "checkout", "-q", "main"); err != nil {
+		return err
+	}
+	if err := commit("main.txt"); err != nil {
+		return err
+	}
+	for _, step := range []struct {
+		dir  string
+		args []string
+	}{
+		{c.landingPath(), []string{"checkout", "-q", "--detach", "main"}},
+		{c.landingPath(), []string{"merge", "-q", "--no-ff", "-m", "tried", "story"}},
+		{rig, []string{"merge", "-q", "--no-ff", "-m", "landed", "story"}},
+	} {
+		if err := run(step.dir, step.args...); err != nil {
+			return err
+		}
+	}
+	return c.ageTheLanding()
+}
+
+// linkedDirs are the ignored paths a generator's run is lent in a landing, as
+// lampas holds them.
+var linkedDirs = []string{"shots", "test-results"}
+
+// theLandingHoldsLinksIntoTheCheckout ignores each linked directory with a
+// pattern ending in a slash, which does not match a link, and leaves the links
+// in the landing as a generator's run that was not undone would.
+func (c *doctorContext) theLandingHoldsLinksIntoTheCheckout() error {
+	rig := filepath.Join(c.landingsDir, "rig")
+	ignore := ""
+	for _, name := range linkedDirs {
+		ignore += "/" + name + "/\n"
+		if err := os.MkdirAll(filepath.Join(rig, name), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(rig, name, "kept.txt"), []byte("kept\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(rig, ".gitignore"), []byte(ignore), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"add", ".gitignore"}, {"commit", "-qm", "ignore"}} {
+		if _, err := runGit(rig, args...); err != nil {
+			return err
+		}
+	}
+	if _, err := runGit(c.landingPath(), "checkout", "-q", "--detach", "main"); err != nil {
+		return err
+	}
+	for _, name := range linkedDirs {
+		if err := os.Symlink(filepath.Join(rig, name), filepath.Join(c.landingPath(), name)); err != nil {
+			return err
+		}
+	}
+	return c.ageTheLanding()
+}
+
+func (c *doctorContext) theCheckoutStillHoldsTheLinkedDirs() error {
+	for _, name := range linkedDirs {
+		file := filepath.Join(c.landingsDir, "rig", name, "kept.txt")
+		if _, err := os.Stat(file); err != nil {
+			return fmt.Errorf("expected %s to be kept: %v", file, err)
+		}
+	}
+	return nil
 }
 
 // ageTheLanding sets the landing directory's modification time to landingHours
