@@ -240,3 +240,118 @@ func TestAWholeChecksSecondCalmWaitAfterTheTestsIsUnderTheDeadlineAndEndsInOneLi
 		t.Errorf("expected one line, got %q", refusal.Why)
 	}
 }
+
+// gateHandedOnWhileWaitedFor is the host's gate lock, held by another gate each
+// time the check comes to take it: the first Take is the tests', the second the
+// changed specs'. whileHeld[n] is what happens while the n-th Take waits, and is
+// told how to end the other gate.
+type gateHandedOnWhileWaitedFor struct {
+	*hostlock.Gate
+	whileHeld []func(end func())
+
+	mu    sync.Mutex
+	takes int
+	other application.GateTurn
+}
+
+func (g *gateHandedOnWhileWaitedFor) handOn() {
+	other, err := g.Gate.Take(context.Background(), "mw-gq6.894 closing out", nil)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err == nil {
+		g.other = other
+	}
+}
+
+func (g *gateHandedOnWhileWaitedFor) end() {
+	g.mu.Lock()
+	other := g.other
+	g.other = application.GateTurn{}
+	g.mu.Unlock()
+	if other.Holding != nil {
+		other.Holding.Release(context.Background())
+	}
+}
+
+func (g *gateHandedOnWhileWaitedFor) Take(ctx context.Context, holder string, held func(by string)) (application.GateTurn, error) {
+	g.mu.Lock()
+	n := g.takes
+	g.takes++
+	g.mu.Unlock()
+	turn, err := g.Gate.Take(ctx, holder, func(by string) {
+		if held != nil {
+			held(by)
+		}
+		if n < len(g.whileHeld) {
+			g.whileHeld[n](g.end)
+		}
+	})
+	if err == nil && n == 0 {
+		turn.Holding = handingOn{turn.Holding, g.handOn}
+	}
+	return turn, err
+}
+
+// A check given a long wait that waited most of it for the gate lock, and then
+// passed the rig's tests, still gives the changed specs a wait of their own, as
+// long as the check's, from when the tests passed (mw-gq6.2382).
+func TestChangedSpecsAfterALongGateLockWaitStillGetAWait(t *testing.T) {
+	const limit = 40 * time.Minute
+	run := func(t *testing.T, specsWait func(clock *callClock, end func())) (application.CheckReport, *specsCounted, error) {
+		t.Helper()
+		clock := newCallClock()
+		checks := &slowChecks{took: 10 * time.Minute, pass: true, clock: clock}
+		w := newWholeCheckBesideTheGateLock(t, checks)
+		lock := &gateHandedOnWhileWaitedFor{Gate: w.gate, whileHeld: []func(func()){
+			// The tests wait 35 of the 40 minutes for the other gate.
+			func(end func()) { clock.Pass(35 * time.Minute); end() },
+			func(end func()) { specsWait(clock, end) },
+		}}
+		lock.handOn()
+		t.Cleanup(lock.end)
+		specs := &specsCounted{}
+		report, err := application.Check{
+			Tracker: aStoryOnTheLaptop(), Landing: aLandingAtATip{&fakeRetryLanding{AheadCount: 1}, "abc1234"},
+			Checks: checks, SpecChecks: specs, Slot: w.slots, GateLock: lock, Records: w.records,
+			PartSlotWait: limit, HandBackAtOnce: true, CallNow: clock.Now, GateNoticeEvery: 40 * time.Millisecond,
+			Host: "laptop", Remote: "origin",
+			Rigs: map[string]string{"millwright": w.rigDir}, Out: writerOf(w.told),
+		}.Run(context.Background(), "mw-x.1")
+		if checks.runs != 1 {
+			t.Errorf("expected the tests to run once, got %d", checks.runs)
+		}
+		return report, specs, err
+	}
+
+	t.Run("the other gate ends inside it", func(t *testing.T) {
+		report, specs, err := run(t, func(clock *callClock, end func()) {
+			clock.Pass(20 * time.Minute)
+			end()
+		})
+		if err != nil {
+			t.Fatalf("expected the check to pass, got %v\n%s", err, report)
+		}
+		if specs.runs != 1 {
+			t.Errorf("expected the changed specs to run once, they ran %d times", specs.runs)
+		}
+	})
+
+	t.Run("it is bounded", func(t *testing.T) {
+		report, specs, err := run(t, func(clock *callClock, _ func()) { clock.Pass(limit + time.Minute) })
+		if err == nil {
+			t.Fatalf("expected the check not to pass while the gate lock was held\n%s", report)
+		}
+		if specs.runs != 0 {
+			t.Errorf("expected the changed specs not to run, they ran %d times", specs.runs)
+		}
+		refusal := slotRefusalOf(report)
+		if refusal == nil {
+			t.Fatalf("expected a refusal that the changed specs did not start, got %+v", report.Refusals)
+		}
+		for _, want := range []string{"changed specs did not start", "wait limit", "41m", "mw-gq6.894"} {
+			if !strings.Contains(refusal.Why, want) {
+				t.Errorf("expected the line to say %q, got %q", want, refusal.Why)
+			}
+		}
+	})
+}

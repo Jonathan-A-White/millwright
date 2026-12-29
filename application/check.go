@@ -101,7 +101,9 @@ type Check struct {
 
 	// PartSlotWait is the most a check waits for the slot, a --part or the whole
 	// of one (mw-gq6.817); CheckPartSlotWait when zero. A whole check spends it
-	// once across the slot, the gate lock and the calm host (mw-gq6.915).
+	// once across the slot, the gate lock and the calm host (mw-gq6.915), and,
+	// with HandBackAtOnce, once more for what follows tests that passed
+	// (mw-gq6.2382).
 	PartSlotWait time.Duration
 
 	// HandBackAtOnce is set for a whole check whose wait limit (PartSlotWait) is
@@ -617,7 +619,9 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	// other checks of the rig and apart from a landing's. Every wait of the check
 	// is one deadline from here (mw-gq6.915): the slot, the gate lock and a calm
 	// host before the tests, and after them the slot and gate lock of the changed
-	// specs and the wait for a calm host before a run again (mw-gq6.918).
+	// specs and the wait for a calm host before a run again (mw-gq6.918); a check
+	// with HandBackAtOnce begins the deadline afresh when the tests pass
+	// (mw-gq6.2382).
 	// It is read by the check's clock (CallNow), so that a test that moves the clock
 	// by hand is not at the mercy of the real time the host takes (mw-gq6.991).
 	// It starts with the call, not here: the story was read, and each tracker call
@@ -633,6 +637,13 @@ func (k Check) check(ctx context.Context, storyID string) (CheckReport, error) {
 	// of the gate to the call is filled in below.
 	slotted := &runSlotChecks{k: k, c: c, attempt: report.Attempt, inner: k.Checks}
 	tests := &lastChecks{inner: slotted}
+	// A check given a long wait, which no call cuts off, gives what follows the
+	// rig's tests, the changed specs above all, a wait of its own from when they
+	// pass, as long again: the waits before them and their run may have spent it
+	// all, and a lock the specs need would then not be waited for (mw-gq6.2382).
+	if k.HandBackAtOnce {
+		tests.passed = func() { began = k.callNow() }
+	}
 	checks := Checks(tests)
 	load := k.Load
 	loadBound, handBack := k.LoadBound, func(ctx context.Context, reading LoadReading, since time.Time, waited time.Duration, again bool) error {

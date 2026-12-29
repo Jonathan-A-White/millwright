@@ -345,7 +345,11 @@ call, which is cut off at 600 seconds with no words (mw-gq6.939); that is the ha
   behind two long gates). A wait that outlasts it ends in one line saying the wait
   limit was reached, naming the holder, and that the Builder hands back at once and
   does not run it again (`Check.HandBackAtOnce`): no place is kept. `--background`
-  detaches the check with `--wait` 40m (the log is the story's `check-N.log`).
+  detaches the check with `--wait` 40m (the log is the story's `check-N.log`). When
+  the rig's tests pass, such a check begins its deadline afresh for what follows them,
+  the changed specs' slot, gate lock and calm host above all: a wait of their own, as
+  long as `--wait` again (mw-gq6.2382: a check that had waited most of its 40m for the
+  gate lock refused the specs after under a second, its tests just passed).
   A wait for the merge slot that such a check can tell will reach its limit is not made
   (mw-gq6.2194, `Check.batchOutlasts`; the changed specs' own process is one such check):
   the slot is held alone by a batch landing (`SlotHolderReader.HeldAlone`) that is expected

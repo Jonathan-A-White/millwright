@@ -33,8 +33,10 @@ func CheckTestsKeptFileName(attempt int) string {
 // lastChecks remembers the rig's last tests that ran.
 type lastChecks struct {
 	inner Checks
-	mu    sync.Mutex
-	ran   Checked
+	// passed, when it is set, is told each time the tests ran and passed.
+	passed func()
+	mu     sync.Mutex
+	ran    Checked
 }
 
 func (l *lastChecks) Run(ctx context.Context, rig, dir string) (Checked, error) {
@@ -42,6 +44,9 @@ func (l *lastChecks) Run(ctx context.Context, rig, dir string) (Checked, error) 
 	l.mu.Lock()
 	l.ran = checked
 	l.mu.Unlock()
+	if l.passed != nil && err == nil && checked.Passed && !checked.NotRun {
+		l.passed()
+	}
 	return checked, err
 }
 
