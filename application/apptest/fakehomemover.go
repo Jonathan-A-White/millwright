@@ -19,6 +19,9 @@ type FakeHomeMover struct {
 
 	Answers bool
 	Outcome application.HomeMoveOutcome
+	// Err is returned by every move beside Outcome, as a move that could not be
+	// started or was cut off is.
+	Err error
 
 	moves []string
 	spent map[string]bool
@@ -48,7 +51,7 @@ func (f *FakeHomeMover) MoveHome(_ context.Context, args []string) (application.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.moves = append(f.moves, strings.Join(args, " "))
-	return f.Outcome, nil
+	return f.Outcome, f.Err
 }
 
 // Moves reports every move asked for, each its arguments after `mw home move`

@@ -26,6 +26,7 @@ func registerPosternMoveHomeSteps(ctx *godog.ScenarioContext, c *posternInboxCon
 	ctx.Given(`^the tracker cannot be reached$`, c.theTrackerCannotBeReached)
 	ctx.Given(`^a move-home to "([^"]*)" signed by "([^"]*)", sent (\d+) minutes ago, with txid "([^"]*)"$`, c.aMoveHomeSignedBy)
 	ctx.Given(`^an unsigned move-home to "([^"]*)", sent (\d+) minutes ago, with txid "([^"]*)"$`, c.anUnsignedMoveHome)
+	ctx.Given(`^mw home move is cut off after printing "([^"]*)"$`, c.theHomeMoveIsCutOff)
 	ctx.Then(`^mw home move ran once, as "([^"]*)"$`, c.mwHomeMoveRanOnceAs)
 	ctx.Then(`^mw home move did not run$`, c.mwHomeMoveDidNotRun)
 	ctx.Then(`^bead "([^"]*)"'s first comment starts "([^"]*)"$`, c.beadsFirstCommentStarts)
@@ -71,6 +72,13 @@ func (c *posternInboxContext) theOldHomeAnswers() error {
 func (c *posternInboxContext) theOldHomeDoesNotAnswer() error {
 	c.moveHomeWorld()
 	c.mover.Answers = false
+	return nil
+}
+
+func (c *posternInboxContext) theHomeMoveIsCutOff(printed string) error {
+	c.moveHomeWorld()
+	c.mover.Outcome = application.HomeMoveOutcome{Exit: -1, Output: printed + "\n"}
+	c.mover.Err = errors.New("mw home move was cut off")
 	return nil
 }
 
