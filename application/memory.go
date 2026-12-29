@@ -324,21 +324,17 @@ type commitOnly struct{ RecordVault }
 // Push implements RecordVault: nothing is pushed.
 func (commitOnly) Push(context.Context) (int, error) { return 0, nil }
 
-// recordAfterRoom is record for the write that follows a make-room, unpushed
-// being the error of make-room's push when it did not go (else nil). The verb
-// goes on when its own push does not go either: ending is the error it is to end
-// with once it has said what it wrote, the later push's when that failed too.
-// When the later push goes it carries make-room's commit, which is said, and the
-// ending is still make-room's error, so a push that did not go is never silent.
+// recordAfterRoom is record for the write of a verb that may follow a make-room,
+// unpushed being the error of make-room's push when it did not go (else nil).
+// The verb goes on when its own push does not go: ending is the error it is to
+// end with once it has said what it wrote (pushEnding). After a make-room whose
+// push did not go, the ending is the later push's when that failed too; when it
+// goes it carries make-room's commit, which is said, and the ending is still
+// make-room's error, so a push that did not go is never silent.
 func (m Memory) recordAfterRoom(ctx context.Context, unpushed error, subject string, paths ...string) (ending, err error) {
-	err = m.record(ctx, subject, paths...)
-	switch {
-	case unpushed == nil:
-		return nil, err
-	case errors.Is(err, ErrVaultNotPushed):
-		return err, nil
-	case err != nil:
-		return nil, err
+	ending, err = pushEnding(m.record(ctx, subject, paths...))
+	if unpushed == nil || ending != nil || err != nil {
+		return ending, err
 	}
 	fmt.Fprintln(m.Out, "the second push went: it carried make-room's commit too")
 	return unpushed, nil
@@ -356,8 +352,9 @@ func (m Memory) putAndRecord(ctx context.Context, rig string, fact RigFact, subj
 // Add writes a new current fact. It ends by saying plainly what happened:
 // "added <slug>" (with the near facts named), or "not added: <why>" with the
 // error returned, so the exit code matches the sentence. A push that does not
-// go in make-room does not stop it: the fact is written, "added" is said and the
-// command then ends with the push's error (mw-gq6.2301).
+// go, make-room's or its own, does not stop it: the fact is written, "added" and
+// the warnings are said and the command then ends with the push's error
+// (mw-gq6.2301, mw-gq6.2388).
 func (m Memory) Add(ctx context.Context, req MemoryAdd) error {
 	if !req.NoBoot && strings.TrimSpace(req.Question) != "" {
 		return m.notAdded(fmt.Errorf("--question goes with --boot no"))
@@ -1080,11 +1077,12 @@ func (m Memory) Retire(ctx context.Context, rig, slug, reason string) error {
 	if evalPath != "" {
 		paths = append(paths, evalPath)
 	}
-	if err := m.record(ctx, "retire "+rig+" "+slug, paths...); err != nil {
+	ending, err := pushEnding(m.record(ctx, "retire "+rig+" "+slug, paths...))
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(m.Out, "retired %s\n", slug)
-	return nil
+	return ending
 }
 
 // settleEvalQuestions deals with the questions of eval.md that expect a fact
@@ -1158,14 +1156,15 @@ func (m Memory) Recheck(ctx context.Context, rig, slug, why string) error {
 		fact.Reason = why
 	}
 	before := facts
-	if err := m.putAndRecord(ctx, rig, fact, "recheck "+rig+" "+slug); err != nil {
+	ending, err := pushEnding(m.putAndRecord(ctx, rig, fact, "recheck "+rig+" "+slug))
+	if err != nil {
 		return err
 	}
 	if err := m.warnPushedOut(ctx, rig, before, withFact(before, fact), "is flagged to recheck now"); err != nil {
 		return err
 	}
 	fmt.Fprintf(m.Out, "flagged %s to recheck\n", slug)
-	return nil
+	return ending
 }
 
 // Demote keeps a current fact out of the boot render (boot: no). The fact stays
@@ -1220,11 +1219,12 @@ func (m Memory) Demote(ctx context.Context, rig, slug, question string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.record(ctx, "demote "+rig+" "+slug, append(written, path)...); err != nil {
+	ending, err := pushEnding(m.record(ctx, "demote "+rig+" "+slug, append(written, path)...))
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(m.Out, "demoted %s out of the boot render\n", slug)
-	return nil
+	return ending
 }
 
 // DemoteAuto is Demote with the question made for it: the first of the fact's
@@ -1296,9 +1296,10 @@ func appendEvalQuestion(text, question, slug string) string {
 // the fact's line: when that takes it over the budget, a plain promote says so
 // as add does (warnOverBudget); with makeRoom it first makes room as add
 // --make-room does, and when nothing can be taken it refuses and changes
-// nothing, the fact staying demoted (mw-gq6.1859). A push that does not go in
-// make-room does not stop it: the fact is promoted, "promoted" is said and the
-// command then ends with the push's error (mw-gq6.2345).
+// nothing, the fact staying demoted (mw-gq6.1859). A push that does not go,
+// make-room's or its own, does not stop it: the fact is promoted, "promoted" and
+// the warnings are said and the command then ends with the push's error
+// (mw-gq6.2345, mw-gq6.2388).
 func (m Memory) Promote(ctx context.Context, rig, slug string, makeRoom bool) error {
 	_, files, facts, err := m.load(ctx, rig)
 	if err != nil {
@@ -1804,7 +1805,8 @@ func (m Memory) MakeRoom(ctx context.Context, req MemoryMakeRoom) error {
 // does not go does not stop the rest: they are committed without a push of their
 // own, left to a later push (a caller's own, or mw sync), and that first push's
 // error (ErrVaultNotPushed) is returned once they are made. A demotion whose
-// commit fails stops there.
+// commit fails stops there; its error names the demotions before it that are
+// committed and not pushed, in words only, so it is no ErrVaultNotPushed.
 func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigFact, dryRun bool) error {
 	if m.Budget <= 0 {
 		return fmt.Errorf("there is no boot render budget to make room under")
@@ -1851,6 +1853,7 @@ func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigF
 	}
 	fmt.Fprintf(m.Out, "render before: %d/%d bytes\n", size, m.Budget)
 	var unpushed error
+	var notSent []string // the demotions committed and not pushed
 	for _, move := range moves {
 		if dryRun {
 			fmt.Fprintf(m.Out, "would demote %s  (Q: %s)\n  %s (tier: %s)\n", move.slug, move.question, move.slug, roomTierNames[move.tier])
@@ -1858,10 +1861,17 @@ func (m Memory) makeRoom(ctx context.Context, rig string, bytes int, extra *RigF
 		}
 		if err := m.Demote(ctx, rig, move.slug, move.question); err != nil {
 			if !errors.Is(err, ErrVaultNotPushed) {
+				if unpushed != nil {
+					// %v: a caller goes on past ErrVaultNotPushed, and this commit failed.
+					return fmt.Errorf("%w; the demotions before it are committed and not pushed (%s): %v", err, strings.Join(notSent, ", "), unpushed)
+				}
 				return err
 			}
 			// m is a copy: the caller's vault still pushes.
 			unpushed, m.Vault = err, commitOnly{m.Vault}
+		}
+		if unpushed != nil {
+			notSent = append(notSent, move.slug)
 		}
 		fmt.Fprintf(m.Out, "make-room took %s (tier: %s)\n", move.slug, roomTierNames[move.tier])
 	}

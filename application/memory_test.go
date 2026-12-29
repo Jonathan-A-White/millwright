@@ -2895,3 +2895,117 @@ func TestMigrateStopsWhenItsCommitFails(t *testing.T) {
 		t.Errorf("migrate reported after a commit that failed (%d pushes):\n%s", vault.pushes, out)
 	}
 }
+
+// aGateAmongNamesakes is a rig of one fact about the gate, which one question
+// finds, and three more that say "gate" too: once the first is retired or
+// flagged it falls out of that question's top results.
+func aGateAmongNamesakes() *editableFiles {
+	return &editableFiles{
+		files: map[string]string{
+			"gate.md":   queryFact("gate", "The gate runs make test then make lint."),
+			"gate-b.md": queryFact("gate", "The gate waits for a calm host."),
+			"gate-c.md": queryFact("gate", "The gate queues behind the merge slot."),
+			"gate-d.md": queryFact("gate", "The gate prints its log when red."),
+		},
+		eval: "Q: gate\nexpect: gate\n",
+	}
+}
+
+// A verb whose write is committed and only not pushed has done its work: it says
+// all it would have said on a good run, its warnings too, and then ends with the
+// push's error, so nobody runs it a second time (mw-gq6.2389).
+func TestMemoryVerbsSayWhatTheyWroteWhenThePushFails(t *testing.T) {
+	ctx := context.Background()
+	onFullRig := func() (*editableFiles, application.Memory, *bytes.Buffer) {
+		files, m, out, _ := aFullRig()
+		withADemotedFact(files)
+		return files, m, out
+	}
+	onNamesakes := func() (*editableFiles, application.Memory, *bytes.Buffer) {
+		files, out := aGateAmongNamesakes(), &bytes.Buffer{}
+		return files, anEditableMemory(files, &recordingVault{}, out), out
+	}
+	onDemotable := func() (*editableFiles, application.Memory, *bytes.Buffer) {
+		files, out := demotable(), &bytes.Buffer{}
+		return files, anEditableMemory(files, &recordingVault{}, out), out
+	}
+	for name, c := range map[string]struct {
+		rig  func() (*editableFiles, application.Memory, *bytes.Buffer)
+		run  func(application.Memory) error
+		said []string
+	}{
+		"add": {onFullRig, func(m application.Memory) error {
+			return m.Add(ctx, application.MemoryAdd{Rig: "kiln", Subject: "clk", Source: "mw-1", Kind: application.FactGotcha, Sentence: newClockFact})
+		}, []string{"added the-clock-fixture-starts-at", "WARN: the render is ", "over the budget by "}},
+		"supersede": {onFullRig, func(m application.Memory) error {
+			return m.Supersede(ctx, application.MemorySupersede{Rig: "kiln", Old: "charly", Slug: "charly-new", Source: "mw-1",
+				Sentence: "The charly fixture builds its vault in a temporary directory every run and removes it after."})
+		}, []string{"superseded charly with charly-new", "WARN: the render is over the budget by "}},
+		"retire": {onNamesakes, func(m application.Memory) error {
+			return m.Retire(ctx, "kiln", "gate", "stale")
+		}, []string{"retired gate\n", "is retired now"}},
+		"recheck": {onNamesakes, func(m application.Memory) error {
+			return m.Recheck(ctx, "kiln", "gate", "in doubt")
+		}, []string{"flagged gate to recheck", "is flagged to recheck now"}},
+		"demote": {onDemotable, func(m application.Memory) error {
+			return m.Demote(ctx, "kiln", "gate", "gate make lint")
+		}, []string{"demoted gate out of the boot render"}},
+		"plain promote": {onFullRig, func(m application.Memory) error {
+			return m.Promote(ctx, "kiln", "zulu", false)
+		}, []string{"promoted zulu into the boot render", "WARN: the render is ", "over the budget by "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, m, out := c.rig()
+			vault := &faultyVault{pushErrs: []error{errNoGitHub}}
+			m.Vault = vault
+			err := c.run(m)
+			for _, said := range c.said {
+				if !strings.Contains(out.String(), said) {
+					t.Errorf("does not say %q:\n%s", said, out)
+				}
+			}
+			if !errors.Is(err, application.ErrVaultNotPushed) || !errors.Is(err, errNoGitHub) {
+				t.Errorf("want the push's error, got %v", err)
+			}
+			if len(vault.messages) != 1 || vault.pushes != 1 {
+				t.Errorf("want one commit and one push, got %d pushes of %v", vault.pushes, vault.messages)
+			}
+		})
+	}
+}
+
+// A commit that fails stops the verb: it says nothing of having written
+// (mw-gq6.2388).
+func TestMemoryRetireSaysNothingOfRetiringWhenItsCommitFails(t *testing.T) {
+	var out bytes.Buffer
+	m := anEditableMemory(aGateAmongNamesakes(), &recordingVault{}, &out)
+	m.Vault = &faultyVault{commitFails: "retire"}
+	err := m.Retire(context.Background(), "kiln", "gate", "stale")
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+		t.Errorf("want the commit's error, got %v", err)
+	}
+	if strings.Contains(out.String(), "retired gate") {
+		t.Errorf("says it retired after a commit that failed:\n%s", &out)
+	}
+}
+
+// A commit that fails after an earlier demotion's push failed names that earlier
+// demotion, which is committed and not pushed, in words only: a caller goes on
+// past ErrVaultNotPushed, and here a commit failed (mw-gq6.2392).
+func TestMakeRoomNamesTheUnpushedDemotionWhenALaterCommitFails(t *testing.T) {
+	files, m, out, _ := aFullRig()
+	m.Vault = &faultyVault{pushErrs: []error{errNoGitHub}, commitFails: "demote kiln bravo"}
+	want := roomLine("alpha", "The alpha service restarts only after its socket file is removed by hand.") + 5
+	err := m.MakeRoom(context.Background(), application.MemoryMakeRoom{Rig: "kiln", Bytes: want})
+	if err == nil || errors.Is(err, application.ErrVaultNotPushed) {
+		t.Fatalf("want an error that is not ErrVaultNotPushed, got %v\n%s", err, out)
+	}
+	for _, named := range []string{"index.lock exists", "alpha", "committed", "not pushed", errNoGitHub.Error()} {
+		if !strings.Contains(err.Error(), named) {
+			t.Errorf("the error does not hold %q: %v", named, err)
+		}
+	}
+	if !demoted(files, "alpha") {
+		t.Errorf("alpha is not demoted:\n%s", out)
+	}
+}

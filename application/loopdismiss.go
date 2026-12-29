@@ -151,7 +151,8 @@ func (d LoopDismiss) Run(ctx context.Context, refs []string, bead, why string) e
 	if why != "" {
 		how = "decided: " + why
 	}
-	if err := recordInVault(ctx, d.Vault, d.Warn, "mw loop dismiss: "+strings.Join(ids, ", ")+" "+how, []string{path}); err != nil {
+	ending, err := pushEnding(recordInVault(ctx, d.Vault, d.Warn, "mw loop dismiss: "+strings.Join(ids, ", ")+" "+how, []string{path}))
+	if err != nil {
 		return fmt.Errorf("mw loop dismiss: %w", err)
 	}
 	if d.Out != nil {
@@ -162,6 +163,9 @@ func (d LoopDismiss) Run(ctx context.Context, refs []string, bead, why string) e
 				}
 			}
 		}
+	}
+	if ending != nil {
+		return fmt.Errorf("mw loop dismiss: %w", ending)
 	}
 	return nil
 }

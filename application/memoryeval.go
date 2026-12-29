@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	pathpkg "path"
 	"strings"
@@ -490,6 +491,9 @@ func (m Memory) evalFix(ctx context.Context, rig string, reword bool) error {
 			}
 		}
 	}
+	// unpushed is the push's error when the fix is committed and not pushed: the
+	// report is still said, and the command ends with it too.
+	var unpushed error
 	if len(edits) == 0 {
 		fmt.Fprintln(m.Out, "nothing stale")
 	} else {
@@ -509,7 +513,7 @@ func (m Memory) evalFix(ctx context.Context, rig string, reword bool) error {
 			return err
 		}
 		path := pathpkg.Join(SeatsDir, m.Seat, RigsDir, rig, EvalFile)
-		if err := m.record(ctx, "eval fix "+rig, path); err != nil {
+		if unpushed, err = pushEnding(m.record(ctx, "eval fix "+rig, path)); err != nil {
 			return err
 		}
 	}
@@ -525,7 +529,7 @@ func (m Memory) evalFix(ctx context.Context, rig string, reword bool) error {
 			fmt.Fprintln(m.Out, line)
 		}
 	}
-	return report.err()
+	return errors.Join(report.err(), unpushed)
 }
 
 // rewordNote runs a question again with the expect a fix gave it, over all the
