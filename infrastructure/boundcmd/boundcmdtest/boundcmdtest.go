@@ -150,3 +150,42 @@ func gone(pid int) bool {
 	}
 	return false
 }
+
+// CancelledWhileRunning makes the call with a program that runs says, a shell
+// line, then waits to be killed, cancels it once the program is waiting, and
+// returns the call's error. setup puts program in the outside program's place.
+func CancelledWhileRunning(t *testing.T, says string, setup func(program string) func(context.Context) error) error {
+	t.Helper()
+	dir := t.TempDir()
+	program, mark := filepath.Join(dir, "program"), filepath.Join(dir, "running")
+	script := fmt.Sprintf("#!/bin/sh\n%s\n: >'%s'\nexec sleep 60\n", says, mark)
+	// As in Case.run: no fork may hold the script open for writing.
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(program, []byte(script), 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	call := setup(program)
+	done := make(chan error, 1)
+	go func() { done <- call(ctx) }()
+
+	ticks := time.NewTicker(10 * time.Millisecond)
+	defer ticks.Stop()
+	for {
+		select {
+		case err := <-done:
+			if ctx.Err() == nil {
+				t.Fatalf("the call returned before it was cancelled: %v", err)
+			}
+			return err
+		case <-ticks.C:
+			if _, err := os.Stat(mark); err == nil {
+				stop()
+			}
+		}
+	}
+}

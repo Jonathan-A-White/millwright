@@ -38,8 +38,9 @@ type PosternHomeMover interface {
 	// txid even when the tracker, where the pass marks what it applied, cannot
 	// be reached.
 	Spend(ctx context.Context, txid string) (fresh bool, err error)
-	// MoveHome runs `mw home move` with args and reports how it ran. Only a
-	// move that could not be started at all is an error.
+	// MoveHome runs `mw home move` with args and reports how it ran. A move that
+	// could not be started is an error, and so is one that was cut off, whose
+	// outcome holds what it had printed.
 	MoveHome(ctx context.Context, args []string) (HomeMoveOutcome, error)
 }
 
@@ -162,7 +163,12 @@ func (i PosternInbox) applyMoveHome(ctx context.Context, m PosternInboxMessage, 
 
 	outcome, err := i.HomeMover.MoveHome(ctx, args)
 	if err != nil {
-		outcome = HomeMoveOutcome{Exit: -1, Output: fmt.Sprintf("mw home move could not be started: %v", err)}
+		// It could not be started, or was cut off with some of its output printed.
+		printed := outcome.Output
+		if printed != "" && !strings.HasSuffix(printed, "\n") {
+			printed += "\n"
+		}
+		outcome = HomeMoveOutcome{Exit: -1, Output: printed + fmt.Sprintf("mw home move did not finish: %v", err)}
 	}
 	result.Detail = fmt.Sprintf("exit %d", outcome.Exit)
 	text := fmt.Sprintf("MOVE-HOME to %s ran: %s, exit %d %s\n\n%s", target, command, outcome.Exit, source, handsOutputBlock(outcome.Output))

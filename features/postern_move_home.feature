@@ -119,3 +119,13 @@ Feature: mw postern inbox --apply moves the home on the Governor's tap
     When mw postern inbox --apply is run
     And mw postern inbox --apply is run
     Then mw home move ran once, as "desktop --old-home-dead"
+
+  Scenario: A move that was cut off keeps what it had printed and is not called one that could not be started
+    Given the old home does not answer ssh
+    And mw home move is cut off after printing "Step 1 of 6: stopped"
+    And a move-home to "desktop" signed by "governor-pubkey-hex", sent 5 minutes ago, with txid "tx-cut"
+    When mw postern inbox --apply is run
+    Then reading succeeds
+    And bead "mw-home"'s last comment contains "Step 1 of 6: stopped"
+    And bead "mw-home"'s last comment contains "mw home move did not finish: mw home move was cut off"
+    And mail "Home move to desktop: exit -1" was sent to mayor
