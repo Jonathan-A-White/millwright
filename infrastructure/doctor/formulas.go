@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
 )
 
 var _ application.DoctorCheck = (*Formulas)(nil)
@@ -141,11 +141,10 @@ func (f *Formulas) head(ctx context.Context) (string, error) {
 	if program == "" {
 		program = "git"
 	}
-	cmd := exec.CommandContext(ctx, program, "-C", f.FactoryDir, "rev-parse", "HEAD")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := gitcmd.Command(ctx, program, "", "-C", f.FactoryDir, "rev-parse", "HEAD")
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(errs.String()))
 	}
 	return strings.TrimSpace(out.String()), nil

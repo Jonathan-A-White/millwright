@@ -17,6 +17,7 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/infrastructure/atomicfile"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
 )
 
 var _ application.WatchProbes = (*Probes)(nil)
@@ -89,9 +90,9 @@ func (p *Probes) ReadHealth(ctx context.Context, host string) (string, error) {
 		program = "ssh"
 	}
 	argv := append([]string{"-o", "BatchMode=yes", "-o", fmt.Sprintf("ConnectTimeout=%d", int(Timeout/time.Second))}, application.SSHKeepalive()...)
-	out, err := exec.CommandContext(ctx, program,
-		append(argv, "--", host, "cat "+application.WatchHealthFile)...).Output()
-	if err == nil {
+	out, err := boundcmd.Group(exec.CommandContext(ctx, program,
+		append(argv, "--", host, "cat "+application.WatchHealthFile)...)).Output()
+	if err = boundcmd.Ended(err); err == nil {
 		return string(out), nil
 	}
 

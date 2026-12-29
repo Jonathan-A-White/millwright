@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
 )
 
 var _ application.DoctorCheck = (*VaultObjects)(nil)
@@ -553,12 +555,11 @@ func (v *VaultObjects) run(ctx context.Context, dir string, args ...string) (str
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
 	}
-	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := gitcmd.Command(ctx, program, "", args...)
 	var out, errs bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errs
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", program, strings.Join(args, " "), err, strings.TrimSpace(errs.String()))
 	}
 	return out.String(), nil

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd/boundcmdtest"
@@ -49,6 +50,97 @@ func TestMayorGoneCureReturnsWhenMayorUpLeavesAChild(t *testing.T) {
 					return fmt.Errorf("the window read was %q", check.window)
 				}
 				return err
+			}
+		},
+	})
+}
+
+// saidWell is nil when a call that succeeded read what the program printed.
+func saidWell(out string, err error) error {
+	if err == nil && strings.TrimSpace(out) != "well" {
+		return fmt.Errorf("the output read was %q", out)
+	}
+	return err
+}
+
+func TestBoostFitAskReturnsWhenItsSSHLeavesAChild(t *testing.T) {
+	t.Parallel()
+	boundcmdtest.LeavesAChild(t, boundcmdtest.Case{
+		Says: "echo well",
+		Setup: func(t *testing.T, program string) func(context.Context) error {
+			fit := &BoostFit{}
+			return func(ctx context.Context) error {
+				out, exit, err := fit.ask(ctx, []string{program, "host"})
+				if err == nil && exit != 0 {
+					return fmt.Errorf("the exit read was %d", exit)
+				}
+				return saidWell(string(out), err)
+			}
+		},
+	})
+}
+
+func TestTunnelSSHReturnsWhenItsSSHLeavesAChild(t *testing.T) {
+	t.Parallel()
+	boundcmdtest.LeavesAChild(t, boundcmdtest.Case{
+		Says: "echo well",
+		Setup: func(t *testing.T, program string) func(context.Context) error {
+			tunnel := &Tunnel{SSH: program}
+			return func(ctx context.Context) error {
+				return saidWell(tunnel.runSSH(ctx, "host", "true"))
+			}
+		},
+	})
+}
+
+func TestFormulasHeadReturnsWhenItsGitLeavesAChild(t *testing.T) {
+	t.Parallel()
+	boundcmdtest.LeavesAChild(t, boundcmdtest.Case{
+		Says: "echo well",
+		Setup: func(t *testing.T, program string) func(context.Context) error {
+			formulas := &Formulas{Program: program, FactoryDir: t.TempDir()}
+			return func(ctx context.Context) error {
+				return saidWell(formulas.head(ctx))
+			}
+		},
+	})
+}
+
+func TestVaultDirtyGitReturnsWhenItsGitLeavesAChild(t *testing.T) {
+	t.Parallel()
+	boundcmdtest.LeavesAChild(t, boundcmdtest.Case{
+		Says: "echo well",
+		Setup: func(t *testing.T, program string) func(context.Context) error {
+			check := &VaultDirty{Program: program, Dir: t.TempDir()}
+			return func(ctx context.Context) error {
+				return saidWell(check.git(ctx, "status"))
+			}
+		},
+	})
+}
+
+func TestVaultGitignoreGitReturnsWhenItsGitLeavesAChild(t *testing.T) {
+	t.Parallel()
+	boundcmdtest.LeavesAChild(t, boundcmdtest.Case{
+		Says: "echo well",
+		Setup: func(t *testing.T, program string) func(context.Context) error {
+			check := &VaultGitignore{Program: program, Dir: t.TempDir()}
+			return func(ctx context.Context) error {
+				return saidWell(check.git(ctx, "status"))
+			}
+		},
+	})
+}
+
+func TestVaultObjectsRunReturnsWhenItsGitLeavesAChild(t *testing.T) {
+	t.Parallel()
+	boundcmdtest.LeavesAChild(t, boundcmdtest.Case{
+		Says: "echo well",
+		Setup: func(t *testing.T, program string) func(context.Context) error {
+			check := &VaultObjects{Program: program}
+			dir := t.TempDir()
+			return func(ctx context.Context) error {
+				return saidWell(check.run(ctx, dir, "status"))
 			}
 		},
 	})

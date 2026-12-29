@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/Jonathan-A-White/millwright/application"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
 )
 
 // Birth is the adapter behind application.VaultBirth: it lays a template into a
@@ -127,13 +129,16 @@ func (b *Birth) backToRoot(ctx context.Context, dir string) error {
 // and bd warns on every call at any other (mw-gq6.451). Git keeps no mode for
 // a directory, so nothing tracked changes.
 func (b *Birth) Clone(ctx context.Context, url, dir string) error {
-	cmd := exec.CommandContext(ctx, Git, "clone", "-q", url, dir)
+	// Bounded by Wait and not gitcmd.Command: mw init --join is run by a person,
+	// and the clone's ssh may ask at the terminal (an unknown host key, a key's
+	// passphrase), which it cannot from a process group of its own.
+	cmd := boundcmd.Wait(exec.CommandContext(ctx, Git, "clone", "-q", url, dir))
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), b.env...)
 
 	var out, errs bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errs
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		return fmt.Errorf("%s clone %s %s: %w: %s", Git, url, dir, err, strings.TrimSpace(errs.String()))
 	}
 	beads := filepath.Join(dir, ".beads")
@@ -208,14 +213,13 @@ func (b *Birth) WriteIfAbsent(_ context.Context, path, text string) (bool, error
 // git runs one git command in dir, with any -c settings ahead of the command,
 // and never prompts.
 func (b *Birth) git(ctx context.Context, dir string, settings []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, Git, append(settings, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), b.env...)
+	cmd := gitcmd.Command(ctx, Git, dir, append(settings, args...)...)
+	cmd.Env = append(cmd.Env, b.env...)
 
 	var out, errs bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errs
-	if err := cmd.Run(); err != nil {
+	if err := boundcmd.Ended(cmd.Run()); err != nil {
 		return "", fmt.Errorf("%s %s in %s: %w: %s", Git, strings.Join(args, " "), dir, err, strings.TrimSpace(errs.String()))
 	}
 	return out.String(), nil

@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -19,6 +18,8 @@ import (
 
 	"github.com/Jonathan-A-White/millwright/application"
 	"github.com/Jonathan-A-White/millwright/domain"
+	"github.com/Jonathan-A-White/millwright/infrastructure/boundcmd"
+	"github.com/Jonathan-A-White/millwright/infrastructure/gitcmd"
 )
 
 // Files reads the checkouts of the rigs on this host from disk.
@@ -159,12 +160,7 @@ const originBranchLimit = 20 * time.Second
 func (Files) BranchOnOrigin(rigDir, branch string) (bool, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), originBranchLimit)
 	defer cancel()
-	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", rigDir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		out, err := cmd.Output()
-		return strings.TrimSpace(string(out)), err
-	}
+	git := func(args ...string) (string, error) { return originGit(ctx, rigDir, args...) }
 	if _, err := git("rev-parse", "--git-dir"); err != nil {
 		return false, "", fmt.Errorf("reading the checkout at %s: %w", rigDir, err)
 	}
@@ -195,6 +191,13 @@ func (Files) BranchOnOrigin(rigDir, branch string) (bool, string, error) {
 	return false, head, nil
 }
 
+// originGit runs one of BranchOnOrigin's git commands in the checkout at rigDir
+// and returns what it printed, trimmed.
+func originGit(ctx context.Context, rigDir string, args ...string) (string, error) {
+	out, err := gitcmd.Command(ctx, "git", "", append([]string{"-C", rigDir}, args...)...).Output()
+	return strings.TrimSpace(string(out)), boundcmd.Ended(err)
+}
+
 // testFile is a tracked test file of a checkout and what it says.
 type testFile struct {
 	name string
@@ -208,8 +211,7 @@ type testFile struct {
 func readTestFiles(rigDir string) ([]testFile, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callerSearchLimit)
 	defer cancel()
-	args := []string{"-C", rigDir, "ls-files", "-z", "--", "features", "tests", ":(glob)**/*_test.go"}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	out, err := listTestFiles(ctx, rigDir)
 	if err != nil {
 		return nil, fmt.Errorf("counting the test callers in %s: %w", rigDir, err)
 	}
@@ -223,6 +225,14 @@ func readTestFiles(rigDir string) ([]testFile, error) {
 		}
 	}
 	return tests, nil
+}
+
+// listTestFiles is git's NUL-separated list of the tracked test files of the
+// checkout at rigDir.
+func listTestFiles(ctx context.Context, rigDir string) ([]byte, error) {
+	args := []string{"-C", rigDir, "ls-files", "-z", "--", "features", "tests", ":(glob)**/*_test.go"}
+	out, err := gitcmd.Command(ctx, "git", "", args...).Output()
+	return out, boundcmd.Ended(err)
 }
 
 // countCallers counts, for each group of named files, the tests that call
