@@ -292,3 +292,75 @@ func TestReviewHoldNamesTheSenderInWhatItSays(t *testing.T) {
 		t.Errorf("with no sender given the line = %q, want it to open with mw postern send", errOut.String())
 	}
 }
+
+// mondayQuestionsOf reads the held questions of mw-e.N beads, each commented in order.
+func mondayQuestionsOf(t *testing.T, beads map[string][]string) map[string]string {
+	t.Helper()
+	ctx := context.Background()
+	tracker := apptest.NewFakeTracker()
+	tracker.AddEpic("mw-e", domain.Path{})
+	for id, comments := range beads {
+		tracker.AddStory("mw-e", domain.Story{ID: id, Title: "A story"})
+		for _, c := range comments {
+			mustDo(t, tracker.CommentOnStory(ctx, id, c))
+		}
+	}
+	reading, err := application.QuestionReader{Tracker: tracker}.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]string{}
+	for _, h := range reading.Held {
+		held[h.Bead] = h.Question
+	}
+	return held
+}
+
+// mw-gq6.2425: a question events have settled is withdrawn with a reason.
+func TestAWithdrawnQuestionIsNotHeldForMonday(t *testing.T) {
+	question := application.QuestionForMondayPrefix + " Move the test to nightly?"
+	held := mondayQuestionsOf(t, map[string][]string{
+		"mw-e.1": {question, application.QuestionWithdrawnPrefix + " done on 11-22"},
+		"mw-e.2": {question},
+	})
+	if _, ok := held["mw-e.1"]; ok {
+		t.Errorf("held = %q, want mw-e.1's withdrawn question left out", held)
+	}
+	if held["mw-e.2"] != "Move the test to nightly?" {
+		t.Errorf("held = %q, want mw-e.2's question, which nothing withdrew", held)
+	}
+}
+
+func TestAQuestionAskedAfterAWithdrawalIsHeld(t *testing.T) {
+	old := application.QuestionForMondayPrefix + " An old question?"
+	held := mondayQuestionsOf(t, map[string][]string{
+		"mw-e.1": {old, application.QuestionWithdrawnPrefix + " settled", application.QuestionForMondayPrefix + " A new question?"},
+		"mw-e.2": {old, application.QuestionWithdrawnPrefix},
+		"mw-e.3": {old, application.QuestionWithdrawnPrefix + "  \n\t "},
+	})
+	if held["mw-e.1"] != "A new question?" {
+		t.Errorf("held[mw-e.1] = %q, want the question asked after the withdrawal", held["mw-e.1"])
+	}
+	for _, id := range []string{"mw-e.2", "mw-e.3"} {
+		if held[id] != "An old question?" {
+			t.Errorf("held[%s] = %q, want the question kept: a withdrawal with no reason withdraws nothing", id, held[id])
+		}
+	}
+}
+
+func TestAWithdrawalIsNoCardAsked(t *testing.T) {
+	withdrawal := application.QuestionWithdrawnPrefix + " done on 11-22"
+	if application.IsCardAskedComment(withdrawal) {
+		t.Errorf("%q reads as a card sent", withdrawal)
+	}
+	without := []application.Comment{
+		{Text: cardComment(1)}, {Text: cardComment(2)},
+		{Text: application.QuestionForMondayPrefix + " A new question?"},
+	}
+	with := append(append([]application.Comment{}, without...), application.Comment{Text: withdrawal})
+	wantQuestion, want := application.CardsUnanswered(without)
+	gotQuestion, got := application.CardsUnanswered(with)
+	if want != 2 || got != want || gotQuestion != wantQuestion {
+		t.Errorf("cards unanswered with the withdrawal = %d %q, without = %d %q, want 2 both", got, gotQuestion, want, wantQuestion)
+	}
+}
