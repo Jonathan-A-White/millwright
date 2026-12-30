@@ -342,6 +342,9 @@ type Quality struct {
 	Old          int `json:"escaped_old"`
 	Unclassed    int `json:"escaped_unclassed"`
 	SeenOrLikely int `json:"escaped_seen_or_likely"`
+	// boundTester are the Tester's among the bugs the investment share's bound
+	// reads (boundReads), which it leaves out.
+	boundTester int
 	// SweepFinds are the bugs with no origin label that name a landing but are a
 	// Builder's find in his sweep or closing comment (IsSweepFind), not counted
 	// in EscapedBugs: before they were split off, EscapedBugs + SweepFinds was
@@ -1002,6 +1005,9 @@ func sumQuality(entries []reportEntry) Quality {
 			q.EscapedBugs++
 			if e.byTester {
 				q.EscapedTester++
+				if boundReads(e.origin, e.reach) {
+					q.boundTester++
+				}
 			}
 		case e.bug:
 			q.BugsFiled++

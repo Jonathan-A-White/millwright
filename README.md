@@ -461,7 +461,9 @@ their `class:<slug>` label (`mw tester file --class`), else under the screen the
 the first `:` after the app name, as in `Lampas Review:`) or the directory of their `files` key (`dir:<directory>`),
 whichever group is larger, the largest group first, only groups of `--min`
 (default 3) or more, each bug with its id and title. A bug a session is working is shown and marked `in progress:
-do not fold`; iced bugs and a story that is itself a fold (its title says `<screen> fold:` after the app) are left out. It runs no model and writes nothing. The fold rule: a folded bug's check
+do not fold`; a bug with a reach label shows it after its title, as `[reach likely]` (`reach` in the JSON); iced bugs
+and a story that is itself a fold (its title says `<screen> fold:` after the app) are left out. It runs no model and
+writes nothing. The fold rule: a folded bug's check
 is copied into the fold's acceptance criteria and the bug is closed as superseded by the fold (mw-gq6.588).
 
 `mw groom <rig> [--json]` is the Mayor's weekly grooming list for one rig, from one read of the tracker, at zero tokens:
@@ -470,10 +472,12 @@ against the features ready now; the fix budget, `(1 - feature_share)` of the wee
 fixes landed, running and ready; every open epic whose every child is closed (`done, still open`) and every epic whose
 only unfinished children are demos; every held bead with live beads behind it and no `HELD:` reason (as `mw stuck`);
 the open features whose root blocker is a bug, with the bug; auto-found beads (found-at-close, a Tester's, `[taste]`)
-held 21 days or more, the ice candidates, never one labelled `his-report` or `his-priority` or one a feature waits on;
+held 21 days or more, the ice candidates (each line ending `, reach <x>` when the bug has a reach label), never one
+labelled `his-report` or `his-priority` or one a feature waits on;
 the paced lists (`plans/*/release-order*.txt`) of the rig with nothing open or running; and the fold groups of 3 or
 more, as `mw fold` makes them (one grouping: class, screen or `dir:<directory>`), but counting found-at-close beads and
-`[taste]` ones as bugs too. `--json` prints the same as eight keys (`features`, `fix_budget`,
+`[taste]` ones as bugs too, each bug showing its `[reach <x>]` as in `mw fold`. `--json` prints the same as eight
+keys (`features`, `fix_budget`,
 `epics`, `held_no_reason`, `blocked_features`, `ice_candidates`, `paced_lists`, `fold_groups`). It runs no model and
 writes nothing; `mw fold` keeps its groups as they were (mw-6ww.119.10.7).
 
@@ -894,8 +898,11 @@ saying so (`under half the 33% target`) and is cheap win R7. `--json` has it und
 `invest_share_min` (0.10) and `invest_share_max` (0.33).
 `mw config set factory.invest_share` refuses a number outside them, naming both. Under
 the INVESTMENTS line the report says which bound the week calls for and why, or nothing:
-`bound: up to 33% allowed (quality falling: escaped bugs, not counting the Tester's, 0 -> 1)` when escaped bugs or the
-refusal rate are up on the window before (quality wins when both hold), and
+`bound: up to 33% allowed (quality falling: escaped bugs a landing, seen or likely or unclassed, 0.18 -> 0.57)` when
+escaped bugs a landing or the refusal rate are up on the window before (quality wins when both hold). The escaped bugs
+a landing are those seen or likely (`made` and `missed`) or `unclassed`, less the Tester's, over the window's landings,
+to two places, and are not compared when either window landed nothing; a bug met only by a rare path, one of no
+effect and one with an origin and no reach label are left out. The report also says
 `bound: down to 10% asked (an app starving: lampas has a ready P1 untouched 24 h)` when a
 rig has a ready P1 story unclaimed and filed over 24 hours ago, or `(an app starving:
 lampas landings 9 -> 6)` when a rig's landings fell by a third or more. `--json` has them

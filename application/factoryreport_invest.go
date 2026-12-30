@@ -118,15 +118,37 @@ func readInvestShare(whole *ReportBlock, rigs []ReportBlock, starvedP1 string, t
 	return s
 }
 
+// boundReads says the bound counts an escaped bug of this origin and reach: one
+// with no origin label, or a made or missed one seen or likely to be met.
+func boundReads(origin, reach string) bool {
+	if origin != originMade && origin != originMissed {
+		return true
+	}
+	return reach == reachSeen || reach == reachLikely
+}
+
+// escapesALanding is the rate the bound reads: the escaped bugs seen or likely
+// or unclassed, less the Tester's (it finds bugs on purpose), over the landings,
+// to the two places the reason prints. ok is false when nothing landed.
+func (q Quality) escapesALanding() (rate float64, ok bool) {
+	if q.Landed == 0 {
+		return 0, false
+	}
+	bugs := q.SeenOrLikely + q.Unclassed - q.boundTester
+	return math.Round(fraction(float64(bugs), float64(q.Landed))*100) / 100, true
+}
+
 // investBound says which bound the week calls for and why. Quality falling
-// wins over an app starving: escaped bugs up week over week, not counting the Tester's (it
-// finds bugs on purpose), then the refusal
-// rate up; then a ready P1 untouched, then the first rig (by name) whose
-// landings fell by a third or more.
+// wins over an app starving: escaped bugs a landing up week over week
+// (escapesALanding, a rate so that a week of more landings is no worse for
+// them), then the refusal rate up; then a ready P1 untouched, then the first
+// rig (by name) whose landings fell by a third or more.
 func investBound(now, before Quality, rigs []ReportBlock, starvedP1 string) (bound, reason string) {
+	rate, landed := now.escapesALanding()
+	was, landedBefore := before.escapesALanding()
 	switch {
-	case now.EscapedOthers() > before.EscapedOthers():
-		return BoundMax, fmt.Sprintf("quality falling: escaped bugs, not counting the Tester's, %d -> %d", before.EscapedOthers(), now.EscapedOthers())
+	case landed && landedBefore && rate > was:
+		return BoundMax, fmt.Sprintf("quality falling: escaped bugs a landing, seen or likely or unclassed, %.2f -> %.2f", was, rate)
 	case before.Landed+before.Refused > 0 && now.RefusalRate > before.RefusalRate:
 		return BoundMax, fmt.Sprintf("quality falling: refusals %s -> %s", percentText(before.RefusalRate), percentText(now.RefusalRate))
 	case starvedP1 != "":

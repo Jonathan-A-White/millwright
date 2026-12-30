@@ -267,7 +267,7 @@ func TestTheShareHasABoundAndAReasonWhenQualityIsFallingOrAnAppStarves(t *testin
 			f.rows("2026-09-30", 9, 3, 1)
 			f.rows("2026-10-08", 9, 3, 1)
 		}},
-		{"escaped bugs up", application.BoundMax, "quality falling: escaped bugs, not counting the Tester's, 0 -> 1", func(f *shareFactory) {
+		{"escaped bugs up", application.BoundMax, "quality falling: escaped bugs a landing, seen or likely or unclassed, 0.00 -> 0.11", func(f *shareFactory) {
 			f.rows("2026-09-30", 9, 3, 0)
 			f.rows("2026-10-08", 9, 3, 0)
 			f.escapedBug("2026-10-08")
@@ -304,7 +304,7 @@ func TestTheShareHasABoundAndAReasonWhenQualityIsFallingOrAnAppStarves(t *testin
 			f.rows("2026-10-08", 9, 3, 0)
 			f.readyP1("share-p1", 2*time.Hour, 0)
 		}},
-		{"quality wins over starving", application.BoundMax, "quality falling: escaped bugs, not counting the Tester's, 0 -> 1", func(f *shareFactory) {
+		{"quality wins over starving", application.BoundMax, "quality falling: escaped bugs a landing, seen or likely or unclassed, 0.00 -> 0.17", func(f *shareFactory) {
 			f.rows("2026-09-30", 9, 3, 0)
 			f.rows("2026-10-08", 6, 2, 0)
 			f.escapedBug("2026-10-08")
@@ -368,7 +368,7 @@ func TestTheShareBoundsAreTheConfigsAndShowInTheJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Share["bound"] != "max" || got.Share["max"] != 50.0 || got.Share["min"] != 10.0 || got.Share["reason"] != "quality falling: escaped bugs, not counting the Tester's, 0 -> 1" {
+	if got.Share["bound"] != "max" || got.Share["max"] != 50.0 || got.Share["min"] != 10.0 || got.Share["reason"] != "quality falling: escaped bugs a landing, seen or likely or unclassed, 0.00 -> 0.11" {
 		t.Errorf("the JSON's invest_share is %v", got.Share)
 	}
 }
@@ -489,4 +489,114 @@ func TestInvestShareOnePointIsLevel(t *testing.T) {
 	if got := result.InvestShare.Arrow; got.Arrow != application.ArrowLevel || got.Verdict != "" {
 		t.Errorf("a share from 10%% to 11.1%% reads %+v, want %q and no verdict:\n%s", got, application.ArrowLevel, printed)
 	}
+}
+
+// boundBugs files count bugs of the rig on day, each naming the landing
+// share-<landing>, with the description after its name and the labels given.
+func (f *shareFactory) boundBugs(count int, day string, landing int, description string, labels ...string) {
+	f.t.Helper()
+	at, err := time.Parse(application.LedgerDate, day)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for i := 0; i < count; i++ {
+		f.n++
+		id := fmt.Sprintf("bound-bug-%d", f.n)
+		title := fmt.Sprintf("[bug] it breaks after share-%d landed", landing)
+		f.tracker.AddStory("", domain.Story{ID: id, Title: title, Overrides: domain.Path{Rig: f.rig, Host: "laptop", Model: "sonnet"}})
+		for _, err := range []error{f.tracker.SetType(id, "bug"), f.tracker.SetDescription(id, description), f.tracker.SetLabels(id, labels...),
+			f.tracker.SetCreated(id, at), f.tracker.SetUpdated(id, f.now)} {
+			if err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestTheBoundReadsEscapedBugsPerLandingByReach(t *testing.T) {
+	const before, now = "2026-09-30", "2026-10-08"
+	const rose = "quality falling: escaped bugs a landing, seen or likely or unclassed, 0.70 -> 0.80"
+	// window lands landed stories on day and files the 7 bugs the bound reads,
+	// made and missed, seen and likely; it returns the number of one landing.
+	window := func(f *shareFactory, day string, landed int) int {
+		first := f.n + 1
+		f.rows(day, landed, 0, 0)
+		f.boundBugs(4, day, first, "", "origin:made", "reach:seen")
+		f.boundBugs(3, day, first, "", "origin:missed", "reach:likely")
+		return first
+	}
+	for _, c := range []struct {
+		name          string
+		landed        int
+		bound, reason string
+		more          func(f *shareFactory, landing int)
+	}{
+		{"old and edge bugs call for nothing", 10, "", "", func(f *shareFactory, landing int) {
+			f.boundBugs(13, now, landing, "", "origin:old", "reach:seen")
+			f.boundBugs(5, now, landing, "", "origin:made", "reach:edge")
+			f.boundBugs(5, now, landing, "", "origin:missed", "reach:edge")
+		}},
+		{"an eighth made and seen", 10, application.BoundMax, rose, func(f *shareFactory, landing int) {
+			f.boundBugs(1, now, landing, "", "origin:made", "reach:seen")
+		}},
+		{"an unlabelled escape counts", 10, application.BoundMax, rose, func(f *shareFactory, landing int) {
+			f.boundBugs(1, now, landing, "")
+		}},
+		{"a sweep find does not", 10, "", "", func(f *shareFactory, landing int) {
+			f.boundBugs(1, now, landing, "From a closing comment, SWEEP: it leaks")
+		}},
+		{"the Tester's do not", 10, "", "", func(f *shareFactory, landing int) {
+			marker := application.TesterFindingMarker
+			f.boundBugs(1, now, landing, marker, "origin:made", "reach:seen")
+			f.boundBugs(1, now, landing, marker)
+		}},
+		{"the Tester's edge bug takes nothing off", 10, application.BoundMax, rose, func(f *shareFactory, landing int) {
+			f.boundBugs(1, now, landing, application.TesterFindingMarker, "origin:made", "reach:edge")
+			f.boundBugs(1, now, landing, "", "origin:made", "reach:seen")
+		}},
+		{"twenty landings with twelve", 20, "", "", func(f *shareFactory, landing int) {
+			f.boundBugs(5, now, landing, "", "origin:made", "reach:seen")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newShareFactory(t)
+			window(f, before, 10)
+			landing := window(f, now, c.landed)
+			c.more(f, landing)
+			result, printed := f.run(0, false)
+			if got := result.InvestShare; got.Bound != c.bound || got.Reason != c.reason {
+				t.Errorf("the bound is %q for %q, want %q for %q:\n%s", got.Bound, got.Reason, c.bound, c.reason, printed)
+			}
+		})
+	}
+	t.Run("a rise that rounds away is none", func(t *testing.T) {
+		f := newShareFactory(t)
+		f.rows(before, 22, 0, 0)
+		f.boundBugs(3, before, 1, "")
+		first := f.n + 1
+		f.rows(now, 28, 0, 0)
+		f.boundBugs(4, now, first, "") // 0.136 -> 0.143
+		result, _ := f.run(0, false)
+		if got := result.InvestShare; got.Bound != "" {
+			t.Errorf("the bound is %q for %q, want none", got.Bound, got.Reason)
+		}
+	})
+	t.Run("nothing landed before", func(t *testing.T) {
+		f := newShareFactory(t)
+		f.rows(now, 10, 0, 0)
+		f.boundBugs(2, now, 1, "")
+		result, _ := f.run(0, false)
+		if got := result.InvestShare; got.Bound != "" {
+			t.Errorf("the bound is %q for %q, want none", got.Bound, got.Reason)
+		}
+	})
+	t.Run("nothing landed now", func(t *testing.T) {
+		f := newShareFactory(t)
+		f.rows(before, 10, 0, 0)
+		f.boundBugs(2, now, 1, "")
+		result, _ := f.run(0, false)
+		if got := result.InvestShare; got.Bound == application.BoundMax {
+			t.Errorf("the bound is %q for %q, want no rate over nothing", got.Bound, got.Reason)
+		}
+	})
 }
