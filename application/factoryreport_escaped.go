@@ -19,10 +19,41 @@ type escape struct {
 	bug      string
 	created  time.Time
 	byTester bool
-	// sweep says the bug is a sweep find (IsSweepFind): a Builder's find that
-	// names the landing it was found in, not one that landing let through.
+	// origin is the word of the bug's origin label (labelWord), "" when it has
+	// none, and reach the word of its reach label.
+	origin, reach string
+	// sweep says a bug with no origin label is a sweep find (IsSweepFind): a
+	// Builder's find that names the landing it was found in, not one that
+	// landing let through.
 	sweep    bool
 	landings []reportEntry
+}
+
+// The words of an origin label (foundOrigins) and a reach label (foundReaches)
+// the report reads.
+const (
+	originMade   = "made"
+	originMissed = "missed"
+	originOld    = "old"
+	reachSeen    = "seen"
+	reachLikely  = "likely"
+)
+
+// escaped says the landings the bug names let it through: its origin label is
+// not 'old', and with no origin label it is no sweep find.
+func (x escape) escaped() bool { return !x.sweep && x.origin != originOld }
+
+// labelWord is the word of the first of labels that starts with prefix and
+// says one of words; "" when none does.
+func labelWord(labels []string, prefix string, words []foundWord) string {
+	for _, label := range labels {
+		if rest, ok := strings.CutPrefix(label, prefix); ok {
+			if word := foundWordAt(rest, words); word != "" {
+				return word
+			}
+		}
+	}
+	return ""
 }
 
 // SweepHeadChars is how much of a bug's description IsSweepFind reads.
@@ -39,7 +70,7 @@ var sweepPhrases = []string{"closing comment", "sweep", "left by", "left undone"
 // finding (IsTesterFinding) and the bug mw next files for an unmet criterion
 // ("mw next landed ...", which names the closing comment) are no sweep find.
 // Known limit: a sweep find that also names its cause counts as a sweep find.
-// mw report asks this one function.
+// mw report asks this one function, of a bug with no origin label only.
 func IsSweepFind(description string) bool {
 	if IsTesterFinding(description) {
 		return false
@@ -77,8 +108,9 @@ func firstLandings(all []reportEntry) map[string]reportEntry {
 // landing's day or in the EscapeDays after it, on the landing's rig, whose
 // title or description names the landing's story id. Each bug comes once, with
 // every landing it names, oldest first; byTester says the bug's description
-// is a finding of the Tester's (IsTesterFinding), sweep that it is a sweep
-// find (IsSweepFind) and no escape.
+// is a finding of the Tester's (IsTesterFinding). A bug with an origin label
+// is judged by it alone, an 'old' one being no escape; with none, sweep says it
+// is a sweep find (IsSweepFind) and no escape.
 func escapedBugs(stories []StoryDetail, first map[string]reportEntry) []escape {
 	var escapes []escape
 	for _, d := range stories {
@@ -103,8 +135,11 @@ func escapedBugs(stories []StoryDetail, first map[string]reportEntry) []escape {
 			}
 			return named[i].id < named[j].id
 		})
+		origin := labelWord(d.Labels, LabelOriginPrefix, foundOrigins)
 		escapes = append(escapes, escape{bug: d.Story.ID, created: d.Created, landings: named,
-			byTester: IsTesterFinding(d.Description), sweep: IsSweepFind(d.Description)})
+			byTester: IsTesterFinding(d.Description), origin: origin,
+			reach: labelWord(d.Labels, LabelReachPrefix, foundReaches),
+			sweep: origin == "" && IsSweepFind(d.Description)})
 	}
 	return escapes
 }
@@ -136,26 +171,27 @@ func storyIDsNamed(text string) map[string]bool {
 	return named
 }
 
-// escapedEntries are the escaped bugs as the report counts them: each once, on
-// the day it was filed, under the rig, host and model of the newest landing it
-// names; a sweep find is marked, for QUALITY to count on its own line.
+// escapedEntries are the bugs that name a landing as the report counts them:
+// each once, on the day it was filed, under the rig, host and model of the
+// newest landing it names; a sweep find and an 'old' bug are marked, for QUALITY
+// to count apart from the escaped bugs.
 func (r FactoryReportResult) escapedEntries(escapes []escape) []reportEntry {
 	var entries []reportEntry
 	for _, x := range escapes {
 		landing := x.landings[len(x.landings)-1]
 		previous, inside := r.windowOfTime(x.created)
-		entries = append(entries, reportEntry{id: x.bug, escaped: true, byTester: x.byTester, sweep: x.sweep, previous: previous, inWindow: inside,
+		entries = append(entries, reportEntry{id: x.bug, escaped: true, byTester: x.byTester, sweep: x.sweep, origin: x.origin, reach: x.reach, previous: previous, inWindow: inside,
 			at: reportDay(x.created), rig: landing.rig, host: landing.host, model: landing.model})
 	}
 	return entries
 }
 
 // escapedBy are the bugs that escaped each landing, by its story, sorted; a
-// sweep find escaped nothing.
+// sweep find and an 'old' bug escaped nothing.
 func escapedBy(escapes []escape) map[string][]string {
 	by := map[string][]string{}
 	for _, x := range escapes {
-		if x.sweep {
+		if !x.escaped() {
 			continue
 		}
 		for _, landing := range x.landings {

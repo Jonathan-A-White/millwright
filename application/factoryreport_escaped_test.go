@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -336,5 +337,115 @@ func TestASweepFindIsNotAnEscapeAndHasItsOwnCountThatNothingElseReads(t *testing
 	snaps := f.snapshots.All()
 	if len(snaps) != 1 || snaps[0].SweepFinds == nil || *snaps[0].SweepFinds != 1 || snaps[0].EscapedBugs == nil || *snaps[0].EscapedBugs != 4 {
 		t.Errorf("the snapshot is %+v, want 4 escaped bugs and 1 sweep find", snaps)
+	}
+}
+
+// labelled sets the labels of a bug the fake holds.
+func (f *changeFactory) labelled(id string, labels ...string) {
+	f.t.Helper()
+	if err := f.tracker.SetLabels(id, labels...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// rigQuality is the millwright rig block's quality.
+func rigQuality(t *testing.T, result application.FactoryReportResult) application.Quality {
+	t.Helper()
+	for _, block := range result.Rigs {
+		if block.Name == "millwright" {
+			return block.Quality
+		}
+	}
+	t.Fatalf("no millwright block in %+v", result.Rigs)
+	return application.Quality{}
+}
+
+func TestEscapedBugsAreCountedByOrigin(t *testing.T) {
+	f := newChangeFactory(t)
+	for i := 0; i < 10; i++ {
+		f.landing(fmt.Sprintf("mw-o.%d", i), "millwright", "opus", "Expect: none, because it is a test", "2026-10-13")
+	}
+	n := 0
+	for _, group := range []struct {
+		count         int
+		origin, reach string
+	}{{2, "made", "seen"}, {5, "missed", "likely"}, {10, "missed", "edge"}, {13, "old", "seen"}} {
+		for i := 0; i < group.count; i++ {
+			id := fmt.Sprintf("b-%02d", n)
+			// The word rule would call it a sweep find: the label is read instead.
+			f.filed(id, "bug", "Broke "+id, "millwright", "2026-10-14T09:00:00Z",
+				fmt.Sprintf("From mw-o.%d's closing comment: it broke", n%10))
+			f.labelled(id, application.LabelFoundAtClose, "origin:"+group.origin, "reach:"+group.reach)
+			n++
+		}
+	}
+
+	result, printed := f.report(false)
+	q := rigQuality(t, result)
+	if q.EscapedBugs != 17 || q.Made != 2 || q.Missed != 15 || q.Old != 13 || q.Unclassed != 0 || q.SeenOrLikely != 7 || q.SweepFinds != 0 {
+		t.Errorf("escaped %d, made %d, missed %d, old %d, unclassed %d, seen or likely %d, sweep %d; want 17, 2, 15, 13, 0, 7, 0",
+			q.EscapedBugs, q.Made, q.Missed, q.Old, q.Unclassed, q.SeenOrLikely, q.SweepFinds)
+	}
+	for _, want := range []string{
+		"  escaped bugs 17 (Tester 0)",
+		"\n  made 2 · missed 15 · old 13 · unclassed 0\n  seen or likely 7\n",
+		"  sweep finds 0\n",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("the report lacks %q:\n%s", want, printed)
+		}
+	}
+	if summary := result.Summary(); !strings.Contains(summary, "escaped bugs 17 (Tester 0)") {
+		t.Errorf("the summary does not count 17 escaped bugs:\n%s", summary)
+	}
+	changed := 0
+	for _, c := range result.Changes {
+		changed += c.EscapedBugs
+	}
+	if changed != 17 {
+		t.Errorf("FACTORY CHANGES counts %d escaped bugs, want 17", changed)
+	}
+	modelled := 0
+	for _, m := range result.ModelCompare.Models {
+		modelled += m.EscapedBugs
+	}
+	if modelled != 17 {
+		t.Errorf("MODELS counts %d escaped bugs, want 17", modelled)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"escaped_made":2`, `"escaped_missed":15`, `"escaped_old":13`, `"escaped_unclassed":0`, `"escaped_seen_or_likely":7`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the JSON does not carry %s:\n%s", want, raw)
+		}
+	}
+}
+
+func TestABugWithNoOriginIsCountedAsBefore(t *testing.T) {
+	f := newChangeFactory(t)
+	f.landing("mw-o.1", "millwright", "opus", "Expect: none, because it is a test", "2026-10-13")
+	f.filed("b-plain", "bug", "Plain", "millwright", "2026-10-14T09:00:00Z", "after mw-o.1 landed")
+	f.filed("b-sweep", "bug", "Swept", "millwright", "2026-10-14T10:00:00Z", "From mw-o.1's closing comment: it leaks")
+	f.filed("b-missed", "bug", "Missed", "millwright", "2026-10-15T09:00:00Z", "From mw-o.1's closing comment: a sibling case")
+	f.labelled("b-missed", "origin:missed")
+	// A reach label alone, or an origin nobody knows, is no origin.
+	f.labelled("b-plain", "reach:seen", "origin:elsewhere")
+
+	result, printed := f.report(false)
+	q := rigQuality(t, result)
+	if q.EscapedBugs != 2 || q.Unclassed != 1 || q.Missed != 1 || q.SweepFinds != 1 || q.Made != 0 || q.Old != 0 || q.SeenOrLikely != 0 {
+		t.Errorf("escaped %d, unclassed %d, missed %d, sweep %d, made %d, old %d, seen or likely %d; want 2, 1, 1, 1, 0, 0, 0",
+			q.EscapedBugs, q.Unclassed, q.Missed, q.SweepFinds, q.Made, q.Old, q.SeenOrLikely)
+	}
+	for _, want := range []string{"  escaped bugs 2 (Tester 0)", "  made 0 · missed 1 · old 0 · unclassed 1\n", "  sweep finds 1\n"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("the report lacks %q:\n%s", want, printed)
+		}
+	}
+	c := changeOf(t, result, "mw-o.1")
+	if strings.Join(c.EscapedIDs, ",") != "b-missed,b-plain" {
+		t.Errorf("the change's escaped bugs are %v, want b-missed and b-plain", c.EscapedIDs)
 	}
 }

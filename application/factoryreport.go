@@ -332,9 +332,20 @@ type Quality struct {
 	// purpose, so EscapedBugs less EscapedTester is the bugs that reached him.
 	EscapedBugs   int `json:"escaped_bugs"`
 	EscapedTester int `json:"escaped_bugs_tester"`
-	// SweepFinds are the bugs that name a landing but are a Builder's find in
-	// his sweep or closing comment (IsSweepFind), not counted in EscapedBugs:
-	// before they were split off, EscapedBugs + SweepFinds was the old count.
+	// Made and Missed are the escaped bugs labelled so by origin, and Unclassed
+	// those with no origin label, so EscapedBugs = Made + Missed + Unclassed. Old
+	// are the bugs labelled 'old' that name a landing: an older fault only seen
+	// after it, not counted in EscapedBugs. SeenOrLikely are those of Made and
+	// Missed whose reach label says seen or likely.
+	Made         int `json:"escaped_made"`
+	Missed       int `json:"escaped_missed"`
+	Old          int `json:"escaped_old"`
+	Unclassed    int `json:"escaped_unclassed"`
+	SeenOrLikely int `json:"escaped_seen_or_likely"`
+	// SweepFinds are the bugs with no origin label that name a landing but are a
+	// Builder's find in his sweep or closing comment (IsSweepFind), not counted
+	// in EscapedBugs: before they were split off, EscapedBugs + SweepFinds was
+	// the old count.
 	SweepFinds         int     `json:"sweep_finds"`
 	Findings           int     `json:"tester_findings"`
 	FindingsPerLanding float64 `json:"findings_per_landing"`
@@ -444,15 +455,19 @@ type reportEntry struct {
 	investment bool
 	friction   bool
 	bug        bool
-	// escaped is a bug a landing let through, under that landing's rig, host
-	// and model, its id the bug's.
+	// escaped is a bug that names a landing, under that landing's rig, host and
+	// model, its id the bug's; sweep or an 'old' origin says the landing did not
+	// let it through.
 	escaped bool
 	// byTester says an escaped bug was the Tester's finding.
 	byTester bool
 	// sweep says an escaped-flagged entry is a sweep find, counted by
 	// SweepFinds and not by EscapedBugs.
-	sweep  bool
-	reason string
+	sweep bool
+	// origin and reach are the words of an escaped-flagged entry's origin and
+	// reach labels, "" for none.
+	origin, reach string
+	reason        string
 	// handsRead says the report read the hands steps, and hands that this
 	// refusal's story keeps one (OpenStepsSplit).
 	handsRead, hands bool
@@ -951,6 +966,22 @@ func conflictListed(names []string, file string) bool {
 	return false
 }
 
+// countOrigin counts one escaped bug under its origin and reach.
+func (q *Quality) countOrigin(origin, reach string) {
+	switch origin {
+	case originMade:
+		q.Made++
+	case originMissed:
+		q.Missed++
+	default:
+		q.Unclassed++
+		return
+	}
+	if reach == reachSeen || reach == reachLikely {
+		q.SeenOrLikely++
+	}
+}
+
 // sumQuality sums the entries of one block and window.
 func sumQuality(entries []reportEntry) Quality {
 	q := Quality{Reasons: []ReasonCount{}, Causes: map[string]int{CauseUnset: 0}}
@@ -964,7 +995,10 @@ func sumQuality(entries []reportEntry) Quality {
 		switch {
 		case e.escaped && e.sweep:
 			q.SweepFinds++
+		case e.escaped && e.origin == originOld:
+			q.Old++
 		case e.escaped:
+			q.countOrigin(e.origin, e.reach)
 			q.EscapedBugs++
 			if e.byTester {
 				q.EscapedTester++
@@ -1169,6 +1203,8 @@ func (k ReportBlock) writeQuality(b *strings.Builder) {
 	}
 	fmt.Fprintf(b, "  bugs filed %d%s\n", q.BugsFiled, perLanding(q, q.BugsPerLanding, k.arrow("bugs_per_landing")))
 	fmt.Fprintf(b, "  %s%s\n", q.escapedText(), k.arrow("escaped_bugs"))
+	fmt.Fprintf(b, "  made %d · missed %d · old %d · unclassed %d\n", q.Made, q.Missed, q.Old, q.Unclassed)
+	fmt.Fprintf(b, "  seen or likely %d\n", q.SeenOrLikely)
 	fmt.Fprintf(b, "  sweep finds %d\n", q.SweepFinds)
 	if q.Landed > 0 {
 		fmt.Fprintf(b, "  Tester findings %d%s\n", q.Findings, perLanding(q, q.FindingsPerLanding, k.arrow("findings_per_landing")))

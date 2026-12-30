@@ -26,9 +26,12 @@ Feature: mw report
   Mayor of a WORSE change once and keep one snapshot of the key metrics a day.
   Beside the bugs filed, QUALITY counts the escaped bugs: a [bug] story of a
   landing's rig filed on its day or in the 14 days after, naming its story id;
-  A bug whose description's head says closing comment, sweep, LEFT BY, left
-  undone, Seen but NOT fixed or TO FILE is a sweep find, not an escape: QUALITY
-  counts it on its own line, "sweep finds S".
+  A bug labelled origin:made or origin:missed is an escaped bug and one labelled
+  origin:old is none; a bug with no origin label whose description's head says
+  closing comment, sweep, LEFT BY, left undone, Seen but NOT fixed or TO FILE is
+  a sweep find, not an escape: QUALITY counts it on its own line, "sweep finds
+  S". Under the escaped bugs it prints "made N · missed N · old N · unclassed N"
+  (unclassed: escaped with no origin label) and "seen or likely N".
   FACTORY CHANGES shows each landing's own.
   After FUEL, MODELS sets the models side by side, a column each: opus and
   sonnet always, haiku and fable when they landed or were refused a story in
@@ -131,6 +134,29 @@ Feature: mw report
       | 2026-09-25 | l-1 | landed on main | opus/high |
     When mw report runs with "--since 7d"
     Then the report prints "escaped bugs 2 (Tester 0)" under "lampas: landed 0, refused 0 (0%)"
+    And the report prints "sweep finds 0" under "lampas: landed 0, refused 0 (0%)"
+
+  Scenario: Escaped bugs are counted by the origin and reach labels of the bug
+    Given the report stories:
+      | id  | title            | rig    | host   | model  | attempts | filed      | description                                 |
+      | l-1 | One              | lampas | laptop | opus   |          |            |                                             |
+      | e-1 | [bug] made it    | lampas | laptop | sonnet |          | 2026-10-09 | From l-1's closing comment: it broke        |
+      | e-2 | [bug] missed one | lampas | laptop | sonnet |          | 2026-10-09 | From l-1's closing comment: a sibling case  |
+      | e-3 | [bug] older      | lampas | laptop | sonnet |          | 2026-10-09 | From l-1's closing comment: an older fault  |
+      | e-4 | [bug] unlabelled | lampas | laptop | sonnet |          | 2026-10-09 | after l-1 landed                            |
+    And the report stories "e-1" carry the label "origin:made"
+    And the report stories "e-1" carry the label "reach:seen"
+    And the report stories "e-2" carry the label "origin:missed"
+    And the report stories "e-2" carry the label "reach:edge"
+    And the report stories "e-3" carry the label "origin:old"
+    And the report stories "e-3" carry the label "reach:likely"
+    And the report ledger holds the rows:
+      | day        | id  | outcome        | worker    |
+      | 2026-09-25 | l-1 | landed on main | opus/high |
+    When mw report runs with "--since 7d"
+    Then the report prints "escaped bugs 3 (Tester 0)" under "lampas: landed 0, refused 0 (0%)"
+    And the report prints "made 1 · missed 1 · old 1 · unclassed 1" under "lampas: landed 0, refused 0 (0%)"
+    And the report prints "seen or likely 1" under "lampas: landed 0, refused 0 (0%)"
     And the report prints "sweep finds 0" under "lampas: landed 0, refused 0 (0%)"
 
   Scenario: --json carries the escaped bugs of every block and the window before

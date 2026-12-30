@@ -864,6 +864,21 @@ description names the landing's story id (`after mw-x landed`, `since mw-x`; `mw
 does not name `mw-x`). It is counted in the window it was filed in, once, under the
 rig, host and model of the newest landing it names.
 
+A bug filed from a closing comment carries the labels `origin:<made|missed|old>` and
+`reach:<seen|likely|edge|none>`, and a bug with an origin label is judged by it alone:
+`made` and `missed` are escaped bugs, and `old` (an older fault, only seen after the
+landing) is neither an escaped bug nor a sweep find. A bug with no origin label, as
+those the Governor or the Mayor file, is a sweep find when the head of its description
+says `closing comment`, `sweep`, `LEFT BY`, `left undone`, `Seen but NOT fixed` or
+`TO FILE` (and it is no `Tester finding` and no bug `mw next landed ...` filed);
+otherwise it is an escaped bug, counted as `unclassed`. Under the escaped bugs QUALITY
+prints `made N · missed N · old N · unclassed N`, the escaped bugs being made + missed
++ unclassed, and `seen or likely N`, the made and missed ones whose reach label says
+`seen` or `likely`; `sweep finds N` follows. `--json` has them as `escaped_made`,
+`escaped_missed`, `escaped_old`, `escaped_unclassed` and `escaped_seen_or_likely`.
+Known limit: a `missed` bug names the landing it was found in, which may not be the fix
+that missed it.
+
 QUALITY ends with the INVESTMENTS line, for the whole factory (or what `--rig` and
 `--host` narrow it to): the landings whose story carries the label `investment` or is
 a child of the friction register (`mw-gq6`), each counted once, over
