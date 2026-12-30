@@ -18,6 +18,11 @@ import (
 type gateRecord struct {
 	ran     bool
 	seconds float64
+	// runs is how many of those runs started a test, so that one run of the gate
+	// can be told from their sum (mw-svhwiaj.59); partRan says a part of the run
+	// now being timed did.
+	runs    int
+	partRan bool
 	// reading is the host's load, memory and swap when the first gate began, and
 	// known says there was one to take.
 	reading LoadReading
@@ -80,10 +85,22 @@ func (n Next) beginGate(ctx context.Context, c *closeOut, reading LoadReading) {
 	}
 }
 
-// timedChecks runs the rig's tests and adds how long they took to the gate. A
-// rig that names a related-tests line (mw-gq6.601) is run that line in place of
-// its tests, given the files the span says changed; an empty span, a rig with no
-// line, and a branch with no file to give it run the rig's whole tests: its
+// startedATest says a run of the rig's tests that came to checked and err ran
+// tests: not one whose wait ended or whose command did not start, but one cut off
+// at its bound too.
+func startedATest(checked Checked, err error) bool {
+	if err != nil {
+		var cut *RunCutError
+		return errors.As(err, &cut)
+	}
+	return !checked.NotRun
+}
+
+// timedChecks runs the rig's tests and adds how long they took to the gate, and
+// one to its runs when a test started. A rig that names a related-tests line
+// (mw-gq6.601) is run that line in place of its tests, given the files the span
+// says changed; an empty span, a rig with no line, and a branch with no file to
+// give it run the rig's whole tests: its
 // parts when the gate takes turns between them, else its tests line. A single
 // story's gate that takes turns runs its parts, whatever line the rig names; a
 // batch's, which goes ahead of others and takes no turns, runs the line
@@ -92,12 +109,16 @@ func (n Next) beginGate(ctx context.Context, c *closeOut, reading LoadReading) {
 func (n Next) timedChecks(ctx context.Context, c *closeOut, report *NextReport, dir string, span RelatedSpan) (checked Checked, err error) {
 	stop := WatchClockSteps(ctx, n.Clock)
 	started, waitedBefore, slotBefore := n.now(), c.turnsWaited(), c.gate.slotWaited
+	c.gate.partRan = false
 	// The turns' waits for other gates are no time of this gate's (mw-gq6.1275),
 	// nor is a whole check's wait for a test-runner slot (mw-gq6.2305).
 	defer func() {
 		waited := c.turnsWaited() - waitedBefore + c.gate.slotWaited - slotBefore
 		took := n.now().Sub(started)
 		c.gate.seconds += (took - waited).Seconds()
+		if c.gate.partRan || startedATest(checked, err) {
+			c.gate.runs++
+		}
 		c.gate.sawSteps(len(stop()), took, checked, err)
 	}()
 	parts := n.turnParts(c)
@@ -169,7 +190,7 @@ func (n Next) recordBenchmark(ctx context.Context, c *closeOut, report *NextRepo
 	bug := domain.IsBugStory(c.detail.Type, c.detail.Story.Title) || slices.Contains(c.detail.Labels, "bug")
 	b := Benchmark{
 		Story: c.id, Rig: c.path.Rig, Host: n.Host, Kind: KindOf(c.path.Rig, bug, string(c.path.Model)),
-		At: n.now().UTC(), GateSeconds: c.gate.seconds, RunningCount: c.gate.running, Landed: landed,
+		At: n.now().UTC(), GateSeconds: c.gate.seconds, GateRuns: c.gate.runs, RunningCount: c.gate.running, Landed: landed,
 		TimeoutUnderLoad: !landed && c.gate.timeout,
 	}
 	if c.gate.known {

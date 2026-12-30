@@ -108,6 +108,9 @@ func (n Next) partsTakingTurns(ctx context.Context, c *closeOut, report *NextRep
 		if err != nil {
 			return Checked{}, fmt.Errorf("part %d of %d of the rig's gate (%s) could not be run: %w", i+1, len(parts), part.Name, err)
 		}
+		// A later part that does not start, or a host that gives way before it,
+		// leaves a run that did start tests.
+		c.gate.partRan = c.gate.partRan || !run.NotRun
 		commands = append(commands, part.Command)
 		output.WriteString(run.Output)
 		if run.Output != "" && !strings.HasSuffix(run.Output, "\n") {

@@ -34,9 +34,13 @@ type Benchmark struct {
 	// not counted; LoadAtGate, Cores and MemFreeMB are the host's 1-minute
 	// load, core count and available memory when they started.
 	GateSeconds float64
-	LoadAtGate  float64
-	Cores       int
-	MemFreeMB   int64
+	// GateRuns is how many runs of the tests GateSeconds adds up: a landing that
+	// tests before the merge and again on the merged result makes two
+	// (mw-svhwiaj.59). 0 where the record says nothing of it.
+	GateRuns   int
+	LoadAtGate float64
+	Cores      int
+	MemFreeMB  int64
 	// RunningCount is how many stories were running on the host at the gate
 	// (this one among them), and SwapInPerS and SwapOutPerS are the pages the
 	// host was swapping in and out a second then, 0 where it could not tell.
@@ -307,16 +311,42 @@ func SlotWaitFor(history []Benchmark, rig, host string, s BenchmarkSettings, flo
 	return wait
 }
 
-// GateExpectedFor is how long a rig's gate usually takes on a host: the median of
-// its last gates there, 0 when none is recorded. A foreground mw check reads it
-// to know whether the gate fits what is left of a Builder's tool call (mw-gq6.940).
+// GateExpectedFor is how long one run of a rig's gate usually takes on a host:
+// the median, over its last gates there, of each gate's time divided by the runs
+// it adds up (mw-svhwiaj.59), 0 when none is recorded. A foreground mw check
+// reads it to know whether the gate fits what is left of a Builder's tool call
+// (mw-gq6.940).
 func GateExpectedFor(history []Benchmark, rig, host string, s BenchmarkSettings) time.Duration {
-	for _, line := range GateLines(history, s) {
-		if line.Rig == rig && line.Host == host {
-			return line.Usual
-		}
+	var secs []float64
+	for _, b := range s.lastGates(recordedGates(history)[rigHost{rig, host}]) {
+		secs = append(secs, b.GateSeconds/float64(max(b.GateRuns, 1)))
 	}
-	return 0
+	return seconds(median(secs))
+}
+
+// rigHost is one rig's gate on one host.
+type rigHost struct{ rig, host string }
+
+// recordedGates is, for each rig on each host, the close-outs that recorded a
+// gate, oldest first.
+func recordedGates(history []Benchmark) map[rigHost][]Benchmark {
+	gates := map[rigHost][]Benchmark{}
+	for _, b := range byTime(history) {
+		if b.GateSeconds <= 0 || b.Host == "" {
+			continue
+		}
+		k := rigHost{b.Rig, b.Host}
+		gates[k] = append(gates[k], b)
+	}
+	return gates
+}
+
+// lastGates is the last UsualGates of gates, the ones a usual gate is read from.
+func (s BenchmarkSettings) lastGates(gates []Benchmark) []Benchmark {
+	if len(gates) > s.usualGates() {
+		return gates[len(gates)-s.usualGates():]
+	}
+	return gates
 }
 
 // PartTime is how long one passing run of part Part of a rig's split gate took
@@ -418,22 +448,13 @@ func GatePartExpectedFor(history []PartTime, rig, host string, part int, s Bench
 // GateLines is, for each rig on each host that has recorded a gate, the median
 // of its last UsualGates gates against the latest, in rig then host order.
 func GateLines(history []Benchmark, s BenchmarkSettings) []GateLine {
-	type key struct{ rig, host string }
-	gates := map[key][]float64{}
-	for _, b := range byTime(history) {
-		if b.GateSeconds <= 0 || b.Host == "" {
-			continue
-		}
-		k := key{b.Rig, b.Host}
-		gates[k] = append(gates[k], b.GateSeconds)
-	}
 	var lines []GateLine
-	for k, all := range gates {
-		recent := all
-		if len(recent) > s.usualGates() {
-			recent = recent[len(recent)-s.usualGates():]
+	for k, all := range recordedGates(history) {
+		var recent []float64
+		for _, b := range s.lastGates(all) {
+			recent = append(recent, b.GateSeconds)
 		}
-		lines = append(lines, GateLine{Rig: k.rig, Host: k.host, Usual: seconds(median(recent)), Latest: seconds(all[len(all)-1])})
+		lines = append(lines, GateLine{Rig: k.rig, Host: k.host, Usual: seconds(median(recent)), Latest: seconds(all[len(all)-1].GateSeconds)})
 	}
 	sort.Slice(lines, func(i, j int) bool {
 		if lines[i].Rig != lines[j].Rig {
@@ -679,6 +700,7 @@ type benchmarkFields struct {
 	Kind             string   `json:"kind,omitempty"`
 	At               string   `json:"benchmark_at,omitempty"`
 	GateSeconds      *float64 `json:"gate_seconds"`
+	GateRuns         int      `json:"gate_runs"`
 	LoadAtGate       float64  `json:"load_at_gate"`
 	Cores            int      `json:"cores"`
 	MemFreeMB        int64    `json:"mem_free_mb"`
@@ -703,7 +725,7 @@ func MergeBenchmark(printed string, b Benchmark) (string, error) {
 	}
 	gate := b.GateSeconds
 	added, err := json.Marshal(benchmarkFields{
-		Rig: b.Rig, Host: b.Host, Kind: b.Kind, At: b.At.UTC().Format(time.RFC3339), GateSeconds: &gate,
+		Rig: b.Rig, Host: b.Host, Kind: b.Kind, At: b.At.UTC().Format(time.RFC3339), GateSeconds: &gate, GateRuns: b.GateRuns,
 		LoadAtGate: b.LoadAtGate, Cores: b.Cores, MemFreeMB: b.MemFreeMB, RunningCount: b.RunningCount,
 		SwapInPerS: b.SwapInPerS, SwapOutPerS: b.SwapOutPerS, Landed: b.Landed, ActualS: b.ActualS,
 		ParS: b.ParS, ParBasis: b.ParBasis, TimeoutUnderLoad: b.TimeoutUnderLoad,
@@ -735,7 +757,7 @@ func ReadBenchmark(storyID, printed string) (Benchmark, bool) {
 	}
 	at, _ := time.Parse(time.RFC3339, f.At)
 	return Benchmark{
-		Story: storyID, Rig: f.Rig, Host: f.Host, Kind: f.Kind, At: at, GateSeconds: *f.GateSeconds,
+		Story: storyID, Rig: f.Rig, Host: f.Host, Kind: f.Kind, At: at, GateSeconds: *f.GateSeconds, GateRuns: f.GateRuns,
 		LoadAtGate: f.LoadAtGate, Cores: f.Cores, MemFreeMB: f.MemFreeMB, RunningCount: f.RunningCount,
 		SwapInPerS: f.SwapInPerS, SwapOutPerS: f.SwapOutPerS, Landed: f.Landed, ActualS: f.ActualS,
 		ParS: f.ParS, ParBasis: f.ParBasis, TimeoutUnderLoad: f.TimeoutUnderLoad,

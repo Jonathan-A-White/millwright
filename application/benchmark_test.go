@@ -369,3 +369,29 @@ func TestBenchmarksLeaveOutADestroyedBox(t *testing.T) {
 		t.Errorf("expected the calibration unchanged, got %+v against %+v", report.Calibration, whole.Calibration)
 	}
 }
+
+// mw-svhwiaj.59: mw check said a gate "usually takes about 19m56s" for one that
+// took 11m15s, for gate_seconds adds up every run of a landing that tests before
+// the merge and again on the merged result.
+func TestGateExpectedForCountsEachRunOfAGate(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		gates string
+	}{
+		{"two runs each", `"gate_seconds":1200,"gate_runs":2`},
+		{"one run", `"gate_seconds":600,"gate_runs":1`},
+		{"recorded before gate_runs", `"gate_seconds":600`},
+	} {
+		var history []application.Benchmark
+		for i := 0; i < 5; i++ {
+			b, ok := application.ReadBenchmark("mw-x.1", `{"rig":"millwright","host":"laptop",`+c.gates+`}`)
+			if !ok {
+				t.Fatalf("%s: expected a benchmark read", c.name)
+			}
+			history = append(history, b)
+		}
+		if got := application.GateExpectedFor(history, "millwright", "laptop", application.BenchmarkSettings{}); got != 600*time.Second {
+			t.Errorf("%s: expected one run of the gate, 10m, got %s", c.name, got)
+		}
+	}
+}
