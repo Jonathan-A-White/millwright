@@ -284,6 +284,32 @@ func TestGroomIceCandidatesAreAutoFoundHeld21DaysNeverHisNorWaitedOn(t *testing.
 	}
 }
 
+func TestGroomIceCandidatesShowTheReach(t *testing.T) {
+	s := &groomSource{}
+	held := func(id string, labels ...string) {
+		s.add(groomSpec{id: id, title: "[bug] lampas: " + id, typ: "bug", status: "deferred", created: groomDaysAgo(25),
+			labels: append([]string{"bug", "found-at-close"}, labels...)})
+	}
+	held("a-labelled", "reach:edge")
+	held("b-plain")
+	report, out := runGroom(t, s, nil, nil, false)
+	if len(report.IceCandidates) != 2 {
+		t.Fatalf("ice candidates: got %+v", report.IceCandidates)
+	}
+	plain := report.IceCandidates[1].Why
+	for _, want := range []string{
+		"\n  a-labelled  [bug] lampas: a-labelled: " + plain + ", reach edge\n",
+		"\n  b-plain  [bug] lampas: b-plain: " + plain + "\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the text lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(plain, "reach") {
+		t.Errorf("a bug with no reach label has Why %q", plain)
+	}
+}
+
 func TestGroomPacedListsWithNothingOpen(t *testing.T) {
 	s := &groomSource{}
 	s.add(groomSpec{id: "p1", title: "paced 1", status: "closed", closedAt: groomDaysAgo(2), closeReason: "Landed"})

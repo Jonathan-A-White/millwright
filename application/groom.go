@@ -476,7 +476,7 @@ func autoFound(d StoryDetail) bool {
 
 // iceCandidates are the rig's auto-found beads held for GroomIceAge or more: not
 // iced, not the Governor's (his-report, his-priority, hitl), and not one a
-// feature waits on.
+// feature waits on. Each says how long it has been held, and its reach.
 func (w groomWorld) iceCandidates(stories []StoryDetail) []GroomBead {
 	out := []GroomBead{}
 	for _, d := range stories {
@@ -485,7 +485,11 @@ func (w groomWorld) iceCandidates(stories []StoryDetail) []GroomBead {
 			hasLabel(d.Labels, LabelHisReport) || hasLabel(d.Labels, HisPriorityLabel) {
 			continue
 		}
-		out = append(out, GroomBead{ID: d.Story.ID, Title: d.Story.Title, Why: "held " + elapsed(w.now.Sub(d.Created))})
+		why := "held " + elapsed(w.now.Sub(d.Created))
+		if reach := reachOf(d); reach != "" {
+			why += ", reach " + reach
+		}
+		out = append(out, GroomBead{ID: d.Story.ID, Title: d.Story.Title, Why: why})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -602,11 +606,7 @@ func (r GroomReport) print(out io.Writer, rig string, share float64) {
 	for _, g := range r.FoldGroups {
 		fmt.Fprintf(out, "  %s (%d)\n", g.Key, len(g.Bugs))
 		for _, bug := range g.Bugs {
-			mark := ""
-			if bug.InProgress {
-				mark = "  [in progress: do not fold]"
-			}
-			fmt.Fprintf(out, "    %s  %s%s\n", bug.ID, bug.Title, mark)
+			fmt.Fprintf(out, "    %s\n", bug.text())
 		}
 	}
 }

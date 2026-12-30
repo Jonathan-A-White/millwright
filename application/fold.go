@@ -35,6 +35,26 @@ type FoldBug struct {
 	Title string `json:"title"`
 	// InProgress is true while a session works the bug: it is shown, not folded.
 	InProgress bool `json:"in_progress,omitempty"`
+	// Reach is the word of the bug's reach label, empty when it has none.
+	Reach string `json:"reach,omitempty"`
+}
+
+// text is the bug as a group's line has it: its id and title, its reach and,
+// when a session works it, the word not to fold it.
+func (b FoldBug) text() string {
+	line := b.ID + "  " + b.Title
+	if b.Reach != "" {
+		line += "  [reach " + b.Reach + "]"
+	}
+	if b.InProgress {
+		line += "  [in progress: do not fold]"
+	}
+	return line
+}
+
+// reachOf is the word of a bead's reach label, empty when it has none.
+func reachOf(d StoryDetail) string {
+	return labelWord(d.Labels, LabelReachPrefix, foundReaches)
 }
 
 // FoldGroup is the bugs that share one key.
@@ -105,7 +125,7 @@ func foldGroups(stories []StoryDetail, rig string, minSize int, wide bool) (int,
 			continue
 		}
 		bugs++
-		kept = append(kept, foldCandidate{bug: FoldBug{ID: d.Story.ID, Title: d.Story.Title, InProgress: status == StatusInProgress}, keys: foldKeys(d, rig)})
+		kept = append(kept, foldCandidate{bug: FoldBug{ID: d.Story.ID, Title: d.Story.Title, InProgress: status == StatusInProgress, Reach: reachOf(d)}, keys: foldKeys(d, rig)})
 	}
 	// A bug's class:<slug> label is its group. With none it goes to the larger of
 	// the screen group and the directory group it could join (the screen on a tie).
@@ -167,11 +187,7 @@ func (f Fold) print(report FoldReport) {
 	for _, group := range report.Groups {
 		fmt.Fprintf(f.Out, "\n%s (%d)\n", group.Key, len(group.Bugs))
 		for _, bug := range group.Bugs {
-			mark := ""
-			if bug.InProgress {
-				mark = "  [in progress: do not fold]"
-			}
-			fmt.Fprintf(f.Out, "  %s  %s%s\n", bug.ID, bug.Title, mark)
+			fmt.Fprintf(f.Out, "  %s\n", bug.text())
 		}
 	}
 	fmt.Fprintf(f.Out, "\n%s\n", FoldRule)

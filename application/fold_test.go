@@ -3,6 +3,7 @@ package application_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -102,6 +103,48 @@ func TestFoldMarksTheBugInProgress(t *testing.T) {
 	}
 	if marked != 1 || others != 0 {
 		t.Errorf("expected only mw-e.3 marked, got %d marked and %d others:\n%s", marked, others, out)
+	}
+}
+
+func TestFoldShowsTheReach(t *testing.T) {
+	tracker := foldTracker(t)
+	for id, reach := range map[string]string{"mw-e.1": "reach:seen", "mw-e.3": "reach:likely"} {
+		if err := tracker.SetLabels(id, application.LabelBug, "class:stale-state", reach); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, out := runFold(t, tracker, 3)
+	for _, want := range []string{
+		"\n  mw-e.1  [bug] lampas: Mic stays red  [reach seen]\n",
+		"\n  mw-e.2  [bug] lampas: Page lost after rotate\n",
+		"\n  mw-e.3  [bug] lampas: Title is stale  [reach likely]  [in progress: do not fold]\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("mw fold lacks %q:\n%s", want, out)
+		}
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"title":"[bug] lampas: Mic stays red","reach":"seen"}`, `"title":"[bug] lampas: Page lost after rotate"}`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the JSON lacks %q:\n%s", want, raw)
+		}
+	}
+
+	s := &groomSource{}
+	for id, labels := range map[string][]string{"g1": {"bug", "reach:none"}, "g2": {"bug"}, "g3": {"bug"}} {
+		s.add(groomSpec{id: id, title: "[bug] lampas: Lampas Review: " + id, typ: "bug", labels: labels})
+	}
+	_, groomed := runGroom(t, s, nil, nil, false)
+	for _, want := range []string{
+		"\n    g1  [bug] lampas: Lampas Review: g1  [reach none]\n",
+		"\n    g2  [bug] lampas: Lampas Review: g2\n",
+	} {
+		if !strings.Contains(groomed, want) {
+			t.Errorf("mw groom's FOLD groups lack %q:\n%s", want, groomed)
+		}
 	}
 }
 
